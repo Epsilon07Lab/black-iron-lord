@@ -5,7 +5,7 @@ extends Control
 # 《黑铁领主》V0.3.1 开局标题界面
 # - 4 族卡片选择（点击同步默认庄园/领主/继承人名）
 # - 领地/领主/继承人/随机种子配置
-# - 右侧本地存档列表与一键续玩
+# - 独立历史档案页与一键续玩
 # ============================================================================
 
 signal start_game_requested(config: Dictionary)
@@ -19,6 +19,7 @@ var _selected_race: String = "human"
 var _manor_edited: bool = false
 var _lord_edited: bool = false
 var _heir_edited: bool = false
+var _rebuild_pending := false
 var _saves: Array = []
 
 var _race_cards: Dictionary = {}
@@ -36,6 +37,9 @@ signal open_mods_requested()
 
 var _menu := Control.new()
 var _hall := MarginContainer.new()
+var _setup_panel := PanelContainer.new()
+var _archives := PanelContainer.new()
+var _heading := IronTheme.make_label("择族启封",22,IronTheme.BRONZE_BRIGHT,true)
 var _recent := IronTheme.make_label("", 12, IronTheme.INK_SECONDARY)
 var _transition: Tween
 var _history := IronTheme.make_label("",13,IronTheme.INK_SECONDARY,false,true)
@@ -173,7 +177,12 @@ class Seal extends Control:
 			_facet([0,27,24,54,0,64],Color("#ffdc81") if side<0 else Color("#ffae44"))
 
 
-func _switch_page(hall: bool) -> void:
+func _switch_page(hall: bool, archives := false) -> void:
+	_setup_panel.visible = not archives
+	_archives.visible = archives
+	_heading.text = "继续游戏  /  历史档案" if archives else "择族启封"
+	_hall.anchor_left = 0.14 if archives else 0.08
+	_hall.anchor_right = 1.0 - _hall.anchor_left
 	if _transition:
 		_transition.kill()
 	var page := _hall if hall else _menu
@@ -198,8 +207,7 @@ func _init() -> void:
 func _ready() -> void:
 	_build_ui()
 	_select_race("human")
-	_rebuild_saves_list()
-
+	set_saves(_saves)
 
 
 func _build_ui() -> void:
@@ -223,7 +231,7 @@ func _build_ui() -> void:
 	center.anchor_bottom = 0.95
 	_menu.add_child(center)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation",16)
+	col.add_theme_constant_override("separation",14)
 	center.add_child(col)
 	var title := IronTheme.make_label("黑 铁 领 主",72,Color("#f6e3ba"),true)
 	var serif := SystemFont.new()
@@ -251,9 +259,13 @@ func _build_ui() -> void:
 	col.add_child(rule)
 	col.add_child(Control.new())
 	col.add_child(IronTheme.ForgedButton.new("开始游戏",_switch_page.bind(true),true))
+	var resume := VBoxContainer.new()
+	resume.add_theme_constant_override("separation",7)
+	col.add_child(resume)
+	resume.add_child(IronTheme.ForgedButton.new("继续游戏",_switch_page.bind(true,true)))
 	_recent.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_recent.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	col.add_child(_recent)
+	resume.add_child(_recent)
 	col.add_child(IronTheme.ForgedButton.new("设置",open_ai_settings_requested.emit))
 	col.add_child(IronTheme.ForgedButton.new("模组 / Mod",open_mods_requested.emit))
 	var footer := HBoxContainer.new()
@@ -300,10 +312,9 @@ func _build_ui() -> void:
 	IronTheme.style_button(back,"nav_active")
 	back.pressed.connect(show_menu)
 	bh.add_child(back)
-	var heading := IronTheme.make_label("启封与档案大厅",22,IronTheme.BRONZE_BRIGHT,true)
-	heading.size_flags_horizontal = SIZE_EXPAND_FILL
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	bh.add_child(heading)
+	_heading.size_flags_horizontal = SIZE_EXPAND_FILL
+	_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bh.add_child(_heading)
 
 	var btn_ai := Button.new()
 	btn_ai.text = "全局设置"
@@ -311,26 +322,15 @@ func _build_ui() -> void:
 	btn_ai.pressed.connect(func() -> void: open_ai_settings_requested.emit())
 	bh.add_child(btn_ai)
 
-	# 主双栏工作区
-	var workspace := HBoxContainer.new()
-	workspace.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	workspace.add_theme_constant_override("separation", 16)
-	root.add_child(workspace)
-
-	# 左侧开局配置区
-	var setup_panel := PanelContainer.new()
-	setup_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	setup_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	setup_panel.size_flags_stretch_ratio = 1.65
-	setup_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 6, 1, 14, 12))
-	workspace.add_child(setup_panel)
+	_setup_panel.size_flags_vertical = SIZE_EXPAND_FILL
+	_setup_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 5, 1, 26, 22))
+	root.add_child(_setup_panel)
 
 	var setup_scroll := ScrollContainer.new()
 	setup_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	setup_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	setup_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	setup_panel.add_child(setup_scroll)
+	_setup_panel.add_child(setup_scroll)
 
 	var setup_v := VBoxContainer.new()
 	setup_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -347,8 +347,8 @@ func _build_ui() -> void:
 	# 四大种族卡片网格
 	var race_grid := GridContainer.new()
 	race_grid.columns = 2
-	race_grid.add_theme_constant_override("h_separation", 10)
-	race_grid.add_theme_constant_override("v_separation", 10)
+	race_grid.add_theme_constant_override("h_separation", 18)
+	race_grid.add_theme_constant_override("v_separation", 16)
 	setup_v.add_child(race_grid)
 
 	for race_id in RACE_ORDER:
@@ -446,20 +446,16 @@ func _build_ui() -> void:
 	launch_row.add_child(btn_start)
 	setup_v.add_child(launch_row)
 
-	# 右侧存档面板
-	var saves_panel := PanelContainer.new()
-	saves_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	saves_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	saves_panel.size_flags_stretch_ratio = 1.0
-	saves_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 6, 1, 14, 12))
-	workspace.add_child(saves_panel)
+	_archives.size_flags_vertical = SIZE_EXPAND_FILL
+	_archives.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 5, 1, 24, 20))
+	root.add_child(_archives)
 
 	var sv := VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 10)
-	saves_panel.add_child(sv)
+	_archives.add_child(sv)
 
 	var s_head := HBoxContainer.new()
-	var s_title := IronTheme.make_label("本地历史档案", 16, IronTheme.INK_PRIMARY, true)
+	var s_title := IronTheme.make_label("领地存卷", 16, IronTheme.INK_PRIMARY, true)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_head.add_child(s_title)
 	_saves_count_lbl = IronTheme.make_label("0 / 5 槽", 12, IronTheme.INK_MUTED)
@@ -533,7 +529,7 @@ func _select_race(race_id: String) -> void:
 		var is_sel: bool = str(rid) == _selected_race
 		var bg := Color("#382c1e") if is_sel else Color("#202225")
 		var bd := IronTheme.BRONZE_BRIGHT if is_sel else IronTheme.BORDER_STRONG
-		var frame := IronTheme.make_box(bg,bd,3,2 if is_sel else 1,16,17)
+		var frame := IronTheme.make_box(bg,bd,3,2 if is_sel else 1,21,20)
 		frame.shadow_color = IronTheme.BRONZE_SUBTLE
 		frame.shadow_size = 5 if is_sel else 0
 		card.add_theme_stylebox_override("panel",frame)
@@ -585,51 +581,53 @@ func _on_start_pressed() -> void:
 
 func set_saves(saves: Array) -> void:
 	_saves = saves
-	_rebuild_saves_list()
+	_recent.text = "暂无档案"
+	if not saves.is_empty():
+		var latest: Dictionary = saves[0]
+		_recent.text = "最近  ·  %s   /   %d 年 %d 月" % [str(latest.manorName).left(14), int(latest.year), int(latest.month)]
+	if not _rebuild_pending:
+		_rebuild_pending = true
+		_rebuild_saves_list.call_deferred()
 
 
 func _rebuild_saves_list() -> void:
-	if _saves_list_box == null:
+	_rebuild_pending = false
+	if not is_inside_tree():
 		return
 	IronTheme.clear_children(_saves_list_box)
 	_saves_count_lbl.text = "%d / 5 槽" % _saves.size()
-
-	_recent.visible = not _saves.is_empty()
 	_saves_list_box.size_flags_vertical = SIZE_EXPAND_FILL
+	var occupied := {}
+	for summary in _saves:
+		occupied[summary.slotId] = summary
+
 	if _saves.is_empty():
-		var blank := VBoxContainer.new()
-		blank.size_flags_vertical = SIZE_EXPAND_FILL
-		blank.alignment = BoxContainer.ALIGNMENT_CENTER
-		blank.add_theme_constant_override("separation",18)
 		var stamp := Seal.new()
-		stamp.custom_minimum_size.y = 200
-		stamp.modulate = Color(1,0.87,0.67,0.64)
-		blank.add_child(stamp)
+		stamp.size_flags_vertical = SIZE_EXPAND_FILL
+		stamp.custom_minimum_size.y = 110
+		stamp.modulate = Color(1,0.87,0.67,0.72)
+		_saves_list_box.add_child(stamp)
 		var caption := IronTheme.make_label("史册尚待落笔",19,IronTheme.BRONZE_BRIGHT,true)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		blank.add_child(caption)
-		var note := IronTheme.make_label("在左侧颁布建领敕令，开启第一卷编年史。\n每月结算自动存档，另有四个手动档位。",13,IronTheme.INK_SECONDARY,false,true)
+		_saves_list_box.add_child(caption)
+		var note := IronTheme.make_label("从「开始游戏」择族建领，第一卷编年史将在此归档。",13,IronTheme.INK_SECONDARY)
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		blank.add_child(note)
-		_saves_list_box.add_child(blank)
-		return
+		_saves_list_box.add_child(note)
+	else:
+		var latest: Dictionary = _saves[0]
+		var latest_slot := str(latest.slotId)
+		var quick := IronTheme.ForgedButton.new("继续最近档案   ·   %s   /   %d 年 %d 月" % [
+			str(latest.manorName).left(12), int(latest.year), int(latest.month)
+		], load_save_requested.emit.bind(latest_slot), true)
+		quick.clip_text = true
+		quick.add_theme_font_size_override("font_size", 18)
+		_saves_list_box.add_child(quick)
 
-	# 快速继续最近档案按钮
-	var occupied := {}
-	var latest: Dictionary = _saves[0]
-	_recent.text = "最近  ·  %s   /   %d 年 %d 月" % [latest.manorName,int(latest.year),int(latest.month)]
-	var latest_slot := str(latest.get("slotId", "autosave"))
-	var btn_cont := Button.new()
-	btn_cont.clip_text = true
-	btn_cont.text = "继续最近档案：%s（第 %d 月）" % [str(latest.get("manorName", "")), int(latest.get("turn", 1))]
-	IronTheme.style_button(btn_cont, "primary", false)
-	btn_cont.pressed.connect(func() -> void: load_save_requested.emit(latest_slot))
-	_saves_list_box.add_child(btn_cont)
-
-	for slot_var in _saves:
-		var slot: Dictionary = slot_var
-		var slot_id := str(slot.get("slotId", ""))
-		occupied[slot_id] = true
+	for slot_id in SaveManager.SLOT_IDS:
+		if not occupied.has(slot_id):
+			_add_empty_slot(slot_id)
+			continue
+		var slot: Dictionary = occupied[slot_id]
 		var month_num := int(slot.get("month", 3))
 		var season_key := GameConstants.get_season_by_month(clampi(month_num, 1, 12))
 		var race_key := str(slot.get("race", "human"))
@@ -651,7 +649,7 @@ func _rebuild_saves_list() -> void:
 		var title_line := HFlowContainer.new()
 		title_line.add_theme_constant_override("h_separation", 5)
 		var manor_label := IronTheme.make_label(str(slot.get("manorName", "")), 14, IronTheme.INK_PRIMARY, true)
-		manor_label.custom_minimum_size.x = 110
+		manor_label.custom_minimum_size.x = 180
 		manor_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		manor_label.tooltip_text = manor_label.text
 		manor_label.mouse_filter = MOUSE_FILTER_PASS
@@ -681,36 +679,42 @@ func _rebuild_saves_list() -> void:
 		))
 		rh.add_child(meta)
 
-		var acts := VBoxContainer.new()
-		acts.add_theme_constant_override("separation", 4)
+		var acts := HBoxContainer.new()
+		acts.size_flags_vertical = SIZE_SHRINK_CENTER
+		acts.add_theme_constant_override("separation", 12)
 		var btn_load := Button.new()
 		btn_load.text = "读取"
-		IronTheme.style_button(btn_load, "primary", true)
-		btn_load.pressed.connect(func() -> void: load_save_requested.emit(slot_id))
+		IronTheme.style_button(btn_load, "primary")
+		btn_load.pressed.connect(load_save_requested.emit.bind(slot_id))
 		acts.add_child(btn_load)
 
 		var btn_del := Button.new()
 		btn_del.text = "删除"
-		IronTheme.style_button(btn_del, "danger", true)
-		btn_del.pressed.connect(func() -> void: delete_save_requested.emit(slot_id))
+		IronTheme.style_button(btn_del, "danger")
+		btn_del.pressed.connect(delete_save_requested.emit.bind(slot_id))
 		acts.add_child(btn_del)
 		rh.add_child(acts)
 
 		_saves_list_box.add_child(row_card)
 
-	for slot_id in SaveManager.SLOT_IDS:
-		if occupied.has(slot_id):
-			continue
-		var slot_panel := PanelContainer.new()
-		slot_panel.add_theme_stylebox_override("panel",IronTheme.make_box(IronTheme.BG_PARCHMENT,IronTheme.BORDER_STRONG,3,1,16,17))
-		var line := HBoxContainer.new()
-		line.add_child(IronTheme.make_label("◇    "+IronTheme.slot_display_name(slot_id),13,IronTheme.INK_SECONDARY))
-		line.add_spacer(false)
-		line.add_child(IronTheme.make_label("尚未归档",12,IronTheme.INK_SECONDARY))
-		slot_panel.add_child(line)
-		_saves_list_box.add_child(slot_panel)
-	if _saves.size() <= 3:
+	if not _saves.is_empty():
 		var watermark := Seal.new()
 		watermark.size_flags_vertical = SIZE_EXPAND_FILL
 		watermark.modulate = Color(1,0.83,0.61,0.36)
 		_saves_list_box.add_child(watermark)
+
+
+func _add_empty_slot(slot_id: String) -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel",IronTheme.make_box(IronTheme.BG_PARCHMENT,IronTheme.BORDER_STRONG,3,1,16,14))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",14)
+	var seal := Seal.new()
+	seal.custom_minimum_size = Vector2(34,34)
+	seal.modulate = Color(1,0.86,0.65,0.72)
+	row.add_child(seal)
+	row.add_child(IronTheme.make_label(IronTheme.slot_display_name(slot_id),14,IronTheme.INK_SECONDARY))
+	row.add_spacer(false)
+	row.add_child(IronTheme.make_label("尚未归档",12,IronTheme.INK_SECONDARY))
+	panel.add_child(row)
+	_saves_list_box.add_child(panel)

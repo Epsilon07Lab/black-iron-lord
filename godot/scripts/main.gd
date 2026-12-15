@@ -57,8 +57,8 @@ func _build_root_layout() -> void:
 	# 1. 标题页
 	_title_screen = TitleScreen.new()
 	_title_screen.start_game_requested.connect(_on_start_game)
-	_title_screen.load_save_requested.connect(_on_load_from_slot)
-	_title_screen.delete_save_requested.connect(_on_delete_slot)
+	_title_screen.load_save_requested.connect(_on_load_from_slot, CONNECT_DEFERRED)
+	_title_screen.delete_save_requested.connect(_on_delete_slot, CONNECT_DEFERRED)
 	_title_screen.open_ai_settings_requested.connect(func() -> void: _open_settings("ai"))
 	_title_screen.open_mods_requested.connect(func(): _modals.show_mods(_get_mod_manager))
 	add_child(_title_screen)
@@ -154,9 +154,8 @@ func _build_root_layout() -> void:
 	_modals.event_choice_selected.connect(func(cid: String) -> void:
 		_dispatch_player_action({ "type": "RESOLVE_EVENT", "choiceId": cid })
 	)
-	_modals.save_to_slot_requested.connect(_on_save_to_slot)
-	_modals.load_from_slot_requested.connect(_on_load_from_slot)
-	_modals.delete_slot_requested.connect(_on_delete_slot)
+	_modals.save_to_slot_requested.connect(_on_save_to_slot, CONNECT_DEFERRED)
+	_modals.delete_slot_requested.connect(_on_delete_slot, CONNECT_DEFERRED)
 	_modals.return_to_title_requested.connect(_on_return_to_title)
 	_modals.start_fresh_campaign_requested.connect(_on_start_fresh_campaign)
 	_modals.ai_config_saved.connect(_on_ai_config_saved)
@@ -525,7 +524,8 @@ func _on_ai_connection_tested(ok: bool, message: String) -> void:
 
 
 func _open_settings(tab: String) -> void:
-	_refresh_saves()
+	if _game_state != null:
+		_refresh_saves()
 	_modals.show_settings(tab, _game_state, _saves_cache, _ai_chronicler.config)
 
 
@@ -564,11 +564,13 @@ func _on_load_from_slot(slot_id: String) -> void:
 
 
 func _on_delete_slot(slot_id: String) -> void:
-	if _save_manager.delete_save(slot_id):
-		_refresh_saves()
-		_push_toast("info", "存档已删除。")
+	var deleted := _save_manager.delete_save(slot_id)
+	var reason := _save_manager.get_last_error()
+	_refresh_saves()
+	if deleted:
+		_push_toast("info", "%s已删除。" % IronTheme.slot_display_name(slot_id))
 	else:
-		_push_toast("error", "删除存档失败或槽位为空。")
+		_push_toast("error", "删除失败 · %s" % reason)
 
 
 func _on_ai_config_saved(next_cfg: Dictionary) -> void:

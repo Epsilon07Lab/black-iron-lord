@@ -142,6 +142,7 @@ node tools/check-release-notes.mjs
 
 ## 7. 本版技术记录（0.3.1）
 
-- **主菜单入口与视觉重塑（Astra 主导）**：将 `title_screen.gd` 重构为「黑铁主菜单首屏（开始游戏 / 设置 / 模组）」+「二级启封与档案大厅」，采用分层 `_draw()` 绘制静态古海图/铁冠纹章与可自动暂停的炉火余烬粒子，精炼四族卡片信息层级并在 `theme_builder.gd` 中提升金属青铜与羊皮纸质感。
+- **主菜单入口与视觉重塑（Astra 主导）**：将 `title_screen.gd` 重构为「黑铁主菜单首屏（开始游戏 / 继续游戏 / 设置 / 模组）」+「独立择族启封大厅」+「独立继续游戏/历史档案页」，采用分层 `_draw()` 绘制静态古海图/铁冠纹章与可自动暂停的炉火余烬粒子，并将主菜单设置与读档解耦。
+- **存档删除链路加固**：在 `save_manager.gd` 中采用 `DirAccess.open(...).remove()` + `remove_absolute()` 双重删除与 `get_last_error()` 诊断；在 `title_screen.gd`、`modals.gd`、`main.gd` 中全面改用 `.bind(slot_id)` 与 `call_deferred()` 安全刷新，彻底解决导出包中删档失效问题。
 - **轻量本地 Mod 底层与管理界面**：新增 `godot/scripts/services/mod_manager.gd`（严格校验 Mod ID 防止路径穿越、`.tmp` 原子落盘 `user://mods_config.json`、损坏 JSON 安全隔离）与 `docs/MODDING.md`；在 `modals.gd` 中接入 Mod 管理器弹窗并在 `main.gd` 开局收集激活覆盖钩子与 Toast 提示。
 - **验证与分发**：通过 Godot 4.7.2-stable headless 导入、引擎回归测试、UI 与 `ModManager` 端到端冒烟测试、`check-release-notes.mjs 0.3.1` 校验，并重新导出验证独立单文件 `exports/BlackIronLord.exe`。

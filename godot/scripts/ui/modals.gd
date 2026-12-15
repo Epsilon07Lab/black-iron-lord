@@ -4,13 +4,12 @@ extends Control
 # ============================================================================
 # 《黑铁领主》V0.3.1 全局弹窗控制器
 # - EventModal：月度事件决断弹窗（含资源花费与兵力前置校验）
-# - SettingsModal：5 槽存档保存/读档/删除 + AI 史官配置与联通测试
+# - SettingsModal：5 槽存档保存/删除 + AI 史官配置与联通测试
 # - EndingModal：4 结局碑文、核心战绩与重新开局/返回标题
 # ============================================================================
 
 signal event_choice_selected(choice_id: String)
 signal save_to_slot_requested(slot_id: String)
-signal load_from_slot_requested(slot_id: String)
 signal delete_slot_requested(slot_id: String)
 signal return_to_title_requested()
 signal start_fresh_campaign_requested()
@@ -107,8 +106,8 @@ func hide_ending() -> void:
 
 func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary) -> void:
 	_settings_open = true
-	_settings_tab = initial_tab if (initial_tab == "saves" or initial_tab == "ai") else "saves"
-	_settings_game = current_game
+	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
+	_settings_tab = "saves" if _settings_game != null and initial_tab != "ai" else "ai"
 	_saves = saves
 	_ai_draft = ai_config.duplicate(true)
 	_ai_testing = false
@@ -118,6 +117,11 @@ func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_
 
 func refresh_saves(saves: Array) -> void:
 	_saves = saves
+	if _settings_open and _settings_tab == "saves":
+		_refresh_save_tab.call_deferred()
+
+
+func _refresh_save_tab() -> void:
 	if _settings_open and _settings_tab == "saves":
 		_render_active()
 
@@ -266,7 +270,7 @@ func _build_settings_modal() -> void:
 
 	# 标题栏
 	var head := HBoxContainer.new()
-	var title := IronTheme.make_label("全局设置", 17, IronTheme.BRONZE_BRIGHT, true)
+	var title := IronTheme.make_label("全局设置  ·  外部 AI 史官接口" if _settings_game == null else "存档与设置", 17, IronTheme.BRONZE_BRIGHT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	var btn_x := Button.new()
@@ -280,27 +284,28 @@ func _build_settings_modal() -> void:
 	root.add_child(head)
 	btn_x.grab_focus()
 
-	# 页签切换
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 8)
-	var b_saves := Button.new()
-	b_saves.text = "本地存档管理（5 槽）"
-	IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
-	b_saves.pressed.connect(func() -> void:
-		_settings_tab = "saves"
-		_render_active()
-	)
-	tabs.add_child(b_saves)
+	if _settings_game != null:
+		# 页签切换
+		var tabs := HBoxContainer.new()
+		tabs.add_theme_constant_override("separation", 8)
+		var b_saves := Button.new()
+		b_saves.text = "本地存档管理（5 槽）"
+		IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
+		b_saves.pressed.connect(func() -> void:
+			_settings_tab = "saves"
+			_render_active.call_deferred()
+		)
+		tabs.add_child(b_saves)
 
-	var b_ai := Button.new()
-	b_ai.text = "外部 AI 史官接口"
-	IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
-	b_ai.pressed.connect(func() -> void:
-		_settings_tab = "ai"
-		_render_active()
-	)
-	tabs.add_child(b_ai)
-	root.add_child(tabs)
+		var b_ai := Button.new()
+		b_ai.text = "外部 AI 史官接口"
+		IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
+		b_ai.pressed.connect(func() -> void:
+			_settings_tab = "ai"
+			_render_active.call_deferred()
+		)
+		tabs.add_child(b_ai)
+		root.add_child(tabs)
 	root.add_child(HSeparator.new())
 
 	var scroll := ScrollContainer.new()
@@ -382,19 +387,13 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 			var btn_save := Button.new()
 			btn_save.text = "覆盖保存" if has_summary else "保存至此"
 			IronTheme.style_button(btn_save, "primary", true)
-			btn_save.pressed.connect(func() -> void: save_to_slot_requested.emit(slot_id))
+			btn_save.pressed.connect(save_to_slot_requested.emit.bind(slot_id))
 			acts.add_child(btn_save)
 		if has_summary:
-			var btn_load := Button.new()
-			btn_load.text = "读取"
-			IronTheme.style_button(btn_load, "default", true)
-			btn_load.pressed.connect(func() -> void: load_from_slot_requested.emit(slot_id))
-			acts.add_child(btn_load)
-
 			var btn_del := Button.new()
 			btn_del.text = "删除"
 			IronTheme.style_button(btn_del, "danger", true)
-			btn_del.pressed.connect(func() -> void: delete_slot_requested.emit(slot_id))
+			btn_del.pressed.connect(delete_slot_requested.emit.bind(slot_id))
 			acts.add_child(btn_del)
 		rh.add_child(acts)
 		body.add_child(row)
@@ -406,7 +405,7 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		foot.add_child(note)
 		var btn_title := Button.new()
-		btn_title.text = "返回标题页"
+		btn_title.text = "返回主菜单"
 		IronTheme.style_button(btn_title, "danger", true)
 		btn_title.pressed.connect(func() -> void: return_to_title_requested.emit())
 		foot.add_child(btn_title)

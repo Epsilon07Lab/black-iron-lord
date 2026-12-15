@@ -227,6 +227,53 @@ func _month_label(month: int) -> String:
 	return "%d月" % month
 
 
+func _build_lore_notes(state: Dictionary) -> Array:
+	var notes: Array = []
+	var seen_ids: Array = state.get("seenEventIds", [])
+	var roster_ids: Dictionary = {}
+	for mem_var in state.get("roster", []):
+		roster_ids[str((mem_var as Dictionary).get("id", ""))] = true
+
+	if seen_ids.has("flag:chain_dragon_covenant"):
+		notes.append("本邦已与天空之城利维希德重续百年白银灰约")
+	elif seen_ids.has("flag:chain_dragon_iron"):
+		notes.append("本邦曾以黑铁礼炮回应利维希德龙使，宣示地上秩序自主")
+	elif seen_ids.has("flag:chain_sage_revealed"):
+		notes.append("隐秘贤者已与领地共修密阁，黑铁矿脉与圣加兰镇纹的关联已入档")
+	elif seen_ids.has("flag:iron_supremacy"):
+		notes.append("领地正不顾地脉警告全速开采抑魔黑铁")
+	elif seen_ids.has("flag:chain_ring_true"):
+		notes.append("所罗门十二戒残章与断钥已重归军阵")
+	elif seen_ids.has("flag:dark_pact"):
+		notes.append("领地曾与魔女暗桩暗通款曲，黄昏修道院骑士长因此反目")
+
+	if roster_ids.has("tavern_general_orlando") and roster_ids.has("evt_char_cedric_greyrose"):
+		notes.append("奥兰多与塞德里克袖中各藏半枚断口吻合的裂戒")
+	elif roster_ids.has("tavern_steward_elena"):
+		notes.append("隐秘贤者学者伊莲娜正随行整理古加兰矿脉与遗迹拓片")
+
+	if roster_ids.has("egg_char_apxia"):
+		notes.append("初火铸者 APXS 之女阿普希娅（白发红瞳）正留驻内庭，所至之处灯火安宁")
+	if roster_ids.has("egg_char_aleketr"):
+		notes.append("观龙奇客 Aleketr 在幕中兼领外交与军务，仍惦记着云端龙裔使节")
+	if roster_ids.has("egg_char_yusang"):
+		notes.append("御桑天陌上正驱策反重力、克劳德与法典机三尊自律使魔并行修缮工坊")
+	if roster_ids.has("egg_char_suethekitten"):
+		notes.append("雪尾寻狐客 suethekitten 带着几只蓬松白狐负责林野斥候与草木巡查")
+
+	var empire: Dictionary = state.get("empire", {})
+	if str(empire.get("activeDecree", "")) == "arcane_inquisition":
+		notes.append("现行抑魔肃清令沿用了圣加兰黄昏前夜的禁魔旧档")
+
+	var res: Dictionary = state.get("resources", {})
+	if float(res.get("relics", 0)) >= 2.0:
+		notes.append("府库藏有圣加兰或古艾格斯时代遗物，引人侧目")
+
+	if notes.size() > 4:
+		return notes.slice(0, 4)
+	return notes
+
+
 func build_state_anchor(state: Dictionary, ledger: Dictionary) -> Dictionary:
 	var districts_out: Array = []
 	for dist in state.get("districts", []):
@@ -359,6 +406,7 @@ func build_state_anchor(state: Dictionary, ledger: Dictionary) -> Dictionary:
 			"eventSummaries": ledger.get("eventSummaries", []),
 			"alerts": ledger.get("alerts", []),
 		},
+		"loreNotes": _build_lore_notes(state),
 	}
 
 
@@ -387,7 +435,7 @@ func request_polish(state: Dictionary, entry: Dictionary, cfg_override: Dictiona
 		"必须严格遵守以下铁律：",
 		"1. 只能使用用户提供的【事实锚点】中的数字、人名、地名、爵位与事件，绝不编造或篡改任何数字；",
 		"2. 用 2~4 句凝练考究的中文散文，总字数控制在 180~260 字，忠实反映当月气候、多资源收支盈亏、人口粮情与治安、疆域建筑与军团、当前爵位阶段（或帝国状态）以及地图上其他势力的动态；",
-		"3. 保持严肃厚重的史诗基调，严禁色情或低俗描写；",
+		"3. 保持严肃厚重的史诗基调，严禁色情或低俗描写；若锚点中 loreNotes 非空，可自然暗合其中一笔第四纪元暗史余韵，切忌生硬说教或编造未给出的数字；",
 		"4. 只输出以下两种格式之一：纯 JSON {\"headline\":\"标题\",\"body\":\"正文\"}，或清晰的两行结构“标题：...\\n正文：...”；不要输出任何额外解释。",
 	])
 

@@ -121,10 +121,11 @@ static func build_deterministic_chronicle(state: Dictionary, ledger: Dictionary)
 	var alert_text := ""
 	if summaries.is_empty() and alerts.size() > 0:
 		alert_text = "卷末附记：%s。" % str(alerts[0])
+	var marginalia_text := _build_hidden_marginalia(state, ledger)
 
 	return {
 		"headline": headline,
-		"body": opening + finance + territory + event_text + world_text + alert_text,
+		"body": opening + finance + territory + event_text + world_text + alert_text + marginalia_text,
 	}
 
 
@@ -218,15 +219,20 @@ static func build_ending_epilogue(state: Dictionary, ending_type: String) -> Dic
 		reputation_text, ally_count, vassal_count, enemy_count, ending_comment, race_comment
 	]
 	var aftermath := _build_ending_aftermath(ending_type, manor_name)
+	var addendum := _build_hidden_epilogue_addendum(state)
 
-	var epilogue := "\n".join([
+	var epilogue_lines: Array[String] = [
 		"【终局定论】第四纪元%d年%s（%s季·第%d月），结局“%s”落定于%s。%s" % [
 			year, month_label, season_label, turn, ending_name, manor_name, verdict
 		],
 		"【帝国与疆域碑铭】%s" % monument,
 		"【动态历史评语】%s" % comment,
 		"【世界余波】%s" % aftermath,
-	])
+	]
+	if not addendum.is_empty():
+		epilogue_lines.append("【密档补遗】%s" % addendum)
+
+	var epilogue := "\n".join(epilogue_lines)
 
 	return {
 		"title": title,
@@ -531,3 +537,157 @@ static func _build_ending_aftermath(ending_type: String, manor_name: String) -> 
 		"halt_defeat":
 			return "此后十至三十年，%s在绝嗣震荡中被亲族、邻邦与权臣分食，北陆四国与死神联盟八国另立代理人；南陆格局照旧，安纳拉商路依旧喧闹，利维希德冷眼旁观，黑铁史册翻过了这一页。" % manor_name
 	return ""
+
+
+static func _has_roster_id(state: Dictionary, char_id: String) -> bool:
+	for mem_var in state.get("roster", []):
+		if str((mem_var as Dictionary).get("id", "")) == char_id:
+			return true
+	return false
+
+
+static func _has_active_building(state: Dictionary, btype: String) -> bool:
+	for dist_var in state.get("districts", []):
+		var dist: Dictionary = dist_var
+		for slot_var in dist.get("buildings", []):
+			var slot: Dictionary = slot_var
+			if str(slot.get("type", "")) == btype and int(float(slot.get("activeLevel", 0))) > 0:
+				return true
+	return false
+
+
+static func _build_hidden_marginalia(state: Dictionary, _ledger: Dictionary) -> String:
+	var turn := int(float(state.get("turn", 1)))
+	if turn < 4:
+		return ""
+	var seen_ids: Array = state.get("seenEventIds", [])
+	var has_chain_end := false
+	for flag_key in [
+		"flag:chain_ring_true", "flag:chain_ring_burned", "flag:chain_ring_sold",
+		"flag:chain_cult_purged", "flag:chain_cult_witch", "flag:chain_cult_sealed",
+		"flag:chain_sage_revealed", "flag:chain_sage_guarded", "flag:chain_sage_forged",
+		"flag:chain_dragon_covenant", "flag:chain_dragon_iron", "flag:chain_dragon_truth",
+	]:
+		if seen_ids.has(flag_key):
+			has_chain_end = true
+			break
+	if has_chain_end:
+		if turn % 2 != 0:
+			return ""
+	elif turn % 3 != 0:
+		return ""
+
+	var notes: Array[String] = []
+	if seen_ids.has("flag:chain_dragon_covenant"):
+		notes.append("当夜观星台录得银鳞掠云，太史另页记曰：百年前的白银灰约，今夜又多了一枚人族火漆")
+	elif seen_ids.has("flag:chain_dragon_iron"):
+		notes.append("黑铁礼炮的余烟散去后，云端再未降使；唯南陆红雾起落之时，高塔总能听见极远的龙吟")
+	elif seen_ids.has("flag:chain_dragon_truth"):
+		notes.append("封谷旧事与那枚龙鳞刻符一并锁入内库，史官奉旨只录其形、不录其名")
+
+	if seen_ids.has("flag:chain_sage_revealed"):
+		notes.append("新修的密阁里，古加兰镇钉与魔晶断层图并排悬于烛下，矿脉的每一声回响从此皆有簿可查")
+	elif seen_ids.has("flag:chain_sage_forged"):
+		notes.append("银钥熔入炉火之后，鼓风声更响了，只是再无人去量地下十丈的界碑")
+	elif seen_ids.has("flag:iron_supremacy"):
+		notes.append("矿井深处的风声近日带出一股潮湿铁锈味，老矿工却都按令闭口不言")
+
+	if seen_ids.has("flag:chain_ring_true"):
+		notes.append("半枚裂戒与断钥一同挂在军议厅壁上，老兵换岗时仍按旧帝国鼓点踏步")
+	elif seen_ids.has("flag:chain_ring_burned"):
+		notes.append("灰烬扫净之后，再无人提起所罗门旧约，唯弗利茨暗巷偶有黑袍客徘徊")
+
+	if seen_ids.has("flag:dark_pact"):
+		notes.append("内库添了无名金箱，庄东的苦修剑架却已空悬；井边打水的妇人总说夜里听见地底轻叩")
+	elif seen_ids.has("flag:chain_cult_witch"):
+		notes.append("逆纹银针压住了五指阵眼，账房新添的暗税条目连老账房也看不懂来处")
+
+	if _has_roster_id(state, "tavern_general_orlando") and _has_roster_id(state, "evt_char_cedric_greyrose"):
+		notes.append("烛火下有侍从瞥见，奥兰多将军与塞德里克男爵袖中各自露出的半枚裂戒，断口竟严丝合缝")
+
+	var res: Dictionary = state.get("resources", {})
+	if float(res.get("relics", 0)) >= 3.0 and _has_active_building(state, "arcane_spire"):
+		notes.append("法师塔顶的校准仪近来常与库房遗物共振，夜半能听见古加兰式的低频蜂鸣")
+
+	var empire: Dictionary = state.get("empire", {})
+	if str(empire.get("activeDecree", "")) == "arcane_inquisition":
+		notes.append("抑魔肃清令行于四境，档案官翻检旧卷，发觉其措辞竟与圣加兰黄昏前夜的禁魔诏书如出一辙")
+
+	var explored_ruin := false
+	var has_south_or_isthmus := false
+	for h_var in state.get("hexes", []):
+		var h: Dictionary = h_var
+		if str(h.get("nodeType", "")) == "ancient_ruin" and bool(h.get("ruinExplored", false)):
+			explored_ruin = true
+		if h.get("ownerId", null) == "player" and str(h.get("zone", "")) in ["south_continent", "central_isthmus"]:
+			has_south_or_isthmus = true
+
+	if has_south_or_isthmus:
+		notes.append("南风过境时带着裂谷铁锈气与诺瑟理旧道碑刻的传闻，边哨夜里多点了一盏苦艾灯")
+	if _has_roster_id(state, "tavern_steward_elena") and explored_ruin:
+		notes.append("钟楼檐角近日总歇着一只灰脚渡鸦，伊莲娜每次喂过谷粒，案头便多出一页炭粉拓片")
+
+	if _has_roster_id(state, "egg_char_apxia"):
+		notes.append("城垛晚风拂过阿普希娅垂落的大波浪白发，赤瞳映着黑铁炉火；远道寄来的旧历铜板边缘，APXS 又默默添了一行无人能懂的注释")
+	if _has_roster_id(state, "egg_char_aleketr"):
+		if seen_ids.has("flag:chain_dragon_covenant") or seen_ids.has("flag:chain_dragon_iron") or seen_ids.has("flag:chain_dragon_truth"):
+			notes.append("利维希德龙使离去后，Aleketr 连夜补写了七十页观感，边角批注全是关于银鳞弧度与龙尾摆幅的考据")
+		else:
+			notes.append("Aleketr 近日又抱着单筒望远镜爬上钟楼顶，声称云层深处掠过一角银鳞，可惜仍未看清龙裔使节究竟梳着何种发髻")
+	if _has_roster_id(state, "egg_char_yusang"):
+		notes.append("工坊夜半灯火通明，御桑天陌上端着冷麦酒批阅蓝图，反重力、克劳德与法典机三尊构装体正为一段城防铭文的缩进争执不休，只盼魔能额度撑到天明")
+	if _has_roster_id(state, "egg_char_suethekitten"):
+		notes.append("哨塔外今晨又多了两只被烤鱼干拐来的蓬松白狐，suethekitten 郑重将其编入斥候名册，并严禁任何人打扰它们午睡")
+
+	if notes.is_empty():
+		return ""
+	var chosen := notes[turn % notes.size()]
+	return "卷末密注：%s。" % chosen
+
+
+static func _build_hidden_epilogue_addendum(state: Dictionary) -> String:
+	var seen_ids: Array = state.get("seenEventIds", [])
+	var parts: Array[String] = []
+	if seen_ids.has("flag:chain_ring_true"):
+		parts.append("所罗门十二戒残章与断钥重归军阵，旧约余烬未熄")
+	elif seen_ids.has("flag:chain_ring_burned"):
+		parts.append("十二戒残章化作灰烬，黑铁新邦斩断了旧帝国的幽魂")
+	elif seen_ids.has("flag:chain_ring_sold"):
+		parts.append("裂戒秘卷流落匿名藏家之手，在黑市留下长久回响")
+
+	if seen_ids.has("flag:chain_cult_purged"):
+		parts.append("倒悬五指血祭坛被炮火踏平，邪祟暂伏地底")
+	elif seen_ids.has("flag:chain_cult_witch"):
+		parts.append("夜针魔女以逆纹封住阵眼，地下暗流随之改弦易辙")
+	elif seen_ids.has("flag:dark_pact"):
+		parts.append("子夜暗契曾换得一时资财，却也让黄昏守夜人拂袖绝交")
+
+	if seen_ids.has("flag:chain_sage_revealed"):
+		parts.append("隐秘贤者与新纪史官并肩而立，黑铁地脉与圣加兰断代终于有迹可循")
+	elif seen_ids.has("flag:chain_sage_guarded"):
+		parts.append("星图银钥沉入内库暗匣，黑铁炉火背后的真相只由少数人缄口守护")
+	elif seen_ids.has("flag:chain_sage_forged"):
+		parts.append("旧纪元银钥熔入鼓风炉，人族以铁与火宣告不再仰赖古史")
+
+	if seen_ids.has("flag:chain_dragon_covenant"):
+		parts.append("利维希德的银印落于帝国舆图，百年白银灰约在黑铁时代重续")
+	elif seen_ids.has("flag:chain_dragon_iron"):
+		parts.append("黑铁礼炮震彻云霄，地上君主以炮火回应了天空之城的凝视")
+	elif seen_ids.has("flag:chain_dragon_truth"):
+		parts.append("云端使节留下的龙鳞刻符与封谷秘录，成为后世学者争相破译的孤证")
+
+	var egg_guests: Array[String] = []
+	if _has_roster_id(state, "egg_char_apxia") or seen_ids.has("flag:egg_apxia") or seen_ids.has("flag:egg_apxs_met"):
+		egg_guests.append("初火铸者 APXS 与白发赤瞳少女阿普希娅")
+	if _has_roster_id(state, "egg_char_aleketr") or seen_ids.has("flag:egg_aleketr") or seen_ids.has("flag:egg_aleketr_met"):
+		egg_guests.append("观龙奇客 Aleketr")
+	if _has_roster_id(state, "egg_char_yusang") or seen_ids.has("flag:egg_yusang") or seen_ids.has("flag:egg_yusang_met"):
+		egg_guests.append("驱策三尊自律构装体的御桑天陌上")
+	if _has_roster_id(state, "egg_char_suethekitten") or seen_ids.has("flag:egg_suethekitten") or seen_ids.has("flag:egg_suethekitten_met"):
+		egg_guests.append("携雪狐同行的 suethekitten")
+	if not egg_guests.is_empty():
+		parts.append("另有%s曾在此邦留下足迹，成为史册边栏最令人会心的一笔" % "、".join(egg_guests))
+
+	if parts.is_empty():
+		return ""
+	return "；".join(parts) + "。"

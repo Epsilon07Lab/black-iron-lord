@@ -800,7 +800,11 @@ func _rebuild_drawer(
 	elif not owner_fac.is_empty():
 		var rel_key := str(owner_fac.get("relation", "neutral"))
 		var rel_str := str(WorldLore.RELATION_LABELS.get(rel_key, rel_key))
-		tags.add_child(IronTheme.make_badge("%s · %s" % [str(owner_fac.get("name", "")), rel_str], "default", Color(str(owner_fac.get("color", "#c89b54")))))
+		var fac_badge := IronTheme.make_badge("%s · %s" % [str(owner_fac.get("name", "")), rel_str], "default", Color(str(owner_fac.get("color", "#c89b54"))))
+		var fac_id := str(owner_id)
+		if WorldLore.FACTION_LORE.has(fac_id):
+			fac_badge.tooltip_text = str(WorldLore.FACTION_LORE[fac_id])
+		tags.add_child(fac_badge)
 	elif terrain != "ocean":
 		tags.add_child(IronTheme.make_badge("无主荒野"))
 	_drawer_body.add_child(tags)
@@ -832,6 +836,11 @@ func _rebuild_drawer(
 	if yield_flow.get_child_count() > 0:
 		nv.add_child(yield_flow)
 	_drawer_body.add_child(node_box)
+
+	if not owner_fac.is_empty() and str(owner_fac.get("capitalHexId", "")) == hid:
+		var fac_id := str(owner_id)
+		if WorldLore.FACTION_LORE.has(fac_id):
+			_drawer_body.add_child(IronTheme.make_label(str(WorldLore.FACTION_LORE[fac_id]), 11, IronTheme.INK_SECONDARY, false, true))
 
 	# 守军 & 领地区块双格
 	var info_grid := GridContainer.new()

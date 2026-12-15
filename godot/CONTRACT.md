@@ -35,11 +35,17 @@
 - `const NODE_LORE: Dictionary` — 15 类资源点，每项含：`name`, `flavor`
 - `const UNIT_LORE: Dictionary` — 8 兵种，每项含：`name`, `role`, `desc`
 - `const RELATION_LABELS: Dictionary` — 6 外交关系中文名
+- `const FACTION_LORE: Dictionary` — 8 大初始势力暗史密注（键为势力 ID）
+- `const BUILDING_LORE: Dictionary` — 18 种建筑风味注脚（键与 `GameConstants.BUILDING_DEFS` 一致）
+- `const DECREE_LORE: Dictionary` — 5 项帝国法令历史渊源注脚（键与 `GameConstants.IMPERIAL_DECREES` 一致）
 
 ### 2.2 `res://scripts/content/events_data.gd` -> `class_name EventsData extends RefCounted`
 - `static func get_tavern_character_pool() -> Array` — 返回 15 位 `CharacterProfile` 字典副本（键：`id`, `name`, `title`, `race`, `role`, `command`, `stewardship`, `diplomacy`, `upkeepGold`, `hireCostGold`, `injuredMonthsLeft`, `bio`, `trait`）
 - `static func get_event_library() -> Array` — 返回全部 30 个事件定义字典
-- `static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant` — 确定性月度事件抽取（`turn <= 1` 固定返回 `null`；从第 2 月起约 45% 概率触发；返回 `GameEvent` Dictionary 或 `null`）
+- `static func get_hidden_event_library() -> Array` — 返回全部隐藏剧情链事件定义字典
+- `static func get_easter_egg_event_library() -> Array` — 返回开发组彩蛋事件定义字典
+- `static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant` — 确定性月度事件抽取（`turn <= 1` 固定返回 `null`；从第 2 月起约 45% 概率触发；按「起名暗号彩蛋 → 主线隐藏剧情链 → 低概率自然邂逅彩蛋 → 常规 30 事件池」四层确定性优先抽取；返回 `GameEvent` Dictionary 或 `null`）
+- 注：`TurnEngine._resolve` 支持 `outcome.storyFlag`（以 `"flag:..."` 写入 `seenEventIds`，保持 `GameState` `version: 2` 存档 100% 兼容）与可选 `outcome.removeCharacterId`（清理在册人物及军团/总督任职）
 
 ### 2.3 `res://scripts/content/chronicle_templates.gd` -> `class_name ChronicleTemplates extends RefCounted`
 - `static func build_deterministic_chronicle(state: Dictionary, ledger: Dictionary) -> Dictionary` — 返回 `{ "headline": String, "body": String }`

@@ -60,7 +60,7 @@ const TAVERN_CHARACTER_POOL: Array = [
     "upkeepGold": 12,
     "hireCostGold": 140,
     "injuredMonthsLeft": 0,
-    "bio": "半精灵血统的隐秘贤者学者，专精古加兰语与位面记录。她带着一箱誊抄古卷而来，既为领地整理典籍，也在暗中观察这位领主是否值得托付知识。",
+    "bio": "半精灵血统的隐秘贤者学者，专精古加兰语与位面记录。她带着一箱誊抄古卷与古加兰矿层、魔晶断层的拓片而来，既为领地整理典籍，也在暗中观察这位领主是否值得托付知识。",
     "trait": "博闻强识：遗物研究收益见涨，外交情报与典籍整理俱佳"
   },
   {
@@ -90,7 +90,7 @@ const TAVERN_CHARACTER_POOL: Array = [
     "upkeepGold": 13,
     "hireCostGold": 145,
     "injuredMonthsLeft": 0,
-    "bio": "所罗门末裔，拒绝铁血十字会的邪祭而遭追猎，隐姓埋名出没于塔诺与玛格萨酒馆。他熟悉旧帝国军阵与攻城之法，志在以军功重振家声。",
+    "bio": "所罗门末裔，其族先祖曾执掌圣加兰十二契约戒中的军阵裂戒。因拒绝铁血十字会的邪祭而遭追猎，他隐姓埋名出没于塔诺与玛格萨酒馆，志在以军功重振家声。",
     "trait": "家传兵法：统兵严整，攻坚与步兵操练极有章法"
   },
   {
@@ -120,7 +120,7 @@ const TAVERN_CHARACTER_POOL: Array = [
     "upkeepGold": 14,
     "hireCostGold": 150,
     "injuredMonthsLeft": 0,
-    "bio": "身披素灰斗篷的黄昏修道院骑士长，铁血净世，剑与圣徽从不离身。他追剿邪教与污染多年，若发现领主与拜血教或魔女家族勾结，会当即反目离去。",
+    "bio": "身披素灰斗篷的黄昏修道院骑士长，自圣加兰黄昏后便谨守“尘世守墓人”的旧誓。他追剿邪教与污染多年，若发现领主与拜血教或魔女家族勾结，会当即反目离去。",
     "trait": "铁血净世：擅清剿邪教与净化污染，对邪祟绝不留情"
   },
   {
@@ -135,7 +135,7 @@ const TAVERN_CHARACTER_POOL: Array = [
     "upkeepGold": 16,
     "hireCostGold": 190,
     "injuredMonthsLeft": 0,
-    "bio": "所罗门旧部后裔，带着半枚裂戒与一身旧帝国军阵学问辗转列国。他既能指挥重装突破，也懂得在战前以旧族名望为大军借道。",
+    "bio": "所罗门旧部后裔，带着半枚圣加兰十二契约戒的残片与一身旧帝国军阵学问辗转列国——传说另一半随帝党散落弗利茨。他既能指挥重装突破，也懂得在战前以旧族名望为大军借道。",
     "trait": "裂戒将星：三军统率冠绝一时，擅以少数精兵撬动大战局"
   },
   {
@@ -165,7 +165,7 @@ const TAVERN_CHARACTER_POOL: Array = [
     "upkeepGold": 11,
     "hireCostGold": 110,
     "injuredMonthsLeft": 0,
-    "bio": "从寒骨城铸造厂出走的巨人匠师，嫌冰霜议会的监工不懂淬火火候。他抡起锻造锤时像在敲打一座山，矿冶与要塞营造的手艺在南北大陆都排得上号。",
+    "bio": "巨人王庭南迁高地后，从寒骨城旧炉旁出走的巨人匠师，嫌冰霜议会的监工不懂淬火火候。他抡起锻造锤时像在敲打一座山，矿冶与要塞营造的手艺在南北大陆都排得上号。",
     "trait": "巨匠之手：擅长矿冶与要塞营造，锻炉前从不知疲倦"
   },
   {
@@ -225,7 +225,7 @@ const TAVERN_CHARACTER_POOL: Array = [
     "upkeepGold": 5,
     "hireCostGold": 55,
     "injuredMonthsLeft": 0,
-    "bio": "来自诺瑟理旧高地的一位亡语执事，生前是牧羊人，死后仍保留着对待亡者与生者同样的耐心。他熟悉魂火仪典与净化祷文，身上总带着骨灰与苦艾的气味。",
+    "bio": "来自诺瑟理旧高地的一位亡语执事——早在亡灵诸邦北徙中部地峡之前，他便已守在墓园边，生前是牧羊人，死后仍保留着对待亡者与生者同样的耐心。他熟悉魂火仪典与净化祷文，身上总带着骨灰与苦艾的气味。",
     "trait": "生死双礼：通晓亡灵仪典与净化法术，能安抚生者与死者"
   },
   {
@@ -240,7 +240,7 @@ const TAVERN_CHARACTER_POOL: Array = [
     "upkeepGold": 13,
     "hireCostGold": 155,
     "injuredMonthsLeft": 0,
-    "bio": "黄昏修道院少数获准披绯红祭袍的高阶祭司，常年在列强宫廷间斡旋调停。她言辞温和却寸步不让，对邪教渗透与魔女阴谋有着近乎本能的警觉。",
+    "bio": "黄昏修道院少数获准披绯红祭袍的高阶祭司，谨守圣加兰黄昏后的守夜旧约，常年在列强宫廷间斡旋调停。她言辞温和却寸步不让，对邪教渗透与魔女阴谋有着近乎本能的警觉。",
     "trait": "红衣调停：外交斡旋与危机预警俱佳，能安抚诸侯与信众"
   }
 ]
@@ -1128,6 +1128,7 @@ const EVENT_LIBRARY: Array = [
             },
             "reputationDelta": 4,
             "moraleDelta": 2,
+            "storyFlag": "flag:ruin_delved",
             "summaryText": "石门后的甬道布满机关，小队踏过残骸，带回两件圣加兰遗物与一箱魔晶碎片。"
           }
         },
@@ -1144,6 +1145,7 @@ const EVENT_LIBRARY: Array = [
               "magicMaterials": 2
             },
             "reputationDelta": 2,
+            "storyFlag": "flag:sage_guided",
             "summaryText": "向导带着小队绕开最凶险的守卫，从侧室取出遗物与魔材，学者们的渡鸦衔走了拓片。"
           }
         },
@@ -1266,6 +1268,7 @@ const EVENT_LIBRARY: Array = [
             "assassinationRisk": 0.22,
             "reputationDelta": 4,
             "orderDelta": 2,
+            "storyFlag": "flag:witch_baited",
             "summaryText": "夜宴的灯烛按旧例点亮，领主坐在明处，暗处的弓弦也悄悄上紧。"
           }
         },
@@ -1374,6 +1377,7 @@ const EVENT_LIBRARY: Array = [
             },
             "reputationDelta": 4,
             "orderDelta": 1,
+            "storyFlag": "flag:cedric_sheltered",
             "summaryText": "流亡男爵在书房里展开旧日名帖，庄园从此多了一双看得懂列国宫廷的眼睛。"
           }
         },
@@ -1423,6 +1427,7 @@ const EVENT_LIBRARY: Array = [
             "orderDelta": 3,
             "reputationDelta": 4,
             "moraleDelta": 2,
+            "storyFlag": "flag:dusk_sanctuary",
             "summaryText": "灰袍客在庄园东角搭起石龛，诵经声与钟声让领民夜里睡得更安稳。"
           }
         },
@@ -1446,6 +1451,7 @@ const EVENT_LIBRARY: Array = [
           "outcome": {
             "orderDelta": 1,
             "reputationDelta": -1,
+            "storyFlag": "flag:dusk_declined",
             "summaryText": "苦修士们行礼离去，庄园保住了清净，也错过了修道院的善意。"
           }
         }
@@ -1475,6 +1481,7 @@ const EVENT_LIBRARY: Array = [
             "orderDelta": 4,
             "reputationDelta": 6,
             "moraleDelta": 2,
+            "storyFlag": "flag:cult_purged",
             "summaryText": "谷仓的火光映红夜空，邪教祭坛被砸毁，血祭的器皿里滚出一件古旧圣物。"
           }
         },
@@ -1491,6 +1498,7 @@ const EVENT_LIBRARY: Array = [
             },
             "orderDelta": -1,
             "reputationDelta": 3,
+            "storyFlag": "flag:cult_watched",
             "summaryText": "密探沿着蒙面人的脚印摸到一串名字与几箱邪术材料，只是村里的井水还不能放心喝。"
           }
         },
@@ -1997,6 +2005,785 @@ const EVENT_LIBRARY: Array = [
   }
 ]
 
+const HIDDEN_EVENT_LIBRARY: Array = [
+  # ── 暗线 A：裂戒余烬（所罗门家族 · 弗利茨帝党 · 铁血十字会） ───────────────
+  {
+    "event": {
+      "id": "hid_split_ring_whisper",
+      "category": "politics",
+      "title": "裂戒低语",
+      "seasonTag": "旧闻",
+      "description": "深夜校对名册时，烛火照出两枚几乎相同的裂戒印痕——一端刻着所罗门古军阵纹，另一端沾着弗利茨旧帝党的火漆残屑。随从低声禀报，近来有戴无徽兜帽的人在庄外酒馆打听这枚半戒的去向。",
+      "choices": [
+        {
+          "id": "ring_investigate",
+          "label": "暗中查访半戒源头",
+          "hint": "花 20 金买通酒馆眼线，顺藤摸清旧约残卷",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "resourceDelta": {
+              "relics": 1
+            },
+            "reputationDelta": 3,
+            "storyFlag": "flag:ring_investigated",
+            "summaryText": "眼线从旧驿站墙缝里摸出一卷烧剩半页的所罗门兵符，随卷还压着一枚古旧印戒。"
+          }
+        },
+        {
+          "id": "ring_hunt_cross",
+          "label": "派卫队伏击盯梢者",
+          "hint": "需至少 30 兵力；擒下铁血十字会的耳目",
+          "requiresMinArmySize": 30,
+          "outcome": {
+            "resourceDelta": {
+              "weapons": 2,
+              "gold": 15
+            },
+            "moraleDelta": 2,
+            "reputationDelta": 2,
+            "storyFlag": "flag:ring_hunted",
+            "summaryText": "夜哨在林道截住三名黑袍人，搜出的铁制十字徽章与弗利茨制式短铳令人心惊。"
+          }
+        },
+        {
+          "id": "ring_sell_rumor",
+          "label": "装作不知，任消息流向黑市",
+          "hint": "不担干系，顺便收一笔封口费",
+          "outcome": {
+            "resourceDelta": {
+              "gold": 25
+            },
+            "reputationDelta": -2,
+            "storyFlag": "flag:ring_sold",
+            "summaryText": "消息在黑市转了几手便沉入水底，酒馆掌柜悄悄送来一袋无名金币。"
+          }
+        }
+      ]
+    },
+    "minTurn": 10,
+    "anyConditionGroup": [
+      { "requiresAnyRosterId": ["tavern_general_walter", "tavern_general_orlando", "evt_char_cedric_greyrose"] },
+      { "requiresSeenAny": ["flag:cedric_sheltered"] }
+    ]
+  },
+  {
+    "event": {
+      "id": "hid_iron_cross_foundry",
+      "category": "military",
+      "title": "无名炉膛",
+      "seasonTag": "秘档",
+      "description": "矿工与铁匠在旧渣堆下掘出一座被封死的无名炉膛，炉壁铸着铁血十字会的倒刺徽记，里头仍堆着未及运走的抑魔黑铁锭与一箱刻有圣加兰编号的枪管。",
+      "choices": [
+        {
+          "id": "foundry_seal",
+          "label": "拆毁邪徽、净化炉膛重铸",
+          "hint": "花 25 金请匠师拆解改铸，不留邪祀痕迹",
+          "cost": {
+            "gold": 25
+          },
+          "outcome": {
+            "resourceDelta": {
+              "metal": 14,
+              "weapons": 4
+            },
+            "orderDelta": 2,
+            "reputationDelta": 3,
+            "storyFlag": "flag:foundry_sealed",
+            "summaryText": "邪徽被铁锤敲碎回炉，重铸出的黑铁锭与枪管干净利落地入了领地军械库。"
+          }
+        },
+        {
+          "id": "foundry_reclaim",
+          "label": "保留炉膛秘法，秘密量产",
+          "hint": "出 10 金属试炉，换更多抑魔武器与工具",
+          "cost": {
+            "metal": 10
+          },
+          "outcome": {
+            "resourceDelta": {
+              "weapons": 7,
+              "tools": 3
+            },
+            "moraleDelta": 2,
+            "reputationDelta": -1,
+            "storyFlag": "flag:foundry_reclaimed",
+            "summaryText": "炉火在夜半重燃，出炉的枪管泛着冷青微光，只是老匠师再不肯让学徒靠近炉底。"
+          }
+        },
+        {
+          "id": "foundry_pact",
+          "label": "封存现场，上报旧账留档",
+          "hint": "不动炉膛，稳妥收拢散落铁料",
+          "outcome": {
+            "resourceDelta": {
+              "metal": 8
+            },
+            "orderDelta": 1,
+            "storyFlag": "flag:foundry_pact",
+            "summaryText": "石板重新压住无名炉膛，散落外头的铁料收归官库，一切仿佛从未被惊动。"
+          }
+        }
+      ]
+    },
+    "minTurn": 16,
+    "requiresSeenAll": ["hid_split_ring_whisper"],
+    "requiresAnyBuilding": ["forge", "iron_mine"]
+  },
+  {
+    "event": {
+      "id": "hid_solomon_oath",
+      "category": "diplomacy",
+      "title": "十二戒残章",
+      "seasonTag": "旧约",
+      "description": "月蚀之夜，一位肩披旧帝国残旗的独臂骑士叩响内庭石门。他捧来圣加兰十二契约戒的最后几页军阵残章，只问你愿否接过所罗门氏散落四方的旧誓——或干脆将这段不合时宜的旧史付之一炬。",
+      "choices": [
+        {
+          "id": "solomon_reforge",
+          "label": "重铸守戒之誓，迎残旗入列",
+          "hint": "花 50 金置办军仪，招揽旧帝国守戒名将洛兰·断钥",
+          "cost": {
+            "gold": 50
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "hid_char_loran_brokenkey",
+              "name": "洛兰·断钥",
+              "title": "十二戒守夜人",
+              "race": "human",
+              "role": "general",
+              "command": 8,
+              "stewardship": 8,
+              "diplomacy": 7,
+              "upkeepGold": 13,
+              "hireCostGold": 160,
+              "injuredMonthsLeft": 0,
+              "bio": "守卫圣加兰十二契约戒军阵残章的最后传人，曾见证弗利茨帝党覆灭。他将断损的锁钥挂在剑柄之上，誓言只效忠能守住新秩序而不堕入邪祭的领主。",
+              "trait": "守戒旧律：治军严明兼通内政，最擅以重步与枪阵破邪"
+            },
+            "resourceDelta": {
+              "relics": 1
+            },
+            "reputationDelta": 6,
+            "moraleDelta": 4,
+            "storyFlag": "flag:chain_ring_true",
+            "summaryText": "独臂骑士单膝跪地，将残章与断钥呈上案头，军营夜半的鼓点从此多了一分古意。"
+          }
+        },
+        {
+          "id": "solomon_burn",
+          "label": "当众焚毁残章，斩断旧约纠葛",
+          "hint": "立威定心，不教过往幽魂羁绊黑铁新邦",
+          "outcome": {
+            "orderDelta": 3,
+            "moraleDelta": 2,
+            "reputationDelta": 2,
+            "storyFlag": "flag:chain_ring_burned",
+            "summaryText": "残章在铜盆里化作灰烬，骑士沉默良久，行礼后消失在黎明前的薄雾中。"
+          }
+        },
+        {
+          "id": "solomon_trade",
+          "label": "录抄副本后，将原件转卖藏家",
+          "hint": "不留包袱，换回一笔厚金",
+          "outcome": {
+            "resourceDelta": {
+              "gold": 65
+            },
+            "reputationDelta": -3,
+            "storyFlag": "flag:chain_ring_sold",
+            "summaryText": "匿名藏家的马车在夜色里悄悄驶离，留下的金箱沉得压弯了车轴。"
+          }
+        }
+      ]
+    },
+    "minTurn": 24,
+    "requiresSeenAll": ["hid_iron_cross_foundry"],
+    "anyConditionGroup": [
+      { "minStage": "regional_lord" },
+      { "requiresMinRelics": 2 }
+    ]
+  },
+
+  # ── 暗线 B：倒悬五指与黄昏守夜（拜血教 · 魔女家族 · 黄昏修道院） ───────────
+  {
+    "event": {
+      "id": "hid_witch_needle_letter",
+      "category": "politics",
+      "title": "银针密笺",
+      "seasonTag": "暗流",
+      "description": "一封用苦艾墨水书写的密笺夹在药草筐底送到书房，落款是魔女家族的银针暗徽：她们愿与你交换几份古艾格斯秘方与南陆情报，前提是你对某批经由领地暗道南下的“货物”睁一只眼闭一只眼。",
+      "choices": [
+        {
+          "id": "witch_report_dusk",
+          "label": "将密笺封送黄昏修道院",
+          "hint": "花 15 金遣使密报，赢取修道院与正统势力敬重",
+          "cost": {
+            "gold": 15
+          },
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 5,
+            "storyFlag": "flag:witch_betrayed",
+            "summaryText": "修道院的灰袍使者连夜取走密笺，临别留下一枚刻着净世钟徽的银符。"
+          }
+        },
+        {
+          "id": "witch_limited_deal",
+          "label": "仅换取草药秘方，严禁血祭过境",
+          "hint": "出 4 捆草药试药，走钢丝般换取炼金收益",
+          "cost": {
+            "herbs": 4
+          },
+          "outcome": {
+            "resourceDelta": {
+              "magicMaterials": 4,
+              "gold": 25
+            },
+            "orderDelta": -1,
+            "storyFlag": "flag:witch_deal",
+            "summaryText": "信使在暗巷换走药材，留下几瓶莹绿萃取液与一句“别问太多”的忠告。"
+          }
+        },
+        {
+          "id": "witch_dark_pact",
+          "label": "暗允暗桩借道，收下禁术重利",
+          "hint": "获重金与魔材，但黄昏修道院的骑士长绝不会容忍此事",
+          "outcome": {
+            "resourceDelta": {
+              "gold": 60,
+              "magicMaterials": 6
+            },
+            "orderDelta": -3,
+            "reputationDelta": -6,
+            "removeCharacterId": "tavern_general_sebastian",
+            "storyFlag": "flag:dark_pact",
+            "summaryText": "暗门在子夜悄然开启，成箱金锭与魔材抬入地窖，领地里的低语却一夜多了起来。"
+          }
+        }
+      ]
+    },
+    "minTurn": 12,
+    "requiresSeenAny": ["evt_blood_cult", "evt_assassination_plot"],
+    "anyConditionGroup": [
+      { "requiresMinHerbs": 4 },
+      { "requiresAnyBuilding": ["alchemy_lab", "tavern"] }
+    ]
+  },
+  {
+    "event": {
+      "id": "hid_dusk_vigil_trial",
+      "category": "politics",
+      "title": "灰袍夜审",
+      "seasonTag": "审讯",
+      "description": "黄昏修道院的巡察使连夜抵临，在庄园偏厅摆开灰布圣徽：他们追查的倒悬五指邪教据点已迁入你辖境边缘，要求领地交出全部涉案密探名录，并协防即将到来的清剿。",
+      "choices": [
+        {
+          "id": "dusk_ally_purge",
+          "label": "倾力协防，公开清查领内暗桩",
+          "hint": "花 30 金配合审讯，换声望与治安大涨",
+          "cost": {
+            "gold": 30
+          },
+          "outcome": {
+            "orderDelta": 4,
+            "reputationDelta": 5,
+            "moraleDelta": 2,
+            "storyFlag": "flag:dusk_allied",
+            "summaryText": "灰袍客与领地卫队彻夜巡查，几处伪装成粮仓的暗点被一举拔除。"
+          }
+        },
+        {
+          "id": "dusk_keep_sovereignty",
+          "label": "婉拒越权审讯，由领地法司自查",
+          "hint": "不交出治权，稳住诸侯体面",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 2,
+            "storyFlag": "flag:dusk_secular",
+            "summaryText": "巡察使冷着脸收起圣徽，只留下一份嫌疑名单便策马离去。"
+          }
+        },
+        {
+          "id": "dusk_seize_records",
+          "label": "扣留巡察卷宗，反手清洗异己",
+          "hint": "借机攫取财货，名声将蒙上阴影",
+          "outcome": {
+            "resourceDelta": {
+              "gold": 35
+            },
+            "orderDelta": -2,
+            "reputationDelta": -4,
+            "storyFlag": "flag:dusk_seized",
+            "summaryText": "几箱审讯卷宗被锁进领主书房，抄没的资财入库，修道院从此不再遣使。"
+          }
+        }
+      ]
+    },
+    "minTurn": 18,
+    "requiresSeenAll": ["hid_witch_needle_letter"],
+    "anyConditionGroup": [
+      { "requiresSeenAny": ["evt_dusk_monastery"] },
+      { "requiresAnyRosterId": ["tavern_priest_scarlet", "tavern_general_sebastian"] }
+    ]
+  },
+  {
+    "event": {
+      "id": "hid_five_fingers_eclipse",
+      "category": "world",
+      "title": "五指蚀月",
+      "seasonTag": "邪祟",
+      "description": "旧矿道深处的倒悬五指祭坛终究被点亮，猩红雾气顺着井口向上翻涌。拜血教祭司试图以古艾格斯血祭唤醒地底沉眠的残响，而一名自称夜针的魔女使者却悄然现身，声称能替你反夺这座阵眼。",
+      "choices": [
+        {
+          "id": "eclipse_iron_purge",
+          "label": "挥师强攻，铁血踏平血祭坛",
+          "hint": "需至少 110 兵力；以三军炮火彻底埋葬邪祀",
+          "requiresMinArmySize": 110,
+          "outcome": {
+            "resourceDelta": {
+              "relics": 2,
+              "gold": 30
+            },
+            "orderDelta": 5,
+            "moraleDelta": 4,
+            "reputationDelta": 8,
+            "storyFlag": "flag:chain_cult_purged",
+            "summaryText": "黑铁步枪齐射撕裂了红雾，祭坛在轰鸣中坍塌，遗骸里掘出两件古旧圣物。"
+          }
+        },
+        {
+          "id": "eclipse_witch_invert",
+          "label": "借魔女秘药逆转阵纹，收编夜针",
+          "hint": "花 40 金与 10 捆草药，获隐秘内政奇才薇拉·夜针",
+          "cost": {
+            "gold": 40,
+            "herbs": 10
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "hid_char_vera_nightneedle",
+              "name": "薇拉·夜针",
+              "title": "逆纹魔女执事",
+              "race": "human",
+              "role": "steward",
+              "command": 3,
+              "stewardship": 9,
+              "diplomacy": 8,
+              "upkeepGold": 11,
+              "hireCostGold": 150,
+              "injuredMonthsLeft": 0,
+              "bio": "脱离拜血教疯狂血祭的魔女家族旁支学者，精通古艾格斯药理与暗网账目。她随身只带三枚银针与半册禁药方，替领主理顺财税的同时，也替领地挡住地下暗流。",
+              "trait": "夜针密算：精于财政与暗线情报，能化地下黑市为税源"
+            },
+            "resourceDelta": {
+              "magicMaterials": 6
+            },
+            "orderDelta": 1,
+            "reputationDelta": -2,
+            "storyFlag": "flag:chain_cult_witch",
+            "summaryText": "苦艾与银针落入阵眼，红雾倒卷熄灭；薇拉收起药囊，平静地向你行了一礼。"
+          }
+        },
+        {
+          "id": "eclipse_seal_tunnel",
+          "label": "炸塌井道，将祭坛永封地底",
+          "hint": "不冒奇险，护住领民安稳",
+          "outcome": {
+            "orderDelta": 3,
+            "reputationDelta": 3,
+            "storyFlag": "flag:chain_cult_sealed",
+            "summaryText": "巨石与泥浆封死了整条旧井，红雾渐渐散去，只是夜里偶有风声从岩缝传出。"
+          }
+        }
+      ]
+    },
+    "minTurn": 26,
+    "requiresSeenAll": ["hid_dusk_vigil_trial"],
+    "anyConditionGroup": [
+      { "minStage": "duke" },
+      { "requiresAnyBuilding": ["arcane_spire", "royal_palace"] }
+    ]
+  },
+
+  # ── 暗线 C：渡鸦档案与黑铁真相（隐秘贤者 · 古加兰 · 抑魔矿石） ─────────────
+  {
+    "event": {
+      "id": "hid_raven_rubbing",
+      "category": "world",
+      "title": "渡鸦衔来的拓片",
+      "seasonTag": "遗刻",
+      "description": "一只脚环刻着加兰数字的灰羽渡鸦连续三夜停在主楼窗台，留下一卷用炭粉拓下的地底碑文：上面并列刻着圣加兰王徽、古加兰镇钉，以及今日铁矿脉深处常见的结晶纹路。",
+      "choices": [
+        {
+          "id": "raven_verify",
+          "label": "拨款请隐秘学者逐字译校",
+          "hint": "花 20 金核对碑文，换魔材与声望",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "resourceDelta": {
+              "magicMaterials": 4
+            },
+            "reputationDelta": 3,
+            "storyFlag": "flag:sage_verified",
+            "summaryText": "学者译出碑角一行小字：“凡以黑铁镇魔者，须记铁下仍有门。”"
+          }
+        },
+        {
+          "id": "raven_invite",
+          "label": "沿渡鸦来路邀隐秘贤者入席",
+          "hint": "出 1 份魔材作信物，换遗物与知识线索",
+          "cost": {
+            "magicMaterials": 1
+          },
+          "outcome": {
+            "resourceDelta": {
+              "relics": 1
+            },
+            "reputationDelta": 2,
+            "storyFlag": "flag:sage_invited",
+            "summaryText": "三日后驿站多了一口无名木箱，里头放着一件圣加兰测绘仪与半卷矿脉图。"
+          }
+        },
+        {
+          "id": "raven_suppress",
+          "label": "焚毁拓片，禁谈地底异闻",
+          "hint": "免得矿工惶恐，保住井下秩序",
+          "outcome": {
+            "orderDelta": 2,
+            "storyFlag": "flag:sage_suppressed",
+            "summaryText": "拓片化作飞灰，矿场照常敲响晨钟，领民不再议论岩层里的怪字。"
+          }
+        }
+      ]
+    },
+    "minTurn": 11,
+    "anyConditionGroup": [
+      { "requiresAnyExploredRuin": true },
+      { "requiresMinRelics": 2 },
+      { "requiresAnyRosterId": ["tavern_steward_elena"] }
+    ]
+  },
+  {
+    "event": {
+      "id": "hid_black_iron_echo",
+      "category": "economy",
+      "title": "黑铁的回声",
+      "seasonTag": "秘矿",
+      "description": "锻造炉火达到峰值那夜，高塔魔晶仪与铁矿井同时发出低沉共鸣。学者们终于确证了一个被列强刻意掩盖的事实：所谓“抑魔黑铁”，原是圣加兰黄昏时镇压古艾格斯裂隙的封印余烬——每多采一锭黑铁，地底的锁扣便松动一分。",
+      "choices": [
+        {
+          "id": "iron_balance",
+          "label": "依古法留柱停采，改炼节制之铁",
+          "hint": "花 30 金与 8 金属加固矿柱，稳住地脉",
+          "cost": {
+            "gold": 30,
+            "metal": 8
+          },
+          "outcome": {
+            "resourceDelta": {
+              "magicMaterials": 6,
+              "tools": 2
+            },
+            "orderDelta": 3,
+            "reputationDelta": 4,
+            "storyFlag": "flag:iron_balanced",
+            "summaryText": "匠师按古图保留了十二根镇脉铁柱，炉火收敛而醇厚，高塔杂音骤减。"
+          }
+        },
+        {
+          "id": "iron_supremacy",
+          "label": "无视旧戒，全速开炉铸兵",
+          "hint": "地脉代价留给后人，眼前只要黑铁与军械",
+          "outcome": {
+            "resourceDelta": {
+              "metal": 16,
+              "weapons": 6
+            },
+            "moraleDelta": 2,
+            "reputationDelta": -2,
+            "storyFlag": "flag:iron_supremacy",
+            "summaryText": "鼓风炉昼夜轰鸣，成批黑铁与武器堆满库房，只是矿井深处的风声愈发潮湿。"
+          }
+        },
+        {
+          "id": "iron_archive",
+          "label": "密录成册，暂锁入书房暗匣",
+          "hint": "秘而不宣，留待日后决断",
+          "outcome": {
+            "resourceDelta": {
+              "magicMaterials": 3
+            },
+            "orderDelta": 1,
+            "storyFlag": "flag:iron_archived",
+            "summaryText": "测绘记录被锁进铜匣，唯有领主与少数亲信知晓炉火背后的分量。"
+          }
+        }
+      ]
+    },
+    "minTurn": 19,
+    "requiresSeenAll": ["hid_raven_rubbing"],
+    "requiresAllBuildingGroups": [
+      ["forge", "iron_mine"],
+      ["arcane_spire", "alchemy_lab"]
+    ]
+  },
+  {
+    "event": {
+      "id": "hid_hidden_archive_key",
+      "category": "world",
+      "title": "灰袍的托付",
+      "seasonTag": "秘档",
+      "description": "隐秘贤者议会的密使深夜现身，将一枚刻着无名星图的银钥放在案头：圣加兰黄昏的真正记录、十二契约戒的去向与黑铁地脉的阈值图谱皆封存于此，他们愿视你的取舍而定去留。",
+      "choices": [
+        {
+          "id": "archive_reveal",
+          "label": "立约守护真相，与贤者共修新纪史册",
+          "hint": "花 40 金设秘阁藏卷，换遗物、魔材与大贤者敬重",
+          "cost": {
+            "gold": 40
+          },
+          "outcome": {
+            "resourceDelta": {
+              "relics": 1,
+              "magicMaterials": 8
+            },
+            "reputationDelta": 7,
+            "orderDelta": 2,
+            "storyFlag": "flag:chain_sage_revealed",
+            "summaryText": "密阁灯火通宵未熄，第四纪元之前的断代终于接上，渡鸦衔着新令飞向诸城。"
+          }
+        },
+        {
+          "id": "archive_guard",
+          "label": "封存银钥，仅作危机备忘",
+          "hint": "收下银钥与少量资材，不公开震动天下",
+          "outcome": {
+            "resourceDelta": {
+              "magicMaterials": 4,
+              "gold": 25
+            },
+            "orderDelta": 2,
+            "reputationDelta": 3,
+            "storyFlag": "flag:chain_sage_guarded",
+            "summaryText": "银钥沉入领主印匣底层，贤者密使点头离去，留下一句“望君慎用”。"
+          }
+        },
+        {
+          "id": "archive_forged",
+          "label": "熔毁旧钥，宣布黑铁时代唯人定胜天",
+          "hint": "绝不向旧纪元幽灵低头，以军工与秩序立国",
+          "outcome": {
+            "resourceDelta": {
+              "weapons": 4,
+              "tools": 3
+            },
+            "moraleDelta": 3,
+            "reputationDelta": 1,
+            "storyFlag": "flag:chain_sage_forged",
+            "summaryText": "银钥在锻炉中化为一缕青烟，工匠与士兵欢呼雀跃，密使则再未出现。"
+          }
+        }
+      ]
+    },
+    "minTurn": 28,
+    "requiresSeenAll": ["hid_black_iron_echo"],
+    "anyConditionGroup": [
+      { "requiresMinRelics": 3 },
+      { "minStage": "duke" }
+    ]
+  },
+
+  # ── 暗线 D：云端灰约与猩红裂谷（霜迁古史 · 龙族利维希德 · 裂谷真相） ──────
+  {
+    "event": {
+      "id": "hid_frost_migration_stele",
+      "category": "world",
+      "title": "霜迁古碑",
+      "seasonTag": "古史",
+      "description": "商队与测绘卒在旧界道旁扶起一座半埋的寒铁界碑，上面以巨人卢恩与亡灵古字并刻着「霜迁与灰约」：长冬血战后，巨人王庭南迁高地、人类商帮接管凯里亚旧港、诺瑟理亡灵北徙地峡——皆是为了绕开云端与裂谷划下的禁线。",
+      "choices": [
+        {
+          "id": "stele_honor",
+          "label": "重立界碑，传抄南北迁徙古史",
+          "hint": "花 20 金修缮古碑，换诸族敬意与治安",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "reputationDelta": 5,
+            "orderDelta": 2,
+            "storyFlag": "flag:stele_honored",
+            "summaryText": "苔藓被洗净后，过往的巨人佣兵与人类商旅都在碑前驻足片刻，行了一个古老的抚胸礼。"
+          }
+        },
+        {
+          "id": "stele_map",
+          "label": "按碑背古道重绘商路图",
+          "hint": "出 1 套工具拓印，换宝石与金币商利",
+          "cost": {
+            "tools": 1
+          },
+          "outcome": {
+            "resourceDelta": {
+              "gems": 3,
+              "gold": 25
+            },
+            "reputationDelta": 2,
+            "storyFlag": "flag:stele_mapped",
+            "summaryText": "碑背藏着三条避开沼泽与暗礁的古商道，商会很快据此开辟了新货线。"
+          }
+        },
+        {
+          "id": "stele_raze",
+          "label": "推倒旧碑，熔铁改铸界桩",
+          "hint": "不认陈年旧界，落袋几锭寒铁",
+          "outcome": {
+            "resourceDelta": {
+              "metal": 10
+            },
+            "reputationDelta": -2,
+            "storyFlag": "flag:stele_razed",
+            "summaryText": "界碑被绳索拉倒拖回工坊，化作了十锭成色上佳的寒铁。"
+          }
+        }
+      ]
+    },
+    "minTurn": 14,
+    "anyConditionGroup": [
+      { "requiresMinOwnedHexes": 6 },
+      { "minStage": "regional_lord" },
+      { "requiresAnyRace": ["giant", "undead", "elf"] },
+      { "requiresAnyRosterId": ["tavern_engineer_borin", "tavern_priest_oswin"] }
+    ]
+  },
+  {
+    "event": {
+      "id": "hid_crimson_rift_fog",
+      "category": "world",
+      "title": "裂谷红雾北飘",
+      "seasonTag": "异象",
+      "description": "南风连吹七日，天际隐约泛起一层铁锈般的猩红薄雾——那是南大陆猩红裂谷千年一度的潮汐异动。药师警告红雾伤肺蚀魂，边军却发现雾中竟裹着古艾格斯时期的魔能尘埃。",
+      "choices": [
+        {
+          "id": "rift_ward",
+          "label": "熬制苦艾汤剂并设结界护民",
+          "hint": "花 25 金与 8 捆草药，护住领地治安与军心",
+          "cost": {
+            "gold": 25,
+            "herbs": 8
+          },
+          "outcome": {
+            "orderDelta": 4,
+            "moraleDelta": 3,
+            "reputationDelta": 4,
+            "storyFlag": "flag:rift_warded",
+            "summaryText": "苦艾烟柱在各村升起，法师塔的微光把红雾挡在城墙之外，领民安然无恙。"
+          }
+        },
+        {
+          "id": "rift_harvest",
+          "label": "趁雾收集结晶尘埃，封关自守",
+          "hint": "无须破费，换魔材却苦了边境商旅",
+          "outcome": {
+            "resourceDelta": {
+              "magicMaterials": 6
+            },
+            "orderDelta": -1,
+            "storyFlag": "flag:rift_blockaded",
+            "summaryText": "高塔收集器凝出几罐赤蓝杂晶，关卡紧闭半月后，红雾终于随北风退去。"
+          }
+        },
+        {
+          "id": "rift_shelter",
+          "label": "开仓接纳南来避雾流民",
+          "hint": "出 15 石粮赈济，换人口与声望",
+          "cost": {
+            "food": 15
+          },
+          "outcome": {
+            "civiliansDelta": 8,
+            "reputationDelta": 5,
+            "orderDelta": 1,
+            "storyFlag": "flag:rift_sheltered",
+            "summaryText": "南来的商旅与流民在庄园外搭起棚屋，领地多了八户熟稔南陆风土的人家。"
+          }
+        }
+      ]
+    },
+    "minTurn": 25,
+    "anyConditionGroup": [
+      { "minStage": "king" },
+      { "requiresAnyZoneOwned": ["south_continent", "central_isthmus"] },
+      { "requiresSeenAny": ["hid_iron_cross_foundry", "hid_dusk_vigil_trial", "hid_black_iron_echo"] }
+    ]
+  },
+  {
+    "event": {
+      "id": "hid_livihid_envoy",
+      "category": "empire",
+      "title": "利维希德的云端使节",
+      "seasonTag": "云使",
+      "description": "苍穹骤暗，一头翼展如城墙的银鳞巨龙掠过王都钟楼，却未降下吐息，只在广场石阶放下一位披星图长袍的龙裔使节。对方带来天空之城利维希德的口谕：白银灰约已近百年未曾重续，云端正观望黑铁新主将把世界带向何处。",
+      "choices": [
+        {
+          "id": "dragon_covenant",
+          "label": "以古代遗物为聘，重续白银灰约",
+          "hint": "献 2 件遗物与 50 金，换龙族观礼与天下威望",
+          "cost": {
+            "relics": 2,
+            "gold": 50
+          },
+          "outcome": {
+            "resourceDelta": {
+              "gems": 6,
+              "magicMaterials": 8
+            },
+            "reputationDelta": 12,
+            "moraleDelta": 5,
+            "storyFlag": "flag:chain_dragon_covenant",
+            "summaryText": "龙裔使节收下遗物，在帝国舆图上落下银印；巨龙振翼穿云而去，列强使馆彻夜灯明。"
+          }
+        },
+        {
+          "id": "dragon_iron_reply",
+          "label": "以黑铁礼炮相送，宣告地上秩序由地上定",
+          "hint": "不向云端低头，军心大振却震动四方",
+          "outcome": {
+            "moraleDelta": 6,
+            "orderDelta": 2,
+            "reputationDelta": 4,
+            "storyFlag": "flag:chain_dragon_iron",
+            "summaryText": "三排黑铁重炮齐鸣致礼，使节冷笑收回银卷，巨龙在云层深处留下一声低沉龙吟。"
+          }
+        },
+        {
+          "id": "dragon_ask_truth",
+          "label": "设茶礼问询圣加兰黄昏与裂谷旧事",
+          "hint": "以礼相待，换一段珍贵的云端密录",
+          "outcome": {
+            "resourceDelta": {
+              "relics": 1
+            },
+            "reputationDelta": 6,
+            "orderDelta": 2,
+            "storyFlag": "flag:chain_dragon_truth",
+            "summaryText": "使节叹息一声，道出圣加兰当年封谷之战的半段真相，并留下一枚龙鳞刻符。"
+          }
+        }
+      ]
+    },
+    "minTurn": 34,
+    "requiresSeenAll": ["hid_crimson_rift_fog"],
+    "anyConditionGroup": [
+      { "requiresEmpire": true },
+      { "minStage": "king", "requiresMinRelics": 4 }
+    ]
+  }
+]
 
 
 static func get_tavern_character_pool() -> Array:
@@ -2005,6 +2792,530 @@ static func get_tavern_character_pool() -> Array:
 
 static func get_event_library() -> Array:
 	return EVENT_LIBRARY.duplicate(true)
+
+
+static func get_hidden_event_library() -> Array:
+	return HIDDEN_EVENT_LIBRARY.duplicate(true)
+
+
+const EASTER_EGG_EVENT_LIBRARY: Array = [
+  {
+    "event": {
+      "id": "egg_apxs_apxia_starlight",
+      "category": "world",
+      "title": "初火铸者与白发红瞳的少女",
+      "seasonTag": "秘客",
+      "description": "暮色中一辆悬着黑铁星徽的马车停在领主府阶前。沉静的初火铸世匠师 APXS 携爱女阿普希娅步下车阶——少女一头如初雪般垂落的大波浪白发随晚风轻扬，一双似焰般清亮的赤瞳好奇地打量着城垛与炉火。APXS 递上刻着最初历法的黑铁铜板，笑言世界炉火已燃，往后史册归你执笔，只望让女儿阿普希娅留在此处赏一赏人间烟火。",
+      "choices": [
+        {
+          "id": "welcome_apxia_feast",
+          "label": "设星火宾礼相迎，邀阿普希娅入幕",
+          "hint": "花 20 金设宴接风，得阿普希娅效忠（初火灯影：治安+2、人口增长+15%、全军月复士气+3）",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_apxia",
+              "name": "阿普希娅",
+              "title": "初火白发赤瞳少女",
+              "race": "human",
+              "role": "steward",
+              "command": 8,
+              "stewardship": 10,
+              "diplomacy": 10,
+              "upkeepGold": 8,
+              "hireCostGold": 110,
+              "injuredMonthsLeft": 0,
+              "bio": "初火铸世匠师 APXS 之女，有着如初雪般垂落的大波浪白发与红宝石般灵动的赤瞳，颈间常佩父亲赠予的黑铁星徽。她好奇而温柔地穿行于领地街巷与炉火之间，所至之处民心安泰。",
+              "trait": "初火灯影：在册时全领治安+2、人口增长+15%、全军月复士气+3"
+            },
+            "resourceDelta": {
+              "relics": 1
+            },
+            "moraleDelta": 4,
+            "storyFlag": "flag:egg_apxia",
+            "summaryText": "星火灯盏在主厅点亮，白发赤瞳的少女提着裙摆行了一礼，APXS 则留下一块初火历法铜板悄然远行。"
+          }
+        },
+        {
+          "id": "welcome_apxia_tea",
+          "label": "炉火茶叙挽留，请阿普希娅常驻内庭",
+          "hint": "不费金库，邀阿普希娅入幕效忠（初火灯影：治安+2、人口增长+15%、全军月复士气+3）",
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_apxia",
+              "name": "阿普希娅",
+              "title": "初火白发赤瞳少女",
+              "race": "human",
+              "role": "steward",
+              "command": 8,
+              "stewardship": 10,
+              "diplomacy": 10,
+              "upkeepGold": 8,
+              "hireCostGold": 110,
+              "injuredMonthsLeft": 0,
+              "bio": "初火铸世匠师 APXS 之女，有着如初雪般垂落的大波浪白发与红宝石般灵动的赤瞳，颈间常佩父亲赠予的黑铁星徽。她好奇而温柔地穿行于领地街巷与炉火之间，所至之处民心安泰。",
+              "trait": "初火灯影：在册时全领治安+2、人口增长+15%、全军月复士气+3"
+            },
+            "orderDelta": 2,
+            "storyFlag": "flag:egg_apxia",
+            "summaryText": "炉火边几盏清茶叙罢，APXS 微笑挥别，阿普希娅则兴致勃勃地接过了内庭的星徽钥匙。"
+          }
+        },
+        {
+          "id": "accept_apxs_tablet",
+          "label": "收下初火历法铜板，目送父女继续游历",
+          "hint": "婉拒留驻，获金币、遗物与声望",
+          "outcome": {
+            "resourceDelta": {
+              "gold": 35,
+              "relics": 1
+            },
+            "reputationDelta": 4,
+            "storyFlag": "flag:egg_apxs_met",
+            "summaryText": "黑铁星徽马车渐行渐远，阿普希娅从车窗探出大波浪白发朝城垛挥了挥手，案头留下温热的初火铜板。"
+          }
+        }
+      ]
+    },
+    "nameTriggers": ["apxs", "阿普希娅", "阿普"],
+    "naturalConditions": {
+      "minTurn": 7,
+      "anyConditionGroup": [
+        { "requiresAnyBuilding": ["tavern", "council_hall"] },
+        { "requiresMinOwnedHexes": 4 },
+        { "requiresMinRelics": 1 }
+      ]
+    }
+  },
+  {
+    "event": {
+      "id": "egg_aleketr_dragon_watcher",
+      "category": "diplomacy",
+      "title": "仰望云海的观龙客",
+      "seasonTag": "奇客",
+      "description": "酒馆屋顶坐着一名背单筒望远镜、怀抱三册《利维希德龙裔风物志》的奇客 Aleketr。他毕生心愿便是亲眼见一位「角弯如新月、尾带银鳞、最好还会用龙威训人的云端龙娘使节」；为攒观龙旅费，他倒在南北列国间练出了一身顶级的外交与统兵本事。",
+      "choices": [
+        {
+          "id": "recruit_aleketr_feast",
+          "label": "置办观龙席位，延请 Aleketr 入幕",
+          "hint": "花 20 金设席，招揽 Aleketr（外交赠礼+8、商约+25%金；统兵法/特兵攻+20%且魔耗-30%）",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_aleketr",
+              "name": "Aleketr",
+              "title": "云端龙裔鉴赏家",
+              "race": "human",
+              "role": "general",
+              "command": 9,
+              "stewardship": 6,
+              "diplomacy": 10,
+              "upkeepGold": 9,
+              "hireCostGold": 120,
+              "injuredMonthsLeft": 0,
+              "bio": "背着单筒望远镜与三册《利维希德龙裔风物志》游历北陆的怪才，毕生心愿是亲眼见一位角弯如新月、尾带银鳞的云端龙娘使节。为了攒观龙旅费，他练就了冠绝一时的高阶外交与法术军团指挥手腕。",
+              "trait": "云端龙威：在册外交赠礼+8好感、商约+25%金；统兵法/特兵攻+20%(见龙使+30%)且魔耗-30%"
+            },
+            "resourceDelta": {
+              "gems": 1
+            },
+            "reputationDelta": 4,
+            "storyFlag": "flag:egg_aleketr",
+            "summaryText": "Aleketr 激动地合上龙裔考据手册，当即应允效忠，只求将来云端使节降临时能站前排。"
+          }
+        },
+        {
+          "id": "recruit_aleketr_invite",
+          "label": "以诚相邀，约定他日共迎云端龙使",
+          "hint": "不费金库，招揽 Aleketr 入幕",
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_aleketr",
+              "name": "Aleketr",
+              "title": "云端龙裔鉴赏家",
+              "race": "human",
+              "role": "general",
+              "command": 9,
+              "stewardship": 6,
+              "diplomacy": 10,
+              "upkeepGold": 9,
+              "hireCostGold": 120,
+              "injuredMonthsLeft": 0,
+              "bio": "背着单筒望远镜与三册《利维希德龙裔风物志》游历北陆的怪才，毕生心愿是亲眼见一位角弯如新月、尾带银鳞的云端龙娘使节。为了攒观龙旅费，他练就了冠绝一时的高阶外交与法术军团指挥手腕。",
+              "trait": "云端龙威：在册外交赠礼+8好感、商约+25%金；统兵法/特兵攻+20%(见龙使+30%)且魔耗-30%"
+            },
+            "storyFlag": "flag:egg_aleketr",
+            "summaryText": "听到领地有朝一日或许能招来利维希德使节，Aleketr 眼睛一亮，拎着望远镜便随你回了营。"
+          }
+        },
+        {
+          "id": "toast_aleketr",
+          "label": "请饮一杯麦酒，听完三百页龙娘考据",
+          "hint": "礼送奇客，换声望与治安",
+          "outcome": {
+            "reputationDelta": 3,
+            "orderDelta": 1,
+            "storyFlag": "flag:egg_aleketr_met",
+            "summaryText": "Aleketr 眉飞色舞地讲完三百页龙角美学，心满意足地背起望远镜奔赴下一座高塔。"
+          }
+        }
+      ]
+    },
+    "nameTriggers": ["aleketr"],
+    "naturalConditions": {
+      "minTurn": 6,
+      "anyConditionGroup": [
+        { "requiresAnyBuilding": ["tavern", "arcane_spire"] },
+        { "requiresMinRelics": 1 },
+        { "requiresSeenAny": ["hid_livihid_envoy"] }
+      ]
+    }
+  },
+  {
+    "event": {
+      "id": "egg_yusang_three_agents",
+      "category": "economy",
+      "title": "三尊自律使魔的主人",
+      "seasonTag": "巧匠",
+      "description": "工坊角落里，端着冷麦酒、眼下挂着淡淡青影的怪才御桑天陌上从不亲手敲一颗铆钉，而是同时驱策三尊自律炼金使魔通宵干活——凌空统筹全局的黄铜球仪「反重力（Antigravity）」、伏案精修长卷公文的银羽笔偶「克劳德（Claude）」、连夜改写城防与锻炉底层铭文的齿轮铁匣「法典机（Codex）」。他本人则专职批审蓝图，顺便祈祷今晚魔能额度别见底。",
+      "choices": [
+        {
+          "id": "recruit_yusang_lab",
+          "label": "拨付工坊与魔晶配额，聘为多灵构装执政官",
+          "hint": "花 25 金添置器材，招揽御桑天陌上（工期-1月、工业产出+20%、建筑维护-20%）",
+          "cost": {
+            "gold": 25
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_yusang",
+              "name": "御桑天陌上",
+              "title": "多灵构装执政官",
+              "race": "human",
+              "role": "engineer",
+              "command": 6,
+              "stewardship": 10,
+              "diplomacy": 8,
+              "upkeepGold": 10,
+              "hireCostGold": 130,
+              "injuredMonthsLeft": 0,
+              "bio": "端着冷麦酒、眼下带着淡淡青影的工坊奇才，常年同时驱策「反重力（Antigravity）」「克劳德（Claude）」「法典机（Codex）」三尊自律炼金使魔并行赶工。他自己专职批审蓝图，只盼魔能额度撑到天亮。",
+              "trait": "三使魔并行：在册时全领施工工期额外-1月、工业产出+20%、建筑维护费-20%"
+            },
+            "resourceDelta": {
+              "tools": 4,
+              "magicMaterials": 2
+            },
+            "storyFlag": "flag:egg_yusang",
+            "summaryText": "三尊使魔齐刷刷在工坊排开阵势，反重力定下排期，克劳德起草账目，法典机当晚便改好了炉膛铭文。"
+          }
+        },
+        {
+          "id": "recruit_yusang_coffee",
+          "label": "只备一壶浓麦酒，请他带着三尊使魔入幕",
+          "hint": "不费金库，招揽御桑天陌上",
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_yusang",
+              "name": "御桑天陌上",
+              "title": "多灵构装执政官",
+              "race": "human",
+              "role": "engineer",
+              "command": 6,
+              "stewardship": 10,
+              "diplomacy": 8,
+              "upkeepGold": 10,
+              "hireCostGold": 130,
+              "injuredMonthsLeft": 0,
+              "bio": "端着冷麦酒、眼下带着淡淡青影的工坊奇才，常年同时驱策「反重力（Antigravity）」「克劳德（Claude）」「法典机（Codex）」三尊自律炼金使魔并行赶工。他自己专职批审蓝图，只盼魔能额度撑到天亮。",
+              "trait": "三使魔并行：在册时全领施工工期额外-1月、工业产出+20%、建筑维护费-20%"
+            },
+            "storyFlag": "flag:egg_yusang",
+            "summaryText": "御桑天陌上接过麦酒长舒一口气，拍拍身旁三尊嗡嗡作响的使魔，正式入驻领地工坊。"
+          }
+        },
+        {
+          "id": "borrow_yusang_blueprint",
+          "label": "向三尊构装体讨教几页工坊蓝图后作别",
+          "hint": "收下工具与金币，不强留奇客",
+          "outcome": {
+            "resourceDelta": {
+              "tools": 2,
+              "gold": 20
+            },
+            "storyFlag": "flag:egg_yusang_met",
+            "summaryText": "克劳德唰唰誊出三页工坊省料图样，法典机顺手修好了工坊门轴，一行人随后赶往下一座城邦。"
+          }
+        }
+      ]
+    },
+    "nameTriggers": ["御桑天陌上", "御桑", "yusang"],
+    "naturalConditions": {
+      "minTurn": 5,
+      "requiresAnyBuilding": ["workshop", "forge", "tavern"]
+    }
+  },
+  {
+    "event": {
+      "id": "egg_suethekitten_white_fox",
+      "category": "world",
+      "title": "寻访雪狐的林间行者",
+      "seasonTag": "雪踪",
+      "description": "薄雪初歇，巡林卒在密林古树下遇见一位蹲着用烤鱼干和银梳哄着三只圆滚滚雪白狐狸的旅人 suethekitten。他怀里揣着画满蓬松白尾的《北陆雪狐图鉴》，为追一只传说中的九尾白狐一路循脚印来到庄园外，顺手画下整片林区的斥候暗道，只求一张在林里合法投喂白狐的手谕。",
+      "choices": [
+        {
+          "id": "recruit_suethekitten_feast",
+          "label": "颁布护狐林令并备足烤鱼干，聘为雪野斥候长",
+          "hint": "花 20 金设哨，招揽 suethekitten（木/药+25%；统兵机动+1、无视严冬减速、视野3格）",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_suethekitten",
+              "name": "suethekitten",
+              "title": "雪尾寻狐客",
+              "race": "human",
+              "role": "general",
+              "command": 9,
+              "stewardship": 7,
+              "diplomacy": 8,
+              "upkeepGold": 8,
+              "hireCostGold": 110,
+              "injuredMonthsLeft": 0,
+              "bio": "腰间常揣烤鱼干、银梳与画满蓬松白尾的《北陆雪狐图鉴》，立誓踏遍双大陆寻访九尾白狐。哪怕兵临城下，只要林缘掠过一抹雪白狐尾也会先掏出画本；营帐外总蹲着几只被喂得圆滚滚的雪狐替他放哨探路。",
+              "trait": "霜狐斥候：在册时木/草药采集+25%；统兵机动+1、无视严冬减速、探索视野扩至3格"
+            },
+            "resourceDelta": {
+              "herbs": 6
+            },
+            "orderDelta": 2,
+            "storyFlag": "flag:egg_suethekitten",
+            "summaryText": "护狐手谕盖下印章，suethekitten 心满意足地领了烤鱼干，三只白狐也跟着溜进了军营。"
+          }
+        },
+        {
+          "id": "recruit_suethekitten_free",
+          "label": "许他在林间自由寻狐，邀他兼领边哨",
+          "hint": "不费金库，招揽 suethekitten 入幕",
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_suethekitten",
+              "name": "suethekitten",
+              "title": "雪尾寻狐客",
+              "race": "human",
+              "role": "general",
+              "command": 9,
+              "stewardship": 7,
+              "diplomacy": 8,
+              "upkeepGold": 8,
+              "hireCostGold": 110,
+              "injuredMonthsLeft": 0,
+              "bio": "腰间常揣烤鱼干、银梳与画满蓬松白尾的《北陆雪狐图鉴》，立誓踏遍双大陆寻访九尾白狐。哪怕兵临城下，只要林缘掠过一抹雪白狐尾也会先掏出画本；营帐外总蹲着几只被喂得圆滚滚的雪狐替他放哨探路。",
+              "trait": "霜狐斥候：在册时木/草药采集+25%；统兵机动+1、无视严冬减速、探索视野扩至3格"
+            },
+            "storyFlag": "flag:egg_suethekitten",
+            "summaryText": "suethekitten 听闻领地林深雪静，当即签下斥候文书，兴冲冲地往树冠最密处去了。"
+          }
+        },
+        {
+          "id": "grant_fox_shelter",
+          "label": "准建喂狐木棚，换取林道暗图后道别",
+          "hint": "收下木材、草药与治安增益",
+          "outcome": {
+            "resourceDelta": {
+              "wood": 15,
+              "herbs": 4
+            },
+            "orderDelta": 2,
+            "storyFlag": "flag:egg_suethekitten_met",
+            "summaryText": "林边多了一座放着干鱼的小木棚，suethekitten 留下详尽的密林草图，继续追着雪地脚印北行。"
+          }
+        }
+      ]
+    },
+    "nameTriggers": ["suethekitten", "白狐"],
+    "naturalConditions": {
+      "minTurn": 6,
+      "anyConditionGroup": [
+        { "requiresAnyBuilding": ["lumber_camp", "archery_range", "tavern"] },
+        { "minTurn": 8, "requiresAnySeason": ["winter"] }
+      ]
+    }
+  }
+]
+
+
+static func get_easter_egg_event_library() -> Array:
+	return EASTER_EGG_EVENT_LIBRARY.duplicate(true)
+
+
+static func _has_active_building(state: Dictionary, btype: String) -> bool:
+	for dist_var in state.get("districts", []):
+		var dist: Dictionary = dist_var
+		for slot_var in dist.get("buildings", []):
+			var slot: Dictionary = slot_var
+			if str(slot.get("type", "")) == btype and int(float(slot.get("activeLevel", 0))) > 0:
+				return true
+	return false
+
+
+static func _has_roster_member(state: Dictionary, char_id: String) -> bool:
+	for mem_var in state.get("roster", []):
+		if str((mem_var as Dictionary).get("id", "")) == char_id:
+			return true
+	return false
+
+
+static func _matches_conditions(
+	cond: Dictionary,
+	state: Dictionary,
+	stage_rank: int,
+	empire_established: bool,
+	seen_ids: Array
+) -> bool:
+	var turn := int(float(state.get("turn", 1)))
+	if int(cond.get("minTurn", 0)) > turn:
+		return false
+	if cond.has("minStage") and stage_rank < int(STAGE_ORDER.get(str(cond["minStage"]), 0)):
+		return false
+	if bool(cond.get("requiresEmpire", false)) and not empire_established:
+		return false
+
+	if cond.has("requiresSeenAll"):
+		for req_id in cond["requiresSeenAll"]:
+			if not seen_ids.has(str(req_id)):
+				return false
+
+	if cond.has("requiresSeenAny"):
+		var any_seen := false
+		for req_id in cond["requiresSeenAny"]:
+			if seen_ids.has(str(req_id)):
+				any_seen = true
+				break
+		if not any_seen:
+			return false
+
+	if cond.has("requiresAnyRosterId"):
+		var any_roster := false
+		for cid in cond["requiresAnyRosterId"]:
+			if _has_roster_member(state, str(cid)):
+				any_roster = true
+				break
+		if not any_roster:
+			return false
+
+	if cond.has("requiresAnyBuilding"):
+		var any_bldg := false
+		for btype in cond["requiresAnyBuilding"]:
+			if _has_active_building(state, str(btype)):
+				any_bldg = true
+				break
+		if not any_bldg:
+			return false
+
+	if cond.has("requiresAllBuildingGroups"):
+		for group_var in cond["requiresAllBuildingGroups"]:
+			var group_ok := false
+			for btype in (group_var as Array):
+				if _has_active_building(state, str(btype)):
+					group_ok = true
+					break
+			if not group_ok:
+				return false
+
+	var res: Dictionary = state.get("resources", {})
+	if cond.has("requiresMinRelics") and float(res.get("relics", 0)) < float(cond["requiresMinRelics"]):
+		return false
+	if cond.has("requiresMinHerbs") and float(res.get("herbs", 0)) < float(cond["requiresMinHerbs"]):
+		return false
+
+	if cond.has("requiresMinOwnedHexes"):
+		var owned := 0
+		for h_var in state.get("hexes", []):
+			if (h_var as Dictionary).get("ownerId", null) == "player":
+				owned += 1
+		if owned < int(cond["requiresMinOwnedHexes"]):
+			return false
+
+	if bool(cond.get("requiresAnyExploredRuin", false)):
+		var has_ruin := false
+		for h_var in state.get("hexes", []):
+			var h: Dictionary = h_var
+			if str(h.get("nodeType", "")) == "ancient_ruin" and bool(h.get("ruinExplored", false)):
+				has_ruin = true
+				break
+		if not has_ruin:
+			return false
+
+	if cond.has("requiresAnyZoneOwned"):
+		var target_zones: Array = cond["requiresAnyZoneOwned"]
+		var zone_ok := false
+		for h_var in state.get("hexes", []):
+			var h: Dictionary = h_var
+			if h.get("ownerId", null) == "player" and target_zones.has(str(h.get("zone", ""))):
+				zone_ok = true
+				break
+		if not zone_ok:
+			return false
+
+	if cond.has("requiresAnyRace"):
+		var race_key := str(state.get("race", "human"))
+		if not (cond["requiresAnyRace"] as Array).has(race_key):
+			return false
+
+	if cond.has("requiresAnySeason"):
+		var season_key := str(state.get("season", ""))
+		if not (cond["requiresAnySeason"] as Array).has(season_key):
+			return false
+
+	if cond.has("anyConditionGroup"):
+		var any_group := false
+		for sub_var in cond["anyConditionGroup"]:
+			if _matches_conditions(sub_var as Dictionary, state, stage_rank, empire_established, seen_ids):
+				any_group = true
+				break
+		if not any_group:
+			return false
+
+	return true
+
+
+static func _matches_name_triggers(keywords: Array, state: Dictionary) -> bool:
+	var haystacks: Array[String] = [
+		str(state.get("lordName", "")).to_lower(),
+		str(state.get("manorName", "")).to_lower(),
+		str((state.get("heir", {}) as Dictionary).get("name", "")).to_lower(),
+	]
+	for leg_var in state.get("legions", []):
+		var leg: Dictionary = leg_var
+		if str(leg.get("ownerId", "")) == "player":
+			haystacks.append(str(leg.get("name", "")).to_lower())
+	for kw in keywords:
+		var needle := str(kw).to_lower()
+		if needle.is_empty():
+			continue
+		for hay in haystacks:
+			if hay.find(needle) >= 0:
+				return true
+	return false
+
+
+static func _pick_from_pool(pool: Array, roll_fn: Callable) -> Dictionary:
+	var pick_roll := float(roll_fn.call())
+	var bounded_roll := 0.0
+	if is_finite(pick_roll):
+		bounded_roll = clampf(pick_roll, 0.0, 0.999999)
+	var index := int(floor(bounded_roll * float(pool.size())))
+	if index < 0:
+		index = 0
+	if index >= pool.size():
+		index = pool.size() - 1
+	return (pool[index] as Dictionary).duplicate(true)
 
 
 static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant:
@@ -2021,6 +3332,53 @@ static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant:
 	var empire_established := bool(empire.get("established", false))
 	var season_key := str(state.get("season", ""))
 	var seen_ids: Array = state.get("seenEventIds", [])
+
+	# 层 1：起名暗号直通彩蛋（turn >= 4）
+	if turn >= 4:
+		var egg_named: Array = []
+		for e_entry in EASTER_EGG_EVENT_LIBRARY:
+			var e_def: Dictionary = e_entry
+			var e_evt: Dictionary = e_def.get("event", {})
+			var e_id := str(e_evt.get("id", ""))
+			if seen_ids.has(e_id):
+				continue
+			if _matches_name_triggers(e_def.get("nameTriggers", []), state):
+				egg_named.append(e_evt)
+		if not egg_named.is_empty():
+			return _pick_from_pool(egg_named, roll_fn)
+
+	# 层 2：主线隐藏暗史剧情链
+	var eligible_hidden: Array = []
+	for h_entry in HIDDEN_EVENT_LIBRARY:
+		var h_def: Dictionary = h_entry
+		var h_evt: Dictionary = h_def.get("event", {})
+		var h_id := str(h_evt.get("id", ""))
+		if seen_ids.has(h_id):
+			continue
+		if h_def.has("season") and str(h_def["season"]) != season_key:
+			continue
+		if _matches_conditions(h_def, state, stage_rank, empire_established, seen_ids):
+			eligible_hidden.append(h_evt)
+
+	if not eligible_hidden.is_empty():
+		return _pick_from_pool(eligible_hidden, roll_fn)
+
+	# 层 3：自然建筑/行为低概率邂逅彩蛋（复用 trigger < 0.14，不额外消耗 roll_fn）
+	if trigger < 0.14:
+		var egg_natural: Array = []
+		for e_entry in EASTER_EGG_EVENT_LIBRARY:
+			var e_def: Dictionary = e_entry
+			var e_evt: Dictionary = e_def.get("event", {})
+			var e_id := str(e_evt.get("id", ""))
+			if seen_ids.has(e_id):
+				continue
+			var nat_cond: Dictionary = e_def.get("naturalConditions", {})
+			if _matches_conditions(nat_cond, state, stage_rank, empire_established, seen_ids):
+				egg_natural.append(e_evt)
+		if not egg_natural.is_empty():
+			return _pick_from_pool(egg_natural, roll_fn)
+
+	# 层 4：常规 30 个事件池
 
 	var eligible: Array = []
 	for entry in EVENT_LIBRARY:
@@ -2041,13 +3399,4 @@ static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant:
 
 	if eligible.is_empty():
 		return null
-	var pick_roll := float(roll_fn.call())
-	var bounded_roll := 0.0
-	if is_finite(pick_roll):
-		bounded_roll = clampf(pick_roll, 0.0, 0.999999)
-	var index := int(floor(bounded_roll * float(eligible.size())))
-	if index < 0:
-		index = 0
-	if index >= eligible.size():
-		index = eligible.size() - 1
-	return (eligible[index] as Dictionary).duplicate(true)
+	return _pick_from_pool(eligible, roll_fn)

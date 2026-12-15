@@ -1,11 +1,13 @@
 extends Control
 
 # ============================================================================
-# 《黑铁领主》V0.3.0 主场景根控制器（挂载于 res://scenes/main.tscn）
+# 《黑铁领主》V0.3.1 主场景根控制器（挂载于 res://scenes/main.tscn）
 # - 协调 TitleScreen、战略指挥台（TopBar + 左导航 + 4 工作区 + ChroniclePanel）
 # - 协调 GameModals、SaveManager、AiChronicler 与 Toast 消息流
 # ============================================================================
 
+const MOD_SCRIPT := "res://scripts/services/mod_manager.gd"
+var _mods: RefCounted
 var _save_manager: SaveManager
 var _ai_chronicler: AiChronicler
 
@@ -54,9 +56,10 @@ func _build_root_layout() -> void:
 	# 1. 标题页
 	_title_screen = TitleScreen.new()
 	_title_screen.start_game_requested.connect(_on_start_game)
-	_title_screen.load_save_requested.connect(_on_load_from_slot)
-	_title_screen.delete_save_requested.connect(_on_delete_slot)
+	_title_screen.load_save_requested.connect(_on_load_from_slot, CONNECT_DEFERRED)
+	_title_screen.delete_save_requested.connect(_on_delete_slot, CONNECT_DEFERRED)
 	_title_screen.open_ai_settings_requested.connect(func() -> void: _open_settings("ai"))
+	_title_screen.open_mods_requested.connect(func(): _modals.show_mods(_get_mod_manager))
 	add_child(_title_screen)
 
 	# 2. 战略指挥台
@@ -150,13 +153,17 @@ func _build_root_layout() -> void:
 	_modals.event_choice_selected.connect(func(cid: String) -> void:
 		_dispatch_player_action({ "type": "RESOLVE_EVENT", "choiceId": cid })
 	)
-	_modals.save_to_slot_requested.connect(_on_save_to_slot)
-	_modals.load_from_slot_requested.connect(_on_load_from_slot)
-	_modals.delete_slot_requested.connect(_on_delete_slot)
+	_modals.save_to_slot_requested.connect(_on_save_to_slot, CONNECT_DEFERRED)
+	_modals.delete_slot_requested.connect(_on_delete_slot, CONNECT_DEFERRED)
 	_modals.return_to_title_requested.connect(_on_return_to_title)
 	_modals.start_fresh_campaign_requested.connect(_on_start_fresh_campaign)
 	_modals.ai_config_saved.connect(_on_ai_config_saved)
 	_modals.ai_connection_test_requested.connect(func(cfg: Dictionary) -> void: _ai_chronicler.test_connection(cfg))
+	_modals.visibility_changed.connect(func():
+		var behavior := Control.FOCUS_BEHAVIOR_DISABLED if _modals.visible else Control.FOCUS_BEHAVIOR_INHERITED
+		_title_screen.focus_behavior_recursive = behavior
+		_desk_root.focus_behavior_recursive = behavior
+	)
 	add_child(_modals)
 
 	# 4. 右下角 Toast 提示容器
@@ -359,10 +366,36 @@ func _make_nav_stat(k: String, v: String) -> HBoxContainer:
 
 
 # ── 游戏流程与动作调度 ────────────────────────────────────────────────────────
+# 可选服务不参与静态依赖解析。缺失时允许下次扫描重试。
+func _get_mod_manager() -> RefCounted:
+	if _mods != null:
+		return _mods
+	if not ResourceLoader.exists(MOD_SCRIPT):
+		return null
+	var service := ResourceLoader.load(MOD_SCRIPT) as Script
+	if service == null or not service.can_instantiate():
+		return null
+	var instance: RefCounted = service.new()
+	for method in ["scan_mods","set_mod_enabled","get_enabled_mods","get_user_mods_dir","create_sample_mod","collect_active_overrides"]:
+		if not instance.has_method(method):
+			return null
+	_mods = instance
+	return _mods
+
+
 func _on_start_game(config: Dictionary) -> void:
 	_ai_chronicler.bump_session_epoch()
 	_polishing_ids.clear()
 	_last_config = config.duplicate(true)
+
+	var manager := _get_mod_manager()
+	var mod_status := "Mod 服务暂不可用"
+	if manager != null:
+		var overrides: Variant = manager.call("collect_active_overrides")
+		if overrides is Dictionary and overrides.get("activeModIds") is Array:
+			mod_status = "已启用 %d 个 Mod" % overrides.activeModIds.size()
+			if overrides.get("warnings") is Array and not overrides.warnings.is_empty():
+				mod_status += "，%d 条警告，请查看模组管理器" % overrides.warnings.size()
 
 	var created: Dictionary = TurnEngine.create_new_game(config)
 	_game_state = created
@@ -376,10 +409,11 @@ func _on_start_game(config: Dictionary) -> void:
 
 	_autosave()
 	_sync_screen_visibility()
-	_push_toast("success", "%s 建领敕令生效，第四纪元 %d年%d月启程。" % [
+	_push_toast("success", "%s 建领敕令生效，第四纪元 %d年%d月启程。%s" % [
 		str(created.get("manorName", "")),
 		int(created.get("year", 1952)),
 		int(created.get("month", 3)),
+		mod_status,
 	])
 
 
@@ -491,7 +525,8 @@ func _on_ai_connection_tested(ok: bool, message: String) -> void:
 
 
 func _open_settings(tab: String) -> void:
-	_modals.show_settings(tab, _game_state, _save_manager.list_save_slots(), _ai_chronicler.config)
+	var saves := _save_manager.list_save_slots() if _game_state != null else []
+	_modals.show_settings(tab, _game_state, saves, _ai_chronicler.config)
 
 
 func _on_save_to_slot(slot_id: String) -> void:
@@ -529,11 +564,13 @@ func _on_load_from_slot(slot_id: String) -> void:
 
 
 func _on_delete_slot(slot_id: String) -> void:
-	if _save_manager.delete_save(slot_id):
-		_refresh_saves()
-		_push_toast("info", "存档已删除。")
+	var deleted := _save_manager.delete_save(slot_id)
+	var reason := _save_manager.get_last_error()
+	_refresh_saves()
+	if deleted:
+		_push_toast("info", "%s已删除。" % IronTheme.slot_display_name(slot_id))
 	else:
-		_push_toast("error", "删除存档失败或槽位为空。")
+		_push_toast("error", "删除失败 · %s" % reason)
 
 
 func _on_ai_config_saved(next_cfg: Dictionary) -> void:
@@ -553,6 +590,7 @@ func _on_return_to_title() -> void:
 	_modals.hide_event()
 	_modals.hide_ending()
 	_game_state = null
+	_title_screen.show_menu()
 	_refresh_saves()
 	_sync_screen_visibility()
 

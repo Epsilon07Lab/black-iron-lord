@@ -11,10 +11,15 @@ const SAVE_DIR := "user://saves"
 const SLOT_IDS: Array[String] = ["autosave", "slot_1", "slot_2", "slot_3", "slot_4"]
 
 var _save_dir: String = SAVE_DIR
+var _last_error: String = ""
 
 
 func _init(dir_path: String = SAVE_DIR) -> void:
 	_save_dir = dir_path
+
+
+func get_last_error() -> String:
+	return _last_error
 
 
 func is_valid_slot(slot_id: String) -> bool:
@@ -109,13 +114,34 @@ func list_save_slots() -> Array:
 
 
 func delete_save(slot_id: String) -> bool:
+	_last_error = ""
 	if not is_valid_slot(slot_id):
+		_last_error = "非法存档槽位：%s" % slot_id
 		return false
+	var file_name := "%s.json" % slot_id
+	var tmp_name := "%s.json.tmp" % slot_id
 	var path := _slot_path(slot_id)
 	var tmp_path := "%s.tmp" % path
-	if FileAccess.file_exists(tmp_path):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_path))
-	if not FileAccess.file_exists(path):
+	var abs_path := ProjectSettings.globalize_path(path)
+	var abs_tmp := ProjectSettings.globalize_path(tmp_path)
+
+	var dir := DirAccess.open(_save_dir)
+	if dir != null and dir.file_exists(tmp_name):
+		dir.remove(tmp_name)
+	elif FileAccess.file_exists(tmp_path):
+		DirAccess.remove_absolute(abs_tmp)
+
+	var exists_now := (dir != null and dir.file_exists(file_name)) or FileAccess.file_exists(path)
+	if not exists_now:
+		_last_error = "槽位为空（文件不存在）"
 		return false
-	var err := DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
-	return err == OK
+
+	var err: Error = ERR_CANT_OPEN
+	if dir != null:
+		err = dir.remove(file_name)
+	if err != OK or FileAccess.file_exists(path):
+		err = DirAccess.remove_absolute(abs_path)
+	if FileAccess.file_exists(path):
+		_last_error = "系统拒绝删除文件（错误码 %d）" % err
+		return false
+	return true

@@ -111,8 +111,21 @@
 - 配置持久化：`user://ai_config.json`（含 `enabled`, `baseUrl`, `apiKey`, `model`, `styleNote`）
 - 内置 `HTTPRequest`（35 秒超时），仅允许 `http://` / `https://`，调用 `/chat/completions`，异常/超时/解析失败无缝降级回离线模板，并以 `session_epoch` + `request_id` 防止跨档/重开串档。
 
-### 4.3 `res://scripts/main.gd`
-- 启动进入 `TitleScreen`（4 族选择、领地/领主/继承人命名、种子、读档列表）
+### 4.3 `res://scripts/services/mod_manager.gd` -> `class_name ModManager extends RefCounted`
+轻量本地 Mod 扫描、启停与安全覆盖钩子接口（V0.3.1 新增，零外部依赖）：
+- 扫描目录：优先 `user://mods/`（可写主目录）以及可执行文件/项目同级 `mods/` 目录（只读兼容）
+- 每个 Mod 子目录需含 `mod.json`：`{ "id": String, "name": String, "version": String, "author": String, "description": String, "minGameVersion": String, "hooks": Array[String] }`（允许的 hook 标签：`"lore"`, `"events"`, `"balance"`, `"ui_theme"`）
+- 启停与顺序持久化：`user://mods_config.json`（`{ "enabled": Array[String], "order": Array[String] }`，原子 `.tmp` 重命名写入）
+- 必须实现的实例方法（签名固定）：
+  - `get_user_mods_dir() -> String`：确保 `user://mods/` 存在并返回操作系统的真实绝对路径（可直接传入 `OS.shell_open(...)` 打开）
+  - `scan_mods() -> Array`：扫描所有 Mod 目录并返回标准化 Dictionary 数组，每项固定含键：`id`, `name`, `version`, `author`, `description`, `minGameVersion`, `hooks` (Array), `path` (String), `source` (`"user"` | `"local"`), `enabled` (bool), `valid` (bool), `error` (String)
+  - `set_mod_enabled(mod_id: String, enabled: bool) -> Dictionary`：返回 `{ "ok": bool, "error": String, "mods": Array }`
+  - `get_enabled_mods() -> Array`：返回所有 `valid == true` 且 `enabled == true` 的 Mod 字典数组
+  - `create_sample_mod() -> Dictionary`：在 `user://mods/sample_iron_chronicle/` 生成完整可运行的示例 Mod（含 `mod.json`、`README.txt` 与可选 `balance_override.json`），返回 `{ "ok": bool, "path": String, "error": String, "mods": Array }`
+  - `collect_active_overrides() -> Dictionary`：合并所有已启用且合法 Mod 的可选 JSON 覆盖文件（`lore_override.json` / `events_override.json` / `balance_override.json`），单个坏 JSON 仅记录在 `warnings` 中绝不崩溃，返回 `{ "lore": Dictionary, "events": Array, "balance": Dictionary, "activeModIds": Array, "warnings": Array }`
+
+### 4.4 `res://scripts/main.gd`
+- 启动进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 设置 / 模组** 三大核心选项；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
   - 顶部 `TopBar`（年月季节、11 项资源与月净值、保存/设置按钮、「推进下月」按钮）
   - 左侧 4 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国）+ 简报摘要

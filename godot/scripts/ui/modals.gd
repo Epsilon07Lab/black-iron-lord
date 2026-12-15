@@ -2,15 +2,14 @@ class_name GameModals
 extends Control
 
 # ============================================================================
-# 《黑铁领主》V0.3.0 全局弹窗控制器
+# 《黑铁领主》V0.3.1 全局弹窗控制器
 # - EventModal：月度事件决断弹窗（含资源花费与兵力前置校验）
-# - SettingsModal：5 槽存档保存/读档/删除 + AI 史官配置与联通测试
+# - SettingsModal：5 槽存档保存/删除 + AI 史官配置与联通测试
 # - EndingModal：4 结局碑文、核心战绩与重新开局/返回标题
 # ============================================================================
 
 signal event_choice_selected(choice_id: String)
 signal save_to_slot_requested(slot_id: String)
-signal load_from_slot_requested(slot_id: String)
 signal delete_slot_requested(slot_id: String)
 signal return_to_title_requested()
 signal start_fresh_campaign_requested()
@@ -34,6 +33,12 @@ const ENDING_LABELS: Dictionary = {
 	"halt_defeat": "断嗣停止终局",
 }
 
+var _mods_open := false
+var _provider: Callable
+var _manager: RefCounted
+var _mod_scroll: ScrollContainer
+var _mod_message := ""
+var _mod_failed := false
 var _scrim: ColorRect
 var _center: CenterContainer
 var _host_box: PanelContainer
@@ -74,7 +79,7 @@ func _ready() -> void:
 
 
 func has_active_modal() -> bool:
-	return _settings_open or _ending_state != null or _active_event != null
+	return _mods_open or _settings_open or _ending_state != null or _active_event != null
 
 
 func show_event(event_data: Dictionary, state: Dictionary) -> void:
@@ -101,8 +106,8 @@ func hide_ending() -> void:
 
 func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary) -> void:
 	_settings_open = true
-	_settings_tab = initial_tab if (initial_tab == "saves" or initial_tab == "ai") else "saves"
-	_settings_game = current_game
+	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
+	_settings_tab = "saves" if _settings_game != null and initial_tab != "ai" else "ai"
 	_saves = saves
 	_ai_draft = ai_config.duplicate(true)
 	_ai_testing = false
@@ -112,6 +117,11 @@ func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_
 
 func refresh_saves(saves: Array) -> void:
 	_saves = saves
+	if _settings_open and _settings_tab == "saves":
+		_refresh_save_tab.call_deferred()
+
+
+func _refresh_save_tab() -> void:
 	if _settings_open and _settings_tab == "saves":
 		_render_active()
 
@@ -134,7 +144,11 @@ func _render_active() -> void:
 		return
 	IronTheme.clear_children(_host_box)
 
-	if _settings_open:
+	if _mods_open:
+		visible = true
+		_host_box.custom_minimum_size = Vector2(800,580)
+		_build_mods()
+	elif _settings_open:
 		visible = true
 		_host_box.custom_minimum_size = Vector2(720, 520)
 		_build_settings_modal()
@@ -256,7 +270,7 @@ func _build_settings_modal() -> void:
 
 	# 标题栏
 	var head := HBoxContainer.new()
-	var title := IronTheme.make_label("档案室与外部 AI 史官配置", 17, IronTheme.BRONZE_BRIGHT, true)
+	var title := IronTheme.make_label("全局设置  ·  外部 AI 史官接口" if _settings_game == null else "存档与设置", 17, IronTheme.BRONZE_BRIGHT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	var btn_x := Button.new()
@@ -268,28 +282,30 @@ func _build_settings_modal() -> void:
 	)
 	head.add_child(btn_x)
 	root.add_child(head)
+	btn_x.grab_focus()
 
-	# 页签切换
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 8)
-	var b_saves := Button.new()
-	b_saves.text = "本地存档管理（5 槽）"
-	IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
-	b_saves.pressed.connect(func() -> void:
-		_settings_tab = "saves"
-		_render_active()
-	)
-	tabs.add_child(b_saves)
+	if _settings_game != null:
+		# 页签切换
+		var tabs := HBoxContainer.new()
+		tabs.add_theme_constant_override("separation", 8)
+		var b_saves := Button.new()
+		b_saves.text = "本地存档管理（5 槽）"
+		IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
+		b_saves.pressed.connect(func() -> void:
+			_settings_tab = "saves"
+			_render_active.call_deferred()
+		)
+		tabs.add_child(b_saves)
 
-	var b_ai := Button.new()
-	b_ai.text = "外部 AI 史官接口"
-	IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
-	b_ai.pressed.connect(func() -> void:
-		_settings_tab = "ai"
-		_render_active()
-	)
-	tabs.add_child(b_ai)
-	root.add_child(tabs)
+		var b_ai := Button.new()
+		b_ai.text = "外部 AI 史官接口"
+		IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
+		b_ai.pressed.connect(func() -> void:
+			_settings_tab = "ai"
+			_render_active.call_deferred()
+		)
+		tabs.add_child(b_ai)
+		root.add_child(tabs)
 	root.add_child(HSeparator.new())
 
 	var scroll := ScrollContainer.new()
@@ -315,7 +331,7 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 		var s: Dictionary = s_var
 		summary_by_slot[str(s.get("slotId", ""))] = s
 
-	var in_game := _settings_game != null
+	var in_game: bool = _settings_game is Dictionary and not _settings_game.is_empty()
 	for slot_id in SaveManager.SLOT_IDS:
 		var has_summary := summary_by_slot.has(slot_id)
 		var summary: Dictionary = summary_by_slot.get(slot_id, {})
@@ -371,19 +387,13 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 			var btn_save := Button.new()
 			btn_save.text = "覆盖保存" if has_summary else "保存至此"
 			IronTheme.style_button(btn_save, "primary", true)
-			btn_save.pressed.connect(func() -> void: save_to_slot_requested.emit(slot_id))
+			btn_save.pressed.connect(save_to_slot_requested.emit.bind(slot_id))
 			acts.add_child(btn_save)
 		if has_summary:
-			var btn_load := Button.new()
-			btn_load.text = "读取"
-			IronTheme.style_button(btn_load, "default", true)
-			btn_load.pressed.connect(func() -> void: load_from_slot_requested.emit(slot_id))
-			acts.add_child(btn_load)
-
 			var btn_del := Button.new()
 			btn_del.text = "删除"
 			IronTheme.style_button(btn_del, "danger", true)
-			btn_del.pressed.connect(func() -> void: delete_slot_requested.emit(slot_id))
+			btn_del.pressed.connect(delete_slot_requested.emit.bind(slot_id))
 			acts.add_child(btn_del)
 		rh.add_child(acts)
 		body.add_child(row)
@@ -395,7 +405,7 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		foot.add_child(note)
 		var btn_title := Button.new()
-		btn_title.text = "返回标题页"
+		btn_title.text = "返回主菜单"
 		IronTheme.style_button(btn_title, "danger", true)
 		btn_title.pressed.connect(func() -> void: return_to_title_requested.emit())
 		foot.add_child(btn_title)
@@ -622,3 +632,141 @@ func _make_end_stat(title: String, val: String) -> PanelContainer:
 	vb.add_child(IronTheme.make_label(val, 14, IronTheme.INK_PRIMARY, true))
 	pc.add_child(vb)
 	return pc
+
+
+func _input(event: InputEvent) -> void:
+	if (_mods_open or _settings_open) and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		if _mods_open:
+			_close_mods()
+		else:
+			hide_settings()
+			settings_closed.emit()
+
+
+func show_mods(provider: Callable) -> void:
+	_provider = provider
+	_mods_open = true
+	_mod_message = ""
+	_mod_failed = false
+	_render_active()
+
+
+func _close_mods() -> void:
+	_mods_open = false
+	_mod_scroll = null
+	_render_active()
+
+
+func _mod_button(row: Container, caption: String, action: Callable, style := "default") -> Button:
+	var button := Button.new()
+	button.text = caption
+	IronTheme.style_button(button,style)
+	button.pressed.connect(action)
+	row.add_child(button)
+	return button
+
+
+func _mod_action(method: String, args: Array, success: String) -> void:
+	var result: Dictionary = _manager.callv(method,args)
+	_mod_failed = not result.get("ok",false)
+	_mod_message = str(result.get("error","操作失败")) if _mod_failed else success
+	var offset := _mod_scroll.scroll_vertical
+	_render_active()
+	_mod_scroll.set_deferred("scroll_vertical",offset)
+
+
+func _open_mod_dir() -> void:
+	var path := str(_manager.call("get_user_mods_dir"))
+	if path.is_empty() or OS.shell_open(path) != OK:
+		_mod_failed = true
+		_mod_message = "无法打开目录，请检查 user://mods/ 的访问权限。"
+		_render_active()
+
+
+func _build_mods() -> void:
+	_manager = _provider.call()
+	var mods: Array = _manager.call("scan_mods") if _manager else []
+	var active: Dictionary = _manager.call("collect_active_overrides") if _manager else {}
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation",12)
+	_host_box.add_child(root)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation",14)
+	root.add_child(head)
+	head.add_child(IronTheme.make_label("模组管理器",21,IronTheme.BRONZE_BRIGHT,true))
+	head.add_child(IronTheme.make_badge("已启用 %d / %d" % [active.get("activeModIds",[]).size(),mods.size()],"bronze"))
+	head.add_spacer(false)
+	_mod_button(head,"关闭",_close_mods,"ghost").grab_focus()
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation",10)
+	root.add_child(bar)
+	_mod_button(bar,"打开 Mod 目录",_open_mod_dir).disabled = _manager == null
+	_mod_button(bar,"生成示例 Mod",_mod_action.bind("create_sample_mod",[],"示例已生成，请在列表中查看。"),"primary").disabled = _manager == null
+	_mod_button(bar,"重新扫描",func():
+		_mod_message = "已重新扫描本地目录。"
+		_mod_failed = false
+		_render_active()
+	)
+	if not _mod_message.is_empty():
+		root.add_child(IronTheme.make_label(_mod_message,13,IronTheme.RUST_BRIGHT if _mod_failed else IronTheme.MOSS_BRIGHT,false,true))
+	root.add_child(HSeparator.new())
+	_mod_scroll = ScrollContainer.new()
+	_mod_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	_mod_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(_mod_scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = SIZE_EXPAND_FILL
+	list.size_flags_vertical = SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation",9)
+	_mod_scroll.add_child(list)
+	for warning in active.get("warnings",[]):
+		list.add_child(IronTheme.make_label("覆盖文件警告 · "+str(warning),13,IronTheme.RUST_BRIGHT,false,true))
+	if mods.is_empty():
+		list.alignment = BoxContainer.ALIGNMENT_CENTER
+		var empty := IronTheme.make_label("尚未发现模组" if _manager else "模组服务尚未就绪",19,IronTheme.BRONZE_BRIGHT,true)
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		list.add_child(empty)
+		var note := IronTheme.make_label("生成示例，或将模组文件夹放入 Mod 目录后重新扫描。" if _manager else "服务安装完成后，请点击「重新扫描」。",14,IronTheme.INK_SECONDARY)
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		list.add_child(note)
+	for item in mods:
+		_add_mod_row(list,item)
+	var guide := IronTheme.make_section("JSON 接入   ·   user://mods/<id>/mod.json")
+	root.add_child(guide.panel)
+	guide.body.add_child(IronTheme.make_label('{"id":"annals","name":"编年史","version":"1.0","author":"A","description":"纪事","minGameVersion":"0.3.1","hooks":["lore"]}',12,IronTheme.INK_BODY,false,true))
+	guide.body.add_child(IronTheme.make_label("Hook 可选 lore、events、balance、ui_theme。前三项可在同目录提供对应的 <hook>_override.json。",12,IronTheme.INK_SECONDARY,false,true))
+
+
+func _add_mod_row(list: VBoxContainer, item: Dictionary) -> void:
+	var valid := bool(item.valid)
+	var enabled := valid and bool(item.enabled)
+	var card := PanelContainer.new()
+	var rim := IronTheme.RUST_BORDER if not valid else (IronTheme.BRONZE_BORDER if enabled else IronTheme.BORDER_STRONG)
+	card.add_theme_stylebox_override("panel",IronTheme.make_box(IronTheme.BG_ELEVATED,rim,3,1,14,12))
+	card.tooltip_text = str(item.path)
+	list.add_child(card)
+	var col := VBoxContainer.new()
+	card.add_child(col)
+	var row := HBoxContainer.new()
+	col.add_child(row)
+	var title := IronTheme.make_label(str(item.name),16,IronTheme.INK_PRIMARY,true,true)
+	title.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(title)
+	var toggle := CheckButton.new()
+	toggle.text = "损坏" if not valid else ("已启用" if enabled else "已停用")
+	toggle.disabled = not valid
+	toggle.button_pressed = enabled
+	toggle.toggled.connect(func(value: bool):
+		_mod_action("set_mod_enabled",[item.id,value],"模组启用状态已保存。")
+	)
+	row.add_child(toggle)
+	col.add_child(IronTheme.make_label("版本 %s   /   %s   ·   %s   ·   %s" % [item.version,item.author,item.id,"用户目录" if item.source=="user" else "本地目录"],12,IronTheme.INK_SECONDARY,false,true))
+	if not str(item.description).is_empty():
+		col.add_child(IronTheme.make_label(str(item.description),13,IronTheme.INK_BODY,false,true))
+	if not valid:
+		col.add_child(IronTheme.make_label("无法启用 · "+str(item.error),13,IronTheme.RUST_BRIGHT,false,true))
+	var hooks := HFlowContainer.new()
+	col.add_child(hooks)
+	for hook in item.hooks:
+		hooks.add_child(IronTheme.make_badge(str(hook),"steel"))

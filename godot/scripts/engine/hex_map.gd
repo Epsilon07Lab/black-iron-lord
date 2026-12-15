@@ -2,25 +2,34 @@ class_name HexMapEngine
 extends RefCounted
 
 const C = preload("constants.gd")
-const MAP_COLS: int = 16
-const MAP_ROWS: int = 14
+const MAP_COLS: int = 20
+const MAP_ROWS: int = 24
+# 0.5.2 扩大为 24 行 × 20 列偏移格；玩家起点及周边坐标与旧版一致（轴坐标 3,3）。
 const COAST: Array = [
-	"...NNNN..NN...",
-	".NNNNNNNNNN...",
-	".NNNNNNNNN....",
-	"..NNNNNNNN....",
-	"..NNNNNNN.....",
-	"...NNNN.N..I..",
-	"....CC...III..",
-	".....CC.I.I...",
-	"......CSS.....",
-	"......SSSSSS..",
-	"......SSSSSSS.",
-	"......SSSSSS..",
-	".......SSSS...",
-	"......SSSS....",
-	".......SS.....",
-	"......SS......"
+	"...NNNN..NNNNN......",
+	".NNNNNNNNNNNNNN.....",
+	".NNNNNNNNNNNNNN.....",
+	"..NNNNNNNNNNNNN.....",
+	"..NNNNNNNNNNNN......",
+	"..NNNNNNNNNNN...II..",
+	"...NNNNNNNNN...IIII.",
+	"....NNNN.NNN...III..",
+	".....CCC..N....I.I..",
+	"......CCC.....II....",
+	".......CC...III.....",
+	".......CSSSI........",
+	"......SSSSSSSS......",
+	"......SSSSSSSSSS....",
+	".....SSSSSSSSSSSS...",
+	"......SSSSSSSSSSS...",
+	"......SSSSSSSSSS....",
+	".......SSSSSSSSS....",
+	".......SSSSSSSS.....",
+	"........SSSSSS......",
+	"........SSSSS.......",
+	".........SSS........",
+	"........SS..........",
+	"...................."
 ]
 
 const NODES: Array = [
@@ -165,7 +174,7 @@ static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String:
 	return "unexplored"
 
 static func _terrain(kind,r):
-	if r == 0 or r == 15: return "tundra"
+	if r == 0 or r >= COAST.size() - 2: return "tundra"
 	match kind:
 		"forest_grove": return "forest"
 		"stone_quarry","iron_mine": return "mountain"
@@ -195,7 +204,7 @@ static func generate_world_hexes(race: String, manor_name: String) -> Dictionary
 
 static func generate_seeded(_race,manor_name,random):
 	var tiles = []
-	# COAST (ported from 0.2.x) has 16 rows of 14 offset cells. Store axial coordinates.
+	# COAST 为 MAP_ROWS 行 × MAP_COLS 列偏移格，存储时转为轴坐标。
 	for r in COAST.size():
 		for x in COAST[r].length():
 			var q = x - (r >> 1)
@@ -216,9 +225,9 @@ static func generate_seeded(_race,manor_name,random):
 			[6,3,"mana_crystal"],[4,4,"spice_estate"],[5,4,"ancient_ruin"]]:
 		var info = C.NODE_YIELDS[point[2]]
 		_place(tiles,point[0],point[1],point[2],info.name,null,mini(20,info.baseGarrison))
-	_place(tiles,8,10,"silver_mine","银脊矿场")
-	_place(tiles,9,11,"farmland","南境沃土")
-	_place(tiles,7,9,"fortress","地峡南关")
+	_place(tiles,9,13,"silver_mine","银脊矿场")
+	_place(tiles,10,14,"farmland","南境沃土")
+	_place(tiles,8,10,"fortress","地峡南关")
 	var capitals = {}
 	for seat in C.SEATS:
 		var kind = "port" if seat[0] == "isles" else "city"

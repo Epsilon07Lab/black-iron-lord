@@ -127,33 +127,38 @@ func _rebuild() -> void:
 			if int(b.get("activeLevel", 0)) > 0 or int(b.get("monthsLeft", 0)) == 0:
 				built_buildings[str(b.get("type", ""))] = true
 
-	# 1. 页头
+	# 1. 页头（全军概况压成一行）
+	var fl: Dictionary = MilitaryEngine.get_force_limit(_state)
+	var fl_soft := int(fl.get("softCap", 80))
+	var fl_over := int(fl.get("overCount", 0))
 	var header := HBoxContainer.new()
 	var hl := VBoxContainer.new()
 	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hl.add_child(IronTheme.make_label("军团编制、八大兵种与人物册封", 16, IronTheme.INK_PRIMARY, true))
-	hl.add_child(IronTheme.make_label("六维军团制与 8 大兵种互克、地形克制、多兵种协同及组织度急行军体系 · 严冬机动 -1、补给 +35%", 11, IronTheme.INK_SECONDARY, false, true))
+	hl.add_child(IronTheme.make_label("军团与人物", 16, IronTheme.INK_PRIMARY, true))
+	var summary := "全军 %d / %d 人 · 攻 %d / 防 %d · 军费 %d金 %d粮%s/月 · 待征平民 %d" % [
+		total_soldiers, fl_soft, total_atk, total_def, total_upkeep_g, total_upkeep_f,
+		(" %d魔材" % total_upkeep_m) if total_upkeep_m > 0 else "", int(pop.get("civilians", 0)),
+	]
+	if fl_over > 0:
+		summary += " ｜ 超编 %d：军费 ×%.2f、治安 -%d/月" % [fl_over, float(fl.get("upkeepMult", 1.0)), int(fl.get("orderPenalty", 0))]
+	hl.add_child(IronTheme.make_label(summary, 11, IronTheme.RUST_BRIGHT if fl_over > 0 else IronTheme.INK_SECONDARY, false, true))
 	header.add_child(hl)
-	header.add_child(IronTheme.make_badge("军团编制 %d / %d" % [player_legions.size(), max_legions], "bronze"))
+	header.add_child(IronTheme.make_badge("军团 %d / %d" % [player_legions.size(), max_legions], "bronze"))
 	_content.add_child(header)
 
-	# 2. KPI 概览条
-	var kpi_grid := GridContainer.new()
-	kpi_grid.columns = 4
-	kpi_grid.add_theme_constant_override("h_separation", 8)
-	var fl: Dictionary = MilitaryEngine.get_force_limit(_state)
-	var fl_soft := int(fl.get("softCap", 80))
-	var fl_hard := int(fl.get("hardCap", 100))
-	var fl_over := int(fl.get("overCount", 0))
-	var army_note := "超编 +%d · 维护 ×%.2f · 治安 -%d/月" % [fl_over, float(fl.get("upkeepMult", 1.0)), int(fl.get("orderPenalty", 0))] if fl_over > 0 else ("最大极限 %d · 待征平民 %d 人" % [fl_hard, int(pop.get("civilians", 0))])
-	kpi_grid.add_child(_make_kpi("现役军团 / 上限", "%d / %d" % [player_legions.size(), max_legions], ("含帝国加成 +%d" % int(empire.get("imperialLegionCapBonus", 0))) if empire_est else "晋升爵位可扩编上限"))
-	kpi_grid.add_child(_make_kpi("全军兵力 / 软上限", "%d / %d" % [total_soldiers, fl_soft], army_note))
-	kpi_grid.add_child(_make_kpi("全军综合攻 / 防", "%d / %d" % [total_atk, total_def], "受兵种克制、将领统率与士气修正"))
-	kpi_grid.add_child(_make_kpi("每月军费维护", "%d金 · %d粮" % [total_upkeep_g, total_upkeep_f], ("魔法材料 %d/月" % total_upkeep_m) if total_upkeep_m > 0 else "无魔法兵维护消耗"))
-	_content.add_child(kpi_grid)
+	# 4. 现役军团卡片列表
+	if player_legions.is_empty():
+		var empty := PanelContainer.new()
+		empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 14, 14))
+		empty.add_child(IronTheme.make_label("当前尚无常备军团，请在下方组建第一支军团并征募兵员。", 12, IronTheme.INK_SECONDARY))
+		_content.add_child(empty)
+	else:
+		for idx in range(player_legions.size()):
+			var leg: Dictionary = player_legions[idx]
+			_content.add_child(_make_legion_card(leg, idx, hex_by_id, roster, commander_map, built_buildings, current_stage_order, int(pop.get("civilians", 0))))
 
 	# 3. 组建新军团
-	var create_sec := IronTheme.make_section("组建新军团", IronTheme.make_label("新建军团后可混编 8 大兵种并指派将领", 11, IronTheme.INK_MUTED))
+	var create_sec := IronTheme.make_section("组建新军团", IronTheme.make_label("新军团可混编多兵种并指派将领", 11, IronTheme.INK_MUTED))
 	var create_body: VBoxContainer = create_sec["body"]
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 8)
@@ -188,12 +193,15 @@ func _rebuild() -> void:
 	imp_chk.disabled = not empire_est
 	imp_chk.button_pressed = _create_imperial and empire_est
 	imp_chk.toggled.connect(func(p: bool) -> void: _create_imperial = p)
-	bar.add_child(imp_chk)
+	if empire_est:
+		bar.add_child(imp_chk)
+	else:
+		imp_chk.queue_free()
 
 	var btn_create := Button.new()
 	btn_create.text = "组建军团"
 	btn_create.disabled = player_legions.size() >= max_legions or _rally_hex_id.is_empty()
-	IronTheme.style_button(btn_create, "primary", false)
+	IronTheme.style_button(btn_create, "primary" if player_legions.is_empty() else "moss", false)
 	btn_create.pressed.connect(func() -> void:
 		if _rally_hex_id.is_empty():
 			return
@@ -213,17 +221,6 @@ func _rebuild() -> void:
 	bar.add_child(btn_create)
 	create_body.add_child(bar)
 	_content.add_child(create_sec["panel"])
-
-	# 4. 现役军团卡片列表
-	if player_legions.is_empty():
-		var empty := PanelContainer.new()
-		empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 14, 14))
-		empty.add_child(IronTheme.make_label("当前尚无常备军团，请在上方组建第一支军团并征募兵员。", 12, IronTheme.INK_SECONDARY))
-		_content.add_child(empty)
-	else:
-		for idx in range(player_legions.size()):
-			var leg: Dictionary = player_legions[idx]
-			_content.add_child(_make_legion_card(leg, idx, hex_by_id, roster, commander_map, built_buildings, current_stage_order, int(pop.get("civilians", 0))))
 
 	# 5. 下部双栏：酒馆招募/在任封臣 + 合法继承人
 	var lower := HBoxContainer.new()
@@ -259,7 +256,7 @@ func _rebuild() -> void:
 			var btn_hire := Button.new()
 			btn_hire.text = "招募 · %d金" % hire_cost
 			btn_hire.disabled = gold_stock < float(hire_cost)
-			IronTheme.style_button(btn_hire, "primary", true)
+			IronTheme.style_button(btn_hire, "moss", true)
 			btn_hire.pressed.connect(func() -> void: action_requested.emit({ "type": "HIRE_CHARACTER", "characterId": cid }))
 			ch.add_child(btn_hire)
 			cv.add_child(ch)
@@ -342,7 +339,7 @@ func _rebuild() -> void:
 
 	var btn_heir := Button.new()
 	btn_heir.text = "更易册封" if reg else "颁布册封"
-	IronTheme.style_button(btn_heir, "primary", false)
+	IronTheme.style_button(btn_heir, "default" if reg else "primary", false)
 	btn_heir.pressed.connect(func() -> void:
 		var n := _heir_name_draft.strip_edges()
 		if n.is_empty():
@@ -354,19 +351,6 @@ func _rebuild() -> void:
 	)
 	heir_body.add_child(btn_heir)
 	lower.add_child(heir_panel)
-
-
-func _make_kpi(title: String, val: String, note: String) -> PanelContainer:
-	var pc := PanelContainer.new()
-	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pc.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 10, 7))
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 2)
-	pc.add_child(vb)
-	vb.add_child(IronTheme.make_label(title, 11, IronTheme.INK_MUTED))
-	vb.add_child(IronTheme.make_label(val, 15, IronTheme.INK_PRIMARY, true))
-	vb.add_child(IronTheme.make_label(note, 10, IronTheme.INK_SECONDARY, false, true))
-	return pc
 
 
 func _make_legion_card(
@@ -461,7 +445,7 @@ func _make_legion_card(
 	head.add_child(cmd_opt)
 
 	var btn_exp := Button.new()
-	btn_exp.text = "收起8兵种 ▲" if expanded else "征募/调整兵种 ▼"
+	btn_exp.text = "收起兵种 ▲" if expanded else "征募兵种 ▼"
 	IronTheme.style_button(btn_exp, "default", true)
 	btn_exp.pressed.connect(func() -> void:
 		_expanded_legions[lid] = not expanded
@@ -490,13 +474,17 @@ func _make_legion_card(
 	stats_grid.add_child(_make_stat_cell("月维护", upkeep_str))
 	vb.add_child(stats_grid)
 
-	# 展开的 8 大兵种征募面板
+	# 展开的兵种征募列表：已解锁兵种一行一项，详情放在悬停提示；未解锁兵种合并为一行
 	if expanded:
-		var ugrid := GridContainer.new()
-		ugrid.columns = 2
-		ugrid.add_theme_constant_override("h_separation", 8)
-		ugrid.add_theme_constant_override("v_separation", 8)
+		var ulist := VBoxContainer.new()
+		ulist.add_theme_constant_override("separation", 4)
 		var units_map: Dictionary = leg.get("units", {})
+		var locked_parts: Array[String] = []
+		var fl_now: Dictionary = MilitaryEngine.get_force_limit(_state)
+		var leg_cap_now := MilitaryEngine.get_legion_capacity(leg, _state)
+		var leg_size_now := int(leg.get("size", 0))
+		var fl_cur_now := int(fl_now.get("current", 0))
+		var fl_hard_now := int(fl_now.get("hardCap", 100))
 
 		for utype_var in GameConstants.UNIT_TYPES:
 			var utype := str(utype_var)
@@ -507,160 +495,101 @@ func _make_legion_card(
 			var req_bldg := str(udef.get("requiredBuilding", "manor_hall"))
 			var stage_locked := current_stage_order < int((GameConstants.STAGE_DEFS.get(req_stage, {}) as Dictionary).get("order", 1))
 			var bldg_locked := not built_buildings.has(req_bldg)
+			if (stage_locked or bldg_locked) and count <= 0:
+				var need := ("需%s" % str((WorldLore.STAGE_LORE.get(req_stage, {}) as Dictionary).get("title", req_stage))) if stage_locked else ("需建%s" % str((GameConstants.BUILDING_DEFS.get(req_bldg, {}) as Dictionary).get("name", req_bldg)))
+				locked_parts.append("%s（%s）" % [_unit_display_name(utype), need])
+				continue
 			var is_locked := stage_locked or bldg_locked
 			var rcost: Dictionary = udef.get("recruitCost", {})
-			var fl_now: Dictionary = MilitaryEngine.get_force_limit(_state)
-			var leg_cap_now := MilitaryEngine.get_legion_capacity(leg, _state)
-			var leg_size_now := int(leg.get("size", 0))
-			var fl_cur_now := int(fl_now.get("current", 0))
-			var fl_hard_now := int(fl_now.get("hardCap", 100))
 			var can10 := (not is_locked) and civilians >= 10 and leg_size_now + 10 <= leg_cap_now and fl_cur_now + 10 <= fl_hard_now and IronTheme.can_afford(_state, rcost, 10.0)
 			var can30 := (not is_locked) and civilians >= 30 and leg_size_now + 30 <= leg_cap_now and fl_cur_now + 30 <= fl_hard_now and IronTheme.can_afford(_state, rcost, 30.0)
+			var prev10: Dictionary = {} if is_locked else ActionPreview.preview_recruit(_state, lid, utype, 10)
+			var prev30: Dictionary = {} if is_locked else ActionPreview.preview_recruit(_state, lid, utype, 30)
+			var risks: Array = prev10.get("risks", [])
 
-			var ucard := PanelContainer.new()
-			ucard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			ucard.add_theme_stylebox_override("panel", IronTheme.make_box(
-				IronTheme.BG_VOID if is_locked else IronTheme.BG_INSET,
-				IronTheme.BORDER_SUBTLE if is_locked else IronTheme.BORDER,
-				4,
-				1,
-				8,
-				6
-			))
-			var uv := VBoxContainer.new()
-			uv.add_theme_constant_override("separation", 4)
-			ucard.add_child(uv)
-
-			var utop := HBoxContainer.new()
-			utop.add_theme_constant_override("separation", 5)
-			utop.add_child(IronTheme.make_label(_unit_display_name(utype), 12, IronTheme.INK_MUTED if is_locked else IronTheme.INK_PRIMARY, true))
-			utop.add_child(IronTheme.make_badge(str(ulore.get("role", ""))))
-			var usp := Control.new()
-			usp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			utop.add_child(usp)
-			utop.add_child(IronTheme.make_badge("现编 %d 人" % count, "bronze"))
-			uv.add_child(utop)
-
-			var m_up := float(udef.get("upkeepMagic", 0.0))
-			var ustat := "攻%d · 防%d · 机动%d · 10人维护 %d金/%d粮%s" % [
-				int(udef.get("attack", 0)),
-				int(udef.get("defense", 0)),
-				int(udef.get("mobility", 0)),
-				int(round(float(udef.get("upkeepGold", 0.0)) * 10.0)),
-				int(round(float(udef.get("upkeepFood", 0.0)) * 10.0)),
-				("/%.1f魔" % (m_up * 10.0)) if m_up > 0.0 else "",
-			]
-			uv.add_child(IronTheme.make_label(ustat, 11, IronTheme.INK_SECONDARY))
-
-			# 克制关系
-			var c_flow := HFlowContainer.new()
-			c_flow.add_theme_constant_override("h_separation", 4)
-			var counters: Array = udef.get("counters", [])
-			if counters.size() > 0:
-				var names: Array[String] = []
-				for c in counters:
-					names.append(_unit_display_name(str(c)))
-				c_flow.add_child(IronTheme.make_badge("克：%s" % "、".join(names), "moss"))
-			var countered_by: Array = udef.get("counteredBy", [])
-			if countered_by.size() > 0:
-				var names2: Array[String] = []
-				for c in countered_by:
-					names2.append(_unit_display_name(str(c)))
-				c_flow.add_child(IronTheme.make_badge("惧：%s" % "、".join(names2), "rust"))
-			if c_flow.get_child_count() > 0:
-				uv.add_child(c_flow)
-
-			var t_prof := MilitaryEngine.get_unit_terrain_profile(utype)
-			var t_strong: Array = t_prof.get("strong", [])
-			var t_weak: Array = t_prof.get("weak", [])
-			if not t_strong.is_empty() or not t_weak.is_empty():
-				var t_flow := HFlowContainer.new()
-				t_flow.add_theme_constant_override("h_separation", 4)
-				if not t_strong.is_empty():
-					var s_parts: Array[String] = []
-					for item in t_strong:
-						var t_name := str(WorldLore.TERRAIN_LABELS.get(str(item.terrain), str(item.terrain)))
-						s_parts.append("%s+%d%%" % [t_name, int(item.pct)])
-					t_flow.add_child(IronTheme.make_badge("优：%s" % " ".join(s_parts), "moss"))
-				if not t_weak.is_empty():
-					var w_parts: Array[String] = []
-					for item in t_weak:
-						var t_name := str(WorldLore.TERRAIN_LABELS.get(str(item.terrain), str(item.terrain)))
-						w_parts.append("%s%d%%" % [t_name, int(item.pct)])
-					t_flow.add_child(IronTheme.make_badge("劣：%s" % " ".join(w_parts), "rust"))
-				uv.add_child(t_flow)
-
-			# 底部征募与裁撤按钮
-			var prev10: Dictionary = {}
-			var prev30: Dictionary = {}
-			if not is_locked:
-				prev10 = ActionPreview.preview_recruit(_state, lid, utype, 10)
-				prev30 = ActionPreview.preview_recruit(_state, lid, utype, 30)
-				var mob_d10 := int(prev10.get("mobilityDelta", 0))
-				var mob_txt := (" · 机动%s" % IronTheme.fmt_signed(float(mob_d10))) if mob_d10 != 0 else ""
-				var m_d10 := int(prev10.get("upkeepMagicDelta", 0))
-				var mag_txt := ("/%+d魔" % m_d10) if m_d10 != 0 else ""
-				uv.add_child(IronTheme.make_label(
-					"招10人预计：攻%s 防%s%s · 月维护%s金/%s粮%s" % [
-						IronTheme.fmt_signed(float(prev10.get("attackDelta", 0))),
-						IronTheme.fmt_signed(float(prev10.get("defenseDelta", 0))),
-						mob_txt,
-						IronTheme.fmt_signed(float(prev10.get("upkeepGoldDelta", 0))),
-						IronTheme.fmt_signed(float(prev10.get("upkeepFoodDelta", 0))),
-						mag_txt,
-					],
-					10,
-					IronTheme.MOSS_BRIGHT,
-					false,
-					true
-				))
-				var r_risks: Array = prev10.get("risks", [])
-				if not r_risks.is_empty():
-					uv.add_child(IronTheme.make_label("⚠ %s" % "；".join(r_risks), 10, IronTheme.RUST_BRIGHT, false, true))
-
-			var ufoot := HBoxContainer.new()
-			ufoot.add_theme_constant_override("separation", 4)
-			if is_locked:
-				var lock_txt := ("需%s" % str((WorldLore.STAGE_LORE.get(req_stage, {}) as Dictionary).get("title", req_stage))) if stage_locked else ("需建%s" % str((GameConstants.BUILDING_DEFS.get(req_bldg, {}) as Dictionary).get("name", req_bldg)))
-				ufoot.add_child(IronTheme.make_badge(lock_txt, "rust"))
-			else:
-				ufoot.add_child(IronTheme.make_label("10人：%s" % IronTheme.format_cost(rcost, 10.0), 10, IronTheme.INK_MUTED))
-
-			var fsp := Control.new()
-			fsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			ufoot.add_child(fsp)
+			var row := PanelContainer.new()
+			row.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 4))
+			row.mouse_filter = Control.MOUSE_FILTER_PASS
+			row.tooltip_text = _unit_detail_tooltip(utype, udef)
+			var rh := HBoxContainer.new()
+			rh.add_theme_constant_override("separation", 6)
+			row.add_child(rh)
+			var nm := IronTheme.make_label(("⚠ " if not risks.is_empty() else "") + _unit_display_name(utype), 12, IronTheme.RUST_BRIGHT if not risks.is_empty() else IronTheme.INK_PRIMARY, true)
+			nm.custom_minimum_size = Vector2(96, 0)
+			rh.add_child(nm)
+			rh.add_child(IronTheme.make_badge(str(ulore.get("role", ""))))
+			var cl := IronTheme.make_label("现编 %d 人" % count, 11, IronTheme.BRONZE_BRIGHT if count > 0 else IronTheme.INK_MUTED)
+			cl.custom_minimum_size = Vector2(70, 0)
+			rh.add_child(cl)
+			var cost_lbl := IronTheme.make_label("已停招（%s）" % ("阶段不足" if stage_locked else "缺少建筑") if is_locked else "10人 %s" % IronTheme.format_cost(rcost, 10.0), 10, IronTheme.INK_MUTED)
+			cost_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			rh.add_child(cost_lbl)
 
 			var b10 := Button.new()
 			b10.text = "+10"
 			b10.disabled = not can10
 			if not prev10.is_empty():
 				b10.tooltip_text = _format_recruit_tooltip(10, rcost, prev10)
-			IronTheme.style_button(b10, "primary", true)
+			IronTheme.style_button(b10, "moss", true)
 			b10.pressed.connect(func() -> void: action_requested.emit({ "type": "RECRUIT_UNITS", "legionId": lid, "unitType": utype, "count": 10 }))
-			ufoot.add_child(b10)
+			rh.add_child(b10)
 
 			var b30 := Button.new()
 			b30.text = "+30"
 			b30.disabled = not can30
 			if not prev30.is_empty():
 				b30.tooltip_text = _format_recruit_tooltip(30, rcost, prev30)
-			IronTheme.style_button(b30, "moss", true)
+			IronTheme.style_button(b30, "default", true)
 			b30.pressed.connect(func() -> void: action_requested.emit({ "type": "RECRUIT_UNITS", "legionId": lid, "unitType": utype, "count": 30 }))
-			ufoot.add_child(b30)
+			rh.add_child(b30)
 
 			var bdis := Button.new()
-			bdis.text = "-裁"
+			bdis.text = "裁10"
 			bdis.disabled = count <= 0
-			IronTheme.style_button(bdis, "default", true)
+			bdis.tooltip_text = "遣散至多 10 人回归平民"
+			IronTheme.style_button(bdis, "ghost", true)
 			bdis.pressed.connect(func() -> void: action_requested.emit({ "type": "DISBAND_UNITS", "legionId": lid, "unitType": utype, "count": mini(10, count) }))
-			ufoot.add_child(bdis)
+			rh.add_child(bdis)
+			ulist.add_child(row)
 
-			uv.add_child(ufoot)
-			ugrid.add_child(ucard)
-
-		vb.add_child(ugrid)
+		if not locked_parts.is_empty():
+			ulist.add_child(IronTheme.make_label("尚未解锁：%s" % "、".join(locked_parts), 10, IronTheme.INK_MUTED, false, true))
+		ulist.add_child(IronTheme.make_label("鼠标悬停兵种可查看属性、克制与地形；悬停按钮可查看招募后变化。", 10, IronTheme.INK_MUTED, false, true))
+		vb.add_child(ulist)
 
 	return card
+
+
+func _unit_detail_tooltip(utype: String, udef: Dictionary) -> String:
+	var lines: Array[String] = []
+	var m_up := float(udef.get("upkeepMagic", 0.0))
+	lines.append("攻 %d · 防 %d · 机动 %d · 10人维护 %d金/%d粮%s" % [
+		int(udef.get("attack", 0)), int(udef.get("defense", 0)), int(udef.get("mobility", 0)),
+		int(round(float(udef.get("upkeepGold", 0.0)) * 10.0)), int(round(float(udef.get("upkeepFood", 0.0)) * 10.0)),
+		("/%.1f魔" % (m_up * 10.0)) if m_up > 0.0 else "",
+	])
+	var counters: Array[String] = []
+	for c in udef.get("counters", []):
+		counters.append(_unit_display_name(str(c)))
+	var feared: Array[String] = []
+	for c in udef.get("counteredBy", []):
+		feared.append(_unit_display_name(str(c)))
+	if not counters.is_empty():
+		lines.append("克制：%s" % "、".join(counters))
+	if not feared.is_empty():
+		lines.append("惧怕：%s" % "、".join(feared))
+	var t_prof := MilitaryEngine.get_unit_terrain_profile(utype)
+	var strong: Array[String] = []
+	for item in t_prof.get("strong", []):
+		strong.append("%s+%d%%" % [str(WorldLore.TERRAIN_LABELS.get(str(item.terrain), str(item.terrain))), int(item.pct)])
+	var weak: Array[String] = []
+	for item in t_prof.get("weak", []):
+		weak.append("%s%d%%" % [str(WorldLore.TERRAIN_LABELS.get(str(item.terrain), str(item.terrain))), int(item.pct)])
+	if not strong.is_empty():
+		lines.append("地形优势：%s" % " ".join(strong))
+	if not weak.is_empty():
+		lines.append("地形劣势：%s" % " ".join(weak))
+	return "\n".join(lines)
 
 
 func _format_recruit_tooltip(count: int, rcost: Dictionary, prev: Dictionary) -> String:

@@ -1202,6 +1202,7 @@ func _build_end_month_modal() -> void:
 	var tab_labels := {
 		"map": "前往地图",
 		"territory": "前往领地",
+		"exchange": "前往交易所",
 		"military": "前往军团",
 		"empire": "前往帝国",
 	}

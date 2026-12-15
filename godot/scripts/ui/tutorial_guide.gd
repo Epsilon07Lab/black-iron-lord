@@ -21,6 +21,7 @@ const NAV_SAFE_LEFT := 194.0
 const TAB_LABELS: Dictionary = {
 	"map": "六边形地图",
 	"territory": "领地与建设",
+	"exchange": "黑铁交易所",
 	"military": "军团与人物",
 	"empire": "外交与帝国",
 }
@@ -63,9 +64,9 @@ const STEPS: Array[Dictionary] = [
 		"id": "territory_build",
 		"badge": "领地建设",
 		"title": "领地建设与民生经济",
-		"body": "每座领地区块拥有 6 个建筑槽，可兴建 5 大类 18 种建筑、升至 3 级或拆除返还 50% 木/石/金属。民居提升人口与增长，农田/伐木场/采石场稳固经济，兵营与酒馆则是征兵和招贤的前置。",
+		"body": "每座领地区块拥有 6 个建筑槽，可兴建 5 大类建筑、升至 3 级或拆除返还 50% 木/石/金属。民居提升人口与增长，农田/伐木场/采石场稳固经济，兵营与酒馆则是征兵和招贤的前置。",
 		"objective": "在「领地与建设」页签为庄园或村庄兴建/升级一座建筑。",
-		"tip": "亡灵领地无需口粮消耗，可优先建造兵营或伐木场；下方市场支持应急买卖物资。",
+		"tip": "亡灵领地无需口粮消耗，可优先建造兵营或伐木场；缺物资时可到「黑铁交易所」页签应急买卖，左栏「本月建议」会提示下一步。",
 		"required_tab": "territory",
 		"target_key": "territory_workspace",
 		"optional": false,

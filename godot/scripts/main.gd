@@ -2,7 +2,7 @@ extends Control
 
 # ============================================================================
 # 《黑铁领主》V0.3.1 主场景根控制器（挂载于 res://scenes/main.tscn）
-# - 协调 TitleScreen、战略指挥台（TopBar + 左导航 + 4 工作区 + ChroniclePanel）
+# - 协调 TitleScreen、战略指挥台（TopBar + 左导航 + 5 工作区 + ChroniclePanel）
 # - 协调 GameModals、SaveManager、AiChronicler 与 Toast 消息流
 # ============================================================================
 
@@ -26,8 +26,10 @@ var _desk_root: VBoxContainer
 var _top_bar: TopBar
 var _nav_buttons_box: VBoxContainer
 var _nav_summary_box: VBoxContainer
+var _nav_advice_box: VBoxContainer
 var _hex_map_view: HexMapView
 var _territory_panel: TerritoryPanel
+var _exchange_panel: ExchangePanel
 var _military_panel: MilitaryPanel
 var _empire_panel: EmpirePanel
 var _intel_panel: IntelligencePanel
@@ -36,6 +38,8 @@ var _modals: GameModals
 var _tutorial_guide: TutorialGuide
 var _nav_buttons_by_id: Dictionary = {}
 var _toast_stack: VBoxContainer
+const TOAST_WIDTH: float = 460.0
+const TOAST_MAX: int = 3
 var _skip_end_month_info_reminders: bool = false
 
 
@@ -113,6 +117,13 @@ func _build_root_layout() -> void:
 	_nav_buttons_box.add_theme_constant_override("separation", 5)
 	nav_v.add_child(_nav_buttons_box)
 
+	nav_v.add_child(HSeparator.new())
+
+	# 本月建议：把推进下月前的提醒常驻出来，告诉玩家下一步点哪里
+	_nav_advice_box = VBoxContainer.new()
+	_nav_advice_box.add_theme_constant_override("separation", 6)
+	nav_v.add_child(_nav_advice_box)
+
 	var nav_sp := Control.new()
 	nav_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	nav_v.add_child(nav_sp)
@@ -149,6 +160,11 @@ func _build_root_layout() -> void:
 	_territory_panel.jump_to_map.connect(func() -> void: _set_active_tab("map"))
 	_territory_panel.jump_to_empire.connect(func() -> void: _set_active_tab("empire"))
 	center_margin.add_child(_territory_panel)
+
+	_exchange_panel = ExchangePanel.new()
+	_exchange_panel.action_requested.connect(_dispatch_player_action)
+	_exchange_panel.jump_to_territory.connect(func() -> void: _set_active_tab("territory"))
+	center_margin.add_child(_exchange_panel)
 
 	_military_panel = MilitaryPanel.new()
 	_military_panel.action_requested.connect(_dispatch_player_action)
@@ -235,26 +251,31 @@ func _build_root_layout() -> void:
 	)
 	add_child(_modals)
 
-	# 4. 右下角 Toast 提示容器
-	var toast_anchor := MarginContainer.new()
-	toast_anchor.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	toast_anchor.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	toast_anchor.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	toast_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	toast_anchor.add_theme_constant_override("margin_right", 18)
-	toast_anchor.add_theme_constant_override("margin_bottom", 18)
-	add_child(toast_anchor)
-
+	# 4. 底部居中 Toast 提示容器：落在中央工作区下沿，不遮挡右栏编年史
 	_toast_stack = VBoxContainer.new()
 	_toast_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_stack.add_theme_constant_override("separation", 6)
-	toast_anchor.add_child(_toast_stack)
+	_toast_stack.add_theme_constant_override("separation", 4)
+	_toast_stack.anchor_left = 0.5
+	_toast_stack.anchor_right = 0.5
+	_toast_stack.anchor_top = 1.0
+	_toast_stack.anchor_bottom = 1.0
+	_toast_stack.offset_left = -TOAST_WIDTH * 0.5
+	_toast_stack.offset_right = TOAST_WIDTH * 0.5
+	_toast_stack.offset_bottom = -16.0
+	_toast_stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_toast_stack.alignment = BoxContainer.ALIGNMENT_END
+	add_child(_toast_stack)
 
 
 func _push_toast(kind: String, message: String) -> void:
 	if _toast_stack == null or message.strip_edges().is_empty():
 		return
-	while _toast_stack.get_child_count() >= 4:
+	# 同一条提示连发时只保留一张，最多同时显示 3 张
+	for c in _toast_stack.get_children():
+		if c.has_meta("msg") and str(c.get_meta("msg")) == message:
+			_toast_stack.remove_child(c)
+			c.queue_free()
+	while _toast_stack.get_child_count() >= TOAST_MAX:
 		var oldest := _toast_stack.get_child(0)
 		_toast_stack.remove_child(oldest)
 		oldest.queue_free()
@@ -272,17 +293,19 @@ func _push_toast(kind: String, message: String) -> void:
 		fg = IronTheme.MOSS_BRIGHT
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(260, 0)
+	card.set_meta("msg", message)
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 1, 12, 8))
-	card.add_child(IronTheme.make_label(message, 12, fg, false, true))
+	card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 1, 12, 7))
+	var lbl := IronTheme.make_label(message, 12, fg, false, true)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	card.add_child(lbl)
 	_toast_stack.add_child(card)
 
-	var timer := get_tree().create_timer(3.6)
-	timer.timeout.connect(func() -> void:
-		if is_instance_valid(card):
-			card.queue_free()
-	)
+	var hold := 3.6 if kind != "error" else 5.0
+	var tw := card.create_tween()
+	tw.tween_interval(hold)
+	tw.tween_property(card, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(card.queue_free)
 
 
 func _refresh_saves() -> void:
@@ -331,6 +354,7 @@ func _refresh_desk(force_map_fit: bool) -> void:
 
 	_hex_map_view.visible = _active_tab == "map"
 	_territory_panel.visible = _active_tab == "territory"
+	_exchange_panel.visible = _active_tab == "exchange"
 	_military_panel.visible = _active_tab == "military"
 	_empire_panel.visible = _active_tab == "empire"
 
@@ -339,6 +363,8 @@ func _refresh_desk(force_map_fit: bool) -> void:
 			_hex_map_view.update_view(st, _selected_hex_id, force_map_fit)
 		"territory":
 			_territory_panel.update_view(st, _selected_district_id)
+		"exchange":
+			_exchange_panel.update_view(st)
 		"military":
 			_military_panel.update_view(st)
 		"empire":
@@ -368,18 +394,17 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	IronTheme.clear_children(_nav_buttons_box)
 	IronTheme.clear_children(_nav_summary_box)
 	_nav_buttons_by_id.clear()
+	_rebuild_nav_advice(st)
 
 	var owned_hexes := 0
 	for h_var in st.get("hexes", []):
 		if str((h_var as Dictionary).get("ownerId", "")) == "player":
 			owned_hexes += 1
 
-	var player_legions := 0
 	var total_army := 0
 	for l_var in st.get("legions", []):
 		var l: Dictionary = l_var
 		if str(l.get("ownerId", "")) == "player":
-			player_legions += 1
 			total_army += int(l.get("size", 0))
 
 	var districts_cnt := (st.get("districts", []) as Array).size()
@@ -394,6 +419,7 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	var nav_items: Array = [
 		{ "id": "map", "label": "六边形地图", "tail": "%d格" % owned_hexes },
 		{ "id": "territory", "label": "领地与建设", "tail": "缺粮!" if food_shortage else ("%d区" % districts_cnt) },
+		{ "id": "exchange", "label": "黑铁交易所", "tail": _exchange_nav_tail(st) },
 		{ "id": "military", "label": "军团与人物", "tail": "%d人" % total_army },
 		{ "id": "empire", "label": "外交与帝国", "tail": "可晋升" if stage_ready else ("帝国" if empire_est else stage_badge) },
 	]
@@ -419,18 +445,6 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 		hbar.show_percentage = false
 		_nav_summary_box.add_child(hbar)
 
-	var rep := int(st.get("reputation", 0))
-	_nav_summary_box.add_child(_make_nav_stat("外交信誉", IronTheme.fmt_signed(float(rep))))
-	_nav_summary_box.add_child(_make_nav_stat("领土 / 区块", "%d格 / %d区" % [owned_hexes, districts_cnt]))
-	_nav_summary_box.add_child(_make_nav_stat("现役军团", "%d支 (%d人)" % [player_legions, total_army]))
-
-	var alive_facs := 0
-	for f_var in st.get("factions", []):
-		if bool((f_var as Dictionary).get("alive", false)):
-			alive_facs += 1
-	_nav_summary_box.add_child(_make_nav_stat("存活列强", "%d 国" % alive_facs))
-
-	_nav_summary_box.add_child(HSeparator.new())
 	var race_k := str(st.get("race", "human"))
 	var heir: Dictionary = st.get("heir", {})
 	_nav_summary_box.add_child(IronTheme.make_label("%s · %s" % [str(st.get("lordName", "")), str((WorldLore.RACE_LORE.get(race_k, {}) as Dictionary).get("name", race_k))], 11, IronTheme.INK_PRIMARY, true, true))
@@ -439,17 +453,71 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	_nav_summary_box.add_child(IronTheme.make_label("继承人：%s" % heir_txt, 11, IronTheme.MOSS_BRIGHT if bool(heir.get("registered", false)) else IronTheme.RUST_BRIGHT, false, true))
 
 
-func _make_nav_stat(k: String, v: String) -> HBoxContainer:
-	var hb := HBoxContainer.new()
-	var kl := IronTheme.make_label(k, 11, IronTheme.INK_MUTED)
-	kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hb.add_child(kl)
-	hb.add_child(IronTheme.make_label(v, 11, IronTheme.INK_PRIMARY, true))
-	return hb
+func _rebuild_nav_advice(st: Dictionary) -> void:
+	IronTheme.clear_children(_nav_advice_box)
+	_nav_advice_box.add_child(IronTheme.make_label("本月建议", 12, IronTheme.BRONZE_BRIGHT, true))
+	var reminders := ActionPreview.collect_end_month_reminders(st)
+	if reminders.is_empty():
+		_nav_advice_box.add_child(IronTheme.make_label("诸事妥当，可以点右上角「推进下月」。", 11, IronTheme.MOSS_BRIGHT, false, true))
+		return
+	for i in range(mini(3, reminders.size())):
+		var r: Dictionary = reminders[i]
+		var sev := str(r.get("severity", "info"))
+		var col := IronTheme.RUST_BRIGHT if sev == "danger" else (IronTheme.AMBER if sev == "warning" else IronTheme.INK_SECONDARY)
+		var btn := Button.new()
+		btn.text = "%s ›" % str(r.get("title", ""))
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		btn.tooltip_text = str(r.get("detail", ""))
+		IronTheme.style_button(btn, "ghost", true)
+		btn.add_theme_color_override("font_color", col)
+		var tab_id := str(r.get("tab", ""))
+		btn.pressed.connect(func() -> void:
+			if not tab_id.is_empty():
+				_set_active_tab(tab_id)
+		)
+		_nav_advice_box.add_child(btn)
+	if reminders.size() > 3:
+		_nav_advice_box.add_child(IronTheme.make_label("另有 %d 项，推进下月时一并列出" % (reminders.size() - 3), 10, IronTheme.INK_MUTED, false, true))
 
 
-# ── 游戏流程与动作调度 ────────────────────────────────────────────────────────
-# 可选服务不参与静态依赖解析。缺失时允许下次扫描重试。
+func _notify_stock_month(prev: Dictionary, next: Dictionary) -> void:
+	# 月末行情播报：持仓或交易所已开市时，提示大幅涨跌与分红到账
+	if EconomyEngine.get_stock_exchange_level(next) <= 0:
+		return
+	var next_stocks: Dictionary = next.get("stocks", {}) if next.get("stocks", {}) is Dictionary else {}
+	var moves: Array[String] = []
+	for sid_var in GameConstants.STOCK_ORDER:
+		var sid := str(sid_var)
+		var st: Variant = next_stocks.get(sid, {})
+		if not (st is Dictionary):
+			continue
+		var chg := int((st as Dictionary).get("changePct", 0))
+		if absi(chg) >= 10:
+			moves.append("%s %s%%" % [str((GameConstants.STOCK_DEFS[sid] as Dictionary).name), IronTheme.fmt_signed(float(chg))])
+	var gb: Dictionary = (prev.get("previewLedger", {}) as Dictionary).get("goldBreakdown", {})
+	var div_g := int((gb.get("income", {}) as Dictionary).get("dividends", 0))
+	var parts: Array[String] = []
+	if not moves.is_empty():
+		parts.append("大幅波动：" + "、".join(moves))
+	if div_g > 0:
+		parts.append("季末分红到账 %d 金" % div_g)
+	if not parts.is_empty():
+		_push_toast("info", "交易所 · " + "；".join(parts))
+
+
+func _exchange_nav_tail(st: Dictionary) -> String:
+	if EconomyEngine.get_stock_exchange_level(st) <= 0:
+		return "未开市"
+	var value := 0
+	var stocks: Dictionary = st.get("stocks", {}) if st.get("stocks", {}) is Dictionary else {}
+	for sid in stocks:
+		var sv: Variant = stocks[sid]
+		if sv is Dictionary:
+			value += int((sv as Dictionary).get("shares", 0)) * int((sv as Dictionary).get("price", 0))
+	return "市值%d" % value if value > 0 else "开市"
+
+
 func _get_mod_manager() -> RefCounted:
 	if _mods != null:
 		return _mods
@@ -549,6 +617,8 @@ func _dispatch_player_action(action: Dictionary) -> void:
 		_push_toast("info", notice)
 
 	var act_type := str(action.get("type", ""))
+	if act_type == "END_MONTH":
+		_notify_stock_month(current, next_state)
 	var next_reports: Array = next_state.get("battleReports", []) if next_state.get("battleReports", []) is Array else []
 	_play_action_sfx(act_type, action, current, next_state, prev_report_count, next_reports)
 	if next_reports.size() > prev_report_count:
@@ -830,6 +900,8 @@ func _resolve_tutorial_target(target_key: String) -> Control:
 			return _hex_map_view
 		"territory_workspace":
 			return _territory_panel
+		"exchange_workspace":
+			return _exchange_panel
 		"military_workspace":
 			return _military_panel
 		"empire_workspace":

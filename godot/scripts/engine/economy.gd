@@ -451,6 +451,12 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("垦殖安民")
 				eligible = not (season == "autumn" and int(market.get("food", 100)) <= 85)
 			"maritime_trade":
+				if season == "summer":
+					pct_delta += 3.0
+					reasons.append("夏季航运旺季")
+				elif season == "winter":
+					pct_delta -= 3.0
+					reasons.append("冬季封港")
 				if trade_pacts > 0:
 					pct_delta += float(mini(4, trade_pacts)) * 3.5
 					reasons.append("多国通商畅行")
@@ -496,6 +502,9 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("魔材供给短缺")
 					eligible = false
 			"iron_mining":
+				if season == "spring":
+					pct_delta += 3.0
+					reasons.append("开春动工")
 				if expanded:
 					pct_delta += 7.0
 					reasons.append("开拓新区块")
@@ -516,11 +525,27 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("拆建缩减")
 					eligible = false
 
+		# 行业景气周期：按回合推进的三角波（只用整数取模与四则运算，不消耗随机数）
+		var period := int(def.get("cycleMonths", 0))
+		if period >= 2:
+			var phase := posmod(cur_turn + int(def.get("cycleOffset", 0)), period)
+			var tri := 1.0 - 4.0 * absf(float(phase) / float(period) - 0.5)
+			var cyc := float(def.get("cycleAmp", 0)) * tri
+			pct_delta += cyc
+			if cyc >= 2.5:
+				reasons.append("行业景气上行")
+			elif cyc <= -2.5:
+				reasons.append("行业景气回落")
+
 		pct_delta = clampf(pct_delta, -25.0, 28.0)
 		var next_p := clampi(roundi(float(cur_p) * (1.0 + pct_delta / 100.0)), int(def.minPrice), int(def.maxPrice))
 		if next_p == cur_p and absf(pct_delta) >= 3.0:
 			next_p = clampi(cur_p + (1 if pct_delta > 0.0 else -1), int(def.minPrice), int(def.maxPrice))
 		var real_pct := roundi((float(next_p - cur_p) / float(maxi(1, cur_p))) * 100.0)
+		var history: Array = (st.get("history", []) as Array).duplicate() if st.get("history", []) is Array else []
+		history.append(cur_p)
+		if history.size() > C.STOCK_HISTORY_MONTHS:
+			history = history.slice(history.size() - C.STOCK_HISTORY_MONTHS)
 		stocks[sid] = {
 			"price": next_p,
 			"prevPrice": cur_p,
@@ -529,7 +554,67 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 			"changePct": real_pct,
 			"note": "、".join(reasons.slice(0, 2)) if not reasons.is_empty() else "盘面随市微调",
 			"dividendEligible": eligible and next_p >= base_p,
+			"history": history,
 		}
+
+static func company_profit(state: Dictionary, company: Dictionary) -> int:
+	var sec: Dictionary = C.COMPANY_SECTORS.get(str(company.get("sector", "")), {})
+	if sec.is_empty():
+		return 0
+	var types: Array = sec.buildings
+	var levels := 0
+	for d_var in state.get("districts", []):
+		if not (d_var is Dictionary):
+			continue
+		for b_var in (d_var as Dictionary).get("buildings", []):
+			if b_var is Dictionary and str((b_var as Dictionary).get("type", "")) in types:
+				levels += int((b_var as Dictionary).get("activeLevel", 0))
+	var sdef: Dictionary = C.STOCK_DEFS[str(sec.stockId)]
+	var stocks: Dictionary = state.get("stocks", {}) if state.get("stocks", {}) is Dictionary else {}
+	var sprice := int((stocks.get(str(sec.stockId), {}) as Dictionary).get("price", sdef.basePrice)) if stocks.get(str(sec.stockId), {}) is Dictionary else int(sdef.basePrice)
+	var sentiment := clampf(float(sprice) / float(maxi(1, int(sdef.basePrice))), 0.6, 1.6)
+	return maxi(0, roundi(float(6 + 5 * levels) * sentiment))
+
+static func company_fair_price(state: Dictionary, company: Dictionary) -> int:
+	# 公司公允估值（金）= 创办成本 × 2 + 月利润 × 36；出售 / 回购 p% 股份按估值 × p / 100 计价
+	return C.COMPANY_FOUND_COST * 2 + company_profit(state, company) * 36
+
+static func company_player_income(state: Dictionary) -> Dictionary:
+	var total := 0
+	var items: Array = []
+	for c_var in state.get("companies", []):
+		if not (c_var is Dictionary):
+			continue
+		var c: Dictionary = c_var
+		var gross := company_profit(state, c)
+		var mine := roundi(float(gross) * float(100 - int(c.get("publicPct", 0))) / 100.0)
+		total += mine
+		items.append({"companyId": str(c.get("id", "")), "name": str(c.get("name", "")), "profit": gross, "gold": mine})
+	return {"total": total, "items": items}
+
+static func step_companies_month(state: Dictionary) -> void:
+	var stocks: Dictionary = state.get("stocks", {}) if state.get("stocks", {}) is Dictionary else {}
+	for c_var in state.get("companies", []):
+		if not (c_var is Dictionary):
+			continue
+		var c: Dictionary = c_var
+		var sec: Dictionary = C.COMPANY_SECTORS.get(str(c.get("sector", "")), {})
+		var fair := company_fair_price(state, c)
+		var cur := maxi(1, int(c.get("price", fair)))
+		var next := fair
+		if bool(c.get("listed", false)):
+			# 上市后股价向公允价回归，并跟随同行业股票当月涨跌
+			var sec_chg := int((stocks.get(str(sec.get("stockId", "")), {}) as Dictionary).get("changePct", 0)) if stocks.get(str(sec.get("stockId", "")), {}) is Dictionary else 0
+			next = maxi(1, roundi(float(cur) + float(fair - cur) * 0.35 + float(cur) * float(sec_chg) * 0.005))
+		var history: Array = (c.get("history", []) as Array).duplicate() if c.get("history", []) is Array else []
+		history.append(cur)
+		if history.size() > C.STOCK_HISTORY_MONTHS:
+			history = history.slice(history.size() - C.STOCK_HISTORY_MONTHS)
+		c["history"] = history
+		c["prevPrice"] = cur
+		c["price"] = next
+		c["changePct"] = roundi(float(next - cur) / float(cur) * 100.0)
+		c["profit"] = company_profit(state, c)
 
 static func compute_preview_ledger(state: Dictionary) -> Dictionary:
 	return ledger(state,calculate_district_bonuses(state))
@@ -565,6 +650,8 @@ static func ledger(s,bonuses):
 	var war_tax_g := roundi((float(start) * 0.15 + float(owned) * 4.0) * float(attitude.taxEff)) if war_tax_active else 0
 	var div_info := compute_quarterly_dividends(s)
 	var div_g := int(div_info.total) if bool(div_info.isQuarterEnd) else 0
+	var comp_info := company_player_income(s)
+	var comp_g := int(comp_info.total)
 	var off_up := 0
 	for c in s.roster: off_up += int(c.upkeepGold)
 	var admin_up := maxi(0,owned-10)*(1 if s.empire.hasPrivyCouncil else 3)
@@ -581,7 +668,7 @@ static func ledger(s,bonuses):
 	var bldg_up := int(bonuses.get("buildingUpkeepGold", int(costs.gold)))
 	for k in C.RESOURCE_KEYS:
 		income[k] = roundi(income[k])
-	income["gold"] = terr_g + bldg_g + ind_g + trade_g + trib_g + war_tax_g + div_g
+	income["gold"] = terr_g + bldg_g + ind_g + trade_g + trib_g + war_tax_g + div_g + comp_g
 	costs["gold"] = bldg_up + off_up + army_up + admin_up
 	var net = {}
 	for k in C.RESOURCE_KEYS:
@@ -600,11 +687,12 @@ static func ledger(s,bonuses):
 	var growth = mini(roundi(raw_growth),maxi(0,bonuses.populationCap-start))
 	if shortage: growth = int(start*0.97)-start
 	var gold_breakdown := {
-		"income": {"territory": terr_g, "buildings": bldg_g, "industry": ind_g, "tradePacts": trade_g, "tribute": trib_g, "warTax": war_tax_g, "dividends": div_g},
+		"income": {"territory": terr_g, "buildings": bldg_g, "industry": ind_g, "tradePacts": trade_g, "tribute": trib_g, "warTax": war_tax_g, "dividends": div_g, "companies": comp_g},
 		"expenses": {"buildings": bldg_up, "officers": off_up, "army": army_up, "admin": admin_up},
 		"tradePactCount": int(trade_info.count),
 		"tradePactItems": trade_info.items,
 		"dividendItems": div_info.items if bool(div_info.isQuarterEnd) else [],
+		"companyItems": comp_info.items,
 		"forceLimitMultPct": roundi(fl_mult * 100.0),
 		"taxLevel": tax_lv,
 		"warTaxActive": war_tax_active,

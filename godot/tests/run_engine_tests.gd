@@ -45,9 +45,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (0.5.1 combat balance + dynamic market + stocks + tax policy baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 enlarged map + player companies baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "96b67e0863b748d83bce512c9e8dc79f9b7cbd297485d8e4e29d3af3b7e83bac"
+	var expected = "13e9991e1cce9cebdf3a0d5a7ab0b66a7d04b3ca2d808e9c89dd87fc753b7f87"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -98,7 +98,7 @@ func _calendar():
 	_check(s.districts.size()==2 and s.districts[0].buildings.map(func(b): return b.type)==["manor_hall","housing"],"manor")
 	_check(s.districts[1].buildings[0].type=="farm" and s.previewLedger.populationGrowth==7,"village")
 	_check(s.population.military==40 and s.legions[0].units.archer==10 and s.legions[0].units.light_infantry==30,"guard")
-	_check(s.rngState==3208500598 and s.tavernCandidates.size()==3,"LCG")
+	_check(s.rngState==2974718024 and s.tavernCandidates.size()==3,"LCG")
 	_check(games.undead.previewLedger.consumption.food==0 and games.undead.legions[0].upkeepGold<s.legions[0].upkeepGold,"undead")
 	_check(games.elf.legions[0].attack>s.legions[0].attack and games.giant.legions[0].defense>s.legions[0].defense,"race stats")
 	s.resources.tools = 0
@@ -218,6 +218,43 @@ func _economy():
 	ex_s.pendingEvent = null
 	ex_s = _month(ex_s)
 	_check(int(ex_s.stocks.iron_arms.price) > arms_before and int(ex_s.stocks.maritime_trade.price) < trade_before,"war boosts arms & hurts maritime stock")
+	_check(int(ex_s.stocks.iron_arms.history.back()) == arms_before and int(ex_s.stocks.maritime_trade.history.back()) == trade_before,"stock history records month close")
+	var hist_s = _rich()
+	for _m in range(C.STOCK_HISTORY_MONTHS + 2):
+		hist_s.pendingEvent = null
+		hist_s = _month(hist_s)
+	_check(hist_s.stocks.iron_arms.history.size() == C.STOCK_HISTORY_MONTHS,"stock history capped")
+	var calm_moving := true
+	for sid in C.STOCK_ORDER:
+		var distinct := {}
+		for v in hist_s.stocks[sid].history: distinct[int(v)] = true
+		if distinct.size() < 3: calm_moving = false
+	_check(calm_moving,"peacetime sector cycles keep every stock moving")
+	# 玩家公司：创办、私营利润、上市募资、回购退市
+	var co_s = _rich()
+	_fail(co_s,{"type":"FOUND_COMPANY","sector":"grain"})
+	_active(co_s,"stock_exchange")
+	_fail(co_s,{"type":"FOUND_COMPANY","sector":"bogus"})
+	var co_g0 = int(co_s.resources.gold)
+	co_s = _run(co_s,{"type":"FOUND_COMPANY","sector":"grain","name":"丰禾商号"})
+	_fail(co_s,{"type":"FOUND_COMPANY","sector":"grain"})
+	var co = co_s.companies[0]
+	_check(int(co_s.resources.gold) == co_g0 - C.COMPANY_FOUND_COST and co.name == "丰禾商号" and not co.listed and E.company_profit(co_s, co) > 0,"found company")
+	var co_led = E.compute_preview_ledger(co_s)
+	_check(int(co_led.goldBreakdown.income.companies) == E.company_profit(co_s, co),"private company keeps full profit")
+	_fail(co_s,{"type":"IPO_COMPANY","companyId":co.id,"pct":60})
+	_fail(co_s,{"type":"TRADE_COMPANY","companyId":co.id,"mode":"sell","pct":5})
+	var ipo_g0 = int(co_s.resources.gold)
+	co_s = _run(co_s,{"type":"IPO_COMPANY","companyId":co.id,"pct":25})
+	co = co_s.companies[0]
+	_check(co.listed and int(co.publicPct) == 25 and int(co_s.resources.gold) > ipo_g0,"IPO raises gold")
+	_check(int(E.compute_preview_ledger(co_s).goldBreakdown.income.companies) == roundi(E.company_profit(co_s, co) * 0.75),"listed company shares profit with public")
+	_fail(co_s,{"type":"TRADE_COMPANY","companyId":co.id,"mode":"sell","pct":30})
+	co_s.pendingEvent = null
+	co_s = _month(co_s)
+	_check(co_s.companies[0].history.size() == 1,"company price history recorded")
+	co_s = _run(co_s,{"type":"TRADE_COMPANY","companyId":co.id,"mode":"buyback","pct":25})
+	_check(not co_s.companies[0].listed and int(co_s.companies[0].publicPct) == 0,"full buyback delists company")
 	ex_s.month = 6
 	ex_s.season = "summer"
 	ex_s.stocks.iron_arms.dividendEligible = true
@@ -254,7 +291,7 @@ func _world():
 		for id in H.get_neighbor_ids(h.q,h.r):
 			if id not in queue and H.find_hex(land,id): queue.append(id)
 		i += 1
-	_check(s.hexes.size()==224 and land.size()>=75 and land.size()<=95 and zones.size()==4 and queue.size()==land.size(),"connected")
+	_check(s.hexes.size()==H.MAP_COLS*H.MAP_ROWS and land.size()>=190 and land.size()<=215 and zones.size()==4 and queue.size()==land.size(),"connected")
 	var near = land.filter(func(h): return H.hex_distance(h,{"q":3,"r":3})==1)
 	_check(near.size()==6 and near.all(func(h): return h.explored) and near.filter(func(h): return not h.ownerId).size()==5,"vision")
 	_check(s.factions.size()==8 and land.any(func(h): return not h.explored),"fog")
@@ -460,7 +497,8 @@ func _governance():
 	return T.deserialize_game_state(T.serialize_game_state(s))==s
 
 func _events():
-	var s = _game()
+	var s = _game("human",26) # 0.5.2 扩图后该种子前 10 个月抽到黄昏修道院
+
 	for i in 10:
 		if s.pendingEvent: break
 		s = _month(s)
@@ -973,8 +1011,14 @@ func _saves():
 	leg_old.legions[0].erase("organization")
 	leg_old.legions[0].erase("forcedMarch")
 	leg_old.erase("market")
+	var hist_old = JSON.parse_string(raw)
+	hist_old.stocks.iron_arms.erase("history")
+	var hist_loaded = T.deserialize_game_state(JSON.stringify(hist_old))
+	_check(hist_loaded is Dictionary and hist_loaded.stocks.iron_arms.history == [int(hist_old.stocks.iron_arms.prevPrice)],"legacy stock missing history backfills prevPrice")
 	leg_old.erase("stocks")
+	leg_old.erase("companies")
 	leg_old.erase("taxPolicy")
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
 	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
-	return actions.size()==23
+	_check(leg_loaded is Dictionary and leg_loaded.companies == [],"legacy save missing companies")
+	return actions.size()==26

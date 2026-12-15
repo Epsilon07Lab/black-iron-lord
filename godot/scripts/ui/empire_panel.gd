@@ -106,8 +106,8 @@ func _rebuild() -> void:
 	var header := HBoxContainer.new()
 	var hl := VBoxContainer.new()
 	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hl.add_child(IronTheme.make_label("爵位进阶、帝国枢密院与列强外交", 16, IronTheme.INK_PRIMARY, true))
-	hl.add_child(IronTheme.make_label("从庄园领主晋升至皇帝，统御双大陆列强 · 建立帝国将开启全新的帝国统治纪元", 11, IronTheme.INK_SECONDARY, false, true))
+	hl.add_child(IronTheme.make_label("外交与帝国", 16, IronTheme.INK_PRIMARY, true))
+	hl.add_child(IronTheme.make_label("满足条件即可晋升爵位，称帝后解锁帝国统治；下方可与各国外交。", 11, IronTheme.INK_SECONDARY, false, true))
 	header.add_child(hl)
 	header.add_child(IronTheme.make_badge("外交信誉 %s" % IronTheme.fmt_signed(float(rep)), "bronze"))
 	_content.add_child(header)
@@ -227,7 +227,14 @@ func _rebuild() -> void:
 			adv_row.add_child(ulbl)
 
 		var btn_adv := Button.new()
-		btn_adv.text = "加冕称帝 · 建立帝国" if next_stage == "emperor" else ("晋升为 %s" % str(next_lore.get("title", next_stage)))
+		var unmet := 0
+		for cd_var in checks:
+			if cd_var is Dictionary and not bool((cd_var as Dictionary).get("met", (cd_var as Dictionary).get("ok", false))):
+				unmet += 1
+		if not ready_to_adv and unmet > 0:
+			btn_adv.text = "还差 %d 项条件" % unmet
+		else:
+			btn_adv.text = "加冕称帝 · 建立帝国" if next_stage == "emperor" else ("晋升为 %s" % str(next_lore.get("title", next_stage)))
 		btn_adv.disabled = not ready_to_adv
 		IronTheme.style_button(btn_adv, "primary", false)
 		btn_adv.pressed.connect(func() -> void:
@@ -270,21 +277,16 @@ func _rebuild() -> void:
 	var can_assign_gov := empire_est or int(stage_def.get("order", 1)) >= duke_order
 
 	if not empire_est:
-		var pgrid := GridContainer.new()
-		pgrid.columns = 3
-		pgrid.add_theme_constant_override("h_separation", 8)
-		pgrid.add_theme_constant_override("v_separation", 8)
+		# 称帝前只用一行列出将解锁的内容，详情悬停查看
+		var titles: Array[String] = []
+		var tips: Array[String] = []
 		for priv in IMPERIAL_PRIVILEGES_PREVIEW:
-			var pcard := PanelContainer.new()
-			pcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			pcard.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 9, 7))
-			var pv := VBoxContainer.new()
-			pv.add_theme_constant_override("separation", 3)
-			pv.add_child(IronTheme.make_label(str(priv["title"]), 12, IronTheme.BRONZE_BRIGHT, true))
-			pv.add_child(IronTheme.make_label(str(priv["desc"]), 11, IronTheme.INK_SECONDARY, false, true))
-			pcard.add_child(pv)
-			pgrid.add_child(pcard)
-		emp_body.add_child(pgrid)
+			titles.append(str(priv["title"]))
+			tips.append("%s：%s" % [str(priv["title"]), str(priv["desc"])])
+		var plbl := IronTheme.make_label("称帝后解锁：%s" % " · ".join(titles), 11, IronTheme.INK_SECONDARY, false, true)
+		plbl.mouse_filter = Control.MOUSE_FILTER_PASS
+		plbl.tooltip_text = "\n".join(tips)
+		emp_body.add_child(plbl)
 		if can_assign_gov:
 			emp_body.add_child(HSeparator.new())
 			emp_body.add_child(IronTheme.make_label("总督委任（大公阶段已提前开放）", 12, IronTheme.BRONZE_BRIGHT, true))
@@ -412,9 +414,7 @@ func _rebuild() -> void:
 				vcard.add_child(vh)
 				emp_body.add_child(vcard)
 
-	_content.add_child(emp_sec["panel"])
-
-	# 4. 世界列强与诸侯外交
+	# 4. 世界列强与诸侯外交（称帝前排在帝国预览之前，常用内容优先）
 	var hex_cnt_by_fac: Dictionary = {}
 	for h_var in _state.get("hexes", []):
 		var oid: Variant = (h_var as Dictionary).get("ownerId", null)
@@ -429,7 +429,12 @@ func _rebuild() -> void:
 	else:
 		for f_var in alive_factions:
 			dip_body.add_child(_make_faction_card(f_var as Dictionary, int(hex_cnt_by_fac.get(str((f_var as Dictionary).get("id", "")), 0))))
-	_content.add_child(dip_sec["panel"])
+	if empire_est:
+		_content.add_child(emp_sec["panel"])
+		_content.add_child(dip_sec["panel"])
+	else:
+		_content.add_child(dip_sec["panel"])
+		_content.add_child(emp_sec["panel"])
 
 
 func _build_governor_table(is_emperor: bool) -> VBoxContainer:
@@ -591,20 +596,20 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 			var b_tr := Button.new()
 			b_tr.text = "贸易协定"
 			b_tr.tooltip_text = "签订通商协定：按月获得金币收益（第1-2份100%、3-4份75%、5份及以上50%）并减缓市场物价波动 10%"
-			IronTheme.style_button(b_tr, "steel", true)
+			IronTheme.style_button(b_tr, "default", true)
 			b_tr.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "trade" }))
 			acts.add_child(b_tr)
 
 		if not bool(fac.get("hasAlliance", false)):
 			var b_al := Button.new()
 			b_al.text = "缔结同盟"
-			IronTheme.style_button(b_al, "moss", true)
+			IronTheme.style_button(b_al, "default", true)
 			b_al.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "alliance" }))
 			acts.add_child(b_al)
 
 		var b_vas := Button.new()
 		b_vas.text = "劝降纳贡"
-		IronTheme.style_button(b_vas, "arcane", true)
+		IronTheme.style_button(b_vas, "default", true)
 		b_vas.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "demand_vassal" }))
 		acts.add_child(b_vas)
 

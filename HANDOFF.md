@@ -154,14 +154,22 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.5.1）
+## 7. 本版技术记录（0.6.0）
+
+- **交易所页签与股价历史**：新增 `ExchangePanel`（股市 + 我的公司 + 物资商栈）与 `StockChart`（迷你走势线 / 完整走势图）；`GameState.stocks.<id>.history` 记录近 `STOCK_HISTORY_MONTHS`（24）个月月末收盘价，旧档以 `prevPrice` 补齐；`STOCK_DEFS` 新增 `cycleMonths/cycleOffset/cycleAmp` 三角波行业景气周期及海商冬夏、矿业开春季节项，不消耗 `rngState`。
+- **玩家公司**：`GameState.companies` 每行业至多一家；`TurnEngine` 新增 `FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`（共 26 种指令）；`EconomyEngine.company_profit` = `(6 + 5 × 本行业建筑投产等级) × 同行业股价/基准价（0.6~1.6）`，`company_fair_price` 估值 = `创办成本 × 2 + 月利 × 36`，上市后月末股价向估值回归并跟随同行业股票涨跌；玩家所得计入 `goldBreakdown.income.companies` 与 `companyItems`。
+- **地图扩大与国界线**：`HexMapEngine.COAST` 扩为 24 行 × 20 列（陆地约 203 格），首都与固定资源点重新布置，玩家起点保持轴坐标 `3,3`；旧档沿用存档内地图。`HexCanvas._draw_borders` 仅在归属变化的边上绘制势力色粗线，我方领土加粗并绘制小旗，行动可达高亮内缩；地区视图半径缩为 2 并在玩家未手动平移前随画布尺寸重新取景。
+- **界面精简**：左栏「本月建议」复用 `ActionPreview.collect_end_month_reminders`；新增 `selected` 按钮变体区分状态与操作；领地/军团/外交/地图工具栏与右栏「本月动态」去重折叠；Toast 改为底部居中、最多 3 张、同文去重并淡出。
+- **测试**：120 个月回放校验值重定基线（剔除 `companies` 后与仅扩图版本一致），开局 LCG 固定值与事件种子随扩图更新，新增股价历史、景气周期与公司创办/上市/回购断言。
+
+## 8. 历史技术记录（0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.5.1
 
 - **兵种互克闭环、地形克制与混编协同**：`GameConstants.UNIT_DEFS` 补全 8 兵种严格对称互克，新增 `TERRAIN_UNIT_MODIFIERS` 与 `TERRAIN_PURSUIT_MULT`；`MilitaryEngine._advantage` 升级为双向克制（`0.70 ~ 1.50`），新增 `terrain_unit_summary`、`get_unit_terrain_profile` 与 `combined_arms_summary`（`>=10%` 占比兵种达 2/3+ 种获 `+5%/+10%` 协同），骑兵仅在平原占优且山地/沼泽追击归零，同步接入 `FactionsEngine` 战报、`BattleReportLore`、`ActionPreview`、`HexMapView` 与 `MilitaryPanel`。
 - **四大种族长短板与组织度急行军**：`RACE_MODIFIERS` 与 `RACE_TERRAIN_MODIFIERS` 补全人类/精灵/巨人/亡灵差异化短板与地形适应；军团新增 `organization`（`0~100`）与 `forcedMarch`，`TurnEngine` 新增 `FORCED_MARCH` 指令（本月机动 `+2`，扣除种族对应组织度，当月迷雾遇伏惩罚升至 `-30%`、遭袭野战防御 `-20%`，未急行军时月末按种族/季节/区块休整恢复）。
 - **动态物价、通商递减与金币明细**：`GameState.market` 记录 9 种可交易物资动态指数（`40~200`），`EconomyEngine.quote_market_trade` 按区间均价买涨卖跌、`step_market_month` 月度向季节/战时均衡价回归，`get_market_depth_factor` 按通商协定数减缓波动（最多 `-40%`）；`compute_trade_pact_details` 实装通商收益递减（1–2 份 100%、3–4 份 75%、5 份+ 50%），`TurnLedger.goldBreakdown` 提供全整数分项收支对账并展示于 `TopBar`、`ChroniclePanel`、`TerritoryPanel` 与 `EmpirePanel`。
 - **黑铁交易所股市与税政/战争税**：`BUILDING_DEFS` 新增第 19 种建筑 `stock_exchange`（地方领主 + 市场解锁），`GameState.stocks` 维护 5 只行为驱动股票（波段买卖含滑点与 `2%~5%` 卖出印花税 + 季末景气分红）；`GameState.taxPolicy` 支持 4 档税率与战时 `warTax`，联动 `get_subject_attitude` 5 档臣民态度（影响税收效率、军团士气、苛税降臣属忠诚与低治安民变袭警）；`TurnEngine` 扩展至 23 种指令并保持 `GameState.version == 2` 旧档全字段兼容。
-
-## 8. 历史技术记录（0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.5.0
 

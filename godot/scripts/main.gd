@@ -38,6 +38,8 @@ var _modals: GameModals
 var _tutorial_guide: TutorialGuide
 var _nav_buttons_by_id: Dictionary = {}
 var _toast_stack: VBoxContainer
+const TOAST_WIDTH: float = 460.0
+const TOAST_MAX: int = 3
 var _skip_end_month_info_reminders: bool = false
 
 
@@ -249,26 +251,31 @@ func _build_root_layout() -> void:
 	)
 	add_child(_modals)
 
-	# 4. 右下角 Toast 提示容器
-	var toast_anchor := MarginContainer.new()
-	toast_anchor.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	toast_anchor.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	toast_anchor.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	toast_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	toast_anchor.add_theme_constant_override("margin_right", 18)
-	toast_anchor.add_theme_constant_override("margin_bottom", 18)
-	add_child(toast_anchor)
-
+	# 4. 底部居中 Toast 提示容器：落在中央工作区下沿，不遮挡右栏编年史
 	_toast_stack = VBoxContainer.new()
 	_toast_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_stack.add_theme_constant_override("separation", 6)
-	toast_anchor.add_child(_toast_stack)
+	_toast_stack.add_theme_constant_override("separation", 4)
+	_toast_stack.anchor_left = 0.5
+	_toast_stack.anchor_right = 0.5
+	_toast_stack.anchor_top = 1.0
+	_toast_stack.anchor_bottom = 1.0
+	_toast_stack.offset_left = -TOAST_WIDTH * 0.5
+	_toast_stack.offset_right = TOAST_WIDTH * 0.5
+	_toast_stack.offset_bottom = -16.0
+	_toast_stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_toast_stack.alignment = BoxContainer.ALIGNMENT_END
+	add_child(_toast_stack)
 
 
 func _push_toast(kind: String, message: String) -> void:
 	if _toast_stack == null or message.strip_edges().is_empty():
 		return
-	while _toast_stack.get_child_count() >= 4:
+	# 同一条提示连发时只保留一张，最多同时显示 3 张
+	for c in _toast_stack.get_children():
+		if c.has_meta("msg") and str(c.get_meta("msg")) == message:
+			_toast_stack.remove_child(c)
+			c.queue_free()
+	while _toast_stack.get_child_count() >= TOAST_MAX:
 		var oldest := _toast_stack.get_child(0)
 		_toast_stack.remove_child(oldest)
 		oldest.queue_free()
@@ -286,17 +293,19 @@ func _push_toast(kind: String, message: String) -> void:
 		fg = IronTheme.MOSS_BRIGHT
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(260, 0)
+	card.set_meta("msg", message)
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 1, 12, 8))
-	card.add_child(IronTheme.make_label(message, 12, fg, false, true))
+	card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 1, 12, 7))
+	var lbl := IronTheme.make_label(message, 12, fg, false, true)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	card.add_child(lbl)
 	_toast_stack.add_child(card)
 
-	var timer := get_tree().create_timer(3.6)
-	timer.timeout.connect(func() -> void:
-		if is_instance_valid(card):
-			card.queue_free()
-	)
+	var hold := 3.6 if kind != "error" else 5.0
+	var tw := card.create_tween()
+	tw.tween_interval(hold)
+	tw.tween_property(card, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(card.queue_free)
 
 
 func _refresh_saves() -> void:

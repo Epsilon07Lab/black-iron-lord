@@ -19,10 +19,13 @@
 
 ## 快速开始
 
+1. 前往 [Releases](https://github.com/Epsilon07Lab/black-iron-lord/releases) 下载最新版本的 `BlackIronLord-v<版本号>-win64.exe`（Windows 64 位独立单文件，无需安装 Godot 或其他运行环境）。
+2. 双击直接运行；首次运行如遇 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可。
+
+### 源码运行与开发
+
 1. 下载 [`Godot 4.7.2-stable` 标准版（GDScript，无需 .NET SDK）](https://github.com/godotengine/godot/releases/tag/4.7.2-stable)，解压至 `%LOCALAPPDATA%\Programs\Godot\4.7.2-stable\`（或配置环境变量 `GODOT_BIN`）。
 2. 双击 `启动黑铁领主.bat` 启动（若已导出 `exports\BlackIronLord.exe` 将自动优先运行），或在 Godot 编辑器打开 `godot/project.godot` 按 `F5`。
-
-### 开发与导出
 
 ```powershell
 $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe"

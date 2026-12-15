@@ -97,7 +97,7 @@ black-iron-lord/
 
 ### 4.2 存档校验契约（`godot/scripts/services/save_manager.gd`）
 
-- 存档槽位白名单固定为 `autosave`、`slot_1`、`slot_2`、`slot_3`、`slot_4`，正则校验 `^[a-zA-Z0-9_-]{1,32}$`。
+- 存档槽位只接受 [CONTRACT.md](godot/CONTRACT.md) §4.1 中的固定白名单。列出槽位和读档共用 `TurnEngine.deserialize_save`，一次解析即可取得状态和保存时间。
 - 写入采用 `.tmp` 临时文件 + `DirAccess.rename_absolute` 原子落盘，包装格式 `{ "savedAt", "state" }`（兼容裸 `GameState`）。
 - `GameState.version` 当前固定为 `2`，与 `godot/project.godot` 的 `config/version` 独立演化。
 

@@ -6,19 +6,8 @@ const H = preload("hex_map.gd")
 const E = preload("economy.gd")
 const M = preload("military.gd")
 const F = preload("factions.gd")
-const EVENTS = "res://scripts/content/events_data.gd"
-const HISTORY = "res://scripts/content/chronicle_templates.gd"
-
-static func _content(path,method,args,fallback):
-	if ResourceLoader.exists(path):
-		# A clean --script checkout may lack the global class cache used by ChronicleTemplates.
-		if path == HISTORY:
-			if not ResourceLoader.exists("res://scripts/content/world_lore.gd"): return fallback
-			if not ProjectSettings.get_global_class_list().any(func(item): return item["class"]=="WorldLore"):
-				return fallback
-		var script = ResourceLoader.load(path)
-		if script and script.has_method(method): return script.callv(method,args)
-	return fallback
+const Events = preload("../content/events_data.gd")
+const History = preload("../content/chronicle_templates.gd")
 
 static func _name(value,default_name):
 	var label = value.strip_edges()
@@ -30,17 +19,10 @@ static func _next_id(prefix,items):
 	return prefix+str(index)
 
 static func _tavern(s):
-	var pool = _content(EVENTS,"get_tavern_character_pool",[],null)
-	if pool == null:
-		pool = []
-		for i in 15:
-			pool.append({"id":"guest-"+str(i),"name":"游侠%d" % (i+1),"title":"游侠","race":s.race,
-				"role":"general","command":5,"stewardship":5,"diplomacy":5,"upkeepGold":3,
-				"hireCostGold":30,"injuredMonthsLeft":0,"bio":"","trait":""})
-	pool = pool.filter(func(c): return not C.lookup(s.roster,c.id))
+	var pool = Events.get_tavern_character_pool().filter(func(c): return not C.lookup(s.roster,c.id))
 	s.tavernCandidates = []
 	for i in mini(3,pool.size()):
-		s.tavernCandidates.append(pool.pop_at(floori(C.roll(s)*pool.size())).duplicate(true))
+		s.tavernCandidates.append(pool.pop_at(floori(C.roll(s)*pool.size())))
 
 static func _armies(s):
 	return s.legions.filter(func(l): return l.ownerId == "player")
@@ -278,7 +260,7 @@ static func _diplomacy(s,a):
 					if h.ownerId==f.id:
 						h.ownerId = "player"
 						H.reveal(s.hexes,h)
-				F.check_territories(s)
+				F.eliminate(s,f)
 				return "整合"+f.name
 		return _error("无效臣属指令")
 	var kind = a.get("kind")
@@ -405,7 +387,7 @@ static func _act(s,a):
 	return _error("未知指令")
 
 static func _finish(s,kind):
-	var text = _content(HISTORY,"build_ending_epilogue",[s,kind],{"title":"终局","epilogue":s.manorName+"的篇章至此落幕。"})
+	var text = History.build_ending_epilogue(s,kind)
 	s.ending = {"type":kind,"turn":s.turn,"year":s.year,"month":s.month,"title":text.title,"epilogue":text.epilogue}
 
 static func _apply_delta(s,delta):
@@ -486,8 +468,7 @@ static func _month(s):
 				b.activeLevel = b.level
 				ledger.actionsTaken.append(d.name+"的"+C.BUILDING_DEFS[b.type].name+"竣工")
 	_refresh(s)
-	var text = _content(HISTORY,"build_deterministic_chronicle",[s,ledger],
-		{"headline":"%d年%d月纪事" % [s.year,s.month],"body":s.manorName+"本月人口%d，边境传来军报。"%p.civilians+"；".join(s.lastWorldMoves)})
+	var text = History.build_deterministic_chronicle(s,ledger)
 	s.chronicles.push_front({"id":"month-"+str(s.turn),"turn":s.turn,"year":s.year,"month":s.month,"season":s.season,
 		"source":"deterministic","ledger":ledger,"headline":text.headline,"body":text.body})
 	_ending(s)
@@ -501,7 +482,7 @@ static func _month(s):
 	s.season = C.get_season_by_month(s.month)
 	_tavern(s)
 	_refresh(s,true)
-	s.pendingEvent = _content(EVENTS,"pick_month_event",[s,C.roll.bind(s)],null)
+	s.pendingEvent = Events.pick_month_event(s,C.roll.bind(s))
 	if not _eligible(s): s.pendingEvent = null
 
 static func _reject(state,error):
@@ -509,10 +490,11 @@ static func _reject(state,error):
 
 static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary:
 	if state.ending: return _reject(state,"本局已结束")
+	var end_month = action.get("type")=="END_MONTH"
+	if end_month and state.pendingEvent: return _reject(state,"请先决断月度事件")
 	var s = state.duplicate(true)
 	var notice
-	if action.get("type")=="END_MONTH":
-		if s.pendingEvent: return _reject(state,"请先决断月度事件")
+	if end_month:
 		_month(s)
 		notice = s.chronicles[0].headline
 	else:
@@ -543,54 +525,74 @@ static func _counts(obj,keys):
 	return true
 
 static func deserialize_game_state(raw_json: String) -> Variant:
+	return deserialize_save(raw_json).get("state")
+
+static func deserialize_save(raw_json: String) -> Dictionary:
 	var parser = JSON.new()
-	if parser.parse(raw_json)!=OK: return null
+	if parser.parse(raw_json)!=OK or not parser.data is Dictionary: return {}
 	var parsed = parser.data
-	if not parsed is Dictionary: return null
-	var s = _normalize(parsed.get("state",parsed))
-	if not s is Dictionary or s.get("version")!=2: return null
-	if not s.has_all(["manorName","lordName","reputation","pendingEvent","ending"]): return null
-	if not C.RACE_MODIFIERS.has(s.get("race")) or not C.STAGE_DEFS.has(s.get("stage")): return null
-	if not _counts(s,["seed","turn","year","rngState","month"]) or not s.turn or s.rngState>0xFFFFFFFF: return null
-	if s.month<1 or s.month>12 or s.get("season")!=C.get_season_by_month(s.month): return null
-	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return null
+	var state = parsed.get("state",parsed)
+	if not state is Dictionary or state.get("version")!=2: return {}
+	var saved_at = parsed.get("savedAt",0) if parsed.has("state") else 0
+	if not _count(saved_at): return {}
+	var s = _normalize(state)
+	if not _valid_state(s): return {}
+	return {"state":s,"savedAt":int(saved_at)}
+
+static func _valid_state(s) -> bool:
+	for key in ["manorName","lordName"]:
+		if not s.get(key) is String or s[key].strip_edges().is_empty(): return false
+	if not s.has_all(["reputation","pendingEvent","ending"]): return false
+	if not C.RACE_MODIFIERS.has(s.get("race")) or not C.STAGE_DEFS.has(s.get("stage")): return false
+	if not _counts(s,["seed","turn","year","rngState","month"]) or not s.turn or s.rngState>0xFFFFFFFF: return false
+	if s.month<1 or s.month>12 or s.get("season")!=C.get_season_by_month(s.month): return false
+	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return false
 	for key in ["empire","population","heir","previewLedger"]:
-		if not s.get(key) is Dictionary or s[key].is_empty(): return null
+		if not s.get(key) is Dictionary or s[key].is_empty(): return false
 	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds"]:
-		if not s.get(key) is Array: return null
-	if not s.empire.get("governors") is Array or not s.hexes: return null
-	if not s.empire.has_all(["established","activeDecree","imperialLegionCapBonus","hasPrivyCouncil"]): return null
-	if not s.heir.has_all(["registered","name","title"]): return null
-	if not _counts(s.population,["civilians","military","capacity","order","consecutiveShortageMonths","consecutiveDeficitMonths"]): return null
-	if not _counts(s.previewLedger.get("consumption"),C.RESOURCE_KEYS): return null
-	if not _counts(s.previewLedger.get("income"),C.RESOURCE_KEYS): return null
-	if not s.previewLedger.get("net") is Dictionary or not s.previewLedger.net.has_all(C.RESOURCE_KEYS): return null
+		if not s.get(key) is Array: return false
+	if not s.empire.get("governors") is Array or not s.hexes: return false
+	if not s.empire.has_all(["established","activeDecree","imperialLegionCapBonus","hasPrivyCouncil"]): return false
+	if not s.heir.has_all(["registered","name","title"]): return false
+	if not _counts(s.population,["civilians","military","capacity","order","consecutiveShortageMonths","consecutiveDeficitMonths"]): return false
+	if not _counts(s.previewLedger.get("consumption"),C.RESOURCE_KEYS): return false
+	if not _counts(s.previewLedger.get("income"),C.RESOURCE_KEYS): return false
+	if not s.previewLedger.get("net") is Dictionary or not s.previewLedger.net.has_all(C.RESOURCE_KEYS): return false
+	var tiles = {}
+	for h in s.hexes:
+		if not h is Dictionary or not h.get("q") is int or not h.get("r") is int: return false
+		if h.get("id")!=H.hex_id(h.q,h.r) or not C.NODE_YIELDS.has(h.get("nodeType")): return false
+		if not h.has_all(["terrain","ownerId","districtId","name","garrisonPower"]): return false
+		if tiles.has(h.id): return false
+		tiles[h.id] = h
 	for f in s.factions:
 		if not f is Dictionary or not f.has_all(["id","name","shortName","race","tier","personality","capitalHexId",
 			"alive","opinion","atWarWithPlayer","hasTradePact","hasAlliance","isVassalOfPlayer","vassalLoyalty",
-			"tributeGold","treasury","powerRating"]): return null
+			"tributeGold","treasury","powerRating"]): return false
+		if f.alive and tiles.get(f.capitalHexId,{}).get("ownerId")!=f.id: return false
 	for c in s.roster+s.tavernCandidates:
-		if not c is Dictionary or not c.has_all(["id","name","injuredMonthsLeft","command","stewardship","diplomacy","upkeepGold","hireCostGold"]): return null
+		if not c is Dictionary or not c.has_all(["id","name","injuredMonthsLeft","command","stewardship","diplomacy","upkeepGold","hireCostGold"]): return false
 	for g in s.empire.governors:
-		if not g is Dictionary or not g.has_all(["districtId","characterId","policy","autonomy"]): return null
-	if s.pendingEvent!=null and (not s.pendingEvent is Dictionary or not s.pendingEvent.get("choices") is Array): return null
-	if s.ending!=null and not s.ending is Dictionary: return null
-	var tiles = {}
-	for h in s.hexes:
-		if not h is Dictionary or not h.get("q") is int or not h.get("r") is int: return null
-		if h.get("id")!=H.hex_id(h.q,h.r) or not C.NODE_YIELDS.has(h.get("nodeType")): return null
-		if not h.has_all(["terrain","ownerId","districtId","name","garrisonPower"]): return null
-		tiles[h.id] = h
+		if not g is Dictionary or not g.has_all(["districtId","characterId","policy","autonomy"]): return false
+	for entry in s.chronicles:
+		if not entry is Dictionary or not entry.get("ledger") is Dictionary or not entry.ledger.get("net") is Dictionary: return false
+	if s.pendingEvent!=null:
+		var event = s.pendingEvent
+		if not event is Dictionary or not event.has_all(["id","title"]) or not event.get("choices") is Array or not event.choices: return false
+		for choice in event.choices:
+			if not choice is Dictionary or not choice.has("id") or not choice.get("cost",{}) is Dictionary: return false
+			if not choice.get("outcome") is Dictionary or not choice.outcome.get("summaryText") is String: return false
+	if s.ending!=null and not s.ending is Dictionary: return false
 	for d in s.districts:
-		if not d is Dictionary or d.get("maxBuildings")!=6 or not d.get("buildings") is Array or d.buildings.size()>6: return null
+		if not d is Dictionary or d.get("maxBuildings")!=6 or not d.get("buildings") is Array or d.buildings.size()>6: return false
 		var h = tiles.get(d.get("hexId"))
-		if not h or h.ownerId!="player" or h.districtId!=d.get("id"): return null
+		if not h or h.ownerId!="player" or h.districtId!=d.get("id"): return false
 		for b in d.buildings:
-			if not _counts(b,["monthsLeft","activeLevel","level"]) or not C.BUILDING_DEFS.has(b.get("type")): return null
-			if b.level<1 or b.level>3 or b.activeLevel>b.level: return null
+			if not _counts(b,["monthsLeft","activeLevel","level"]) or not C.BUILDING_DEFS.has(b.get("type")): return false
+			if b.level<1 or b.level>3 or b.activeLevel>b.level: return false
 	for l in s.legions:
-		if not l is Dictionary or not _counts(l.get("units"),C.UNIT_TYPES): return null
-		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale"]): return null
+		if not l is Dictionary or not _counts(l.get("units"),C.UNIT_TYPES): return false
+		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale"]): return false
 		var h = tiles.get(l.get("hexId"))
-		if not h or h.terrain=="ocean": return null
-	return s
+		if not h or h.terrain=="ocean": return false
+	return true

@@ -15,7 +15,6 @@ var _active_tab: String = "map"
 var _selected_hex_id: String = ""
 var _selected_district_id: String = ""
 var _polishing_ids: Dictionary = {}
-var _saves_cache: Array = []
 
 var _title_screen: TitleScreen
 var _desk_root: VBoxContainer
@@ -211,11 +210,17 @@ func _push_toast(kind: String, message: String) -> void:
 
 
 func _refresh_saves() -> void:
-	_saves_cache = _save_manager.list_save_slots()
-	if _title_screen != null:
-		_title_screen.set_saves(_saves_cache)
-	if _modals != null:
-		_modals.refresh_saves(_saves_cache)
+	var saves := _save_manager.list_save_slots()
+	if _game_state == null:
+		_title_screen.set_saves(saves)
+	if _modals.visible:
+		_modals.refresh_saves(saves)
+
+
+func _autosave() -> void:
+	var result := _save_manager.save_game("autosave", _game_state)
+	if not result.ok:
+		_push_toast("error", "自动存档写入失败：%s" % result.error)
 
 
 func _sync_screen_visibility() -> void:
@@ -369,8 +374,7 @@ func _on_start_game(config: Dictionary) -> void:
 	_modals.hide_ending()
 	_modals.hide_event()
 
-	_save_manager.save_game("autosave", created)
-	_refresh_saves()
+	_autosave()
 	_sync_screen_visibility()
 	_push_toast("success", "%s 建领敕令生效，第四纪元 %d年%d月启程。" % [
 		str(created.get("manorName", "")),
@@ -426,11 +430,7 @@ func _dispatch_player_action(action: Dictionary) -> void:
 		or next_state.get("ending", null) != null
 	)
 	if should_autosave:
-		var save_res := _save_manager.save_game("autosave", next_state)
-		if bool(save_res.get("ok", false)):
-			_refresh_saves()
-		else:
-			_push_toast("error", "自动存档写入失败：%s" % str(save_res.get("error", "")))
+		_autosave()
 
 	_refresh_desk(false)
 
@@ -476,8 +476,9 @@ func _on_ai_chronicle_polished(_request_id: int, entry_id: String, result: Dicti
 				updated = true
 				break
 		if updated:
-			_save_manager.save_game("autosave", st)
-			_refresh_saves()
+			_autosave()
+			if _modals.visible:
+				_refresh_saves()
 			_push_toast("success", "皇家编年史已完成外部 AI 润色。")
 	elif result.has("error") and not str(result["error"]).is_empty():
 		_push_toast("info", str(result["error"]))
@@ -490,8 +491,7 @@ func _on_ai_connection_tested(ok: bool, message: String) -> void:
 
 
 func _open_settings(tab: String) -> void:
-	_refresh_saves()
-	_modals.show_settings(tab, _game_state, _saves_cache, _ai_chronicler.config)
+	_modals.show_settings(tab, _game_state, _save_manager.list_save_slots(), _ai_chronicler.config)
 
 
 func _on_save_to_slot(slot_id: String) -> void:
@@ -538,6 +538,9 @@ func _on_delete_slot(slot_id: String) -> void:
 
 func _on_ai_config_saved(next_cfg: Dictionary) -> void:
 	var saved := _ai_chronicler.save_config(next_cfg)
+	if saved.is_empty():
+		_push_toast("error", "无法写入 AI 史官配置。")
+		return
 	_push_toast("success", "外部 AI 史官配置已保存并启用。" if bool(saved.get("enabled", false)) else "AI 史官配置已保存（当前为离线史官模式）。")
 	if _game_state != null:
 		_refresh_desk(false)

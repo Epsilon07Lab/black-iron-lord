@@ -69,7 +69,7 @@ black-iron-lord/
 │   │   ├── ui/                        # 铸铁青铜与羊皮纸战略案台 UI 组件
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
-│   │   │   ├── tutorial_guide.gd      # TutorialGuide：7 步非阻塞交互式新手教程引导浮层
+│   │   │   ├── tutorial_guide.gd      # TutorialGuide：8 步非阻塞交互式新手教程引导浮层
 │   │   │   ├── top_bar.gd             # TopBar：年月季节、11 项资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：区块切换、6 槽建升拆与领地商栈
 │   │   │   ├── military_panel.gd      # MilitaryPanel：六维军团、8 兵种征募、酒馆与继承人
@@ -148,6 +148,7 @@ node tools/check-release-notes.mjs
 
 ## 7. 本版技术记录（0.4.0）
 
-- **交互式新手教程引导**：新增 `godot/scripts/ui/tutorial_guide.gd`（7 步非阻塞引导浮层、脉冲目标高亮、页签跳转、标题栏拖拽、收起胶囊与弹窗抑制），并在 `top_bar.gd`、`title_screen.gd` 与 `main.gd` 接入开关及生命周期回调；状态独立持久化于 `user://tutorial_config.json`（`.tmp` 原子写入），不改动 `GameState` v2 与 120 个月确定性重放。
-- **路线图与自动发版流水线**：在 `docs/ROADMAP.md` 补充 1.0 目标与里程碑规划；更新 `.github/workflows/release.yml`，推送 `vX.Y.Z` 标签后直接正式发布 GitHub Release 并发送飞书通知。
-- **验证与发版检查**：通过 Godot 4.7.2-stable headless 导入、确定性引擎回归测试、主场景加载退出以及 `node tools/check-release-notes.mjs 0.4.0` 校验。
+- **交互式新手教程引导**：新增 `godot/scripts/ui/tutorial_guide.gd`（8 步非阻塞引导浮层、脉冲目标高亮、页签跳转、标题栏拖拽、收起胶囊与弹窗抑制），并在 `top_bar.gd`、`title_screen.gd` 与 `main.gd` 接入开关及生命周期回调；状态独立持久化于 `user://tutorial_config.json`（`.tmp` 原子写入）。
+- **情报官军情与单场战报**：新增 `battle_report_lore.gd`、`intelligence_panel.gd` 及 `modals.gd` 单场战报弹窗，在 `FactionsEngine.invade` 统一快照记录玩家交战/占领战报至 `GameState.battleReports`（旧档缺失按空历史兼容，不改动 `version: 2` 与 120 个月重放）。
+- **世界观暗史、隐藏剧情链与彩蛋**：扩充 `world_lore.gd` 势力/建筑/法令注脚、`events_data.gd` 四层确定性事件抽取与开发组彩蛋角色（附专属经济/军事/外交/基建能力）及 `chronicle_templates.gd` 卷末密注与密档补遗。
+- **路线图与自动发版**：更新 `docs/ROADMAP.md` 的 1.0 目标与里程碑，并将 `.github/workflows/release.yml` 改为推送 `vX.Y.Z` 标签后直接正式发布 GitHub Release 并发送飞书通知；通过 Godot 4.7.2-stable headless 导入、回归测试、主场景加载与 `check-release-notes.mjs 0.4.0` 校验。

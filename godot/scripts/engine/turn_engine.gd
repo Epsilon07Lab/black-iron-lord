@@ -66,6 +66,8 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 		"resources":{"gold":260,"food":180,"wood":100,"stone":80,"metal":32,"gems":6,
 			"magicMaterials":16,"herbs":20,"tools":4,"weapons":20,"relics":0},
 		"market":C.default_market(),
+		"stocks":C.default_stocks(),
+		"taxPolicy":C.default_tax_policy(),
 		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
@@ -434,6 +436,60 @@ static func _act(s,a):
 				int(q.endIndex),
 			]
 		"DIPLOMACY_ACTION","VASSAL_ACTION": return _diplomacy(s,a)
+		"TRADE_STOCK":
+			if E.get_stock_exchange_level(s) <= 0:
+				return _error("须先建成并投产「黑铁交易所」")
+			var sid := str(a.get("stockId", ""))
+			var mode := str(a.get("mode", ""))
+			if not C.STOCK_DEFS.has(sid) or not _count(a.get("shares")) or int(a.shares) <= 0:
+				return _error("股票或股数无效")
+			var sh := int(a.shares)
+			if not (s.get("stocks") is Dictionary):
+				s["stocks"] = C.default_stocks()
+			var st: Dictionary = s.stocks.get(sid, C.default_stocks()[sid])
+			var cur_sh := int(st.get("shares", 0))
+			if mode == "buy":
+				if cur_sh + sh > C.STOCK_MAX_SHARES:
+					return _error("单只股票最多持有 %d 股" % C.STOCK_MAX_SHARES)
+			elif mode == "sell":
+				if cur_sh < sh:
+					return _error("持有股数不足")
+			else:
+				return _error("交易方式无效")
+			var q := E.quote_stock_trade(s, sid, mode, sh)
+			if not bool(q.get("ok", false)):
+				return _error("交易报价失败")
+			var sdef: Dictionary = C.STOCK_DEFS[sid]
+			if mode == "buy":
+				if not _pay(s, {"gold": int(q.netGold)}):
+					return _error("国库金币不足")
+				var total_cost := cur_sh * int(st.get("avgCost", 0)) + int(q.netGold)
+				var next_sh := cur_sh + sh
+				st["shares"] = next_sh
+				st["avgCost"] = roundi(float(total_cost) / float(maxi(1, next_sh)))
+				st["price"] = int(q.endPrice)
+				s.stocks[sid] = st
+				return "买入 %s %d 股（耗 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.startPrice), int(q.endPrice)]
+			var next_sh := cur_sh - sh
+			s.resources.gold += int(q.netGold)
+			st["shares"] = next_sh
+			if next_sh <= 0:
+				st["avgCost"] = 0
+			st["price"] = int(q.endPrice)
+			s.stocks[sid] = st
+			return "卖出 %s %d 股（实得 %d 金，扣印花税 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.feeGold), int(q.startPrice), int(q.endPrice)]
+		"SET_TAX_POLICY":
+			var lv := str(a.get("level", ""))
+			if not C.TAX_LEVELS.has(lv):
+				return _error("无效税率档位")
+			var war_tax := bool(a.get("warTax", false))
+			if war_tax:
+				var at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
+				if not at_war:
+					return _error("须处于交战状态方可征收战争税")
+			s["taxPolicy"] = {"level": lv, "warTax": war_tax}
+			var tdef: Dictionary = C.TAX_LEVELS[lv]
+			return "调整税政为「%s」%s" % [str(tdef.name), "并加征战争税" if war_tax else ""]
 		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
 	return _error("未知指令")
 
@@ -521,11 +577,17 @@ static func _month(s):
 	p.consecutiveDeficitMonths = p.consecutiveDeficitMonths+1 if deficit else 0
 	for c in s.roster: c.injuredMonthsLeft = maxi(0,c.injuredMonthsLeft-1-int(labs>0))
 	var apxia_morale = 3 if _has_active_officer(s, "egg_char_apxia") else 0
+	var att_morale := int(E.get_subject_attitude(int(round(float(p.order)))).moraleDelta)
 	for l in _armies(s):
 		var penalty = (10 if deficit else 0)+(12 if ledger.foodShortage else 0)
 		if short_magic and (l.units.mage or l.units.special): penalty += 15
-		l.morale = clampi(l.morale+mini(10,labs*4)+apxia_morale-penalty,0,100)
+		l.morale = clampi(l.morale+mini(10,labs*4)+apxia_morale+att_morale-penalty,0,100)
 	s.lastWorldMoves = F.step_factions_month(s,C.roll.bind(s))
+	E.step_stocks_month(s, ledger)
+	if s.get("taxPolicy") is Dictionary and bool(s.taxPolicy.get("warTax", false)):
+		var still_at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
+		if not still_at_war:
+			s.taxPolicy["warTax"] = false
 	for l in s.legions:
 		if bool(l.get("forcedMarch", false)):
 			continue
@@ -629,6 +691,30 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 				s.market[k] = 100
 			else:
 				s.market[k] = clampi(int(s.market[k]), C.MARKET_MIN_INDEX, C.MARKET_MAX_INDEX)
+	if not (s.get("stocks") is Dictionary):
+		s["stocks"] = C.default_stocks()
+	else:
+		var def_stocks := C.default_stocks()
+		for sid in C.STOCK_ORDER:
+			if not (s.stocks.get(sid) is Dictionary):
+				s.stocks[sid] = def_stocks[sid]
+			else:
+				var st: Dictionary = s.stocks[sid]
+				var sdef: Dictionary = C.STOCK_DEFS[sid]
+				st["price"] = clampi(int(st.get("price", sdef.basePrice)), int(sdef.minPrice), int(sdef.maxPrice))
+				st["prevPrice"] = clampi(int(st.get("prevPrice", st["price"])), int(sdef.minPrice), int(sdef.maxPrice))
+				st["shares"] = clampi(int(st.get("shares", 0)), 0, C.STOCK_MAX_SHARES)
+				st["avgCost"] = maxi(0, int(st.get("avgCost", 0)))
+				st["changePct"] = int(st.get("changePct", 0))
+				st["note"] = str(st.get("note", "初登牌价，交投平稳"))
+				st["dividendEligible"] = bool(st.get("dividendEligible", true))
+	if not (s.get("taxPolicy") is Dictionary):
+		s["taxPolicy"] = C.default_tax_policy()
+	else:
+		var tlv := str(s.taxPolicy.get("level", "normal"))
+		if not C.TAX_LEVELS.has(tlv): tlv = "normal"
+		s.taxPolicy["level"] = tlv
+		s.taxPolicy["warTax"] = bool(s.taxPolicy.get("warTax", false))
 	if s.get("legions") is Array:
 		for l in s.legions:
 			if l is Dictionary:
@@ -646,6 +732,8 @@ static func _valid_state(s) -> bool:
 	if s.month<1 or s.month>12 or s.get("season")!=C.get_season_by_month(s.month): return false
 	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return false
 	if not s.get("market") is Dictionary: return false
+	if not s.get("stocks") is Dictionary: return false
+	if not s.get("taxPolicy") is Dictionary: return false
 	for key in ["empire","population","heir","previewLedger"]:
 		if not s.get(key) is Dictionary or s[key].is_empty(): return false
 	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds","battleReports","raidWarnings"]:

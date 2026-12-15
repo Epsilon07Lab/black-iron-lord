@@ -133,6 +133,7 @@ const BUILDING_DEFS: Dictionary = {
 	"housing": {"type":"housing","category":"civic","name":"民居","cost":{"gold":16,"wood":10,"stone":6},"produces":{},"shortEffect":"每月增员5/9/14，扩容40/75/120","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":1,"popCapBonus":40,"popGrowthPerMonth":5,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"tavern": {"type":"tavern","category":"civic","name":"酒馆","cost":{"gold":28,"wood":14,"stone":6},"produces":{"gold":10},"shortEffect":"延揽人才","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"出售宝石商品","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
+	"stock_exchange": {"type":"stock_exchange","category":"civic","name":"黑铁交易所","cost":{"gold":90,"wood":24,"stone":24,"metal":8},"produces":{"gold":12},"shortEffect":"解锁股市交易，升级降印花税并增印花收益","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","requiredBuilding":"market","uniquePerDistrict":true},
 	"barracks": {"type":"barracks","category":"military","name":"兵营","cost":{"gold":30,"wood":16,"stone":8},"produces":{},"shortEffect":"训练步兵、枪兵与重装兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":8,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"archery_range": {"type":"archery_range","category":"military","name":"靶场与马厩","cost":{"gold":36,"wood":18,"stone":6},"produces":{},"shortEffect":"训练弓弩兵、骑兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"city_wall": {"type":"city_wall","category":"military","name":"城墙","cost":{"gold":50,"wood":12,"stone":35},"produces":{},"shortEffect":"加强防御和治安","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":85,"requiredStage":"manor_lord","uniquePerDistrict":true},
@@ -219,6 +220,33 @@ const SEATS: Array = [
 	["isles","安纳拉海商","海商","#298e96","goblin","tribe","金帆","mercantile",11,5]
 ]
 
+const STOCK_ORDER: Array = [
+	"iron_arms",
+	"grain_guild",
+	"maritime_trade",
+	"arcane_spire_co",
+	"iron_mining"
+]
+
+const STOCK_MAX_SHARES: int = 200
+
+const STOCK_DEFS: Dictionary = {
+	"iron_arms": {"id":"iron_arms","name":"弗利茨黑铁军工","sector":"军工","basePrice":40,"minPrice":14,"maxPrice":120,"desc":"承接列强战备与黑铁军械订单，战火愈烈行情愈高。"},
+	"grain_guild": {"id":"grain_guild","name":"丰穗粮商会","sector":"农粮","basePrice":25,"minPrice":9,"maxPrice":75,"desc":"掌控双陆谷仓与粮道，严冬缺粮时走强、秋收丰稔时回落。"},
+	"maritime_trade": {"id":"maritime_trade","name":"百舌海商联合","sector":"商贸","basePrice":35,"minPrice":12,"maxPrice":105,"desc":"仰赖多国通商与和平商路，最惧宣战断商与战争苛税。"},
+	"arcane_spire_co": {"id":"arcane_spire_co","name":"星辉魔导行会","sector":"魔导","basePrice":55,"minPrice":20,"maxPrice":165,"desc":"主营魔晶法器与秘术工坊，受抑魔肃清令与魔材短缺压制。"},
+	"iron_mining": {"id":"iron_mining","name":"寒铁矿业托拉斯","sector":"矿建","basePrice":30,"minPrice":11,"maxPrice":90,"desc":"专营采矿冶铁与大型土木基建，拓荒扩建潮中持续受益。"}
+}
+
+const TAX_LEVEL_ORDER: Array = ["low", "normal", "high", "extortion"]
+
+const TAX_LEVELS: Dictionary = {
+	"low": {"id":"low","name":"轻徭薄赋","taxMult":0.80,"orderDelta":3,"growthMult":1.10,"vassalLoyaltyDelta":0,"summary":"税收 -20%，治安 +3/月，人口增长 +10%"},
+	"normal": {"id":"normal","name":"常规税率","taxMult":1.00,"orderDelta":0,"growthMult":1.00,"vassalLoyaltyDelta":0,"summary":"标准赋税与民心平衡"},
+	"high": {"id":"high","name":"重税征敛","taxMult":1.25,"orderDelta":-3,"growthMult":0.90,"vassalLoyaltyDelta":0,"summary":"税收 +25%，治安 -3/月，人口增长 -10%"},
+	"extortion": {"id":"extortion","name":"苛捐杂税","taxMult":1.50,"orderDelta":-6,"growthMult":0.75,"vassalLoyaltyDelta":-1,"summary":"税收 +50%，治安 -6/月，增长 -25%，臣属忠诚 -1/月"}
+}
+
 static func get_season_by_month(month: int) -> String:
 	if month < 1 or month > 12: return ""
 	if month < 3 or month == 12: return "winter"
@@ -238,6 +266,25 @@ static func default_market() -> Dictionary:
 	for k in TRADABLE_RESOURCES:
 		m[k] = 100
 	return m
+
+static func default_stocks() -> Dictionary:
+	var s := {}
+	for k in STOCK_ORDER:
+		var def: Dictionary = STOCK_DEFS[k]
+		var bp := int(def.basePrice)
+		s[k] = {
+			"price": bp,
+			"prevPrice": bp,
+			"shares": 0,
+			"avgCost": 0,
+			"changePct": 0,
+			"note": "初登牌价，交投平稳",
+			"dividendEligible": true
+		}
+	return s
+
+static func default_tax_policy() -> Dictionary:
+	return {"level": "normal", "warTax": false}
 
 static func roll(state: Dictionary) -> float:
 	state.rngState = (1664525 * int(state.rngState) + 1013904223) & 0xFFFFFFFF

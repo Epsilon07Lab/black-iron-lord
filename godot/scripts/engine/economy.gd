@@ -236,6 +236,301 @@ static func compute_trade_pact_details(state: Dictionary) -> Dictionary:
 		})
 	return {"total": total, "count": items.size(), "items": items}
 
+static func get_subject_attitude(order_val: int) -> Dictionary:
+	if order_val >= 85:
+		return {"id":"devoted","label":"爱戴拥护","taxEff":1.05,"moraleDelta":1,"variant":"moss","desc":"民心归附，税收征稽顺畅（+5%）"}
+	if order_val >= 65:
+		return {"id":"content","label":"安居乐业","taxEff":1.00,"moraleDelta":0,"variant":"bronze","desc":"秩序安定，税赋按章足额缴纳"}
+	if order_val >= 45:
+		return {"id":"grumbling","label":"颇有怨言","taxEff":1.00,"moraleDelta":0,"variant":"amber","desc":"民间已有议论，若再加税恐生流寇"}
+	if order_val >= 25:
+		return {"id":"resentful","label":"民怨沸腾","taxEff":0.85,"moraleDelta":-2,"variant":"rust","desc":"抗税逃役频发（税收 -15%），治安持续恶化"}
+	return {"id":"rebellious","label":"濒临叛乱","taxEff":0.70,"moraleDelta":-4,"variant":"rust","desc":"各地骚乱四起（税收 -30%），军心亦受动摇"}
+
+static func get_stock_exchange_level(state: Dictionary) -> int:
+	var best := 0
+	for d_var in state.get("districts", []):
+		if not (d_var is Dictionary):
+			continue
+		for b_var in (d_var as Dictionary).get("buildings", []):
+			if not (b_var is Dictionary):
+				continue
+			var b: Dictionary = b_var
+			if str(b.get("type", "")) == "stock_exchange":
+				best = maxi(best, int(b.get("activeLevel", 0)))
+	return best
+
+static func get_stock_fee_rate(state: Dictionary) -> float:
+	var lv := get_stock_exchange_level(state)
+	if lv >= 3: return 0.02
+	if lv == 2: return 0.03
+	return 0.05
+
+static func quote_stock_trade(state: Dictionary, stock_id: String, mode: String, shares: int) -> Dictionary:
+	if not C.STOCK_DEFS.has(stock_id) or shares <= 0 or not (mode in ["buy", "sell"]):
+		return {"ok": false}
+	var def: Dictionary = C.STOCK_DEFS[stock_id]
+	var stocks: Dictionary = state.get("stocks", {}) if state.get("stocks", {}) is Dictionary else {}
+	var st: Dictionary = stocks.get(stock_id, {}) if stocks.get(stock_id, {}) is Dictionary else {}
+	var min_p := int(def.minPrice)
+	var max_p := int(def.maxPrice)
+	var start_p := clampi(int(st.get("price", def.basePrice)), min_p, max_p)
+	var shift_pct := float(shares) * 0.002
+	var end_p := start_p
+	if mode == "buy":
+		end_p = clampi(roundi(float(start_p) * (1.0 + shift_pct)), min_p, max_p)
+	else:
+		end_p = clampi(roundi(float(start_p) * maxf(0.5, 1.0 - shift_pct)), min_p, max_p)
+	var avg_p := (float(start_p) + float(end_p)) / 2.0
+	var gross := maxi(1, roundi(avg_p * float(shares)))
+	var fee_rate := get_stock_fee_rate(state)
+	var fee_gold := 0
+	var net_gold := gross
+	if mode == "sell":
+		fee_gold = maxi(1, roundi(float(gross) * fee_rate)) if gross > 1 else 0
+		net_gold = maxi(1, gross - fee_gold)
+	return {
+		"ok": true,
+		"stockId": stock_id,
+		"startPrice": start_p,
+		"endPrice": end_p,
+		"grossGold": gross,
+		"feeGold": fee_gold,
+		"feePct": roundi(fee_rate * 100.0),
+		"netGold": net_gold,
+	}
+
+static func compute_quarterly_dividends(state: Dictionary) -> Dictionary:
+	var m := int(state.get("month", 3))
+	var is_q := m in [3, 6, 9, 12]
+	var stocks: Dictionary = state.get("stocks", {}) if state.get("stocks", {}) is Dictionary else {}
+	var items: Array = []
+	var total := 0
+	for sid_var in C.STOCK_ORDER:
+		var sid := str(sid_var)
+		var def: Dictionary = C.STOCK_DEFS[sid]
+		var st: Dictionary = stocks.get(sid, {}) if stocks.get(sid, {}) is Dictionary else {}
+		var sh := int(st.get("shares", 0))
+		var price := int(st.get("price", def.basePrice))
+		var eligible := bool(st.get("dividendEligible", true)) and price >= int(def.basePrice)
+		if sh > 0 and eligible:
+			var div_g := maxi(1, roundi(float(sh) * float(price) * 0.025))
+			total += div_g
+			items.append({"stockId": sid, "name": str(def.name), "gold": div_g})
+	return {"isQuarterEnd": is_q, "total": total, "items": items}
+
+static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> void:
+	if not (state.get("stocks") is Dictionary):
+		state["stocks"] = C.default_stocks()
+	var stocks: Dictionary = state["stocks"]
+	var turn_actions: Array = state.get("turnActions", []) if state.get("turnActions", []) is Array else []
+	var market: Dictionary = state.get("market", {}) if state.get("market", {}) is Dictionary else {}
+	var tax_pol: Dictionary = state.get("taxPolicy", C.default_tax_policy()) if state.get("taxPolicy", {}) is Dictionary else C.default_tax_policy()
+	var tax_lv := str(tax_pol.get("level", "normal"))
+	var war_tax := bool(tax_pol.get("warTax", false))
+	var decree := str((state.get("empire", {}) as Dictionary).get("activeDecree", ""))
+	var season := str(state.get("season", "spring"))
+	var active_wars := 0
+	var trade_pacts := 0
+	var alliances := 0
+	for f_var in state.get("factions", []):
+		if not (f_var is Dictionary):
+			continue
+		var f: Dictionary = f_var
+		if not bool(f.get("alive", false)):
+			continue
+		if bool(f.get("atWarWithPlayer", false)):
+			active_wars += 1
+		elif bool(f.get("hasTradePact", false)):
+			trade_pacts += 1
+		if bool(f.get("hasAlliance", false)):
+			alliances += 1
+
+	var cur_turn := int(state.get("turn", 1))
+	var battles_this_turn := 0
+	for r_var in state.get("battleReports", []):
+		if r_var is Dictionary and int((r_var as Dictionary).get("turn", 0)) == cur_turn and str((r_var as Dictionary).get("kind", "")) == "battle":
+			battles_this_turn += 1
+
+	var war_declared := false
+	var peace_made := false
+	var recruited := false
+	var disbanded := false
+	var built_military := false
+	var built_farm := false
+	var built_trade := false
+	var built_magic := false
+	var built_infra := false
+	var demolished := false
+	var expanded := false
+	var explored_ruin := false
+	var any_build := false
+	for act_var in turn_actions:
+		var a := str(act_var)
+		if "宣战" in a: war_declared = true
+		if "议和" in a: peace_made = true
+		if a.begins_with("招募"): recruited = true
+		if a.begins_with("遣散"): disbanded = true
+		if "开辟新区块" in a: expanded = true
+		if "拆除" in a: demolished = true
+		if "探索" in a or "古代遗物" in a: explored_ruin = true
+		if "开建" in a or "升级" in a:
+			any_build = true
+			if "兵营" in a or "锻造厂" in a or "靶场" in a or "城墙" in a: built_military = true
+			if "农场" in a: built_farm = true
+			if "市场" in a or "黑铁交易所" in a: built_trade = true
+			if "法师塔" in a or "炼金室" in a: built_magic = true
+			if "矿场" in a or "采石场" in a or "工坊" in a: built_infra = true
+
+	var net_food := int((ledger_data.get("net", {}) as Dictionary).get("food", 0))
+	var food_short := bool(ledger_data.get("foodShortage", false))
+	var net_magic := int((ledger_data.get("net", {}) as Dictionary).get("magicMaterials", 0))
+
+	for sid_var in C.STOCK_ORDER:
+		var sid := str(sid_var)
+		var def: Dictionary = C.STOCK_DEFS[sid]
+		var st: Dictionary = stocks.get(sid, {}) if stocks.get(sid, {}) is Dictionary else {}
+		var base_p := int(def.basePrice)
+		var cur_p := clampi(int(st.get("price", base_p)), int(def.minPrice), int(def.maxPrice))
+		var pct_delta := (float(base_p - cur_p) / float(maxi(1, base_p))) * 12.0
+		var reasons: Array[String] = []
+		var eligible := true
+
+		match sid:
+			"iron_arms":
+				if active_wars > 0:
+					pct_delta += float(mini(3, active_wars)) * 4.5
+					reasons.append("列强战事军械需求")
+				if war_declared:
+					pct_delta += 9.0
+					reasons.append("新开战端")
+				if battles_this_turn > 0:
+					pct_delta += float(mini(3, battles_this_turn)) * 4.0
+					reasons.append("前线交锋消耗")
+				if recruited:
+					pct_delta += 4.0
+					reasons.append("扩军征募")
+				if built_military:
+					pct_delta += 5.0
+					reasons.append("扩建军工")
+				if decree == "iron_mobilization":
+					pct_delta += 6.0
+					reasons.append("黑铁总动员")
+				if war_tax and active_wars > 0:
+					pct_delta += 3.0
+				if peace_made:
+					pct_delta -= 8.0
+					reasons.append("停战减产")
+				if disbanded:
+					pct_delta -= 4.0
+					reasons.append("裁撤军备")
+				if active_wars == 0 and battles_this_turn == 0 and not recruited:
+					pct_delta -= 2.5
+					eligible = cur_p >= base_p and not peace_made
+			"grain_guild":
+				if season == "winter":
+					pct_delta += 7.0
+					reasons.append("严冬粮价走高")
+				elif season == "autumn":
+					pct_delta -= 6.0
+					reasons.append("秋收谷贱")
+				if food_short or net_food < 0:
+					pct_delta += 8.0
+					reasons.append("领地余粮告急")
+				if int(market.get("food", 100)) >= 115:
+					pct_delta += 5.0
+					reasons.append("粮市紧俏")
+				elif int(market.get("food", 100)) <= 80:
+					pct_delta -= 6.0
+					reasons.append("抛粮压价")
+				if built_farm:
+					pct_delta += 4.0
+					reasons.append("兴修农田")
+				if decree == "pax_cultivation":
+					pct_delta += 5.0
+					reasons.append("垦殖安民")
+				eligible = not (season == "autumn" and int(market.get("food", 100)) <= 85)
+			"maritime_trade":
+				if trade_pacts > 0:
+					pct_delta += float(mini(4, trade_pacts)) * 3.5
+					reasons.append("多国通商畅行")
+				if alliances > 0:
+					pct_delta += 2.5
+				if built_trade:
+					pct_delta += 6.0
+					reasons.append("兴建商市")
+				if decree == "mercantile_charter":
+					pct_delta += 6.0
+					reasons.append("通商敕令")
+				if war_declared:
+					pct_delta -= 10.0
+					reasons.append("战火阻断商路")
+					eligible = false
+				if war_tax and active_wars > 0:
+					pct_delta -= 6.0
+					reasons.append("战争税压抑商贸")
+					eligible = false
+				if tax_lv == "extortion":
+					pct_delta -= 5.0
+					reasons.append("苛税伤商")
+					eligible = false
+				elif tax_lv == "low":
+					pct_delta += 3.0
+					reasons.append("轻税养商")
+			"arcane_spire_co":
+				if built_magic:
+					pct_delta += 7.0
+					reasons.append("兴建魔导设施")
+				if explored_ruin:
+					pct_delta += 6.0
+					reasons.append("遗迹秘法现世")
+				if int(market.get("magicMaterials", 100)) >= 115:
+					pct_delta += 5.0
+					reasons.append("魔材紧俏")
+				if decree == "arcane_inquisition":
+					pct_delta -= 11.0
+					reasons.append("抑魔肃清打压")
+					eligible = false
+				if net_magic < 0:
+					pct_delta -= 5.0
+					reasons.append("魔材供给短缺")
+					eligible = false
+			"iron_mining":
+				if expanded:
+					pct_delta += 7.0
+					reasons.append("开拓新区块")
+				if any_build:
+					pct_delta += 4.0
+					reasons.append("大兴土木")
+				if built_infra:
+					pct_delta += 5.0
+					reasons.append("矿冶扩产")
+				if int(market.get("metal", 100)) >= 115:
+					pct_delta += 4.0
+					reasons.append("铁锭行情走强")
+				elif int(market.get("metal", 100)) <= 80:
+					pct_delta -= 5.0
+					reasons.append("矿料滞销")
+				if demolished:
+					pct_delta -= 6.0
+					reasons.append("拆建缩减")
+					eligible = false
+
+		pct_delta = clampf(pct_delta, -25.0, 28.0)
+		var next_p := clampi(roundi(float(cur_p) * (1.0 + pct_delta / 100.0)), int(def.minPrice), int(def.maxPrice))
+		if next_p == cur_p and absf(pct_delta) >= 3.0:
+			next_p = clampi(cur_p + (1 if pct_delta > 0.0 else -1), int(def.minPrice), int(def.maxPrice))
+		var real_pct := roundi((float(next_p - cur_p) / float(maxi(1, cur_p))) * 100.0)
+		stocks[sid] = {
+			"price": next_p,
+			"prevPrice": cur_p,
+			"shares": int(st.get("shares", 0)),
+			"avgCost": int(st.get("avgCost", 0)),
+			"changePct": real_pct,
+			"note": "、".join(reasons.slice(0, 2)) if not reasons.is_empty() else "盘面随市微调",
+			"dividendEligible": eligible and next_p >= base_p,
+		}
+
 static func compute_preview_ledger(state: Dictionary) -> Dictionary:
 	return ledger(state,calculate_district_bonuses(state))
 
@@ -246,33 +541,47 @@ static func ledger(s,bonuses):
 	var decree = s.empire.activeDecree
 	var start = s.population.civilians
 	costs.food += ceili(start*0.2*race.food)
-	var trade_info := compute_trade_pact_details(s)
-	var trade_g := int(trade_info.total)
+	var tax_pol: Dictionary = s.get("taxPolicy", C.default_tax_policy()) if s.get("taxPolicy", {}) is Dictionary else C.default_tax_policy()
+	var tax_lv := str(tax_pol.get("level", "normal"))
+	var tax_def: Dictionary = C.TAX_LEVELS.get(tax_lv, C.TAX_LEVELS.normal)
+	var attitude := get_subject_attitude(int(round(float(s.population.get("order", 75)))))
+	var has_active_war := false
 	var trib_raw := 0.0
 	for f in s.factions:
-		if not f.alive or f.atWarWithPlayer: continue
+		if not f.alive: continue
+		if f.atWarWithPlayer:
+			has_active_war = true
+			continue
 		if f.isVassalOfPlayer: trib_raw += float(f.tributeGold)*(1.4 if decree == "vassal_levy" else 1.0)
+	var war_tax_active := bool(tax_pol.get("warTax", false)) and has_active_war
+	var gold_tax_mult := float(tax_def.taxMult) * float(attitude.taxEff)
+	var trade_info := compute_trade_pact_details(s)
+	var trade_g := int(trade_info.total)
 	var trib_g := roundi(trib_raw)
-	var terr_g := roundi(float(bonuses.get("territoryGold", 0.0)))
-	var bldg_g := roundi(float(bonuses.get("buildingGold", 0.0)))
+	var terr_g := roundi(float(bonuses.get("territoryGold", 0.0)) * gold_tax_mult)
+	var bldg_g := roundi(float(bonuses.get("buildingGold", 0.0)) * gold_tax_mult)
 	var ind_g := roundi(float(bonuses.get("industryGold", 0.0)))
+	var owned = s.hexes.filter(func(h): return h.ownerId == "player").size()
+	var war_tax_g := roundi((float(start) * 0.15 + float(owned) * 4.0) * float(attitude.taxEff)) if war_tax_active else 0
+	var div_info := compute_quarterly_dividends(s)
+	var div_g := int(div_info.total) if bool(div_info.isQuarterEnd) else 0
 	var off_up := 0
 	for c in s.roster: off_up += int(c.upkeepGold)
-	var owned = s.hexes.filter(func(h): return h.ownerId == "player").size()
 	var admin_up := maxi(0,owned-10)*(1 if s.empire.hasPrivyCouncil else 3)
 	var fl = M.get_force_limit(s)
 	var fl_mult = float(fl.upkeepMult)
+	var war_upkeep_mult := 0.85 if war_tax_active else 1.0
 	var army_up := 0
 	for army in s.legions:
 		if army.ownerId != "player": continue
 		var stats = M.stats(army,s,bonuses.alchemy>0)
-		army_up += ceili(float(stats.upkeepGold)*fl_mult - 1e-9)
+		army_up += ceili(float(stats.upkeepGold)*fl_mult*war_upkeep_mult - 1e-9)
 		costs.food += ceili(float(stats.upkeepFood)*fl_mult - 1e-9)
 		costs.magicMaterials += stats.upkeepMagic
 	var bldg_up := int(bonuses.get("buildingUpkeepGold", int(costs.gold)))
 	for k in C.RESOURCE_KEYS:
 		income[k] = roundi(income[k])
-	income["gold"] = terr_g + bldg_g + ind_g + trade_g + trib_g
+	income["gold"] = terr_g + bldg_g + ind_g + trade_g + trib_g + war_tax_g + div_g
 	costs["gold"] = bldg_up + off_up + army_up + admin_up
 	var net = {}
 	for k in C.RESOURCE_KEYS:
@@ -282,22 +591,31 @@ static func ledger(s,bonuses):
 	var alerts = bonuses.alerts
 	if fl.overCount > 0:
 		alerts.append("兵力超出软上限（%d/%d），军费 +%d%%、治安 -%d/月" % [fl.current, fl.softCap, roundi((fl_mult-1.0)*100.0), fl.orderPenalty])
+	if int(round(float(s.population.get("order", 75)))) < 45:
+		alerts.append("臣民「%s」（%s）" % [str(attitude.label), str(attitude.desc)])
 	if shortage: alerts.append("缺粮，人口流失")
 	if deficit: alerts.append("国库亏空，军心动摇")
 	if s.resources.magicMaterials+net.magicMaterials < 0: alerts.append("魔材短缺，魔法部队士气受损")
-	var growth = mini(bonuses.populationGrowth,maxi(0,bonuses.populationCap-start))
+	var raw_growth := float(bonuses.populationGrowth) * float(tax_def.growthMult) * (0.85 if war_tax_active else 1.0)
+	var growth = mini(roundi(raw_growth),maxi(0,bonuses.populationCap-start))
 	if shortage: growth = int(start*0.97)-start
 	var gold_breakdown := {
-		"income": {"territory": terr_g, "buildings": bldg_g, "industry": ind_g, "tradePacts": trade_g, "tribute": trib_g},
+		"income": {"territory": terr_g, "buildings": bldg_g, "industry": ind_g, "tradePacts": trade_g, "tribute": trib_g, "warTax": war_tax_g, "dividends": div_g},
 		"expenses": {"buildings": bldg_up, "officers": off_up, "army": army_up, "admin": admin_up},
 		"tradePactCount": int(trade_info.count),
 		"tradePactItems": trade_info.items,
+		"dividendItems": div_info.items if bool(div_info.isQuarterEnd) else [],
 		"forceLimitMultPct": roundi(fl_mult * 100.0),
+		"taxLevel": tax_lv,
+		"warTaxActive": war_tax_active,
+		"attitudeId": str(attitude.id),
+		"attitudeLabel": str(attitude.label),
+		"taxEffPct": roundi(float(attitude.taxEff) * 100.0),
 	}
 	return {"turn":s.turn,"year":s.year,"month":s.month,"season":s.season,"income":income,"consumption":costs,
 		"net":net,"populationStart":start,"populationGrowth":growth,"populationEnd":start+growth,
 		"populationCap":bonuses.populationCap,"foodShortage":shortage,
-		"orderDelta":bonuses.orderDelta-(6 if shortage else 0)-(3 if deficit else 0)-int(fl.orderPenalty),
+		"orderDelta":bonuses.orderDelta+int(tax_def.orderDelta)-(4 if war_tax_active else 0)-(6 if shortage else 0)-(3 if deficit else 0)-int(fl.orderPenalty),
 		"goldBreakdown":gold_breakdown,
 		"actionsTaken":s.turnActions.duplicate(),"worldChanges":[],
 		"eventSummaries":s.turnActions.filter(func(a): return a.begins_with("事件：")),"alerts":alerts}

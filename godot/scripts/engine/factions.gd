@@ -553,6 +553,9 @@ static func _step_raiders_month(s: Dictionary, graph: Dictionary, roll_fn: Calla
 		if int(s.population.get("order", 75)) < 60:
 			chance += 0.14
 			reasons.append("治安偏低")
+		if int(s.population.get("order", 75)) < 35:
+			chance += 0.16
+			reasons.append("苛税民怨动荡")
 		var fl := M.get_force_limit(s)
 		if int(fl.overCount) > 0:
 			chance += 0.10
@@ -599,8 +602,12 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 		if not count: continue
 		f.treasury += 12+count*4
 		if s.empire.activeDecree == "mercantile_charter": f.opinion += 1
-		if s.empire.activeDecree == "vassal_levy" and f.isVassalOfPlayer:
-			f.vassalLoyalty -= 2
+		var extortion_tax := str((s.get("taxPolicy", {}) as Dictionary).get("level", "normal")) == "extortion"
+		if f.isVassalOfPlayer and (s.empire.activeDecree == "vassal_levy" or extortion_tax):
+			if s.empire.activeDecree == "vassal_levy":
+				f.vassalLoyalty -= 2
+			if extortion_tax:
+				f.vassalLoyalty -= 1
 			if f.vassalLoyalty <= 0:
 				f.isVassalOfPlayer = false
 				f.hasAlliance = false

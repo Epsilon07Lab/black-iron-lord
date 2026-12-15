@@ -45,9 +45,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (0.5.1 combat balance + dynamic market + goldBreakdown baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (0.5.1 combat balance + dynamic market + stocks + tax policy baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "ec2da79d2521f745334476de89f0d433fa059d1cb736ace8a3880cfaccf0d832"
+	var expected = "96b67e0863b748d83bce512c9e8dc79f9b7cbd297485d8e4e29d3af3b7e83bac"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -200,6 +200,46 @@ func _economy():
 		tp_s.factions[i].hasTradePact = true
 	var tp_det = E.compute_trade_pact_details(tp_s)
 	_check(tp_det.count == 5 and int(tp_det.items[4].gold) < int(tp_det.items[0].gold) and is_equal_approx(E.get_market_depth_factor(tp_s), 0.60),"trade pact diminishing returns & depth")
+	# 黑铁交易所、行为驱动股市、季末分红与税政/战争税/臣民态度
+	var ex_s = _rich()
+	ex_s.stage = "regional_lord"
+	_fail(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"buy","shares":10})
+	_active(ex_s,"market")
+	_active(ex_s,"stock_exchange")
+	_check("老实赚钱，很枯燥吧。" in WorldLore.BUILDING_LORE.stock_exchange,"stock exchange lore text")
+	var ex_g0 = ex_s.resources.gold
+	ex_s = _run(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"buy","shares":20})
+	ex_s = _run(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"sell","shares":20})
+	_check(ex_s.resources.gold < ex_g0,"stock roundtrip fee prevents arbitrage")
+	ex_s = _run(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"buy","shares":20})
+	var arms_before = int(ex_s.stocks.iron_arms.price)
+	var trade_before = int(ex_s.stocks.maritime_trade.price)
+	ex_s = _run(ex_s,{"type":"DIPLOMACY_ACTION","kind":"declare_war","factionId":"fritz"})
+	ex_s.pendingEvent = null
+	ex_s = _month(ex_s)
+	_check(int(ex_s.stocks.iron_arms.price) > arms_before and int(ex_s.stocks.maritime_trade.price) < trade_before,"war boosts arms & hurts maritime stock")
+	ex_s.month = 6
+	ex_s.season = "summer"
+	ex_s.stocks.iron_arms.dividendEligible = true
+	var div_ledger = E.compute_preview_ledger(ex_s)
+	_check(int(div_ledger.goldBreakdown.income.dividends) > 0,"quarter-end dividend paid")
+	var div_gb = div_ledger.goldBreakdown
+	_check(int(div_gb.income.territory) + int(div_gb.income.buildings) + int(div_gb.income.industry) + int(div_gb.income.tradePacts) + int(div_gb.income.tribute) + int(div_gb.income.warTax) + int(div_gb.income.dividends) == int(div_ledger.income.gold),"goldBreakdown with warTax & dividends matches income")
+	var tax_s = _rich()
+	_fail(tax_s,{"type":"SET_TAX_POLICY","level":"normal","warTax":true})
+	var norm_l = E.compute_preview_ledger(tax_s)
+	tax_s = _run(tax_s,{"type":"SET_TAX_POLICY","level":"extortion","warTax":false})
+	_check(int(tax_s.previewLedger.income.gold) > int(norm_l.income.gold) and int(tax_s.previewLedger.orderDelta) < int(norm_l.orderDelta),"extortion tax raises gold & hurts order")
+	tax_s = _run(tax_s,{"type":"DIPLOMACY_ACTION","kind":"declare_war","factionId":"fritz"})
+	tax_s = _run(tax_s,{"type":"SET_TAX_POLICY","level":"normal","warTax":true})
+	_check(bool(tax_s.previewLedger.goldBreakdown.warTaxActive) and int(tax_s.previewLedger.goldBreakdown.income.warTax) > 0 and int(tax_s.previewLedger.goldBreakdown.expenses.army) < int(norm_l.goldBreakdown.expenses.army),"war tax adds revenue & cuts army gold upkeep")
+	tax_s = _run(tax_s,{"type":"DIPLOMACY_ACTION","kind":"make_peace","factionId":"fritz"})
+	tax_s.pendingEvent = null
+	tax_s = _month(tax_s)
+	_check(not bool(tax_s.taxPolicy.warTax),"war tax auto-clears after peace")
+	tax_s.population.order = 20
+	var reb_l = E.compute_preview_ledger(tax_s)
+	_check(str(reb_l.goldBreakdown.attitudeId) == "rebellious" and int(reb_l.goldBreakdown.taxEffPct) == 70,"low order triggers rebellious attitude & tax penalty")
 	return s.resources.metal==32 and s.resources.gold==256
 
 func _world():
@@ -933,6 +973,8 @@ func _saves():
 	leg_old.legions[0].erase("organization")
 	leg_old.legions[0].erase("forcedMarch")
 	leg_old.erase("market")
+	leg_old.erase("stocks")
+	leg_old.erase("taxPolicy")
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
-	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and int(leg_loaded.market.food) == 100,"legacy save missing org/forcedMarch/market compat")
-	return actions.size()==21
+	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
+	return actions.size()==23

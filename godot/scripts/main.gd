@@ -688,7 +688,7 @@ func _play_action_sfx(
 				_audio_manager.play_sfx("battle")
 			else:
 				_audio_manager.play_sfx("march")
-		"MARKET_TRADE":
+		"MARKET_TRADE", "TRADE_STOCK":
 			_audio_manager.play_sfx("coin")
 		"ADVANCE_STAGE":
 			_audio_manager.play_sfx("fanfare")
@@ -697,7 +697,7 @@ func _play_action_sfx(
 				_audio_manager.play_sfx("battle")
 			else:
 				_audio_manager.play_sfx("event")
-		"VASSAL_ACTION", "REGISTER_HEIR", "SET_IMPERIAL_DECREE", "ASSIGN_GOVERNOR", "RESOLVE_EVENT":
+		"VASSAL_ACTION", "REGISTER_HEIR", "SET_IMPERIAL_DECREE", "ASSIGN_GOVERNOR", "RESOLVE_EVENT", "SET_TAX_POLICY":
 			_audio_manager.play_sfx("event")
 		"END_MONTH":
 			_audio_manager.set_season(str(next_state.get("season", "spring")))

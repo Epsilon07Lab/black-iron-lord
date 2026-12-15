@@ -526,6 +526,8 @@ static func format_gold_breakdown_tooltip(ledger: Dictionary) -> String:
 				tp_names.append("%s+%d(%d%%)" % [str(item.get("name", "")), int(item.get("gold", 0)), int(item.get("efficiencyPct", 100))])
 		inc_parts.append("通商协定 +%d（%s）" % [tp_g, "、".join(tp_names)] if not tp_names.is_empty() else "通商协定 +%d" % tp_g)
 	if int(inc.get("tribute", 0)) > 0: inc_parts.append("臣属岁贡 +%d" % int(inc.get("tribute", 0)))
+	if int(inc.get("warTax", 0)) > 0: inc_parts.append("战争税 +%d" % int(inc.get("warTax", 0)))
+	if int(inc.get("dividends", 0)) > 0: inc_parts.append("股市分红 +%d" % int(inc.get("dividends", 0)))
 	lines.append("收入：" + (" · ".join(inc_parts) if not inc_parts.is_empty() else "0"))
 	var exp_parts: Array[String] = []
 	if int(exp.get("buildings", 0)) > 0: exp_parts.append("建筑维护 -%d" % int(exp.get("buildings", 0)))
@@ -552,6 +554,8 @@ static func format_gold_breakdown_compact(ledger: Dictionary) -> String:
 	if int(inc.get("industry", 0)) > 0: ip.append("市+%d" % int(inc.get("industry", 0)))
 	if int(inc.get("tradePacts", 0)) > 0: ip.append("商+%d" % int(inc.get("tradePacts", 0)))
 	if int(inc.get("tribute", 0)) > 0: ip.append("贡+%d" % int(inc.get("tribute", 0)))
+	if int(inc.get("warTax", 0)) > 0: ip.append("战税+%d" % int(inc.get("warTax", 0)))
+	if int(inc.get("dividends", 0)) > 0: ip.append("股息+%d" % int(inc.get("dividends", 0)))
 	var ep: Array[String] = []
 	if int(exp.get("buildings", 0)) > 0: ep.append("建-%d" % int(exp.get("buildings", 0)))
 	if int(exp.get("officers", 0)) > 0: ep.append("俸-%d" % int(exp.get("officers", 0)))

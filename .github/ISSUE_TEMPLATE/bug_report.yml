@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: 游戏版本
-      description: 可在 README 顶部、Releases 页面或 BlackIronLord.exe 文件属性中查看，例如 0.3.0
+      description: 可在 README 顶部或 Releases 页面查看，例如 0.3.0
       placeholder: "0.3.0"
     validations:
       required: true

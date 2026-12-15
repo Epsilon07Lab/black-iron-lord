@@ -138,6 +138,10 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 			str((WorldLore.RESOURCE_LORE.get(res_key, {}) as Dictionary).get("desc", "")),
 			IronTheme.fmt_signed(net),
 		]
+		if res_key == "gold":
+			var gb_tip := IronTheme.format_gold_breakdown_tooltip(ledger)
+			if not gb_tip.is_empty():
+				tip += "\n\n" + gb_tip
 		_metrics_box.add_child(_make_metric_chip(IronTheme.res_short(res_key), str(val), IronTheme.fmt_signed(net), IronTheme.delta_color(net), tip))
 
 	var total_pop := int(pop.get("civilians", 0)) + int(pop.get("military", 0))

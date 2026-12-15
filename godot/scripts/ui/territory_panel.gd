@@ -149,6 +149,50 @@ func _rebuild() -> void:
 	kpi_grid.add_child(_make_kpi("领地治安与粮情", "%d / 100" % int(round(float(pop.get("order", 0)))), "口粮告急，请建农田或市场购粮" if shortage else "粮草供应平稳", IronTheme.RUST_BRIGHT if shortage else IronTheme.INK_PRIMARY))
 	_content.add_child(kpi_grid)
 
+	# 2.5 国库月度收支明细
+	var gb: Dictionary = ledger.get("goldBreakdown", {})
+	if not gb.is_empty():
+		var gb_inc: Dictionary = gb.get("income", {})
+		var gb_exp: Dictionary = gb.get("expenses", {})
+		var net_g := int((ledger.get("net", {}) as Dictionary).get("gold", 0))
+		var gb_sec := IronTheme.make_section("国库月度收支明细", IronTheme.make_badge("月净 %s金" % IronTheme.fmt_signed(float(net_g)), "moss" if net_g >= 0 else "rust"))
+		var gb_body: VBoxContainer = gb_sec["body"]
+		var gb_cols := HBoxContainer.new()
+		gb_cols.add_theme_constant_override("separation", 12)
+		var inc_box := VBoxContainer.new()
+		inc_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		inc_box.add_theme_constant_override("separation", 2)
+		var inc_parts: Array[String] = []
+		if int(gb_inc.get("territory", 0)) > 0: inc_parts.append("地块产出 +%d" % int(gb_inc.get("territory", 0)))
+		if int(gb_inc.get("buildings", 0)) > 0: inc_parts.append("建筑税收 +%d" % int(gb_inc.get("buildings", 0)))
+		if int(gb_inc.get("industry", 0)) > 0: inc_parts.append("商栈炼金 +%d" % int(gb_inc.get("industry", 0)))
+		if int(gb_inc.get("tradePacts", 0)) > 0: inc_parts.append("通商协定 +%d（%d份）" % [int(gb_inc.get("tradePacts", 0)), int(gb.get("tradePactCount", 0))])
+		if int(gb_inc.get("tribute", 0)) > 0: inc_parts.append("臣属岁贡 +%d" % int(gb_inc.get("tribute", 0)))
+		inc_box.add_child(IronTheme.make_label("月收入：%s" % (" · ".join(inc_parts) if not inc_parts.is_empty() else "0"), 11, IronTheme.MOSS_BRIGHT, false, true))
+		var tp_items: Array = gb.get("tradePactItems", [])
+		if not tp_items.is_empty():
+			var tp_strs: Array[String] = []
+			for tp_var in tp_items:
+				if tp_var is Dictionary:
+					var tp: Dictionary = tp_var
+					tp_strs.append("%s +%d(%d%%)" % [str(tp.get("name", "")), int(tp.get("gold", 0)), int(tp.get("efficiencyPct", 100))])
+			inc_box.add_child(IronTheme.make_label("通商明细：%s" % "、".join(tp_strs), 10, IronTheme.INK_MUTED, false, true))
+		gb_cols.add_child(inc_box)
+		var exp_box := VBoxContainer.new()
+		exp_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		exp_box.add_theme_constant_override("separation", 2)
+		var exp_parts: Array[String] = []
+		if int(gb_exp.get("buildings", 0)) > 0: exp_parts.append("建筑维护 -%d" % int(gb_exp.get("buildings", 0)))
+		if int(gb_exp.get("officers", 0)) > 0: exp_parts.append("官僚俸禄 -%d" % int(gb_exp.get("officers", 0)))
+		if int(gb_exp.get("army", 0)) > 0:
+			var fl_pct := int(gb.get("forceLimitMultPct", 100))
+			exp_parts.append("军团军饷 -%d%s" % [int(gb_exp.get("army", 0)), ("(超编×%.2f)" % (float(fl_pct) / 100.0)) if fl_pct > 100 else ""])
+		if int(gb_exp.get("admin", 0)) > 0: exp_parts.append("疆域行政 -%d" % int(gb_exp.get("admin", 0)))
+		exp_box.add_child(IronTheme.make_label("月支出：%s" % (" · ".join(exp_parts) if not exp_parts.is_empty() else "0"), 11, IronTheme.RUST_BRIGHT, false, true))
+		gb_cols.add_child(exp_box)
+		gb_body.add_child(gb_cols)
+		_content.add_child(gb_sec["panel"])
+
 	# 3. 多区块切换栏
 	var dist_tabs := HFlowContainer.new()
 	dist_tabs.add_theme_constant_override("h_separation", 6)
@@ -279,7 +323,9 @@ func _rebuild() -> void:
 
 	# 6. 领地市场买卖行
 	var gold_badge := IronTheme.make_badge("国库金币：%d" % int(floor(float(resources.get("gold", 0.0)))), "bronze")
-	var mkt_sec := IronTheme.make_section("领地商栈与物资买卖行", gold_badge)
+	var depth_pct := roundi((1.0 - EconomyEngine.get_market_depth_factor(_state)) * 100.0)
+	var mkt_title := "领地商栈与动态物资买卖行（买涨卖跌 · 月度回归均衡%s）" % ((" · 通商稳价 -%d%%波动" % depth_pct) if depth_pct > 0 else "")
+	var mkt_sec := IronTheme.make_section(mkt_title, gold_badge)
 	var mkt_body: VBoxContainer = mkt_sec["body"]
 	var mkt_grid := GridContainer.new()
 	mkt_grid.columns = 3
@@ -288,11 +334,17 @@ func _rebuild() -> void:
 	mkt_body.add_child(mkt_grid)
 
 	var gold_stock := float(resources.get("gold", 0.0))
+	var market_map: Dictionary = _state.get("market", {}) if _state.get("market", {}) is Dictionary else {}
 	for res_key in TRADABLE_RESOURCES:
-		var buy_unit := IronTheme.get_market_buy_price(res_key)
-		var buy10 := int(round(buy_unit * 10.0))
-		var buy50 := int(round(buy_unit * 50.0))
-		var sell10 := int(floor(buy_unit * 0.75 * 10.0))
+		var q_b10 := EconomyEngine.quote_market_trade(_state, res_key, "buy", 10)
+		var q_b50 := EconomyEngine.quote_market_trade(_state, res_key, "buy", 50)
+		var q_s10 := EconomyEngine.quote_market_trade(_state, res_key, "sell", 10)
+		var q_s50 := EconomyEngine.quote_market_trade(_state, res_key, "sell", 50)
+		var buy10 := int(q_b10.get("totalGold", 10))
+		var buy50 := int(q_b50.get("totalGold", 50))
+		var sell10 := int(q_s10.get("totalGold", 5))
+		var sell50 := int(q_s50.get("totalGold", 25))
+		var m_idx := int(market_map.get(res_key, 100))
 		var stock := int(floor(float(resources.get(res_key, 0.0))))
 
 		var card := PanelContainer.new()
@@ -303,19 +355,24 @@ func _rebuild() -> void:
 		card.add_child(cv)
 
 		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 4)
 		var nlbl := IronTheme.make_label(IronTheme.res_name(res_key), 13, IronTheme.INK_PRIMARY, true)
 		nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(nlbl)
+		var idx_var := "moss" if m_idx >= 112 else ("rust" if m_idx <= 88 else "default")
+		var idx_txt := ("↑%d%% 紧俏" % m_idx) if m_idx >= 112 else (("↓%d%% 滞销" % m_idx) if m_idx <= 88 else "%d%% 平稳" % m_idx)
+		top.add_child(IronTheme.make_badge(idx_txt, idx_var))
 		top.add_child(IronTheme.make_badge("存 %d" % stock))
 		cv.add_child(top)
 
-		cv.add_child(IronTheme.make_label("买10耗 %d金 · 卖10得 %d金" % [buy10, sell10], 11, IronTheme.INK_MUTED))
+		cv.add_child(IronTheme.make_label("买10耗 %d金 · 卖10得 %d金（买涨卖跌）" % [buy10, sell10], 11, IronTheme.INK_MUTED))
 
 		var act_row := HBoxContainer.new()
 		act_row.add_theme_constant_override("separation", 4)
 		var b_buy10 := Button.new()
 		b_buy10.text = "买10"
 		b_buy10.disabled = gold_stock < float(buy10)
+		b_buy10.tooltip_text = "购入 10 耗 %d 金，行情 %d%% → %d%%" % [buy10, int(q_b10.get("startIndex", m_idx)), int(q_b10.get("endIndex", m_idx))]
 		IronTheme.style_button(b_buy10, "moss", true)
 		b_buy10.pressed.connect(func() -> void: action_requested.emit({ "type": "MARKET_TRADE", "resource": res_key, "mode": "buy", "amount": 10 }))
 		act_row.add_child(b_buy10)
@@ -323,6 +380,7 @@ func _rebuild() -> void:
 		var b_buy50 := Button.new()
 		b_buy50.text = "买50"
 		b_buy50.disabled = gold_stock < float(buy50)
+		b_buy50.tooltip_text = "购入 50 耗 %d 金，行情 %d%% → %d%%" % [buy50, int(q_b50.get("startIndex", m_idx)), int(q_b50.get("endIndex", m_idx))]
 		IronTheme.style_button(b_buy50, "moss", true)
 		b_buy50.pressed.connect(func() -> void: action_requested.emit({ "type": "MARKET_TRADE", "resource": res_key, "mode": "buy", "amount": 50 }))
 		act_row.add_child(b_buy50)
@@ -334,6 +392,7 @@ func _rebuild() -> void:
 		var b_sell10 := Button.new()
 		b_sell10.text = "卖10"
 		b_sell10.disabled = stock < 10
+		b_sell10.tooltip_text = "售出 10 得 %d 金，行情 %d%% → %d%%" % [sell10, int(q_s10.get("startIndex", m_idx)), int(q_s10.get("endIndex", m_idx))]
 		IronTheme.style_button(b_sell10, "default", true)
 		b_sell10.pressed.connect(func() -> void: action_requested.emit({ "type": "MARKET_TRADE", "resource": res_key, "mode": "sell", "amount": 10 }))
 		act_row.add_child(b_sell10)
@@ -341,6 +400,7 @@ func _rebuild() -> void:
 		var b_sell50 := Button.new()
 		b_sell50.text = "卖50"
 		b_sell50.disabled = stock < 50
+		b_sell50.tooltip_text = "售出 50 得 %d 金，行情 %d%% → %d%%" % [sell50, int(q_s50.get("startIndex", m_idx)), int(q_s50.get("endIndex", m_idx))]
 		IronTheme.style_button(b_sell50, "default", true)
 		b_sell50.pressed.connect(func() -> void: action_requested.emit({ "type": "MARKET_TRADE", "resource": res_key, "mode": "sell", "amount": 50 }))
 		act_row.add_child(b_sell50)

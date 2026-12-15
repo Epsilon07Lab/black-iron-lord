@@ -45,9 +45,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (0.5.1 combat balance + terrain + race traits + forced march baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (0.5.1 combat balance + dynamic market + goldBreakdown baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "d815bc9c31f2f6533ec02463c001da40c8e4d05658ad85e8942b3c4e4d1a6af6"
+	var expected = "ec2da79d2521f745334476de89f0d433fa059d1cb736ace8a3880cfaccf0d832"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -168,6 +168,38 @@ func _economy():
 	_check(s.resources.gold==245 and s.resources.metal==35,"buy")
 	s = _run(s,buy.merged({"mode":"sell"},true))
 	for n in [-2,0,1.2,INF,99999]: _fail(s,buy.merged({"amount":n},true))
+	# 动态物价：连续抛售贬值、买涨卖跌无套利、月度回归均衡、金币收支明细与通商递减
+	var mkt_s = _rich()
+	mkt_s.resources.food = 1000
+	var sell1_prev = mkt_s.resources.gold
+	mkt_s = _run(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
+	var sell1_gain = mkt_s.resources.gold - sell1_prev
+	var idx_after_sell1 = int(mkt_s.market.food)
+	var sell2_prev = mkt_s.resources.gold
+	mkt_s = _run(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
+	var sell2_gain = mkt_s.resources.gold - sell2_prev
+	_check(idx_after_sell1 < 100 and int(mkt_s.market.food) < idx_after_sell1 and sell2_gain < sell1_gain,"repeated selling depresses price")
+	for _i in 6: mkt_s = _run(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
+	_check(int(mkt_s.market.food) >= C.MARKET_MIN_INDEX,"market index floor")
+	var arb_s = _rich()
+	var arb_gold0 = arb_s.resources.gold
+	arb_s = _run(arb_s,{"type":"MARKET_TRADE","resource":"wood","mode":"buy","amount":50})
+	arb_s = _run(arb_s,{"type":"MARKET_TRADE","resource":"wood","mode":"sell","amount":50})
+	_check(arb_s.resources.gold < arb_gold0,"no buy-sell arbitrage")
+	var before_rev = int(mkt_s.market.food)
+	mkt_s.pendingEvent = null
+	mkt_s = _month(mkt_s)
+	_check(int(mkt_s.market.food) > before_rev,"market reverts toward equilibrium monthly")
+	_check(E.get_market_equilibrium(mkt_s.merged({"season":"winter"},true),"food") > E.get_market_equilibrium(mkt_s.merged({"season":"autumn"},true),"food"),"winter food eq > autumn")
+	var gb = mkt_s.previewLedger.goldBreakdown
+	var gb_inc_sum = int(gb.income.territory) + int(gb.income.buildings) + int(gb.income.industry) + int(gb.income.tradePacts) + int(gb.income.tribute)
+	var gb_exp_sum = int(gb.expenses.buildings) + int(gb.expenses.officers) + int(gb.expenses.army) + int(gb.expenses.admin)
+	_check(gb_inc_sum == int(mkt_s.previewLedger.income.gold) and gb_exp_sum == int(mkt_s.previewLedger.consumption.gold),"goldBreakdown sums match ledger")
+	var tp_s = _rich()
+	for i in 5:
+		tp_s.factions[i].hasTradePact = true
+	var tp_det = E.compute_trade_pact_details(tp_s)
+	_check(tp_det.count == 5 and int(tp_det.items[4].gold) < int(tp_det.items[0].gold) and is_equal_approx(E.get_market_depth_factor(tp_s), 0.60),"trade pact diminishing returns & depth")
 	return s.resources.metal==32 and s.resources.gold==256
 
 func _world():
@@ -900,6 +932,7 @@ func _saves():
 	var leg_old = JSON.parse_string(raw)
 	leg_old.legions[0].erase("organization")
 	leg_old.legions[0].erase("forcedMarch")
+	leg_old.erase("market")
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
-	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch,"legacy save missing org/forcedMarch compat")
+	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and int(leg_loaded.market.food) == 100,"legacy save missing org/forcedMarch/market compat")
 	return actions.size()==21

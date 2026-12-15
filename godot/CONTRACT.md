@@ -13,7 +13,7 @@
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
 3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
    - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
-   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
+   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `market`（9 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
 6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
@@ -63,7 +63,7 @@
 - `const UNIT_TYPES: Array` — 8 兵种键顺序数组
 - `const STAGE_ORDER: Array` — `["manor_lord", "regional_lord", "duke", "king", "emperor"]`
 - `const SEASON_EFFECTS: Dictionary` — 含 `name`, `foodMult`, `buildSpeedBonus`, `tradeMult`, `mobilityPenalty`, `supplyCostMult`, `summary`
-- `const RESOURCE_MARKET_PRICES: Dictionary`
+- `const RESOURCE_MARKET_PRICES: Dictionary`、`const TRADABLE_RESOURCES: Array`、`const MARKET_MIN_INDEX: int = 40`、`const MARKET_MAX_INDEX: int = 200`、`const MARKET_IMPACT_PER_10: Dictionary`
 - `const RACE_MODIFIERS: Dictionary`
 - `const RACE_TERRAIN_MODIFIERS: Dictionary` — 四大种族在各地形上的攻防适应倍率
 - `const TERRAIN_UNIT_MODIFIERS: Dictionary` — 7 种陆地地形的兵种克制倍率
@@ -77,6 +77,7 @@
 - `static func get_season_by_month(month: int) -> String`
 - `static func empty_resources() -> Dictionary`
 - `static func empty_units() -> Dictionary`
+- `static func default_market() -> Dictionary`
 
 ### 3.2 `res://scripts/engine/hex_map.gd` -> `class_name HexMapEngine extends RefCounted`
 - `const MAP_COLS: int = 16`
@@ -91,7 +92,8 @@
 - `static func has_resources(current: Dictionary, cost: Dictionary) -> bool`
 - `static func spend_resources(current: Dictionary, cost: Dictionary) -> Dictionary`
 - `static func add_resources(current: Dictionary, delta: Dictionary) -> Dictionary`
-- `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、11 项资源收支与工业加工、季节系数、总督与帝国法令加成）
+- `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、11 项资源收支与工业加工、季节系数、总督与帝国法令加成、通商协定递减收益与 `goldBreakdown` 收支明细）
+- `static func get_market_depth_factor(state: Dictionary) -> float`、`static func get_market_equilibrium(state: Dictionary, res_key: String) -> int`、`static func quote_market_trade(state: Dictionary, res_key: String, mode: String, amount: int) -> Dictionary`、`static func step_market_month(state: Dictionary) -> void`、`static func compute_trade_pact_details(state: Dictionary) -> Dictionary`
 
 ### 3.4 `res://scripts/engine/military.gd` -> `class_name MilitaryEngine extends RefCounted`
 - `static func get_legion_capacity(legion: Dictionary, state: Dictionary) -> int` — 单军团动态编制（常规 140 / 帝国 240 + 指挥官统率×15）

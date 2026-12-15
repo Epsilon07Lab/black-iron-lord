@@ -69,6 +69,32 @@ const RESOURCE_MARKET_PRICES: Dictionary = {
 	"relics": 0
 }
 
+const TRADABLE_RESOURCES: Array = [
+	"food",
+	"wood",
+	"stone",
+	"metal",
+	"gems",
+	"magicMaterials",
+	"herbs",
+	"tools",
+	"weapons"
+]
+
+const MARKET_MIN_INDEX: int = 40
+const MARKET_MAX_INDEX: int = 200
+const MARKET_IMPACT_PER_10: Dictionary = {
+	"food": 4,
+	"wood": 4,
+	"stone": 4,
+	"herbs": 5,
+	"metal": 6,
+	"tools": 7,
+	"weapons": 7,
+	"magicMaterials": 8,
+	"gems": 8
+}
+
 const RACE_MODIFIERS: Dictionary = {
 	"human": {"trade":1.2,"forest":1,"mining":1,"attack":1,"defense":1,"archery":1,"magic":1,"food":1,"pay":1,"forcedMarchCost":25,"orgRecovery":30},
 	"elf": {"trade":1,"forest":1.3,"mining":0.9,"attack":1,"defense":0.92,"archery":1.3,"magic":1.25,"food":1,"pay":1,"forcedMarchCost":30,"orgRecovery":25},
@@ -206,6 +232,12 @@ static func empty_units() -> Dictionary:
 	var units = {}
 	for k in UNIT_TYPES: units[k] = 0
 	return units
+
+static func default_market() -> Dictionary:
+	var m := {}
+	for k in TRADABLE_RESOURCES:
+		m[k] = 100
+	return m
 
 static func roll(state: Dictionary) -> float:
 	state.rngState = (1664525 * int(state.rngState) + 1013904223) & 0xFFFFFFFF

@@ -65,6 +65,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 			"activeDecree":null,"governors":[],"hegemonyScore":0},
 		"resources":{"gold":260,"food":180,"wood":100,"stone":80,"metal":32,"gems":6,
 			"magicMaterials":16,"herbs":20,"tools":4,"weapons":20,"relics":0},
+		"market":C.default_market(),
 		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
@@ -405,18 +406,33 @@ static func _act(s,a):
 					"policy":policy,"autonomy":70 if policy=="growth_focus" else 40})
 			return d.name+"调整总督任命"
 		"MARKET_TRADE":
-			var price = C.RESOURCE_MARKET_PRICES.get(a.get("resource"),0)
+			var res_key := str(a.get("resource", ""))
+			var price = C.RESOURCE_MARKET_PRICES.get(res_key,0)
 			if price<=1 or not _count(a.get("amount")) or not a.amount or not _count(price*a.amount):
 				return _error("交易数量或品类无效")
 			var n = int(a.amount)
-			if a.get("mode")=="buy":
-				if not _pay(s,{"gold":price*n}): return _error("资源不足")
-				s.resources[a.resource] += n
-			elif a.get("mode")=="sell":
-				if not _pay(s,{a.resource:n}): return _error("资源不足")
-				s.resources.gold += floori(price*0.75*n)
+			var mode := str(a.get("mode", ""))
+			if not (s.get("market") is Dictionary):
+				s["market"] = C.default_market()
+			var q := E.quote_market_trade(s, res_key, mode, n)
+			if not bool(q.get("ok", false)):
+				return _error("交易方式无效")
+			if mode=="buy":
+				if not _pay(s,{"gold":int(q.totalGold)}): return _error("资源不足")
+				s.resources[res_key] += n
+			elif mode=="sell":
+				if not _pay(s,{res_key:n}): return _error("资源不足")
+				s.resources.gold += int(q.totalGold)
 			else: return _error("交易方式无效")
-			return "市场交易完成"
+			s.market[res_key] = int(q.endIndex)
+			return "%s %d 单位（%s %d 金，行情 %d%%→%d%%）" % [
+				"购入" if mode == "buy" else "售出",
+				n,
+				"耗" if mode == "buy" else "得",
+				int(q.totalGold),
+				int(q.startIndex),
+				int(q.endIndex),
+			]
 		"DIPLOMACY_ACTION","VASSAL_ACTION": return _diplomacy(s,a)
 		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
 	return _error("未知指令")
@@ -546,6 +562,7 @@ static func _month(s):
 		s.month = 1
 		s.year += 1
 	s.season = C.get_season_by_month(s.month)
+	E.step_market_month(s)
 	_tavern(s)
 	_refresh(s,true)
 	s.pendingEvent = Events.pick_month_event(s,C.roll.bind(s))
@@ -604,6 +621,14 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	var s = _normalize(state)
 	if not s.has("battleReports"): s["battleReports"] = []
 	if not s.has("raidWarnings"): s["raidWarnings"] = []
+	if not (s.get("market") is Dictionary):
+		s["market"] = C.default_market()
+	else:
+		for k in C.TRADABLE_RESOURCES:
+			if not s.market.has(k):
+				s.market[k] = 100
+			else:
+				s.market[k] = clampi(int(s.market[k]), C.MARKET_MIN_INDEX, C.MARKET_MAX_INDEX)
 	if s.get("legions") is Array:
 		for l in s.legions:
 			if l is Dictionary:
@@ -620,6 +645,7 @@ static func _valid_state(s) -> bool:
 	if not _counts(s,["seed","turn","year","rngState","month"]) or not s.turn or s.rngState>0xFFFFFFFF: return false
 	if s.month<1 or s.month>12 or s.get("season")!=C.get_season_by_month(s.month): return false
 	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return false
+	if not s.get("market") is Dictionary: return false
 	for key in ["empire","population","heir","previewLedger"]:
 		if not s.get(key) is Dictionary or s[key].is_empty(): return false
 	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds","battleReports","raidWarnings"]:

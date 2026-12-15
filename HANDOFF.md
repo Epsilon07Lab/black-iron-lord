@@ -35,6 +35,8 @@
 & "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe" --headless --path godot --export-release "Windows Desktop" "../exports/BlackIronLord.exe"
 ```
 
+> **CI 自动发版**：推送 `vX.Y.Z` 格式标签后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会自动执行必要检查并导出 `BlackIronLord-vX.Y.Z-win64.exe` 与 `SHA256SUMS.txt` 到 Draft Release；在 GitHub 手动点击 Publish 后会触发飞书发版通知。
+
 ---
 
 ## 3. 目录与模块职责
@@ -111,7 +113,7 @@ black-iron-lord/
 
 ## 5. 本地验证与正式测试命令
 
-修改代码后按顺序执行以下检查（不要在文档中硬编码具体用例数量，以命令实际输出为准）：
+修改代码后按顺序执行以下检查（不要在文档中硬编码具体用例数量，以命令实际输出为准）。测试只覆盖必要项目（核心规则、主场景加载与实际回归问题），不为低概率边缘情形专门新增测试：
 
 ```powershell
 $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe"

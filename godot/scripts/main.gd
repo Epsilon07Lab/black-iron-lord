@@ -10,6 +10,9 @@ const MOD_SCRIPT := "res://scripts/services/mod_manager.gd"
 var _mods: RefCounted
 var _save_manager: SaveManager
 var _ai_chronicler: AiChronicler
+var _user_settings: UserSettings
+var _settings_data: Dictionary = {}
+var _audio_manager: AudioManager
 
 var _game_state: Variant = null
 var _last_config: Dictionary = {}
@@ -37,7 +40,15 @@ var _skip_end_month_info_reminders: bool = false
 
 
 func _ready() -> void:
+	_user_settings = UserSettings.new()
+	_settings_data = _user_settings.load_settings()
+	IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
 	theme = IronTheme.build_theme()
+	UserSettings.apply_display_settings(get_window(), _settings_data)
+
+	_audio_manager = AudioManager.new()
+	add_child(_audio_manager)
+	_audio_manager.apply_settings(_settings_data)
 
 	_save_manager = SaveManager.new()
 	_ai_chronicler = AiChronicler.new()
@@ -49,6 +60,8 @@ func _ready() -> void:
 	_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_refresh_saves()
 	_sync_screen_visibility()
+	_audio_manager.set_music_context("title")
+	_audio_manager.set_season("")
 
 
 func _build_root_layout() -> void:
@@ -63,7 +76,7 @@ func _build_root_layout() -> void:
 	_title_screen.start_game_requested.connect(_on_start_game)
 	_title_screen.load_save_requested.connect(_on_load_from_slot, CONNECT_DEFERRED)
 	_title_screen.delete_save_requested.connect(_on_delete_slot, CONNECT_DEFERRED)
-	_title_screen.open_ai_settings_requested.connect(func() -> void: _open_settings("ai"))
+	_title_screen.open_ai_settings_requested.connect(func() -> void: _open_settings("display"))
 	_title_screen.open_mods_requested.connect(func(): _modals.show_mods(_get_mod_manager))
 	add_child(_title_screen)
 
@@ -197,6 +210,15 @@ func _build_root_layout() -> void:
 	_modals.start_fresh_campaign_requested.connect(_on_start_fresh_campaign)
 	_modals.ai_config_saved.connect(_on_ai_config_saved)
 	_modals.ai_connection_test_requested.connect(func(cfg: Dictionary) -> void: _ai_chronicler.test_connection(cfg))
+	_modals.user_settings_previewed.connect(func(cfg: Dictionary) -> void:
+		if _audio_manager != null:
+			_audio_manager.apply_settings(cfg)
+	)
+	_modals.user_settings_saved.connect(_on_user_settings_saved)
+	_modals.sfx_test_requested.connect(func() -> void:
+		if _audio_manager != null:
+			_audio_manager.play_sfx("recruit")
+	)
 	_modals.end_month_confirmed.connect(func(skip_info: bool) -> void:
 		_skip_end_month_info_reminders = skip_info
 		_dispatch_player_action({ "type": "END_MONTH" })
@@ -283,6 +305,12 @@ func _sync_screen_visibility() -> void:
 	_desk_root.visible = in_game
 	if in_game:
 		_refresh_desk(true)
+		if _audio_manager != null and _game_state is Dictionary:
+			_audio_manager.set_music_context("campaign")
+			_audio_manager.set_season(str((_game_state as Dictionary).get("season", "spring")))
+	elif _audio_manager != null:
+		_audio_manager.set_music_context("title")
+		_audio_manager.set_season("")
 
 
 func _set_active_tab(tab: String) -> void:
@@ -510,6 +538,8 @@ func _dispatch_player_action(action: Dictionary) -> void:
 	if not bool(result.get("ok", false)):
 		var err_msg := str(result.get("error", ""))
 		_push_toast("error", err_msg if not err_msg.is_empty() else "该政令当前无法执行。")
+		if _audio_manager != null:
+			_audio_manager.play_sfx("ui_error")
 		return
 
 	var next_state: Dictionary = result["state"]
@@ -520,6 +550,7 @@ func _dispatch_player_action(action: Dictionary) -> void:
 
 	var act_type := str(action.get("type", ""))
 	var next_reports: Array = next_state.get("battleReports", []) if next_state.get("battleReports", []) is Array else []
+	_play_action_sfx(act_type, action, current, next_state, prev_report_count, next_reports)
 	if next_reports.size() > prev_report_count:
 		var newest: Dictionary = next_reports[next_reports.size() - 1]
 		_intel_panel.focus_month(int(newest.get("year", next_state.get("year", 1952))), int(newest.get("month", next_state.get("month", 3))))
@@ -612,7 +643,77 @@ func _on_ai_connection_tested(ok: bool, message: String) -> void:
 
 func _open_settings(tab: String) -> void:
 	var saves := _save_manager.list_save_slots() if _game_state != null else []
-	_modals.show_settings(tab, _game_state, saves, _ai_chronicler.config)
+	_modals.show_settings(tab, _game_state, saves, _ai_chronicler.config, _settings_data)
+
+
+func _on_user_settings_saved(next_cfg: Dictionary) -> void:
+	var res := _user_settings.save_settings(next_cfg)
+	if not bool(res.get("ok", false)):
+		_push_toast("error", "写入显示与视听设置失败：%s" % str(res.get("error", "")))
+		return
+	_settings_data = res["settings"]
+	IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
+	theme = IronTheme.build_theme()
+	UserSettings.apply_display_settings(get_window(), _settings_data)
+	IronTheme.apply_font_size_recursive(self)
+	if _audio_manager != null:
+		_audio_manager.apply_settings(_settings_data)
+	if _game_state != null:
+		_refresh_desk(false)
+	_push_toast("success", "显示与视听设置已保存并生效。")
+
+
+func _play_action_sfx(
+	act_type: String,
+	action: Dictionary,
+	prev_state: Dictionary,
+	next_state: Dictionary,
+	prev_report_count: int,
+	next_reports: Array
+) -> void:
+	if _audio_manager == null:
+		return
+	var has_new_report := next_reports.size() > prev_report_count
+	var newest_kind := ""
+	if has_new_report:
+		newest_kind = str((next_reports[next_reports.size() - 1] as Dictionary).get("kind", ""))
+
+	match act_type:
+		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_DISTRICT":
+			_audio_manager.play_sfx("build")
+		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER":
+			_audio_manager.play_sfx("recruit")
+		"MOVE_OR_ATTACK_LEGION":
+			if has_new_report and newest_kind == "battle":
+				_audio_manager.play_sfx("battle")
+			else:
+				_audio_manager.play_sfx("march")
+		"MARKET_TRADE":
+			_audio_manager.play_sfx("coin")
+		"ADVANCE_STAGE":
+			_audio_manager.play_sfx("fanfare")
+		"DIPLOMACY_ACTION":
+			if str(action.get("kind", "")) == "declare_war":
+				_audio_manager.play_sfx("battle")
+			else:
+				_audio_manager.play_sfx("event")
+		"VASSAL_ACTION", "REGISTER_HEIR", "SET_IMPERIAL_DECREE", "ASSIGN_GOVERNOR", "RESOLVE_EVENT":
+			_audio_manager.play_sfx("event")
+		"END_MONTH":
+			_audio_manager.set_season(str(next_state.get("season", "spring")))
+			var ending_var: Variant = next_state.get("ending", null)
+			if ending_var is Dictionary:
+				var etype := str((ending_var as Dictionary).get("type", ""))
+				if etype == "world_hegemony_victory" or etype == "co_governance_victory":
+					_audio_manager.play_sfx("victory")
+				else:
+					_audio_manager.play_sfx("defeat")
+			elif has_new_report and (newest_kind == "battle" or newest_kind == "raid"):
+				_audio_manager.play_sfx("battle")
+			elif prev_state.get("pendingEvent", null) == null and next_state.get("pendingEvent", null) is Dictionary:
+				_audio_manager.play_sfx("event")
+			else:
+				_audio_manager.play_sfx("turn_end")
 
 
 func _on_save_to_slot(slot_id: String) -> void:

@@ -1,0 +1,30 @@
+《黑铁领主》音频素材与覆盖说明
+================================
+
+本目录下的全部音频素材均为《黑铁领主》项目原创程序化合成（MIT License，随主仓库自由分发）。
+
+目录结构：
+- bgm/
+  - theme_title.ogg      （标题大厅主题曲，无缝循环）
+  - theme_campaign.ogg   （领地战略指挥台主题曲，无缝循环）
+- ambient/
+  - spring.ogg           （春 · 微风林鸟环境音，无缝循环）
+  - summer.ogg           （夏 · 暖风虫鸣环境音，无缝循环）
+  - autumn.ogg           （秋 · 清风落叶环境音，无缝循环）
+  - winter.ogg           （冬 · 寒风凛冽环境音，无缝循环）
+- sfx/
+  - ui_click.wav         （界面按钮轻击）
+  - ui_error.wav         （操作受阻提示）
+  - build.wav            （建造/升级/拆除/开区）
+  - recruit.wav          （征募/组建军团/任命/招募）
+  - march.wav            （军团行军）
+  - battle.wav           （交战/宣战）
+  - victory.wav          （胜局终章）
+  - defeat.wav           （败局终章）
+  - coin.wav             （商贸交易）
+  - turn_end.wav         （推进下月结算）
+  - event.wav            （月度事件/外交/法令）
+  - fanfare.wav          （爵位晋升/称帝庆典）
+
+玩家/Mod 自定义热替换：
+在用户数据目录 `user://audio/` 下放置同相对路径文件（如 `user://audio/bgm/theme_title.ogg`），游戏启动或切换曲目时将优先加载外部文件。

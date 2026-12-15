@@ -64,6 +64,39 @@ const CJK_FONT_NAMES: Array[String] = [
 
 static var _cached_regular_font: SystemFont = null
 static var _cached_bold_font: SystemFont = null
+static var _font_size_delta: int = 0
+
+
+static func set_font_size_preset(preset: String) -> void:
+	match preset:
+		"small":
+			_font_size_delta = -1
+		"large":
+			_font_size_delta = 2
+		_:
+			_font_size_delta = 0
+
+
+static func get_font_size_delta() -> int:
+	return _font_size_delta
+
+
+static func scaled_font_size(base_size: int) -> int:
+	if base_size >= 36:
+		return base_size
+	return clampi(base_size + _font_size_delta, 9, 32)
+
+
+static func apply_font_size_recursive(node: Node) -> void:
+	if node == null:
+		return
+	if node is Control:
+		var ctrl := node as Control
+		if ctrl.has_meta("_iron_base_font_size"):
+			var base_sz := int(ctrl.get_meta("_iron_base_font_size"))
+			ctrl.add_theme_font_size_override("font_size", scaled_font_size(base_sz))
+	for child in node.get_children():
+		apply_font_size_recursive(child)
 
 
 static func get_font(bold: bool = false) -> SystemFont:
@@ -107,19 +140,20 @@ static func make_box(
 static func build_theme() -> Theme:
 	var theme := Theme.new()
 	var font := get_font(false)
+	var base_sz := scaled_font_size(13)
 	theme.default_font = font
-	theme.default_font_size = 13
+	theme.default_font_size = base_sz
 
 	# Labels
 	theme.set_color("font_color", "Label", INK_BODY)
 	theme.set_font("font", "Label", font)
-	theme.set_font_size("font_size", "Label", 13)
+	theme.set_font_size("font_size", "Label", base_sz)
 
 	# RichTextLabel
 	theme.set_color("default_color", "RichTextLabel", INK_BODY)
 	theme.set_font("normal_font", "RichTextLabel", font)
 	theme.set_font("bold_font", "RichTextLabel", get_font(true))
-	theme.set_font_size("normal_font_size", "RichTextLabel", 13)
+	theme.set_font_size("normal_font_size", "RichTextLabel", base_sz)
 
 	# Panel & PanelContainer
 	theme.set_stylebox("panel", "Panel", make_box(BG_DESK, BORDER_SUBTLE, 0, 0, 0, 0))
@@ -183,6 +217,14 @@ static func build_theme() -> Theme:
 	theme.set_stylebox("fill", "ProgressBar", make_box(BRONZE, BRONZE_BRIGHT, 3, 0, 0, 0))
 	theme.set_color("font_color", "ProgressBar", INK_PRIMARY)
 
+	# HSlider
+	var slider_track := make_box(BG_INSET, BORDER_STRONG, 3, 1, 0, 3)
+	var slider_fill := make_box(BRONZE_DIM, BRONZE, 3, 1, 0, 3)
+	var slider_hl := make_box(BRONZE, BRONZE_BRIGHT, 3, 1, 0, 3)
+	theme.set_stylebox("slider", "HSlider", slider_track)
+	theme.set_stylebox("grabber_area", "HSlider", slider_fill)
+	theme.set_stylebox("grabber_area_highlight", "HSlider", slider_hl)
+
 	# Scrollbars
 	var sb_track := make_box(BG_INSET, BORDER_SUBTLE, 2, 0, 2, 2)
 	var sb_grab := make_box(BORDER_STRONG, BORDER_STRONG, 3, 0, 2, 2)
@@ -205,7 +247,7 @@ static func build_theme() -> Theme:
 	theme.set_stylebox("panel", "TooltipPanel", make_box(BG_VOID, BRONZE_BORDER, 4, 1, 8, 6))
 	theme.set_color("font_color", "TooltipLabel", INK_PRIMARY)
 	theme.set_font("font", "TooltipLabel", font)
-	theme.set_font_size("font_size", "TooltipLabel", 12)
+	theme.set_font_size("font_size", "TooltipLabel", scaled_font_size(12))
 
 	return theme
 
@@ -214,7 +256,8 @@ static func style_button(btn: Button, variant: String = "default", compact: bool
 	var pad_h := 8 if compact else 12
 	var pad_v := 4 if compact else 6
 	var font_sz := 12 if compact else 13
-	btn.add_theme_font_size_override("font_size", font_sz)
+	btn.set_meta("_iron_base_font_size", font_sz)
+	btn.add_theme_font_size_override("font_size", scaled_font_size(font_sz))
 
 	match variant:
 		"primary":
@@ -321,7 +364,8 @@ static func make_badge(text: String, variant: String = "default", custom_border:
 	pc.add_theme_stylebox_override("panel", make_box(bg, border, 3, 1, 6, 2))
 	var lbl := Label.new()
 	lbl.text = text
-	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.set_meta("_iron_base_font_size", 11)
+	lbl.add_theme_font_size_override("font_size", scaled_font_size(11))
 	lbl.add_theme_color_override("font_color", fg)
 	pc.add_child(lbl)
 	return pc
@@ -330,7 +374,8 @@ static func make_badge(text: String, variant: String = "default", custom_border:
 static func make_label(text: String, font_size: int = 13, color: Color = INK_BODY, bold: bool = false, wrap: bool = false) -> Label:
 	var lbl := Label.new()
 	lbl.text = text
-	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.set_meta("_iron_base_font_size", font_size)
+	lbl.add_theme_font_size_override("font_size", scaled_font_size(font_size))
 	lbl.add_theme_color_override("font_color", color)
 	if bold:
 		lbl.add_theme_font_override("font", get_font(true))
@@ -494,7 +539,9 @@ class ForgedButton extends Button:
 		custom_minimum_size = Vector2(352, 66 if main else 58)
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		add_theme_font_override("font", IronTheme.get_font(true))
-		add_theme_font_size_override("font_size", 22 if main else 18)
+		var base_sz := 22 if main else 18
+		set_meta("_iron_base_font_size", base_sz)
+		add_theme_font_size_override("font_size", IronTheme.scaled_font_size(base_sz))
 		for state in ["normal", "hover", "pressed", "focus"]:
 			var box := IronTheme.make_box(Color("#b98749") if main else Color("#202328"), IronTheme.BRONZE if main else IronTheme.BRONZE_BORDER, 2, 1, 8, 6)
 			if state == "focus":

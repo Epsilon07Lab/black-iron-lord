@@ -15,6 +15,9 @@ signal return_to_title_requested()
 signal start_fresh_campaign_requested()
 signal ai_config_saved(config: Dictionary)
 signal ai_connection_test_requested(config: Dictionary)
+signal user_settings_previewed(settings: Dictionary)
+signal user_settings_saved(settings: Dictionary)
+signal sfx_test_requested()
 signal settings_closed()
 signal end_month_confirmed(skip_info: bool)
 signal end_month_jump_requested(tab_id: String)
@@ -58,6 +61,8 @@ var _ai_draft: Dictionary = {}
 var _show_api_key: bool = false
 var _ai_testing: bool = false
 var _ai_test_result: Variant = null
+var _user_settings_saved: Dictionary = {}
+var _user_settings_draft: Dictionary = {}
 var _end_month_open: bool = false
 var _end_month_reminders: Array = []
 var _end_month_skip_info: bool = false
@@ -123,14 +128,19 @@ func hide_ending() -> void:
 	_render_active()
 
 
-func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary) -> void:
+func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary, user_settings: Dictionary = {}) -> void:
 	_settings_open = true
 	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
-	_settings_tab = "saves" if _settings_game != null and initial_tab != "ai" else "ai"
+	if _settings_game != null:
+		_settings_tab = initial_tab if initial_tab in ["saves", "display", "ai"] else "saves"
+	else:
+		_settings_tab = initial_tab if initial_tab in ["display", "ai"] else "display"
 	_saves = saves
 	_ai_draft = ai_config.duplicate(true)
 	_ai_testing = false
 	_ai_test_result = null
+	_user_settings_saved = UserSettings.sanitize_settings(user_settings)
+	_user_settings_draft = _user_settings_saved.duplicate(true)
 	_render_active()
 
 
@@ -153,8 +163,11 @@ func set_ai_test_result(ok: bool, message: String) -> void:
 
 
 func hide_settings() -> void:
+	var was_open := _settings_open
 	_settings_open = false
 	_ai_testing = false
+	if was_open and not _user_settings_saved.is_empty():
+		user_settings_previewed.emit(_user_settings_saved.duplicate(true))
 	_render_active()
 
 
@@ -468,7 +481,7 @@ func _build_settings_modal() -> void:
 
 	# 标题栏
 	var head := HBoxContainer.new()
-	var title := IronTheme.make_label("全局设置  ·  外部 AI 史官接口" if _settings_game == null else "存档与设置", 17, IronTheme.BRONZE_BRIGHT, true)
+	var title := IronTheme.make_label("系统设置  ·  显示、音频与 AI 史官" if _settings_game == null else "存档与设置", 17, IronTheme.BRONZE_BRIGHT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	var btn_x := Button.new()
@@ -482,10 +495,10 @@ func _build_settings_modal() -> void:
 	root.add_child(head)
 	btn_x.grab_focus()
 
+	# 页签切换
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
 	if _settings_game != null:
-		# 页签切换
-		var tabs := HBoxContainer.new()
-		tabs.add_theme_constant_override("separation", 8)
 		var b_saves := Button.new()
 		b_saves.text = "本地存档管理（5 槽）"
 		IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
@@ -495,15 +508,24 @@ func _build_settings_modal() -> void:
 		)
 		tabs.add_child(b_saves)
 
-		var b_ai := Button.new()
-		b_ai.text = "外部 AI 史官接口"
-		IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
-		b_ai.pressed.connect(func() -> void:
-			_settings_tab = "ai"
-			_render_active.call_deferred()
-		)
-		tabs.add_child(b_ai)
-		root.add_child(tabs)
+	var b_disp := Button.new()
+	b_disp.text = "显示与视听"
+	IronTheme.style_button(b_disp, "primary" if _settings_tab == "display" else "default", false)
+	b_disp.pressed.connect(func() -> void:
+		_settings_tab = "display"
+		_render_active.call_deferred()
+	)
+	tabs.add_child(b_disp)
+
+	var b_ai := Button.new()
+	b_ai.text = "外部 AI 史官接口"
+	IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
+	b_ai.pressed.connect(func() -> void:
+		_settings_tab = "ai"
+		_render_active.call_deferred()
+	)
+	tabs.add_child(b_ai)
+	root.add_child(tabs)
 	root.add_child(HSeparator.new())
 
 	var scroll := ScrollContainer.new()
@@ -517,8 +539,10 @@ func _build_settings_modal() -> void:
 	body.add_theme_constant_override("separation", 8)
 	scroll.add_child(body)
 
-	if _settings_tab == "saves":
+	if _settings_tab == "saves" and _settings_game != null:
 		_build_saves_tab(body)
+	elif _settings_tab == "display":
+		_build_display_audio_tab(body)
 	else:
 		_build_ai_tab(body)
 
@@ -711,6 +735,177 @@ func _build_ai_tab(body: VBoxContainer) -> void:
 	)
 	btn_row.add_child(btn_save_ai)
 	body.add_child(btn_row)
+
+
+func _build_display_audio_tab(body: VBoxContainer) -> void:
+	var disp_sec := IronTheme.make_section("画面与界面显示")
+	var disp_body: VBoxContainer = disp_sec["body"]
+	body.add_child(disp_sec["panel"])
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 8)
+	disp_body.add_child(grid)
+
+	# 窗口模式
+	var wm_col := VBoxContainer.new()
+	wm_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wm_col.add_child(IronTheme.make_label("显示模式", 12, IronTheme.INK_SECONDARY))
+	var wm_opt := OptionButton.new()
+	var cur_wm := str(_user_settings_draft.get("windowMode", "windowed"))
+	for i in range(UserSettings.WINDOW_MODES.size()):
+		var mode_k: String = UserSettings.WINDOW_MODES[i]
+		wm_opt.add_item(str(UserSettings.WINDOW_MODE_LABELS.get(mode_k, mode_k)), i)
+		if mode_k == cur_wm:
+			wm_opt.select(i)
+	wm_col.add_child(wm_opt)
+	grid.add_child(wm_col)
+
+	# 窗口分辨率
+	var res_col := VBoxContainer.new()
+	res_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	res_col.add_child(IronTheme.make_label("窗口分辨率（仅窗口模式生效）", 12, IronTheme.INK_SECONDARY))
+	var res_opt := OptionButton.new()
+	var cur_res := str(_user_settings_draft.get("resolution", "1360x860"))
+	for i in range(UserSettings.RESOLUTIONS.size()):
+		var r_str: String = UserSettings.RESOLUTIONS[i]
+		res_opt.add_item(r_str.replace("x", " × "), i)
+		if r_str == cur_res:
+			res_opt.select(i)
+	res_opt.disabled = cur_wm != "windowed"
+	res_opt.item_selected.connect(func(idx: int) -> void:
+		_user_settings_draft["resolution"] = UserSettings.RESOLUTIONS[idx]
+	)
+	wm_opt.item_selected.connect(func(idx: int) -> void:
+		var next_wm: String = UserSettings.WINDOW_MODES[idx]
+		_user_settings_draft["windowMode"] = next_wm
+		res_opt.disabled = next_wm != "windowed"
+	)
+	res_col.add_child(res_opt)
+	grid.add_child(res_col)
+
+	# 界面缩放
+	var scale_col := VBoxContainer.new()
+	scale_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scale_col.add_child(IronTheme.make_label("界面整体缩放", 12, IronTheme.INK_SECONDARY))
+	var scale_opt := OptionButton.new()
+	var cur_scale := float(_user_settings_draft.get("uiScale", 1.0))
+	for i in range(UserSettings.UI_SCALES.size()):
+		var sc: float = UserSettings.UI_SCALES[i]
+		scale_opt.add_item("%d%%" % int(round(sc * 100.0)), i)
+		if absf(sc - cur_scale) < 0.02:
+			scale_opt.select(i)
+	scale_opt.item_selected.connect(func(idx: int) -> void:
+		_user_settings_draft["uiScale"] = UserSettings.UI_SCALES[idx]
+	)
+	scale_col.add_child(scale_opt)
+	grid.add_child(scale_col)
+
+	# 字体大小
+	var font_col := VBoxContainer.new()
+	font_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	font_col.add_child(IronTheme.make_label("正文字体大小", 12, IronTheme.INK_SECONDARY))
+	var font_opt := OptionButton.new()
+	var cur_fs := str(_user_settings_draft.get("fontSize", "normal"))
+	for i in range(UserSettings.FONT_SIZES.size()):
+		var fk: String = UserSettings.FONT_SIZES[i]
+		font_opt.add_item(str(UserSettings.FONT_SIZE_LABELS.get(fk, fk)), i)
+		if fk == cur_fs:
+			font_opt.select(i)
+	font_opt.item_selected.connect(func(idx: int) -> void:
+		_user_settings_draft["fontSize"] = UserSettings.FONT_SIZES[idx]
+	)
+	font_col.add_child(font_opt)
+	grid.add_child(font_col)
+
+	# 音频与音量区
+	var aud_sec := IronTheme.make_section("音频与音量控制")
+	var aud_body: VBoxContainer = aud_sec["body"]
+	body.add_child(aud_sec["panel"])
+
+	var mute_chk := CheckBox.new()
+	mute_chk.text = "全局静音（关闭全部主题曲、四季环境音与音效）"
+	mute_chk.button_pressed = bool(_user_settings_draft.get("muted", false))
+	mute_chk.toggled.connect(func(pressed: bool) -> void:
+		_user_settings_draft["muted"] = pressed
+		user_settings_previewed.emit(_user_settings_draft.duplicate(true))
+	)
+	aud_body.add_child(mute_chk)
+
+	var sliders_spec := [
+		{ "key": "masterVolume", "label": "主音量" },
+		{ "key": "bgmVolume", "label": "主题曲（BGM）" },
+		{ "key": "ambientVolume", "label": "四季环境音" },
+		{ "key": "sfxVolume", "label": "界面与战斗音效" },
+	]
+	for spec_var in sliders_spec:
+		var spec: Dictionary = spec_var
+		var key := str(spec["key"])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var lbl := IronTheme.make_label(str(spec["label"]), 12, IronTheme.INK_BODY)
+		lbl.custom_minimum_size = Vector2(140, 0)
+		row.add_child(lbl)
+
+		var slider := HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 100.0
+		slider.step = 1.0
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var cur_pct := int(round(float(_user_settings_draft.get(key, 0.8)) * 100.0))
+		slider.value = float(cur_pct)
+		row.add_child(slider)
+
+		var val_lbl := IronTheme.make_label("%d%%" % cur_pct, 12, IronTheme.BRONZE_BRIGHT, true)
+		val_lbl.custom_minimum_size = Vector2(46, 0)
+		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(val_lbl)
+
+		slider.value_changed.connect(func(v: float) -> void:
+			var pct := int(round(v))
+			val_lbl.text = "%d%%" % pct
+			_user_settings_draft[key] = clampf(v / 100.0, 0.0, 1.0)
+			user_settings_previewed.emit(_user_settings_draft.duplicate(true))
+		)
+		aud_body.add_child(row)
+
+	var audio_hint := IronTheme.make_label("提示：可在 user://audio/ 放置同名 .ogg / .wav 文件替换内置曲目与音效。", 11, IronTheme.INK_MUTED, false, true)
+	aud_body.add_child(audio_hint)
+
+	# 底部操作行
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	var btn_test_sfx := Button.new()
+	btn_test_sfx.text = "试听音效"
+	IronTheme.style_button(btn_test_sfx, "default", false)
+	btn_test_sfx.pressed.connect(func() -> void: sfx_test_requested.emit())
+	act_row.add_child(btn_test_sfx)
+
+	var btn_reset := Button.new()
+	btn_reset.text = "恢复默认"
+	IronTheme.style_button(btn_reset, "ghost", false)
+	btn_reset.pressed.connect(func() -> void:
+		_user_settings_draft = UserSettings.default_settings()
+		user_settings_previewed.emit(_user_settings_draft.duplicate(true))
+		_render_active.call_deferred()
+	)
+	act_row.add_child(btn_reset)
+
+	var sp_act := Control.new()
+	sp_act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act_row.add_child(sp_act)
+
+	var btn_apply := Button.new()
+	btn_apply.text = "应用并保存"
+	IronTheme.style_button(btn_apply, "primary", false)
+	btn_apply.pressed.connect(func() -> void:
+		_user_settings_saved = UserSettings.sanitize_settings(_user_settings_draft)
+		_user_settings_draft = _user_settings_saved.duplicate(true)
+		user_settings_saved.emit(_user_settings_saved.duplicate(true))
+	)
+	act_row.add_child(btn_apply)
+	body.add_child(act_row)
 
 
 # ── EndingModal ──────────────────────────────────────────────────────────────

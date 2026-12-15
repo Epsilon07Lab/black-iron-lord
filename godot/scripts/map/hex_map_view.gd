@@ -50,6 +50,7 @@ class HexCanvas extends Control:
 	signal hex_clicked(hex_id: String)
 
 	var visible_hexes: Array = []
+	var hex_by_id: Dictionary = {}
 	var faction_by_id: Dictionary = {}
 	var legions_by_hex: Dictionary = {}
 	var reachable_move_ids: Dictionary = {}
@@ -60,6 +61,12 @@ class HexCanvas extends Control:
 	var selected_hex_id: String = ""
 	var hovered_hex_id: String = ""
 	var map_mode: String = "regional"
+	var current_season: String = "spring"
+
+	var _tex_terrain: Texture2D = null
+	var _tex_parchment: Texture2D = null
+	var _tex_fog: Texture2D = null
+	var _tex_ocean: Texture2D = null
 
 	var camera_center: Vector2 = Vector2.ZERO
 	var pan_offset: Vector2 = Vector2.ZERO
@@ -74,10 +81,28 @@ class HexCanvas extends Control:
 
 	func _init() -> void:
 		clip_contents = true
+		texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		size_flags_vertical = Control.SIZE_EXPAND_FILL
 		custom_minimum_size = Vector2(420, 320)
+		_tex_terrain = _safe_load_tex("res://assets/textures/terrain_grain.png")
+		_tex_parchment = _safe_load_tex("res://assets/textures/parchment_grain.png")
+		_tex_fog = _safe_load_tex("res://assets/textures/fog_cloud.png")
+		_tex_ocean = _safe_load_tex("res://assets/textures/ocean_waves.png")
+
+	static func _safe_load_tex(path: String) -> Texture2D:
+		if ResourceLoader.exists(path):
+			return ResourceLoader.load(path) as Texture2D
+		return null
+
+	static func _hex_hash(q: int, r: int, salt: int = 0) -> int:
+		var h: int = (q * 374761393 + r * 668265263 + salt * 1442695041) & 0x7FFFFFFF
+		h = ((h ^ (h >> 13)) * 1274126177) & 0x7FFFFFFF
+		return (h ^ (h >> 16)) & 0x7FFFFFFF
+
+	static func _hex_rand01(q: int, r: int, salt: int = 0) -> float:
+		return float(_hex_hash(q, r, salt) & 0xFFFF) / 65535.0
 
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_RESIZED and _needs_initial_fit and size.x > 10.0 and size.y > 10.0 and visible_hexes.size() > 0:
@@ -243,11 +268,18 @@ class HexCanvas extends Control:
 			var vis_state := "visible" if is_visible_now else ("fog" if is_explored else "unexplored")
 
 			var poly := build_hex_polygon(sc, r_outer)
+			var q := int(hex.get("q", 0))
+			var r := int(hex.get("r", 0))
 			if vis_state == "unexplored":
-				draw_colored_polygon(poly, Color("#0f141b"))
+				draw_colored_polygon(poly, Color("#0d1218"))
+				if _tex_fog != null:
+					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.28, 0.34, 0.42, 0.48), _tex_fog, 148.0)
+				if _tex_parchment != null:
+					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.22, 0.19, 0.16, 0.18), _tex_parchment, 180.0)
 				var u_loop := poly.duplicate()
 				u_loop.append(poly[0])
 				draw_polyline(u_loop, Color("#1b232e"), 1.0, true)
+				_draw_unexplored_border_fade(hex, sc, r_outer)
 				var is_sel_u := hid == selected_hex_id
 				var is_hov_u := hid == hovered_hex_id
 				var is_mv_u := reachable_move_ids.has(hid)
@@ -255,7 +287,7 @@ class HexCanvas extends Control:
 				if is_sel_u or is_hov_u or is_mv_u or is_atk_u:
 					highlight_queue.append({"loop": u_loop, "selected": is_sel_u, "hovered": is_hov_u, "move": is_mv_u, "attack": is_atk_u})
 				if zoom_level >= 0.7 and not is_ocean:
-					_draw_centered_text(font_reg, Vector2(sc.x, sc.y + 4.0 * zoom_level), "?", clampi(int(round(11.0 * zoom_level)), 8, 15), Color("#3c4654"), false)
+					_draw_centered_text(font_reg, Vector2(sc.x, sc.y + 4.0 * zoom_level), "?", clampi(int(round(11.0 * zoom_level)), 8, 15), Color("#465263"), false)
 				continue
 
 			var owner_id: Variant = hex.get("ownerId", null)
@@ -266,17 +298,29 @@ class HexCanvas extends Control:
 				owner_fac = faction_by_id[str(owner_id)]
 
 			var fill_col: Color = TERRAIN_COLORS.get(terrain, Color("#2b323b"))
+			fill_col = _apply_season_terrain_tint(fill_col, terrain)
 			draw_colored_polygon(poly, fill_col)
+
+			if is_ocean:
+				if _tex_ocean != null:
+					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.32, 0.48, 0.62, 0.30), _tex_ocean, 132.0)
+			else:
+				if _tex_terrain != null:
+					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.86, 0.82, 0.75, 0.11), _tex_terrain, 110.0)
+				if _tex_parchment != null:
+					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.75, 0.66, 0.52, 0.10), _tex_parchment, 175.0)
+
+			_draw_terrain_detail(hex, q, r, terrain, sc, r_outer, is_visible_now)
 
 			if not is_ocean and is_player:
 				var tint_poly := build_hex_polygon(sc, r_tint)
-				draw_colored_polygon(tint_poly, Color(0.784, 0.608, 0.329, 0.26))
+				draw_colored_polygon(tint_poly, Color(0.784, 0.608, 0.329, 0.24))
 			elif not is_ocean and is_raider_camp and is_visible_now:
 				var tint_poly := build_hex_polygon(sc, r_tint)
-				draw_colored_polygon(tint_poly, Color(0.722, 0.290, 0.224, 0.30))
+				draw_colored_polygon(tint_poly, Color(0.722, 0.290, 0.224, 0.28))
 			elif not is_ocean and not owner_fac.is_empty():
 				var fcol := Color(str(owner_fac.get("color", "#b84a39")))
-				fcol.a = 0.24 if is_visible_now else 0.12
+				fcol.a = 0.22 if is_visible_now else 0.11
 				var tint_poly := build_hex_polygon(sc, r_tint)
 				draw_colored_polygon(tint_poly, fcol)
 
@@ -320,7 +364,9 @@ class HexCanvas extends Control:
 
 			if is_ocean:
 				if vis_state == "fog":
-					draw_colored_polygon(poly, Color(0.04, 0.05, 0.07, 0.42))
+					draw_colored_polygon(poly, Color(0.04, 0.05, 0.08, 0.44))
+					if _tex_fog != null:
+						_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.24, 0.30, 0.38, 0.24), _tex_fog, 148.0)
 				continue
 
 			var stationed: Array = legions_by_hex.get(hid, []) if is_visible_now else []
@@ -338,9 +384,11 @@ class HexCanvas extends Control:
 			var label_sz := clampi(int(round(10.5 * zoom_level)), 8, 15)
 			var sub_sz := clampi(int(round(8.5 * zoom_level)), 7, 12)
 
-			# 资源点文字
+			# 资源点文字与微图标
 			if not node_tag.is_empty() and zoom_level >= 0.55:
 				var ny := sc.y - (8.0 * zoom_level if stationed.size() > 0 else 1.0 * zoom_level)
+				if zoom_level >= 0.68:
+					_draw_node_emblem(ntype, Vector2(sc.x, ny - 11.5 * zoom_level), zoom_level, is_visible_now)
 				var f_use := font_bold if (ntype == "manor_seat" or ntype == "city") else font_reg
 				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
 
@@ -379,7 +427,13 @@ class HexCanvas extends Control:
 
 			# 已探索但无实时视野的战争迷雾蒙层
 			if vis_state == "fog":
-				draw_colored_polygon(poly, Color(0.05, 0.06, 0.08, 0.45))
+				draw_colored_polygon(poly, Color(0.05, 0.06, 0.09, 0.46))
+				if _tex_fog != null:
+					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.26, 0.32, 0.40, 0.28), _tex_fog, 148.0)
+				var hatch_col := Color(0.10, 0.13, 0.18, 0.26)
+				for k in range(-2, 3):
+					var off := float(k) * r_outer * 0.34
+					draw_line(sc + Vector2(-r_outer * 0.45, off + r_outer * 0.20), sc + Vector2(r_outer * 0.45, off - r_outer * 0.20), hatch_col, 1.0, true)
 
 			# 边境袭警标记
 			if raid_target_ids.has(hid) or raid_spawn_ids.has(hid):
@@ -412,6 +466,186 @@ class HexCanvas extends Control:
 		if with_shadow:
 			draw_string(font, pos + Vector2(1, 1), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0.03, 0.03, 0.03, 0.90))
 		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
+
+	func _draw_textured_hex(poly: PackedVector2Array, world_c: Vector2, world_radius: float, tint: Color, tex: Texture2D, tile_px: float) -> void:
+		var uvs := PackedVector2Array()
+		uvs.resize(6)
+		var cols := PackedColorArray()
+		cols.resize(6)
+		for i in range(6):
+			var ang := deg_to_rad(60.0 * float(i) - 30.0)
+			var wpt := Vector2(world_c.x + world_radius * cos(ang), world_c.y + world_radius * sin(ang))
+			uvs[i] = wpt / tile_px
+			cols[i] = tint
+		draw_polygon(poly, cols, uvs, tex)
+
+	func _apply_season_terrain_tint(base: Color, terrain: String) -> Color:
+		match current_season:
+			"autumn":
+				if terrain == "forest" or terrain == "plains":
+					return base.lerp(Color("#6b4a2b"), 0.22)
+			"winter":
+				if terrain == "ocean":
+					return base.lerp(Color("#122330"), 0.18)
+				if terrain != "desert":
+					return base.lerp(Color("#6f7f8c"), 0.24)
+			"summer":
+				if terrain == "plains":
+					return base.lerp(Color("#4c5732"), 0.15)
+		return base
+
+	func _draw_unexplored_border_fade(hex: Dictionary, sc: Vector2, r_outer: float) -> void:
+		if hex_by_id.is_empty():
+			return
+		var q := int(hex.get("q", 0))
+		var r := int(hex.get("r", 0))
+		var nb_ids := HexMapEngine.get_neighbor_ids(q, r)
+		var has_explored_nb := false
+		for nb_id_var in nb_ids:
+			var nb_var: Variant = hex_by_id.get(str(nb_id_var), null)
+			if nb_var is Dictionary:
+				var nb: Dictionary = nb_var
+				if bool(nb.get("explored", false)) or vision_visible.has(str(nb.get("id", ""))):
+					has_explored_nb = true
+					break
+		if has_explored_nb:
+			var inner := build_hex_polygon(sc, r_outer * 0.88)
+			var iloop := inner.duplicate()
+			iloop.append(inner[0])
+			draw_polyline(iloop, Color(0.22, 0.28, 0.36, 0.35), 1.4, true)
+
+	func _draw_terrain_detail(hex: Dictionary, q: int, r: int, terrain: String, sc: Vector2, r_outer: float, is_visible_now: bool) -> void:
+		if zoom_level < 0.48:
+			return
+		var z := zoom_level
+		var alpha := 0.85 if is_visible_now else 0.45
+		match terrain:
+			"ocean":
+				# 手绘波纹
+				var wave_col := Color(0.45, 0.65, 0.82, 0.26 * alpha)
+				var w_off := (_hex_rand01(q, r, 1) - 0.5) * 10.0 * z
+				draw_arc(sc + Vector2(w_off, -4.0 * z), 8.5 * z, deg_to_rad(20), deg_to_rad(160), 8, wave_col, 1.1, true)
+				draw_arc(sc + Vector2(-w_off * 0.7, 7.0 * z), 7.0 * z, deg_to_rad(200), deg_to_rad(340), 8, wave_col, 1.0, true)
+				# 海岸线检测
+				if not hex_by_id.is_empty():
+					var has_land := false
+					for nb_id_var in HexMapEngine.get_neighbor_ids(q, r):
+						var nb_var: Variant = hex_by_id.get(str(nb_id_var), null)
+						if nb_var is Dictionary and str((nb_var as Dictionary).get("terrain", "ocean")) != "ocean":
+							has_land = true
+							break
+					if has_land:
+						var shore := build_hex_polygon(sc, r_outer * 0.86)
+						var sloop := shore.duplicate()
+						sloop.append(shore[0])
+						draw_polyline(sloop, Color(0.54, 0.73, 0.84, 0.30 * alpha), 1.3, true)
+			"plains":
+				var grass_col := Color(0.60, 0.68, 0.45, 0.36 * alpha) if current_season != "winter" else Color(0.75, 0.80, 0.86, 0.32 * alpha)
+				for i in range(3):
+					var ox := (_hex_rand01(q, r, 10 + i) - 0.5) * 26.0 * z
+					var oy := (_hex_rand01(q, r, 20 + i) - 0.5) * 20.0 * z
+					var p := sc + Vector2(ox, oy)
+					draw_line(p - Vector2(3.5 * z, 0), p + Vector2(3.5 * z, 0), grass_col, 1.1, true)
+			"forest":
+				var leaf_col := Color("#1c3523")
+				var hi_col := Color("#3a6342")
+				if current_season == "autumn":
+					leaf_col = Color("#6e3b1f")
+					hi_col = Color("#b36c2e")
+				elif current_season == "winter":
+					leaf_col = Color("#2b3c42")
+					hi_col = Color("#b8c8d4")
+				leaf_col.a = 0.85 * alpha
+				hi_col.a = 0.72 * alpha
+				var tree_offsets: Array[Vector2] = [
+					Vector2(-11.0 * z, -9.0 * z),
+					Vector2(11.0 * z, -8.0 * z),
+					Vector2(-13.0 * z, 6.0 * z),
+					Vector2(12.0 * z, 7.0 * z),
+				]
+				for i in range(tree_offsets.size()):
+					var tp: Vector2 = sc + tree_offsets[i] + Vector2((_hex_rand01(q, r, 30 + i) - 0.5) * 4.0 * z, 0)
+					var ts := (4.8 + _hex_rand01(q, r, 40 + i) * 1.8) * z
+					var tri := PackedVector2Array([
+						tp + Vector2(0, -ts * 1.3),
+						tp + Vector2(ts, ts * 0.7),
+						tp + Vector2(-ts, ts * 0.7),
+					])
+					draw_colored_polygon(tri, leaf_col)
+					draw_line(tri[0], tri[1], hi_col, 1.0, true)
+			"hills":
+				var hill_col := Color(0.72, 0.63, 0.47, 0.45 * alpha)
+				var shade_col := Color(0.18, 0.15, 0.11, 0.38 * alpha)
+				for i in range(2):
+					var hc := sc + Vector2((-6.0 + float(i) * 12.0) * z, (4.0 - float(i) * 7.0) * z)
+					draw_arc(hc, 8.5 * z, PI * 1.08, PI * 1.92, 10, hill_col, 1.4, true)
+					draw_line(hc + Vector2(2.0 * z, -4.5 * z), hc + Vector2(5.5 * z, -1.0 * z), shade_col, 1.0, true)
+			"mountain":
+				var rock_dark := Color(0.20, 0.20, 0.22, 0.85 * alpha)
+				var rock_lit := Color(0.48, 0.47, 0.49, 0.78 * alpha)
+				var snow_col := Color(0.86, 0.89, 0.94, 0.82 * alpha)
+				for idx in range(2):
+					var px := (-7.5 + float(idx) * 14.0) * z
+					var py := (5.0 - float(idx) * 3.0) * z
+					var ph := (13.0 if idx == 0 else 10.5) * z
+					var pw := (9.5 if idx == 0 else 8.0) * z
+					var peak := sc + Vector2(px, py - ph)
+					var left := sc + Vector2(px - pw, py + 3.0 * z)
+					var right := sc + Vector2(px + pw, py + 3.0 * z)
+					draw_colored_polygon(PackedVector2Array([peak, right, sc + Vector2(px, py + 3.0 * z)]), rock_dark)
+					draw_colored_polygon(PackedVector2Array([peak, sc + Vector2(px, py + 3.0 * z), left]), rock_lit)
+					var cap_l := peak.lerp(left, 0.34)
+					var cap_r := peak.lerp(right, 0.34)
+					draw_colored_polygon(PackedVector2Array([peak, cap_r, cap_l]), snow_col)
+			"tundra":
+				var ice_col := Color(0.75, 0.84, 0.90, 0.42 * alpha)
+				draw_line(sc + Vector2(-10.0 * z, -5.0 * z), sc + Vector2(-2.0 * z, -8.0 * z), ice_col, 1.1, true)
+				draw_line(sc + Vector2(4.0 * z, 6.0 * z), sc + Vector2(12.0 * z, 3.0 * z), ice_col, 1.1, true)
+				draw_arc(sc + Vector2(-7.0 * z, 7.0 * z), 5.0 * z, PI, TAU, 8, ice_col, 1.0, true)
+			"swamp":
+				var pool_col := Color(0.11, 0.18, 0.16, 0.70 * alpha)
+				var reed_col := Color(0.48, 0.56, 0.36, 0.65 * alpha)
+				var p1 := sc + Vector2(-7.0 * z, 6.0 * z)
+				draw_arc(p1, 5.5 * z, 0, TAU, 10, pool_col, 2.2, true)
+				for rx in [-10.0, -8.0, 9.0, 11.0]:
+					var rp := sc + Vector2(rx * z, -3.0 * z)
+					draw_line(rp, rp + Vector2(0, -6.5 * z), reed_col, 1.1, true)
+			"desert":
+				var dune_col := Color(0.84, 0.72, 0.48, 0.42 * alpha)
+				draw_arc(sc + Vector2(-6.0 * z, -4.0 * z), 9.0 * z, PI * 1.1, PI * 1.85, 8, dune_col, 1.3, true)
+				draw_arc(sc + Vector2(7.0 * z, 6.0 * z), 8.0 * z, PI * 0.1, PI * 0.85, 8, dune_col, 1.2, true)
+
+	func _draw_node_emblem(ntype: String, pos: Vector2, z: float, is_visible_now: bool) -> void:
+		var col := IronTheme.BRONZE_BRIGHT if is_visible_now else IronTheme.INK_SECONDARY
+		var s := 4.2 * z
+		match ntype:
+			"manor_seat", "city":
+				# 王冠/城堡轮廓
+				var pts := PackedVector2Array([
+					pos + Vector2(-s, s * 0.5),
+					pos + Vector2(-s, -s * 0.4),
+					pos + Vector2(-s * 0.4, 0),
+					pos + Vector2(0, -s * 0.7),
+					pos + Vector2(s * 0.4, 0),
+					pos + Vector2(s, -s * 0.4),
+					pos + Vector2(s, s * 0.5),
+				])
+				draw_colored_polygon(pts, col)
+			"iron_mine", "gold_mine", "silver_mine", "stone_quarry", "mana_crystal":
+				var dia := PackedVector2Array([
+					pos + Vector2(0, -s * 0.85),
+					pos + Vector2(s * 0.75, 0),
+					pos + Vector2(0, s * 0.85),
+					pos + Vector2(-s * 0.75, 0),
+				])
+				draw_colored_polygon(dia, Color("#b292d8") if ntype == "mana_crystal" else col)
+			"fortress":
+				draw_rect(Rect2(pos - Vector2(s * 0.7, s * 0.6), Vector2(s * 1.4, s * 1.2)), col, false, 1.3)
+			"port":
+				draw_arc(pos, s * 0.65, 0.2, PI - 0.2, 8, Color("#80a6c7"), 1.3, true)
+				draw_line(pos + Vector2(0, -s * 0.7), pos + Vector2(0, s * 0.65), Color("#80a6c7"), 1.3, true)
+			"ancient_ruin":
+				draw_arc(pos + Vector2(0, s * 0.2), s * 0.7, PI, TAU, 8, Color("#b292d8"), 1.3, true)
 
 
 var _state: Dictionary = {}
@@ -745,6 +979,8 @@ func _refresh_all(fit_camera: bool) -> void:
 			raid_spawns[str(w.get("spawnHexId", ""))] = true
 
 	_canvas.visible_hexes = visible_hexes
+	_canvas.hex_by_id = hex_by_id
+	_canvas.current_season = str(_state.get("season", "spring"))
 	_canvas.faction_by_id = faction_by_id
 	_canvas.legions_by_hex = legions_by_hex
 	_canvas.reachable_move_ids = move_ids

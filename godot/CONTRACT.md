@@ -144,12 +144,22 @@
   - `create_sample_mod() -> Dictionary`：在 `user://mods/sample_iron_chronicle/` 生成完整可运行的示例 Mod（含 `mod.json`、`README.txt` 与可选 `balance_override.json`），返回 `{ "ok": bool, "path": String, "error": String, "mods": Array }`
   - `collect_active_overrides() -> Dictionary`：合并所有已启用且合法 Mod 的可选 JSON 覆盖文件（`lore_override.json` / `events_override.json` / `balance_override.json`），单个坏 JSON 仅记录在 `warnings` 中绝不崩溃，返回 `{ "lore": Dictionary, "events": Array, "balance": Dictionary, "activeModIds": Array, "warnings": Array }`
 
-### 4.4 `res://scripts/main.gd`
-- 启动进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 设置 / 模组** 三大核心选项；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局设置弹窗；点击「模组」打开 Mod 管理弹窗）
+### 4.4 `res://scripts/services/user_settings.gd` -> `class_name UserSettings extends RefCounted`
+- 持久化路径：`user://user_settings.json`（`.tmp` + `DirAccess.rename_absolute` 原子写入）
+- 字段：`windowMode` (`"windowed"` | `"borderless"` | `"fullscreen"`), `resolution` (`"1280x720"` | `"1360x860"` | `"1600x900"` | `"1920x1080"`), `uiScale` (`0.9` | `1.0` | `1.1` | `1.25`), `fontSize` (`"small"` | `"normal"` | `"large"`), `masterVolume`, `bgmVolume`, `ambientVolume`, `sfxVolume` (`0.0..1.0`), `muted` (bool)
+- 方法：`static func default_settings() -> Dictionary`、`static func sanitize_settings(raw: Variant) -> Dictionary`、`load_settings() -> Dictionary`、`save_settings(raw: Dictionary) -> Dictionary`、`static func apply_display_settings(window: Window, settings: Dictionary) -> void`
+
+### 4.5 `res://scripts/services/audio_manager.gd` -> `class_name AudioManager extends Node`
+- 总线结构：`Master` 下动态挂载 `BGM`、`Ambient`、`SFX` 三条总线
+- 资源加载优先级：`user://audio/<rel_path>`（外部热替换优先） -> `res://assets/audio/<rel_path>`（内置资源） -> 极轻量内存 PCM 兜底（短 SFX）
+- 公开方法：`apply_settings(settings: Dictionary) -> void`、`set_music_context(context: String) -> void`（`"title"` | `"campaign"` | `""`）、`set_season(season: String) -> void`（`"spring"` | `"summer"` | `"autumn"` | `"winter"` | `""`）、`play_sfx(sfx_id: String) -> void`
+
+### 4.6 `res://scripts/main.gd`
+- 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 设置 / 模组** 三大核心选项；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
   - 顶部 `TopBar`（年月季节、11 项资源与月净值、保存/设置按钮、「推进下月」按钮）
   - 左侧 4 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国）+ 简报摘要
-  - 中央工作区：`HexMapView`（支持地区↔世界切换、拖拽平移、滚轮缩放、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
+  - 中央工作区：`HexMapView`（支持地区↔世界切换、拖拽平移、滚轮缩放、古海图地形/海岸/资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
   - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化、有效战力对比与含兵种克制在内的实际生效修正）
-  - 弹窗：`EventModal`、`EndMonthConfirmModal`（推进下月前未处理事项与风险确认）、`SettingsModal`（存档管理 + AI 史官配置与联通测试）、`EndingModal`
+  - 弹窗：`EventModal`、`EndMonthConfirmModal`（推进下月前未处理事项与风险确认）、`SettingsModal`（本地存档管理 + 显示与视听 + AI 史官配置与联通测试）、`EndingModal`

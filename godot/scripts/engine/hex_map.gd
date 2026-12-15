@@ -95,7 +95,7 @@ static func generate_world_hexes(race: String, manor_name: String) -> Dictionary
 
 static func generate_seeded(_race,manor_name,random):
 	var tiles = []
-	# TypeScript coastline has 16 rows of 14 offset cells. Store axial coordinates.
+	# COAST (ported from 0.2.x) has 16 rows of 14 offset cells. Store axial coordinates.
 	for r in COAST.size():
 		for x in COAST[r].length():
 			var q = x - (r >> 1)

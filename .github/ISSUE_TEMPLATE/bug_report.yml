@@ -11,8 +11,8 @@ body:
     id: version
     attributes:
       label: 游戏版本
-      description: 可在标题或 package.json 查看，例如 0.2.0
-      placeholder: "0.2.0"
+      description: 可在 README 顶部、Releases 页面或 BlackIronLord.exe 文件属性中查看，例如 0.3.0
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: dropdown
@@ -20,9 +20,9 @@ body:
     attributes:
       label: 运行方式
       options:
-        - Windows 双击 启动黑铁领主.bat / pnpm run dev:desktop
-        - Electron 桌面端（pnpm run start / 打包版）
-        - 浏览器开发预览（pnpm run dev:vite）
+        - 独立 BlackIronLord.exe（Releases 下载或本地导出）
+        - Windows 双击 启动黑铁领主.bat
+        - Godot 4.7.2 编辑器 / 源码直跑（F5）
     validations:
       required: true
   - type: input
@@ -55,5 +55,5 @@ body:
     id: logs
     attributes:
       label: 控制台报错或附加信息（选填）
-      description: 如有浏览器/终端报错信息可贴在这里（注意隐藏个人路径或 API Key）
+      description: 如有 Godot 输出面板或控制台报错信息可贴在这里（注意隐藏个人路径或 API Key）
       render: text

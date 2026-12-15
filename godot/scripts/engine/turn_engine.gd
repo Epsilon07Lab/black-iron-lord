@@ -67,7 +67,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
 		"roster":[],"tavernCandidates":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],
-		"seenEventIds":[],"chronicles":[],"ending":null}
+		"seenEventIds":[],"chronicles":[],"ending":null,"battleReports":[]}
 	var world = H.generate_seeded(race,manor,s)
 	s.hexes = world.hexes
 	var start = world.playerStartHexId
@@ -536,6 +536,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	var saved_at = parsed.get("savedAt",0) if parsed.has("state") else 0
 	if not _count(saved_at): return {}
 	var s = _normalize(state)
+	if not s.has("battleReports"): s["battleReports"] = []
 	if not _valid_state(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 
@@ -549,8 +550,12 @@ static func _valid_state(s) -> bool:
 	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return false
 	for key in ["empire","population","heir","previewLedger"]:
 		if not s.get(key) is Dictionary or s[key].is_empty(): return false
-	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds"]:
+	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds","battleReports"]:
 		if not s.get(key) is Array: return false
+	for r in s.battleReports:
+		if not r is Dictionary or not r.has_all(["id","year","month","hexId","hexName","attacker","defenders","engagements","attackerWon","occupied"]): return false
+		if not r.get("attacker") is Dictionary or not r.get("defenders") is Array or not r.get("engagements") is Array: return false
+		if not r.attacker.has_all(["ownerId","ownerName","legionId","legionName","startUnits","losses","lossTotal"]): return false
 	if not s.empire.get("governors") is Array or not s.hexes: return false
 	if not s.empire.has_all(["established","activeDecree","imperialLegionCapBonus","hasPrivyCouncil"]): return false
 	if not s.heir.has_all(["registered","name","title"]): return false

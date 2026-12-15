@@ -63,12 +63,110 @@ static func _retreat(s,enemy,target):
 		enemy.merge(M.recalculate_legion(enemy,s),true)
 	else: enemy.size = 0
 
+static func _owner_name(s,owner_id):
+	if owner_id == null or str(owner_id) == "": return "无主之地"
+	if owner_id == "player": return str(s.get("manorName","领主"))
+	var f = C.lookup(s.factions,owner_id)
+	return str(f.name) if f else str(owner_id)
+
+static func _units_copy(units):
+	var out = {}
+	for k in C.UNIT_TYPES: out[k] = int(units.get(k,0))
+	return out
+
+static func _loss_since(start_units,units):
+	var losses = {}
+	var total = 0
+	for k in C.UNIT_TYPES:
+		var lost = maxi(0,int(start_units.get(k,0))-int(units.get(k,0)))
+		losses[k] = lost
+		total += lost
+	return {"units":losses,"total":total}
+
+static func _next_report_id(s):
+	var reports = s.get("battleReports",[]) if s.get("battleReports",[]) is Array else []
+	var n = reports.size()+1
+	while C.lookup(reports,"battle-"+str(n),"id"): n += 1
+	return "battle-"+str(n)
+
+static func _new_report(s,army,target):
+	return {"id":_next_report_id(s),"turn":int(s.turn),"year":int(s.year),"month":int(s.month),
+		"hexId":str(target.id),"hexName":str(target.name),"terrain":str(target.terrain),"kind":"battle","playerInvolved":true,
+		"attacker":{"ownerId":str(army.ownerId),"ownerName":_owner_name(s,army.ownerId),"legionId":str(army.id),
+			"legionName":str(army.name),"isPlayer":army.ownerId=="player","startUnits":_units_copy(army.units),
+			"startSize":M.size_of(army.units),"losses":C.empty_units(),"lossTotal":0,
+			"moraleBefore":int(army.morale),"moraleAfter":int(army.morale),"moraleDelta":0,"survived":true},
+		"defenders":[],"engagements":[],"attackerWon":false,"occupied":false,
+		"ownerBefore":target.ownerId,"ownerBeforeName":_owner_name(s,target.ownerId),
+		"ownerAfter":target.ownerId,"ownerAfterName":_owner_name(s,target.ownerId)}
+
+static func _new_defender_entry(s,target,enemy):
+	if enemy == null:
+		return {"type":"garrison","ownerId":target.ownerId,"ownerName":_owner_name(s,target.ownerId),
+			"isPlayer":target.ownerId=="player","legionId":"","legionName":"本地守军",
+			"startUnits":C.empty_units(),"startSize":0,"losses":C.empty_units(),"lossTotal":0,
+			"moraleBefore":0,"moraleAfter":0,"moraleDelta":0,"destroyed":false,"retreated":false,"defeated":false}
+	return {"type":"legion","ownerId":str(enemy.ownerId),"ownerName":_owner_name(s,enemy.ownerId),
+		"isPlayer":enemy.ownerId=="player","legionId":str(enemy.id),"legionName":str(enemy.name),
+		"startUnits":_units_copy(enemy.units),"startSize":M.size_of(enemy.units),
+		"losses":C.empty_units(),"lossTotal":0,"moraleBefore":int(enemy.morale),"moraleAfter":int(enemy.morale),
+		"moraleDelta":0,"destroyed":false,"retreated":false,"defeated":false}
+
+static func _finish_defender_entry(entry,enemy,battle):
+	if entry.type == "garrison":
+		entry.defeated = bool(battle.won)
+		entry.destroyed = bool(battle.won)
+		return
+	var loss = _loss_since(entry.startUnits,enemy.units)
+	entry.losses = loss.units
+	entry.lossTotal = loss.total
+	entry.moraleAfter = clampi(int(enemy.morale),0,100)
+	entry.moraleDelta = entry.moraleAfter-int(entry.moraleBefore)
+	entry.destroyed = M.size_of(enemy.units) <= 0
+	entry.retreated = bool(battle.won) and not entry.destroyed
+	entry.defeated = bool(battle.won)
+
+static func _battle_modifiers(target,local,ward_applied):
+	var mods = []
+	var terrain_bonus = M.TERRAIN.get(target.terrain,0)
+	if terrain_bonus: mods.append({"key":"terrain","terrain":str(target.terrain),"value":terrain_bonus})
+	if target.nodeType == "fortress": mods.append({"key":"fortress","value":60})
+	if local: mods.append({"key":"localDefense","value":local})
+	if target.garrisonPower: mods.append({"key":"garrison","value":target.garrisonPower})
+	if ward_applied: mods.append({"key":"arcaneWard","value":1.2})
+	return mods
+
+static func _new_engagement(enemy,battle,mods):
+	return {"defenderType":"garrison" if enemy == null else "legion",
+		"defenderLegionId":str(enemy.id) if enemy else "","defenderName":str(enemy.name) if enemy else "本地守军",
+		"won":bool(battle.won),"attackPower":roundi(battle.attackPower),"defensePower":roundi(battle.defensePower),
+		"modifiers":mods}
+
+static func _finalize_report(s,report,army,target):
+	var loss = _loss_since(report.attacker.startUnits,army.units)
+	report.attacker.losses = loss.units
+	report.attacker.lossTotal = loss.total
+	report.attacker.moraleAfter = clampi(int(army.morale),0,100)
+	report.attacker.moraleDelta = report.attacker.moraleAfter-int(report.attacker.moraleBefore)
+	report.attacker.survived = M.size_of(army.units) > 0
+	report.attackerWon = report.engagements.all(func(e): return bool(e.won))
+	report.ownerAfter = target.ownerId
+	report.ownerAfterName = _owner_name(s,target.ownerId)
+	report.occupied = report.ownerBefore != report.ownerAfter
+	report.kind = "occupation" if report.defenders.is_empty() else "battle"
+
+static func _append_report(s,report):
+	if not s.get("battleReports",[]) is Array: s["battleReports"] = []
+	s.battleReports.append(report)
+
 static func invade(s,army,target,roll):
 	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != army.ownerId and l.size)
 	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id,0) if target.ownerId == "player" else 0
 	var bonus = local + (60 if target.nodeType == "fortress" else 0)
 	var reports = []
 	if not defenders and (target.garrisonPower or local): defenders.append(null)
+	var tracked = army.ownerId == "player" or target.ownerId == "player"
+	var report = _new_report(s,army,target) if tracked else null
 	for enemy in defenders:
 		var defense = {}
 		if enemy:
@@ -77,6 +175,8 @@ static func invade(s,army,target,roll):
 			defense.season = s.season
 			if enemy.ownerId == "player" and army.units.mage and s.empire.activeDecree == "arcane_inquisition":
 				defense.ward = 1.2
+		var entry = _new_defender_entry(s,target,enemy) if tracked else null
+		var mods = _battle_modifiers(target,local,defense.get("ward",1.0)>1.0) if tracked else []
 		var battle = M.resolve_combat(army,defense,target.terrain,bonus+target.garrisonPower,roll)
 		reports.append(battle.summary)
 		M.apply_losses(army,battle.attackerLosses,battle.attackerMoraleDelta)
@@ -86,7 +186,15 @@ static func invade(s,army,target,roll):
 			else: enemy.merge(M.recalculate_legion(enemy,s),true)
 			if not enemy.size: s.legions.erase(enemy)
 		if not army.size: s.legions.erase(army)
-		if not battle.won: return {"won":false,"summary":"；".join(reports)}
+		if tracked:
+			report.defenders.append(entry)
+			report.engagements.append(_new_engagement(enemy,battle,mods))
+			_finish_defender_entry(entry,enemy,battle)
+		if not battle.won:
+			if tracked:
+				_finalize_report(s,report,army,target)
+				_append_report(s,report)
+			return {"won":false,"summary":"；".join(reports)}
 		army.merge(M.recalculate_legion(army,s),true)
 		target.garrisonPower = 0
 	if target.ownerId == "player":
@@ -102,6 +210,9 @@ static func invade(s,army,target,roll):
 		if seat: former.capitalHexId = seat.id
 		else: eliminate(s,former)
 	reports.append(army.name+"占领"+target.name)
+	if tracked:
+		_finalize_report(s,report,army,target)
+		_append_report(s,report)
 	return {"won":true,"summary":"；".join(reports)}
 
 static func _neighbors(tiles):

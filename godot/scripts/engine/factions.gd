@@ -63,6 +63,11 @@ static func _retreat(s,enemy,target):
 		enemy.merge(M.recalculate_legion(enemy,s),true)
 	else: enemy.size = 0
 
+static func _owner_race(s, owner_id: String) -> String:
+	if owner_id == "player": return str(s.get("race", "human"))
+	var f = C.lookup(s.get("factions", []), owner_id)
+	return str(f.get("race", "")) if not f.is_empty() else ""
+
 static func _owner_name(s,owner_id):
 	if owner_id == null or str(owner_id) == "": return "无主之地"
 	if owner_id == "player": return str(s.get("manorName","领主"))
@@ -135,15 +140,50 @@ static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = 
 	if local: mods.append({"key":"localDefense","value":local})
 	if target.garrisonPower: mods.append({"key":"garrison","value":target.garrisonPower})
 	if ward_applied: mods.append({"key":"arcaneWard","value":1.2})
-	if ambushed: mods.append({"key":"ambush","value":15})
+	if ambushed:
+		var amb_pct := int(battle.get("ambushPenaltyPct", 15))
+		var amb_mod := {"key":"ambush","value":amb_pct}
+		if amb_pct >= 30:
+			amb_mod["forcedMarch"] = true
+		mods.append(amb_mod)
+	var att_t_pct := roundi((float(battle.get("attackerTerrainMult", 1.0)) - 1.0) * 100.0)
+	if att_t_pct != 0:
+		mods.append({"key":"attackerTerrain","terrain":str(target.terrain),"value":att_t_pct})
+	var att_rt_pct := roundi((float(battle.get("attackerRaceTerrainMult", 1.0)) - 1.0) * 100.0)
+	if att_rt_pct != 0:
+		mods.append({"key":"attackerRaceTerrain","terrain":str(target.terrain),"value":att_rt_pct})
+	var att_syn_pct := roundi((float(battle.get("attackerSynergyMult", 1.0)) - 1.0) * 100.0)
+	if att_syn_pct >= 1:
+		mods.append({"key":"attackerSynergy","value":att_syn_pct,"types":int(M.combined_arms_summary(att_units).activeTypes)})
+	var att_org_pct := roundi((float(battle.get("attackerOrgMult", 1.0)) - 1.0) * 100.0)
+	if att_org_pct <= -1:
+		mods.append({"key":"attackerOrg","value":att_org_pct})
 	if not def_units.is_empty():
 		var cs = M.counter_summary(att_units,def_units)
 		var att_pct = roundi((float(battle.get("attackerCounterMult",1.0))-1.0)*100.0)
 		if att_pct >= 1:
 			mods.append({"key":"attackerCounter","value":att_pct,"pairs":cs.attackerPairs})
+		elif att_pct <= -1:
+			mods.append({"key":"attackerCounter","value":att_pct,"pairs":cs.defenderPairs})
 		var def_pct = roundi((float(battle.get("defenderCounterMult",1.0))-1.0)*100.0)
 		if def_pct >= 1:
 			mods.append({"key":"defenderCounter","value":def_pct,"pairs":cs.defenderPairs})
+		elif def_pct <= -1:
+			mods.append({"key":"defenderCounter","value":def_pct,"pairs":cs.attackerPairs})
+		var def_t_pct := roundi((float(battle.get("defenderTerrainMult", 1.0)) - 1.0) * 100.0)
+		if def_t_pct != 0:
+			mods.append({"key":"defenderTerrain","terrain":str(target.terrain),"value":def_t_pct})
+		var def_rt_pct := roundi((float(battle.get("defenderRaceTerrainMult", 1.0)) - 1.0) * 100.0)
+		if def_rt_pct != 0:
+			mods.append({"key":"defenderRaceTerrain","terrain":str(target.terrain),"value":def_rt_pct})
+		var def_syn_pct := roundi((float(battle.get("defenderSynergyMult", 1.0)) - 1.0) * 100.0)
+		if def_syn_pct >= 1:
+			mods.append({"key":"defenderSynergy","value":def_syn_pct,"types":int(M.combined_arms_summary(def_units).activeTypes)})
+		var def_org_pct := roundi((float(battle.get("defenderOrgMult", 1.0)) - 1.0) * 100.0)
+		if def_org_pct <= -1:
+			mods.append({"key":"defenderOrg","value":def_org_pct})
+		if bool(battle.get("defenderForcedMarch", false)):
+			mods.append({"key":"defenderForcedMarch","value":-20})
 		var att_pursuit_pct = roundi(float(battle.get("attackerPursuit",0.0))*100.0)
 		if bool(battle.get("won",false)) and att_pursuit_pct >= 1:
 			mods.append({"key":"attackerPursuit","value":att_pursuit_pct})
@@ -189,15 +229,18 @@ static func invade(s,army,target,roll,ambushed: bool = false):
 			defense = enemy.duplicate()
 			defense.leadership = M.leadership(enemy,s)
 			defense.season = s.season
+			defense["race"] = _owner_race(s, str(enemy.ownerId))
 			if enemy.ownerId == "player" and army.units.mage and s.empire.activeDecree == "arcane_inquisition":
 				defense.ward = 1.2
 		var use_ambush = ambushed and army.ownerId == "player"
 		if use_ambush:
 			defense["ambush"] = true
+		var att_ctx = army.duplicate()
+		att_ctx["race"] = _owner_race(s, str(army.ownerId))
 		var att_units_before = _units_copy(army.units) if tracked else {}
 		var def_units_before = _units_copy(enemy.units) if (tracked and enemy) else {}
 		var entry = _new_defender_entry(s,target,enemy) if tracked else null
-		var battle = M.resolve_combat(army,defense,target.terrain,bonus+target.garrisonPower,roll)
+		var battle = M.resolve_combat(att_ctx,defense,target.terrain,bonus+target.garrisonPower,roll)
 		var mods = _battle_modifiers(target,local,defense.get("ward",1.0)>1.0,att_units_before,def_units_before,battle,use_ambush) if tracked else []
 		reports.append(battle.summary)
 		M.apply_losses(army,battle.attackerLosses,battle.attackerMoraleDelta)

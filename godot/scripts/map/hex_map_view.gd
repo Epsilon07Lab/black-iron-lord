@@ -1048,6 +1048,30 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 		)
 		_legion_box.add_child(btn_loc)
 
+		var org := int(active_legion.get("organization", 100))
+		var forced := bool(active_legion.get("forcedMarch", false))
+		var org_variant := "rust" if forced or org < 60 else ("amber" if org < 90 else "moss")
+		_legion_box.add_child(IronTheme.make_badge("组织度 %d%%%s" % [org, " · 急行军" if forced else ""], org_variant))
+
+		var race_key := str(_state.get("race", "human"))
+		var fm_cost := MilitaryEngine.get_forced_march_org_cost(race_key)
+		var btn_fm := Button.new()
+		btn_fm.text = "已急行军" if forced else "急行军 +%d" % GameConstants.FORCED_MARCH_BONUS_MOVES
+		var has_size := int(active_legion.get("size", 0)) > 0
+		btn_fm.disabled = forced or not has_size or org < GameConstants.FORCED_MARCH_MIN_ORG
+		if forced:
+			btn_fm.tooltip_text = "本月已执行急行军，下月休整后恢复"
+		elif org < GameConstants.FORCED_MARCH_MIN_ORG:
+			btn_fm.tooltip_text = "组织度不足 %d%%，无法急行军" % GameConstants.FORCED_MARCH_MIN_ORG
+		else:
+			btn_fm.tooltip_text = "本月机动 +%d，组织度 -%d%%；当月遇伏惩罚升至 -30%% 且遭袭防御 -20%%" % [GameConstants.FORCED_MARCH_BONUS_MOVES, fm_cost]
+		IronTheme.style_button(btn_fm, "amber" if not forced else "default", true)
+		var lid_fm := str(active_legion.get("id", ""))
+		btn_fm.pressed.connect(func() -> void:
+			action_requested.emit({"type": "FORCED_MARCH", "legionId": lid_fm})
+		)
+		_legion_box.add_child(btn_fm)
+
 
 func _rebuild_legend(factions: Array) -> void:
 	IronTheme.clear_children(_legend_box)
@@ -1377,7 +1401,8 @@ func _build_combat_preview_box(prev: Dictionary) -> PanelContainer:
 			tags.add_child(IronTheme.make_badge(str(m_var), "steel"))
 		for c_var in prev.get("counterNotes", []):
 			var c_str := str(c_var)
-			tags.add_child(IronTheme.make_badge(c_str, "moss" if c_str.begins_with("我方") else "rust"))
+			var is_good := c_str.begins_with("我方克制") or c_str.begins_with("我方地形优势") or c_str.begins_with("我方种族地形") or c_str.begins_with("敌方地形受阻") or c_str.begins_with("敌方种族地形不利") or c_str.begins_with("敌方急行军")
+			tags.add_child(IronTheme.make_badge(c_str, "moss" if is_good else "rust"))
 		if tags.get_child_count() > 0:
 			vb.add_child(tags)
 

@@ -132,7 +132,7 @@ func _rebuild() -> void:
 	var hl := VBoxContainer.new()
 	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hl.add_child(IronTheme.make_label("军团编制、八大兵种与人物册封", 16, IronTheme.INK_PRIMARY, true))
-	hl.add_child(IronTheme.make_label("六维军团制（人数/攻击/防御/机动/士气/维护）与 8 大兵种克制体系 · 严冬行军机动 -1、补给 +35%", 11, IronTheme.INK_SECONDARY, false, true))
+	hl.add_child(IronTheme.make_label("六维军团制与 8 大兵种互克、地形克制、多兵种协同及组织度急行军体系 · 严冬机动 -1、补给 +35%", 11, IronTheme.INK_SECONDARY, false, true))
 	header.add_child(hl)
 	header.add_child(IronTheme.make_badge("军团编制 %d / %d" % [player_legions.size(), max_legions], "bronze"))
 	_content.add_child(header)
@@ -403,6 +403,17 @@ func _make_legion_card(
 	head.add_child(IronTheme.make_label(str(leg.get("name", "")), 14, IronTheme.BRONZE_BRIGHT if is_imp else IronTheme.INK_PRIMARY, true))
 	if is_imp:
 		head.add_child(IronTheme.make_badge("帝国级军团", "bronze"))
+	var leg_org := int(leg.get("organization", 100))
+	var leg_forced := bool(leg.get("forcedMarch", false))
+	var org_badge_var := "rust" if leg_forced or leg_org < 60 else ("amber" if leg_org < 90 else "moss")
+	head.add_child(IronTheme.make_badge("组织度 %d%%" % leg_org, org_badge_var))
+	if leg_forced:
+		head.add_child(IronTheme.make_badge("急行军中", "rust"))
+	var syn := MilitaryEngine.combined_arms_summary(leg.get("units", {}))
+	if int(syn.get("pct", 0)) > 0:
+		head.add_child(IronTheme.make_badge("协同 +%d%%（%d兵种）" % [int(syn.get("pct", 0)), int(syn.get("activeTypes", 0))], "moss"))
+	elif int(leg.get("size", 0)) > 0:
+		head.add_child(IronTheme.make_badge("单兵种"))
 
 	var loc_name := str((hex_by_id.get(lhex_id, {}) as Dictionary).get("name", lhex_id))
 	var btn_loc := Button.new()
@@ -558,6 +569,26 @@ func _make_legion_card(
 				c_flow.add_child(IronTheme.make_badge("惧：%s" % "、".join(names2), "rust"))
 			if c_flow.get_child_count() > 0:
 				uv.add_child(c_flow)
+
+			var t_prof := MilitaryEngine.get_unit_terrain_profile(utype)
+			var t_strong: Array = t_prof.get("strong", [])
+			var t_weak: Array = t_prof.get("weak", [])
+			if not t_strong.is_empty() or not t_weak.is_empty():
+				var t_flow := HFlowContainer.new()
+				t_flow.add_theme_constant_override("h_separation", 4)
+				if not t_strong.is_empty():
+					var s_parts: Array[String] = []
+					for item in t_strong:
+						var t_name := str(WorldLore.TERRAIN_LABELS.get(str(item.terrain), str(item.terrain)))
+						s_parts.append("%s+%d%%" % [t_name, int(item.pct)])
+					t_flow.add_child(IronTheme.make_badge("优：%s" % " ".join(s_parts), "moss"))
+				if not t_weak.is_empty():
+					var w_parts: Array[String] = []
+					for item in t_weak:
+						var t_name := str(WorldLore.TERRAIN_LABELS.get(str(item.terrain), str(item.terrain)))
+						w_parts.append("%s%d%%" % [t_name, int(item.pct)])
+					t_flow.add_child(IronTheme.make_badge("劣：%s" % " ".join(w_parts), "rust"))
+				uv.add_child(t_flow)
 
 			# 底部征募与裁撤按钮
 			var prev10: Dictionary = {}

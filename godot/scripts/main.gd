@@ -683,7 +683,7 @@ func _play_action_sfx(
 			_audio_manager.play_sfx("build")
 		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER":
 			_audio_manager.play_sfx("recruit")
-		"MOVE_OR_ATTACK_LEGION":
+		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH":
 			if has_new_report and newest_kind == "battle":
 				_audio_manager.play_sfx("battle")
 			else:

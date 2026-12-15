@@ -238,19 +238,63 @@ static func modifier_lines(engagement: Dictionary) -> Array:
 			"arcaneWard":
 				out.append("秘法审判：守军获得法抗护盾 ×%s" % _fmt_num(value))
 			"ambush":
-				out.append("迷雾伏击：未侦察踏入隐蔽地形，攻方有效攻击 -%d%%" % int(round(float(value))))
+				var amb_val := int(round(float(value)))
+				if amb_val >= 25 or bool(m.get("forcedMarch", false)):
+					out.append("急行军中遭迷雾伏击：踏入隐蔽地形且队形散乱，攻方有效攻击 -%d%%" % amb_val)
+				else:
+					out.append("迷雾伏击：未侦察踏入隐蔽地形，攻方有效攻击 -%d%%" % amb_val)
 			"attackerCounter":
+				var att_c := int(round(float(value)))
 				var pairs_txt := _format_counter_pairs(m.get("pairs", []))
-				if pairs_txt.is_empty():
-					out.append("攻方兵种克制：攻方有效攻击 +%d%%" % int(round(float(value))))
+				if att_c >= 0:
+					if pairs_txt.is_empty():
+						out.append("攻方兵种克制：攻方有效攻击 +%d%%" % att_c)
+					else:
+						out.append("攻方兵种克制：攻方有效攻击 +%d%%（%s）" % [att_c, pairs_txt])
 				else:
-					out.append("攻方兵种克制：攻方有效攻击 +%d%%（%s）" % [int(round(float(value))), pairs_txt])
+					if pairs_txt.is_empty():
+						out.append("攻方遭兵种反制：攻方有效攻击 %d%%" % att_c)
+					else:
+						out.append("攻方遭兵种反制：攻方有效攻击 %d%%（%s）" % [att_c, pairs_txt])
 			"defenderCounter":
+				var def_c := int(round(float(value)))
 				var pairs_txt := _format_counter_pairs(m.get("pairs", []))
-				if pairs_txt.is_empty():
-					out.append("守方兵种克制：守方有效防御 +%d%%" % int(round(float(value))))
+				if def_c >= 0:
+					if pairs_txt.is_empty():
+						out.append("守方兵种克制：守方有效防御 +%d%%" % def_c)
+					else:
+						out.append("守方兵种克制：守方有效防御 +%d%%（%s）" % [def_c, pairs_txt])
 				else:
-					out.append("守方兵种克制：守方有效防御 +%d%%（%s）" % [int(round(float(value))), pairs_txt])
+					if pairs_txt.is_empty():
+						out.append("守方遭兵种反制：守方有效防御 %d%%" % def_c)
+					else:
+						out.append("守方遭兵种反制：守方有效防御 %d%%（%s）" % [def_c, pairs_txt])
+			"attackerTerrain":
+				var t_key := str(m.get("terrain", ""))
+				var t_lbl := str(WorldLore.TERRAIN_LABELS.get(t_key, t_key))
+				out.append("攻方地形适应·%s：攻方有效战力 %s%%" % [t_lbl, _fmt_signed(int(round(float(value))))])
+			"defenderTerrain":
+				var t_key := str(m.get("terrain", ""))
+				var t_lbl := str(WorldLore.TERRAIN_LABELS.get(t_key, t_key))
+				out.append("守方地形适应·%s：守方有效战力 %s%%" % [t_lbl, _fmt_signed(int(round(float(value))))])
+			"attackerRaceTerrain":
+				var t_key := str(m.get("terrain", ""))
+				var t_lbl := str(WorldLore.TERRAIN_LABELS.get(t_key, t_key))
+				out.append("攻方种族地形·%s：攻方有效战力 %s%%" % [t_lbl, _fmt_signed(int(round(float(value))))])
+			"defenderRaceTerrain":
+				var t_key := str(m.get("terrain", ""))
+				var t_lbl := str(WorldLore.TERRAIN_LABELS.get(t_key, t_key))
+				out.append("守方种族地形·%s：守方有效战力 %s%%" % [t_lbl, _fmt_signed(int(round(float(value))))])
+			"attackerSynergy":
+				out.append("攻方多兵种协同（%d 兵种）：攻方有效战力 +%d%%" % [int(m.get("types", 2)), int(round(float(value)))])
+			"defenderSynergy":
+				out.append("守方多兵种协同（%d 兵种）：守方有效战力 +%d%%" % [int(m.get("types", 2)), int(round(float(value)))])
+			"attackerOrg":
+				out.append("攻方组织度折损：攻方有效战力 %s%%" % _fmt_signed(int(round(float(value)))))
+			"defenderOrg":
+				out.append("守方组织度折损：守方有效战力 %s%%" % _fmt_signed(int(round(float(value)))))
+			"defenderForcedMarch":
+				out.append("守方急行军遭袭：纵队未展开防线，守方野战防御 %s%%" % _fmt_signed(int(round(float(value)))))
 			"attackerPursuit":
 				out.append("攻方骑兵追击：守方败退额外伤亡 +%d%%" % int(round(float(value))))
 			"defenderPursuit":

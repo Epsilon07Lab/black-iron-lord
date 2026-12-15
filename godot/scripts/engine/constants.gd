@@ -70,11 +70,24 @@ const RESOURCE_MARKET_PRICES: Dictionary = {
 }
 
 const RACE_MODIFIERS: Dictionary = {
-	"human": {"trade":1.2,"forest":1,"mining":1,"attack":1,"defense":1,"archery":1,"magic":1,"food":1,"pay":1},
-	"elf": {"trade":1,"forest":1.3,"mining":1,"attack":1,"defense":1,"archery":1.3,"magic":1.25,"food":1,"pay":1},
-	"giant": {"trade":1,"forest":1,"mining":1.4,"attack":1.45,"defense":1.45,"archery":1,"magic":1,"food":1.4,"pay":1},
-	"undead": {"trade":1,"forest":1,"mining":1,"attack":1,"defense":1,"archery":1,"magic":1,"food":0,"pay":0.6}
+	"human": {"trade":1.2,"forest":1,"mining":1,"attack":1,"defense":1,"archery":1,"magic":1,"food":1,"pay":1,"forcedMarchCost":25,"orgRecovery":30},
+	"elf": {"trade":1,"forest":1.3,"mining":0.9,"attack":1,"defense":0.92,"archery":1.3,"magic":1.25,"food":1,"pay":1,"forcedMarchCost":30,"orgRecovery":25},
+	"giant": {"trade":0.9,"forest":1,"mining":1.4,"attack":1.45,"defense":1.45,"archery":0.9,"magic":0.85,"food":1.4,"pay":1,"forcedMarchCost":45,"orgRecovery":20},
+	"undead": {"trade":0.85,"forest":1,"mining":1,"attack":0.9,"defense":0.9,"archery":0.95,"magic":1.1,"food":0,"pay":0.6,"forcedMarchCost":20,"orgRecovery":18}
 }
+
+const RACE_TERRAIN_MODIFIERS: Dictionary = {
+	"human": {},
+	"elf": {"forest": 1.20, "plains": 0.90},
+	"giant": {"mountain": 1.15, "hills": 1.15, "tundra": 1.15, "swamp": 0.85},
+	"undead": {"swamp": 1.15, "desert": 0.90}
+}
+
+const FORCED_MARCH_BONUS_MOVES: int = 2
+const FORCED_MARCH_DEFAULT_ORG_COST: int = 35
+const FORCED_MARCH_MIN_ORG: int = 20
+const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30
+const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20
 
 const HOUSING_LEVELS: Array = [
 	{"cap":0,"growth":0},
@@ -123,14 +136,34 @@ const NODE_YIELDS: Dictionary = {
 }
 
 const UNIT_DEFS: Dictionary = {
-	"light_infantry": {"type":"light_infantry","name":"轻步兵","attack":3,"defense":3,"mobility":3,"upkeepGold":0.2,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":2,"food":1},"counters":[],"counteredBy":["heavy_infantry","archer"],"requiredBuilding":"manor_hall","requiredStage":"manor_lord"},
-	"heavy_infantry": {"type":"heavy_infantry","name":"重步兵","attack":5,"defense":6,"mobility":2,"upkeepGold":0.35,"upkeepFood":0.25,"upkeepMagic":0,"recruitCost":{"gold":4,"weapons":1},"counters":["light_infantry","archer"],"counteredBy":["heavy_armor","special"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
-	"spearman": {"type":"spearman","name":"枪兵","attack":3,"defense":5,"mobility":2,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["cavalry"],"counteredBy":["archer","heavy_armor"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
-	"cavalry": {"type":"cavalry","name":"骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"recruitCost":{"gold":6,"weapons":1},"counters":["archer","mage"],"counteredBy":["spearman"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
-	"archer": {"type":"archer","name":"弓弩兵","attack":5,"defense":2,"mobility":3,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["light_infantry","spearman"],"counteredBy":["heavy_infantry","cavalry"],"requiredBuilding":"archery_range","requiredStage":"manor_lord"},
-	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","spearman"],"counteredBy":["mage"],"requiredBuilding":"barracks","requiredStage":"duke"},
-	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
-	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["mage","heavy_infantry"],"counteredBy":[],"requiredBuilding":"arcane_spire","requiredStage":"duke"}
+	"light_infantry": {"type":"light_infantry","name":"轻步兵","attack":3,"defense":3,"mobility":3,"upkeepGold":0.2,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":2,"food":1},"counters":["spearman"],"counteredBy":["heavy_infantry","archer"],"requiredBuilding":"manor_hall","requiredStage":"manor_lord"},
+	"heavy_infantry": {"type":"heavy_infantry","name":"重步兵","attack":5,"defense":6,"mobility":2,"upkeepGold":0.35,"upkeepFood":0.25,"upkeepMagic":0,"recruitCost":{"gold":4,"weapons":1},"counters":["light_infantry","archer"],"counteredBy":["heavy_armor","mage"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
+	"spearman": {"type":"spearman","name":"枪兵","attack":3,"defense":5,"mobility":2,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["cavalry","special"],"counteredBy":["light_infantry","archer"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
+	"cavalry": {"type":"cavalry","name":"骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"recruitCost":{"gold":6,"weapons":1},"counters":["archer","mage"],"counteredBy":["spearman","heavy_armor"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
+	"archer": {"type":"archer","name":"弓弩兵","attack":5,"defense":2,"mobility":3,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["light_infantry","spearman","special"],"counteredBy":["heavy_infantry","cavalry"],"requiredBuilding":"archery_range","requiredStage":"manor_lord"},
+	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","cavalry"],"counteredBy":["mage","special"],"requiredBuilding":"barracks","requiredStage":"duke"},
+	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor","heavy_infantry"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
+	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["heavy_armor","mage"],"counteredBy":["spearman","archer"],"requiredBuilding":"arcane_spire","requiredStage":"duke"}
+}
+
+const TERRAIN_UNIT_MODIFIERS: Dictionary = {
+	"plains": {"cavalry": 1.25},
+	"forest": {"light_infantry": 1.20, "archer": 1.20, "cavalry": 0.70, "heavy_armor": 0.85},
+	"hills": {"archer": 1.20, "spearman": 1.15, "heavy_infantry": 1.10, "cavalry": 0.80},
+	"mountain": {"light_infantry": 1.20, "spearman": 1.20, "heavy_infantry": 1.15, "cavalry": 0.60, "heavy_armor": 0.75},
+	"swamp": {"mage": 1.20, "light_infantry": 1.15, "cavalry": 0.60, "heavy_armor": 0.65, "heavy_infantry": 0.85},
+	"desert": {"mage": 1.15, "light_infantry": 1.10, "archer": 1.10, "heavy_armor": 0.80, "cavalry": 0.85},
+	"tundra": {"heavy_infantry": 1.10, "spearman": 1.10, "special": 1.10, "cavalry": 0.75, "mage": 0.90}
+}
+
+const TERRAIN_PURSUIT_MULT: Dictionary = {
+	"plains": 1.0,
+	"hills": 0.5,
+	"desert": 0.5,
+	"tundra": 0.5,
+	"forest": 0.25,
+	"mountain": 0.0,
+	"swamp": 0.0
 }
 
 const STAGE_DEFS: Dictionary = {

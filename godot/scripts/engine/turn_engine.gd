@@ -32,6 +32,8 @@ static func _refresh(s,reset=false):
 	s.empire.governors = s.empire.governors.filter(func(g): return not C.lookup(s.districts,g.districtId).is_empty())
 	s.empire.hasPrivyCouncil = E.has_building(s,"imperial_senate")
 	var bonuses = E.calculate_district_bonuses(s)
+	if reset:
+		for l in s.legions: l["forcedMarch"] = false
 	s.legions = s.legions.map(func(l): return M.stats(l,s,bonuses.alchemy>0))
 	if reset:
 		for l in s.legions: l.movesLeft = l.mobility
@@ -238,6 +240,16 @@ static func _army_action(s,a):
 		l.commanderId = id
 		return l.name+"调整指挥官"
 	if a.type=="MOVE_OR_ATTACK_LEGION": return _move(s,l,a.get("targetHexId"))
+	if a.type=="FORCED_MARCH":
+		if not l.size: return _error("军团尚无兵员")
+		if bool(l.get("forcedMarch", false)): return _error("该军团本月已执行过急行军")
+		if int(l.get("organization", 100)) < C.FORCED_MARCH_MIN_ORG:
+			return _error("军团组织度过低（需至少 %d%%），请先休整" % C.FORCED_MARCH_MIN_ORG)
+		var org_cost := M.get_forced_march_org_cost(str(s.race))
+		l["forcedMarch"] = true
+		l["organization"] = maxi(0, int(l.get("organization", 100)) - org_cost)
+		l["movesLeft"] = int(l.get("movesLeft", 0)) + C.FORCED_MARCH_BONUS_MOVES
+		return "%s急行军：本月机动+%d，组织度-%d%%（遇伏/遇袭将陷劣势）" % [l.name, C.FORCED_MARCH_BONUS_MOVES, org_cost]
 	var u = C.UNIT_DEFS.get(a.get("unitType"))
 	if not u or not _count(a.get("count")) or not a.count: return _error("人数必须是正整数")
 	var n = int(a.count)
@@ -362,7 +374,7 @@ static func _act(s,a):
 			var label = _name(a.get("name",""),"新军")
 			s.legions.append(M.new_legion(_next_id("legion-",s.legions),label,"player",h.id,{},a.get("isImperial",false)))
 			return "组建"+label
-		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION": return _army_action(s,a)
+		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH": return _army_action(s,a)
 		"HIRE_CHARACTER":
 			var c = C.lookup(s.tavernCandidates,id)
 			if not c or not E.has_building(s,"tavern"): return _error("须先建酒馆并选择在场人物")
@@ -498,6 +510,19 @@ static func _month(s):
 		if short_magic and (l.units.mage or l.units.special): penalty += 15
 		l.morale = clampi(l.morale+mini(10,labs*4)+apxia_morale-penalty,0,100)
 	s.lastWorldMoves = F.step_factions_month(s,C.roll.bind(s))
+	for l in s.legions:
+		if bool(l.get("forcedMarch", false)):
+			continue
+		var owner_id := str(l.get("ownerId", ""))
+		var l_race := str(s.race) if owner_id == "player" else str(C.lookup(s.factions, owner_id).get("race", "human"))
+		var rec := int((C.RACE_MODIFIERS.get(l_race, C.RACE_MODIFIERS.human) as Dictionary).get("orgRecovery", 25))
+		if s.season == "winter" and l_race != "giant":
+			rec = roundi(float(rec) * 0.6)
+		if owner_id == "player":
+			var lh := C.lookup(s.hexes, str(l.get("hexId", "")))
+			if not lh.is_empty() and str(lh.get("ownerId", "")) == "player" and lh.get("districtId", null) != null:
+				rec += 5
+		l["organization"] = clampi(int(l.get("organization", 100)) + rec, 0, 100)
 	ledger.worldChanges = s.lastWorldMoves.duplicate()
 	var yusang_speed = 1 if _has_active_officer(s, "egg_char_yusang") else 0
 	for d in s.districts:
@@ -579,6 +604,11 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	var s = _normalize(state)
 	if not s.has("battleReports"): s["battleReports"] = []
 	if not s.has("raidWarnings"): s["raidWarnings"] = []
+	if s.get("legions") is Array:
+		for l in s.legions:
+			if l is Dictionary:
+				if not l.has("organization"): l["organization"] = 100
+				if not l.has("forcedMarch"): l["forcedMarch"] = false
 	if not _valid_state(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 

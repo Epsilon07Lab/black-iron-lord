@@ -1,0 +1,49 @@
+name: Feishu Notify
+on:
+  push:
+    branches: ["**"]
+permissions: {}
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send push summary to Feishu
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          FEISHU_SECRET: ${{ secrets.FEISHU_SECRET }}
+        run: |
+          if [ -z "$FEISHU_WEBHOOK" ]; then
+            echo "::notice::未配置 FEISHU_WEBHOOK，跳过飞书通知"
+            exit 0
+          fi
+
+          text=$(jq -r '
+            (.ref | sub("^refs/heads/"; "")) as $branch
+            | "[\(.repository.full_name)] \(.pusher.name) " as $who
+            | if .deleted then
+                "🗑️ \($who)删除了分支 \($branch)"
+              else
+                (if .created then "🌱 \($who)创建了分支 \($branch)"
+                 elif .forced then "⚠️ \($who)强制推送到 \($branch)"
+                 else "📦 \($who)推送到 \($branch)" end)
+                + ([.commits[:10][] | "\n• \(.message | split("\n")[0]) (\(.id[0:7]) by \(.author.name))"] | join(""))
+                + (if (.commits | length) > 10 then "\n…其余提交见链接" else "" end)
+                + "\n🔗 \(.compare)"
+              end' "$GITHUB_EVENT_PATH")
+
+          payload=$(jq -n --arg text "$text" '{msg_type: "text", content: {text: $text}}')
+          if [ -n "$FEISHU_SECRET" ]; then
+            # 飞书签名校验：以 "timestamp\nsecret" 为密钥对空串做 HMAC-SHA256，再 Base64
+            ts=$(date +%s)
+            sign=$(printf '' | openssl dgst -sha256 -hmac "$(printf '%s\n%s' "$ts" "$FEISHU_SECRET")" -binary | base64)
+            payload=$(jq --arg ts "$ts" --arg sign "$sign" '. + {timestamp: $ts, sign: $sign}' <<<"$payload")
+          fi
+
+          resp=$(curl -fsS --retry 3 -X POST -H 'Content-Type: application/json' -d "$payload" "$FEISHU_WEBHOOK")
+          code=$(jq -r '.code // .StatusCode // 0' <<<"$resp")
+          if [ "$code" != "0" ]; then
+            echo "::error::飞书返回错误 $code：$(jq -r '.msg // .StatusMessage // ""' <<<"$resp")"
+            exit 1
+          fi
+          echo "飞书通知已发送"

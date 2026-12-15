@@ -1,6 +1,6 @@
 # 黑铁领主
 
-> **当前版本：`V0.3.0`（`0.3.0`）**
+> **当前版本：`V0.3.1`（`0.3.1`）**
 
 一款以奇幻黑铁时代（第四纪元 1952）为背景的**蜂窝六边形地图文字模拟经营与大战略桌面游戏**，基于 **Godot 4.7.2-stable 标准版（GDScript）** 原生构建，支持独立单文件 Windows `.exe` 分发、纯离线确定性规则引擎与可选外部 OpenAI 兼容 AI 史官战报润色。
 
@@ -18,7 +18,7 @@
 
 ---
 
-## 核心特性（V0.3.0）
+## 核心特性（V0.3.1）
 
 - **Godot 4.7.2 原生桌面体验**：告别浏览器内核与环境依赖，支持直接导出单个独立 `BlackIronLord.exe`，内置 `SystemFont` 中文铸铁青铜指挥台主题。
 - **原生 2D 蜂窝六边形世界/地区双层地图**：14×16 美洲轮廓双大陆与群岛蜂窝地图，支持鼠标拖拽平移、滚轮缩放、「地区地图 ↔ 世界地图」切换与点击互动；内置 13 类差异化资源点。
@@ -75,6 +75,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 
 - [HANDOFF.md](./HANDOFF.md) — 开发者交接文档（运行与导出方式、模块职责、架构契约与本版技术记录）
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — 定位原则、版本规划与玩家向已知限制
+- [docs/MODDING.md](./docs/MODDING.md) — 本地 Mod 制作与接入指南
 - [CHANGELOG.md](./CHANGELOG.md) — 玩家可见更新日志
 - [AGENTS.md](./AGENTS.md) — 协作者与 AI Agent 工程约定
 - [PRIVACY.md](./PRIVACY.md) / [SECURITY.md](./SECURITY.md) — 隐私边界与安全策略

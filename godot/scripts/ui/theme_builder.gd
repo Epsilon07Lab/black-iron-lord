@@ -2,7 +2,7 @@ class_name IronTheme
 extends RefCounted
 
 # ============================================================================
-# 《黑铁领主》V0.3.0 铸铁青铜与微光羊皮纸 视觉主题与组件样式工厂
+# 《黑铁领主》V0.3.1 铸铁青铜与微光羊皮纸 视觉主题与组件样式工厂
 # ============================================================================
 
 const BG_VOID := Color("#0e0d0c")
@@ -481,3 +481,62 @@ static func slot_display_name(slot_id: String, verbose: bool = false) -> String:
 		var num := slot_id.substr(5)
 		return ("手动档案槽 %s" % num) if verbose else ("档案槽 %s" % num)
 	return slot_id
+
+# 菜单专用浮雕按钮，流光只在交互期间重绘。
+class ForgedButton extends Button:
+	var primary := false
+	var phase := 0.0
+
+	func _init(caption: String, action: Callable, main := false) -> void:
+		text = caption
+		primary = main
+		pressed.connect(action)
+		custom_minimum_size = Vector2(352, 66 if main else 58)
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		add_theme_font_override("font", IronTheme.get_font(true))
+		add_theme_font_size_override("font_size", 22 if main else 18)
+		for state in ["normal", "hover", "pressed", "focus"]:
+			var box := IronTheme.make_box(Color("#b98749") if main else Color("#202328"), IronTheme.BRONZE if main else IronTheme.BRONZE_BORDER, 2, 1, 8, 6)
+			if state == "focus":
+				box.draw_center = false
+				box.border_color = Color("#ffdf99")
+			else:
+				box.shadow_size = 7
+				box.shadow_offset = Vector2(0, 4)
+				box.shadow_color = Color(0,0,0,0.42)
+				if state == "hover":
+					box.bg_color = box.bg_color.lightened(0.13)
+				elif state == "pressed":
+					box.bg_color = box.bg_color.darkened(0.18)
+			add_theme_stylebox_override(state, box)
+			add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", Color("#22180e") if main else IronTheme.INK_PRIMARY)
+		set_process(false)
+		mouse_entered.connect(_shine)
+		focus_entered.connect(_shine)
+
+	func _shine() -> void:
+		phase = 0
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		phase = minf(1, phase + delta * 1.25)
+		queue_redraw()
+		set_process(phase < 1)
+
+	func _draw() -> void:
+		var light := Color(1,0.86,0.58,0.65 if primary else 0.32)
+		draw_rect(Rect2(Vector2(4,4), size - Vector2(8,8)), light, false)
+		draw_line(Vector2(1,2), Vector2(size.x-1,2), light, 2)
+		draw_line(Vector2(1,size.y-2), size-Vector2(1,2), Color(0,0,0,0.48), 3)
+		for x in [25.0, size.x-25]:
+			var p := Vector2(x, size.y/2)
+			draw_set_transform(p, PI/4)
+			draw_rect(Rect2(-4,-4,8,8), light, false)
+			draw_rect(Rect2(-2,-2,4,4), light)
+		draw_set_transform(Vector2.ZERO)
+		if is_processing():
+			var x := lerpf(-50, size.x+50, phase)
+			for i in range(-44,45,2):
+				var px := x + i
+				if px > 3 and px < size.x-3:
+					draw_line(Vector2(px,3),Vector2(px,size.y-3),Color(1,0.86,0.6,0.19*(1-absf(i)/44)),2)

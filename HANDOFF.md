@@ -74,7 +74,8 @@ black-iron-lord/
 │   │   │   └── modals.gd              # GameModals：事件决断、设置（存档+AI）、结局弹窗
 │   │   └── services/
 │   │       ├── save_manager.gd        # SaveManager：user://saves/ 原子落盘读写删（兼容 version=2）
-│   │       └── ai_chronicler.gd       # AiChronicler：HTTPRequest 异步润色、事实锚点与防串档校验
+│   │       ├── ai_chronicler.gd       # AiChronicler：HTTPRequest 异步润色、事实锚点与防串档校验
+│   │       └── mod_manager.gd         # ModManager：本地 Mod 扫描、启停持久化、示例生成与安全覆盖钩子
 │   └── tests/
 │       └── run_engine_tests.gd        # Godot headless 确定性引擎回归测试（含 120 个月模拟）
 ├── tools/
@@ -139,8 +140,8 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.3.0）
+## 7. 本版技术记录（0.3.1）
 
-- **全面切换至 Godot 4.7.2-stable 标准版（GDScript）**：完成纯 GDScript 确定性规则引擎、世界观与 30 事件库、原生 2D 蜂窝六边形交互地图、`SystemFont` 中文铸铁青铜主题四页签 UI、原生存档管理器与异步 `HTTPRequest` AI 史官，并完成 120 个月累计状态 SHA-256 与旧版引擎逐字节对拍一致。
-- **彻底清理旧版 Web / Electron 栈**：移除原 `src/`、`tests/`、`desktop/`、`electron/`、`package.json` 及构建配置，仓库全面轻量化为纯 Godot 4 工程，同步将 GitHub Actions CI（`.github/workflows/checks.yml`）与 `tools/check-release-notes.mjs` 切换为 Godot 4.7.2 headless 校验与 `godot/project.godot` 版本源。
-- **支持独立单文件 Windows `.exe` 导出**：新增 `godot/export_presets.cfg`（`embed_pck=true`），可一键导出无外部依赖的 `exports/BlackIronLord.exe`，并升级 `启动黑铁领主.bat` 优先拉起独立 `.exe`、缺省回退本机 Godot 4.7.2。
+- **主菜单入口与视觉重塑（Astra 主导）**：将 `title_screen.gd` 重构为「黑铁主菜单首屏（开始游戏 / 设置 / 模组）」+「二级启封与档案大厅」，采用分层 `_draw()` 绘制静态古海图/铁冠纹章与可自动暂停的炉火余烬粒子，精炼四族卡片信息层级并在 `theme_builder.gd` 中提升金属青铜与羊皮纸质感。
+- **轻量本地 Mod 底层与管理界面**：新增 `godot/scripts/services/mod_manager.gd`（严格校验 Mod ID 防止路径穿越、`.tmp` 原子落盘 `user://mods_config.json`、损坏 JSON 安全隔离）与 `docs/MODDING.md`；在 `modals.gd` 中接入 Mod 管理器弹窗并在 `main.gd` 开局收集激活覆盖钩子与 Toast 提示。
+- **验证与分发**：通过 Godot 4.7.2-stable headless 导入、引擎回归测试、UI 与 `ModManager` 端到端冒烟测试、`check-release-notes.mjs 0.3.1` 校验，并重新导出验证独立单文件 `exports/BlackIronLord.exe`。

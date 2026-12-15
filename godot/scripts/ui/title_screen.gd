@@ -2,7 +2,7 @@ class_name TitleScreen
 extends Control
 
 # ============================================================================
-# 《黑铁领主》V0.3.0 开局标题界面
+# 《黑铁领主》V0.3.1 开局标题界面
 # - 4 族卡片选择（点击同步默认庄园/领主/继承人名）
 # - 领地/领主/继承人/随机种子配置
 # - 右侧本地存档列表与一键续玩
@@ -31,6 +31,166 @@ var _saves_count_lbl: Label
 var _saves_list_box: VBoxContainer
 
 
+
+signal open_mods_requested()
+
+var _menu := Control.new()
+var _hall := MarginContainer.new()
+var _recent := IronTheme.make_label("", 12, IronTheme.INK_SECONDARY)
+var _transition: Tween
+var _history := IronTheme.make_label("",13,IronTheme.INK_SECONDARY,false,true)
+
+class Chart extends Control:
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		draw_polygon(PackedVector2Array([Vector2.ZERO,Vector2(w,0),size,Vector2(0,h)]),
+			PackedColorArray([Color("#182029"),Color("#283238"),Color("#251913"),Color("#090d11")]))
+		var ink := Color(0.87,0.74,0.49,0.065)
+		var hex := PackedVector2Array()
+		for i in 7:
+			hex.append(Vector2.UP.rotated(i*PI/3)*36)
+		for row in range(-1, ceili(h/54)+1):
+			for col in range(ceili(w/62.354)+1):
+				draw_set_transform(Vector2((col+0.5*(row&1))*62.354,row*54))
+				draw_polyline(hex,Color(ink,0.029),1,true)
+		draw_set_transform(Vector2.ZERO)
+		var center := size*Vector2(0.72,0.49)
+		for i in range(-8,9):
+			draw_line(center,center+Vector2.RIGHT.rotated(i*PI/8)*w,ink,1,true)
+			draw_arc(center+Vector2(0,h*(2+i*0.14)),h*2,PI,TAU,160,ink,1,true)
+		# 刻绘海岸等高线
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.008
+		for origin in [Vector2(w*0.48,-60),Vector2(w+65,h*0.71),Vector2(w*0.38,h+110)]:
+			for band in 7:
+				var coast := PackedVector2Array()
+				for i in 721:
+					var ray := Vector2.UP.rotated(TAU*i/720)
+					var point: Vector2 = origin + ray*200
+					coast.append(origin+ray*(235+band*7+noise.get_noise_2dv(point)*98))
+				draw_polyline(coast,Color(ink,0.16 if band==0 else 0.05),1,true)
+		draw_rect(Rect2(Vector2(18,18),size-Vector2(36,36)),IronTheme.BRONZE_SUBTLE,false)
+		for corner in [Vector2(18,18),Vector2(w-18,18),size-Vector2(18,18),Vector2(18,h-18)]:
+			draw_set_transform(corner,PI/4)
+			draw_rect(Rect2(-4,-4,8,8),IronTheme.BRONZE_DIM)
+
+class Embers extends Control:
+	var t := 0.0
+	var elapsed := 0.0
+	var glow := GradientTexture2D.new()
+
+	func _init() -> void:
+		glow.gradient = Gradient.new()
+		glow.gradient.offsets = PackedFloat32Array([0,0.38,1])
+		glow.gradient.colors = PackedColorArray([Color.WHITE,Color(1,1,1,0.38),Color(1,1,1,0)])
+		glow.fill = GradientTexture2D.FILL_RADIAL
+		glow.fill_from = Vector2(0.5,0.5)
+		glow.fill_to = Vector2(1,0.5)
+		glow.width = 256
+		glow.height = 256
+
+	func _process(delta: float) -> void:
+		if not is_visible_in_tree():
+			return
+		elapsed += delta
+		if elapsed >= 0.033:
+			t += elapsed
+			elapsed = 0
+			queue_redraw()
+
+	func _draw() -> void:
+		var c := size*Vector2(0.72,0.53)
+		var r := minf(size.x*0.36,size.y*0.6)
+		draw_texture_rect(glow,Rect2(c-Vector2.ONE*r,Vector2.ONE*2*r),false,Color(1,0.52,0.14,0.24+0.045*sin(t*0.85)))
+		draw_texture_rect(glow,Rect2(size*Vector2(0.28,0.68),size*Vector2(0.85,0.74)),false,Color(1,0.32,0.06,0.28+0.04*sin(t)))
+		for i in 96:
+			var age := fmod(i*0.618+t*(0.025+0.003*(i%7)),1)
+			var pos := Vector2(size.x*fmod(i*0.347,1)+14*sin(i+t*0.46),size.y*(1-age))
+			var light := Color(1,0.69,0.27,sin(PI*age)*(0.48+0.32*sin(i+t)))
+			draw_texture_rect(glow,Rect2(pos-Vector2(7,7),Vector2(14,14)),false,Color(light,light.a*0.4))
+			draw_circle(pos,0.6+0.35*(i%4),light,true,-1,true)
+
+class Seal extends Control:
+	const GOLD := Color("#e6be78")
+	const EDGE := Color("#966638")
+	const IRON := Color("#10171d")
+
+	func _facet(points: Array, fill: Color, rim := Color.TRANSPARENT) -> void:
+		var path := PackedVector2Array()
+		for i in range(0,points.size(),2):
+			path.append(Vector2(points[i],points[i+1]))
+		draw_colored_polygon(path,fill)
+		if rim.a > 0:
+			path.append(path[0])
+			draw_polyline(path,rim,1.4,true)
+
+	func _draw() -> void:
+		var unit := minf(size.x,size.y)/600
+		if unit <= 0:
+			return
+		var c := size/2
+		draw_set_transform(c,0,Vector2.ONE*unit)
+		for r in [209,215,239,263,266]:
+			draw_arc(Vector2.ZERO,r,0,TAU,240,Color(GOLD,0.48 if r==263 else 0.26),1,true)
+		for i in 120:
+			var d := Vector2.UP.rotated(i*TAU/120)
+			draw_line(d*243,d*(260 if i%5==0 else 249),Color(GOLD,0.62),2 if i%5==0 else 1,true)
+		for i in 6:
+			draw_set_transform(c,i*PI/3,Vector2.ONE*unit)
+			_facet([0,-298,9,-258,0,-230,-9,-258],IRON,GOLD)
+			_facet([0,-298,9,-258,0,-248],GOLD)
+			draw_line(Vector2(0,-229),Vector2(199,-114),GOLD,2,true)
+			draw_line(Vector2(0,-220),Vector2(191,-110),EDGE,3,true)
+			draw_circle(Vector2(0,-258),3,GOLD)
+		draw_set_transform(c,0,Vector2.ONE*unit)
+		_facet([0,-212,184,-106,184,106,0,212,-184,106,-184,-106],Color("#131b20"),EDGE)
+		for i in 60:
+			var ray := Vector2.UP.rotated(i*TAU/60)
+			draw_line(ray*94,ray*178,Color(GOLD,0.12),1,true)
+		# 左右镜像锻面，冠尖、冠箍、铆钉和琥珀印玺
+		for side in [-1,1]:
+			draw_set_transform(c,0,Vector2(side,1)*unit)
+			var steel := Color("#59616a") if side<0 else Color("#34393b")
+			_facet([0,184,0,135,142,72,103,124],IRON,EDGE)
+			_facet([0,176,0,158,92,124],EDGE)
+			_facet([24,15,76,-121,98,-10],IRON,EDGE)
+			_facet([76,-121,74,-10,46,-25],steel)
+			_facet([0,-161,62,-8,151,-84,112,58,0,84],IRON,GOLD)
+			_facet([0,-161,62,-8,29,18,0,-44],steel)
+			_facet([0,-161,13,-100,0,-58],GOLD)
+			_facet([151,-84,112,58,83,33],steel)
+			_facet([151,-84,66,14,99,-12],EDGE)
+			_facet([0,18,118,-4,108,69,0,106],IRON,GOLD)
+			_facet([0,18,118,-4,116,6,0,36],GOLD if side<0 else EDGE)
+			_facet([0,86,109,56,108,69,0,106],EDGE,GOLD)
+			for j in 3:
+				var p := Vector2(45+j*23,47-j*5)
+				draw_circle(p,6,EDGE)
+				draw_circle(p-Vector2(1,2),3,GOLD)
+			_facet([0,-37,37,54,0,127],IRON,GOLD)
+			_facet([0,-14,24,54,0,98],Color("#f08c36") if side<0 else Color("#983711"),EDGE)
+			_facet([0,27,24,54,0,64],Color("#ffdc81") if side<0 else Color("#ffae44"))
+
+
+func _switch_page(hall: bool) -> void:
+	if _transition:
+		_transition.kill()
+	var page := _hall if hall else _menu
+	_hall.visible = hall
+	_menu.visible = not hall
+	page.modulate.a = 0
+	_transition = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_transition.tween_property(page,"modulate:a",1.0,0.32)
+
+func show_menu() -> void:
+	_switch_page(false)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _hall.is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
+		show_menu()
+		get_viewport().set_input_as_handled()
+
 func _init() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 
@@ -41,13 +201,80 @@ func _ready() -> void:
 	_rebuild_saves_list()
 
 
-func _build_ui() -> void:
-	var bg := Panel.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_DESK, IronTheme.BORDER_SUBTLE, 0, 0, 0, 0))
-	add_child(bg)
 
-	var margin := MarginContainer.new()
+func _build_ui() -> void:
+	var chart := Chart.new()
+	chart.set_anchors_preset(PRESET_FULL_RECT)
+	add_child(chart)
+	_menu.set_anchors_preset(PRESET_FULL_RECT)
+	add_child(_menu)
+	var sparks := Embers.new()
+	sparks.set_anchors_preset(PRESET_FULL_RECT)
+	_menu.add_child(sparks)
+	var seal := Seal.new()
+	seal.anchor_left = 0.49
+	seal.anchor_right = 0.95
+	seal.anchor_top = 0.08
+	seal.anchor_bottom = 0.90
+	_menu.add_child(seal)
+
+	var center := CenterContainer.new()
+	center.anchor_right = 0.52
+	center.anchor_bottom = 0.95
+	_menu.add_child(center)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",16)
+	center.add_child(col)
+	var title := IronTheme.make_label("黑 铁 领 主",72,Color("#f6e3ba"),true)
+	var serif := SystemFont.new()
+	serif.font_names = PackedStringArray(["STZhongsong","SimSun","Songti SC","Noto Serif CJK SC"])
+	serif.font_weight = 700
+	title.add_theme_font_override("font",serif)
+	title.add_theme_color_override("font_shadow_color",Color("#633e21"))
+	title.add_theme_constant_override("shadow_offset_y",3)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var sub := IronTheme.make_label("BLACK IRON LORD · 第四纪元 1952",16,IronTheme.BRONZE_BRIGHT)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(sub)
+	var rule := HBoxContainer.new()
+	rule.add_theme_constant_override("separation",14)
+	for i in 2:
+		var line := ColorRect.new()
+		line.color = IronTheme.BRONZE_DIM
+		line.custom_minimum_size.y = 1
+		line.size_flags_vertical = SIZE_SHRINK_CENTER
+		line.size_flags_horizontal = SIZE_EXPAND_FILL
+		rule.add_child(line)
+		if i == 0:
+			rule.add_child(IronTheme.make_badge("  V0.3.1  ","bronze"))
+	col.add_child(rule)
+	col.add_child(Control.new())
+	col.add_child(IronTheme.ForgedButton.new("开始游戏",_switch_page.bind(true),true))
+	_recent.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_recent.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	col.add_child(_recent)
+	col.add_child(IronTheme.ForgedButton.new("设置",open_ai_settings_requested.emit))
+	col.add_child(IronTheme.ForgedButton.new("模组 / Mod",open_mods_requested.emit))
+	var footer := HBoxContainer.new()
+	footer.set_anchors_preset(PRESET_BOTTOM_WIDE)
+	footer.offset_left = 44
+	footer.offset_right = -44
+	footer.offset_top = -78
+	footer.offset_bottom = -38
+	_menu.add_child(footer)
+	var leave := Button.new()
+	leave.text = "退出游戏"
+	IronTheme.style_button(leave,"ghost")
+	leave.pressed.connect(func(): get_tree().quit())
+	footer.add_child(leave)
+	var credit := IronTheme.make_label("V0.3.1 · Epsilon07Lab",13,IronTheme.INK_SECONDARY)
+	credit.size_flags_horizontal = SIZE_EXPAND_FILL
+	credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	footer.add_child(credit)
+
+	_hall.hide()
+	var margin := _hall
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 20)
 	margin.add_theme_constant_override("margin_right", 20)
@@ -68,15 +295,18 @@ func _build_ui() -> void:
 	bh.add_theme_constant_override("separation", 12)
 	banner.add_child(bh)
 
-	var title_col := VBoxContainer.new()
-	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_col.add_theme_constant_override("separation", 2)
-	title_col.add_child(IronTheme.make_label("黑铁领主", 24, IronTheme.BRONZE_BRIGHT, true))
-	title_col.add_child(IronTheme.make_label("第四纪元 1952 · 蜂窝六边形双大陆推演 · 五阶段爵位晋升与完整帝国统治", 12, IronTheme.INK_SECONDARY))
-	bh.add_child(title_col)
+	var back := Button.new()
+	back.text = "← 返回主菜单"
+	IronTheme.style_button(back,"nav_active")
+	back.pressed.connect(show_menu)
+	bh.add_child(back)
+	var heading := IronTheme.make_label("启封与档案大厅",22,IronTheme.BRONZE_BRIGHT,true)
+	heading.size_flags_horizontal = SIZE_EXPAND_FILL
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bh.add_child(heading)
 
 	var btn_ai := Button.new()
-	btn_ai.text = "AI 史官设置"
+	btn_ai.text = "全局设置"
 	IronTheme.style_button(btn_ai, "default", false)
 	btn_ai.pressed.connect(func() -> void: open_ai_settings_requested.emit())
 	bh.add_child(btn_ai)
@@ -104,7 +334,7 @@ func _build_ui() -> void:
 
 	var setup_v := VBoxContainer.new()
 	setup_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	setup_v.add_theme_constant_override("separation", 12)
+	setup_v.add_theme_constant_override("separation", 17)
 	setup_scroll.add_child(setup_v)
 
 	var sh := HBoxContainer.new()
@@ -127,7 +357,12 @@ func _build_ui() -> void:
 		_race_cards[race_id] = card
 		race_grid.add_child(card)
 
-	setup_v.add_child(HSeparator.new())
+	var history_panel := PanelContainer.new()
+	history_panel.add_theme_stylebox_override("panel",IronTheme.make_box(IronTheme.BG_PARCHMENT,IronTheme.BORDER_STRONG,2,1,16,12))
+	_history.add_theme_constant_override("line_spacing",5)
+	history_panel.add_child(_history)
+	setup_v.add_child(history_panel)
+	setup_v.add_child(IronTheme.make_label("领主敕书",16,IronTheme.BRONZE_BRIGHT,true))
 
 	# 表单输入网格
 	var form_grid := GridContainer.new()
@@ -254,34 +489,40 @@ func _make_race_card(race_id: String, lore: Dictionary) -> PanelContainer:
 			_select_race(race_id)
 	)
 
+	card.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	card.focus_mode = FOCUS_ALL
+	card.gui_input.connect(func(event: InputEvent):
+		if event.is_action_pressed("ui_accept"):
+			_select_race(race_id)
+	)
+	var accent: Color = [IronTheme.BRONZE_BRIGHT,IronTheme.MOSS_BRIGHT,IronTheme.STEEL_BRIGHT,IronTheme.ARCANE_BRIGHT][RACE_ORDER.find(race_id)]
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",14)
+	row.mouse_filter = MOUSE_FILTER_IGNORE
+	card.add_child(row)
+	var ribbon := ColorRect.new()
+	ribbon.color = accent
+	ribbon.custom_minimum_size.x = 4
+	ribbon.mouse_filter = MOUSE_FILTER_IGNORE
+	row.add_child(ribbon)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 5)
-	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(vb)
-
+	vb.size_flags_horizontal = SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation",7)
+	vb.mouse_filter = MOUSE_FILTER_IGNORE
+	row.add_child(vb)
 	var head := HBoxContainer.new()
-	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var name_lbl := IronTheme.make_label(str(lore.get("name", race_id)), 15, IronTheme.INK_PRIMARY, true)
-	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.mouse_filter = MOUSE_FILTER_IGNORE
+	var name_lbl := IronTheme.make_label(lore.name,19,accent,true)
+	name_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 	head.add_child(name_lbl)
-	head.add_child(IronTheme.make_badge("特兵：%s" % str(lore.get("specialUnitName", "")), "arcane"))
+	head.add_child(IronTheme.make_label(lore.specialUnitName,12,IronTheme.INK_BODY))
 	vb.add_child(head)
-
-	vb.add_child(IronTheme.make_label(str(lore.get("subtitle", "")), 11, IronTheme.BRONZE_BRIGHT, false, true))
-	vb.add_child(IronTheme.make_label(str(lore.get("summary", "")), 11, IronTheme.INK_SECONDARY, false, true))
-
-	var traits := HFlowContainer.new()
-	traits.add_theme_constant_override("h_separation", 4)
-	traits.add_theme_constant_override("v_separation", 4)
-	traits.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var strengths: Array = lore.get("strengths", [])
-	for i in range(mini(strengths.size(), 2)):
-		traits.add_child(IronTheme.make_badge(str(strengths[i]), "moss"))
-	var weaknesses: Array = lore.get("weaknesses", [])
-	if weaknesses.size() > 0:
-		traits.add_child(IronTheme.make_badge(str(weaknesses[0]), "rust"))
-	vb.add_child(traits)
-
+	vb.add_child(IronTheme.make_label(lore.subtitle,12,IronTheme.INK_SECONDARY,false,true))
+	vb.add_child(IronTheme.make_label("＋  "+str(lore.strengths[0]),13,IronTheme.INK_PRIMARY,false,true))
+	vb.add_child(IronTheme.make_label("－  "+str(lore.weaknesses[0]),12,Color("#dfaa90"),false,true))
+	card.tooltip_text = "\n".join(lore.strengths)+"\n"+"\n".join(lore.weaknesses)
+	card.focus_entered.connect(func(): ribbon.color = Color.WHITE)
+	card.focus_exited.connect(func(): ribbon.color = accent)
 	return card
 
 
@@ -290,11 +531,15 @@ func _select_race(race_id: String) -> void:
 	for rid in _race_cards.keys():
 		var card: PanelContainer = _race_cards[rid]
 		var is_sel: bool = str(rid) == _selected_race
-		var bg := IronTheme.BG_PARCHMENT if is_sel else IronTheme.BG_INSET
+		var bg := Color("#382c1e") if is_sel else Color("#202225")
 		var bd := IronTheme.BRONZE_BRIGHT if is_sel else IronTheme.BORDER_STRONG
-		card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 2 if is_sel else 1, 10, 8))
+		var frame := IronTheme.make_box(bg,bd,3,2 if is_sel else 1,16,17)
+		frame.shadow_color = IronTheme.BRONZE_SUBTLE
+		frame.shadow_size = 5 if is_sel else 0
+		card.add_theme_stylebox_override("panel",frame)
 
 	var lore: Dictionary = WorldLore.RACE_LORE.get(race_id, {})
+	_history.text = str(lore.get("summary",""))
 	if not _manor_edited:
 		_manor_input.text = str(lore.get("defaultManor", "灰杉庄园"))
 	_manor_input.placeholder_text = str(lore.get("defaultManor", "灰杉庄园"))
@@ -349,21 +594,33 @@ func _rebuild_saves_list() -> void:
 	IronTheme.clear_children(_saves_list_box)
 	_saves_count_lbl.text = "%d / 5 槽" % _saves.size()
 
+	_recent.visible = not _saves.is_empty()
+	_saves_list_box.size_flags_vertical = SIZE_EXPAND_FILL
 	if _saves.is_empty():
-		var empty := PanelContainer.new()
-		empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 14, 16))
-		var ev := VBoxContainer.new()
-		ev.add_theme_constant_override("separation", 6)
-		ev.add_child(IronTheme.make_label("案头尚无存卷。", 13, IronTheme.INK_PRIMARY, true))
-		ev.add_child(IronTheme.make_label("请在左侧择族建领，于第四纪元 1952 年初春展开大战略征途。", 12, IronTheme.INK_SECONDARY, false, true))
-		empty.add_child(ev)
-		_saves_list_box.add_child(empty)
+		var blank := VBoxContainer.new()
+		blank.size_flags_vertical = SIZE_EXPAND_FILL
+		blank.alignment = BoxContainer.ALIGNMENT_CENTER
+		blank.add_theme_constant_override("separation",18)
+		var stamp := Seal.new()
+		stamp.custom_minimum_size.y = 200
+		stamp.modulate = Color(1,0.87,0.67,0.64)
+		blank.add_child(stamp)
+		var caption := IronTheme.make_label("史册尚待落笔",19,IronTheme.BRONZE_BRIGHT,true)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		blank.add_child(caption)
+		var note := IronTheme.make_label("在左侧颁布建领敕令，开启第一卷编年史。\n每月结算自动存档，另有四个手动档位。",13,IronTheme.INK_SECONDARY,false,true)
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		blank.add_child(note)
+		_saves_list_box.add_child(blank)
 		return
 
 	# 快速继续最近档案按钮
+	var occupied := {}
 	var latest: Dictionary = _saves[0]
+	_recent.text = "最近  ·  %s   /   %d 年 %d 月" % [latest.manorName,int(latest.year),int(latest.month)]
 	var latest_slot := str(latest.get("slotId", "autosave"))
 	var btn_cont := Button.new()
+	btn_cont.clip_text = true
 	btn_cont.text = "继续最近档案：%s（第 %d 月）" % [str(latest.get("manorName", "")), int(latest.get("turn", 1))]
 	IronTheme.style_button(btn_cont, "primary", false)
 	btn_cont.pressed.connect(func() -> void: load_save_requested.emit(latest_slot))
@@ -372,6 +629,7 @@ func _rebuild_saves_list() -> void:
 	for slot_var in _saves:
 		var slot: Dictionary = slot_var
 		var slot_id := str(slot.get("slotId", ""))
+		occupied[slot_id] = true
 		var month_num := int(slot.get("month", 3))
 		var season_key := GameConstants.get_season_by_month(clampi(month_num, 1, 12))
 		var race_key := str(slot.get("race", "human"))
@@ -392,7 +650,12 @@ func _rebuild_saves_list() -> void:
 
 		var title_line := HFlowContainer.new()
 		title_line.add_theme_constant_override("h_separation", 5)
-		title_line.add_child(IronTheme.make_label(str(slot.get("manorName", "")), 13, IronTheme.INK_PRIMARY, true))
+		var manor_label := IronTheme.make_label(str(slot.get("manorName", "")), 14, IronTheme.INK_PRIMARY, true)
+		manor_label.custom_minimum_size.x = 110
+		manor_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		manor_label.tooltip_text = manor_label.text
+		manor_label.mouse_filter = MOUSE_FILTER_PASS
+		title_line.add_child(manor_label)
 		title_line.add_child(IronTheme.make_badge(IronTheme.slot_display_name(slot_id, false), "bronze"))
 		title_line.add_child(IronTheme.make_badge(stage_title, "steel"))
 		meta.add_child(title_line)
@@ -434,3 +697,20 @@ func _rebuild_saves_list() -> void:
 		rh.add_child(acts)
 
 		_saves_list_box.add_child(row_card)
+
+	for slot_id in SaveManager.SLOT_IDS:
+		if occupied.has(slot_id):
+			continue
+		var slot_panel := PanelContainer.new()
+		slot_panel.add_theme_stylebox_override("panel",IronTheme.make_box(IronTheme.BG_PARCHMENT,IronTheme.BORDER_STRONG,3,1,16,17))
+		var line := HBoxContainer.new()
+		line.add_child(IronTheme.make_label("◇    "+IronTheme.slot_display_name(slot_id),13,IronTheme.INK_SECONDARY))
+		line.add_spacer(false)
+		line.add_child(IronTheme.make_label("尚未归档",12,IronTheme.INK_SECONDARY))
+		slot_panel.add_child(line)
+		_saves_list_box.add_child(slot_panel)
+	if _saves.size() <= 3:
+		var watermark := Seal.new()
+		watermark.size_flags_vertical = SIZE_EXPAND_FILL
+		watermark.modulate = Color(1,0.83,0.61,0.36)
+		_saves_list_box.add_child(watermark)

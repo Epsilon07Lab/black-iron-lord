@@ -1,7 +1,7 @@
 # 《黑铁领主》开发者交接文档
 
 > 给新加入的协作者与 AI Agent：这份文档覆盖**项目定位、Godot 4.7.2-stable 运行与导出方式、代码分层、引擎/存档/AI 契约、本地验证方法、常见坑位与本版技术记录**。
-> 协作规则、版本号与发版流程见 [AGENTS.md](AGENTS.md)；后续规划与玩家向限制见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+> 本地 AI 助手配置见 [README.md](README.md#项目文档)，后续规划与玩家向限制见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ---
 

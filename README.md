@@ -76,8 +76,9 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 - [HANDOFF.md](./HANDOFF.md) — 开发者交接文档（运行与导出方式、模块职责、架构契约与本版技术记录）
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — 定位原则、版本规划与玩家向已知限制
 - [CHANGELOG.md](./CHANGELOG.md) — 玩家可见更新日志
-- [AGENTS.md](./AGENTS.md) — 协作者与 AI Agent 工程约定
 - [PRIVACY.md](./PRIVACY.md) / [SECURITY.md](./SECURITY.md) — 隐私边界与安全策略
+
+每位协作者在本地维护自己的 AI 助手指令。Git 默认忽略 `AGENT.md`、`AGENTS.md` 和 `CLAUDE.md`，请勿强制提交。已有克隆首次同步此变更前，请把需要保留的指令文件备份到仓库外，同步后再放回原处。
 
 ---
 

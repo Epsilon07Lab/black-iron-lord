@@ -6,6 +6,14 @@ godot/exports/
 # Local runtime data & saves
 saves/
 
+# Personal AI assistant instructions (all directories)
+AGENT.md
+AGENTS.md
+AGENTS.override.md
+AGENTS.local.md
+CLAUDE.md
+CLAUDE.local.md
+
 # Local OS shortcuts, env & logs
 *.lnk
 .env

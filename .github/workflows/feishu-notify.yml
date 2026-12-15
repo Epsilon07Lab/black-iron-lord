@@ -2,13 +2,18 @@ name: Feishu Notify
 on:
   push:
     branches: ["**"]
+  # pull_request_target 让来自 fork 的 PR 也能读取密钥；本工作流不检出 PR 代码，只读取事件数据
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, closed]
+  release:
+    types: [published]
 permissions: {}
 jobs:
   notify:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Send push summary to Feishu
+      - name: Send event summary to Feishu
         env:
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
           FEISHU_SECRET: ${{ secrets.FEISHU_SECRET }}
@@ -18,18 +23,40 @@ jobs:
             exit 0
           fi
 
-          text=$(jq -r '
-            (.ref | sub("^refs/heads/"; "")) as $branch
-            | "[\(.repository.full_name)] \(.pusher.name) " as $who
-            | if .deleted then
-                "🗑️ \($who)删除了分支 \($branch)"
+          text=$(jq -r --arg event "$GITHUB_EVENT_NAME" '
+            "[\(.repository.full_name)] " as $repo
+            | if $event == "push" then
+                (.ref | sub("^refs/heads/"; "")) as $branch
+                | "\($repo)\(.pusher.name) " as $who
+                | if .deleted then
+                    "🗑️ \($who)删除了分支 \($branch)"
+                  else
+                    (if .created then "🌱 \($who)创建了分支 \($branch)"
+                     elif .forced then "⚠️ \($who)强制推送到 \($branch)"
+                     else "📦 \($who)推送到 \($branch)" end)
+                    + ([.commits[:10][] | "\n• \(.message | split("\n")[0]) (\(.id[0:7]) by \(.author.name))"] | join(""))
+                    + (if (.commits | length) > 10 then "\n…其余提交见链接" else "" end)
+                    + "\n🔗 \(.compare)"
+                  end
+              elif $event == "pull_request_target" then
+                .pull_request as $pr
+                | (if .action == "closed" then (if $pr.merged then "✅ PR 已合并" else "❌ PR 已关闭" end)
+                   elif .action == "reopened" then "🔁 PR 已重新打开"
+                   elif .action == "ready_for_review" then "👀 PR 可以审查了"
+                   elif $pr.draft then "📝 新的草稿 PR"
+                   else "🆕 新的 PR" end)
+                + " \($repo)#\($pr.number) \($pr.title)"
+                + "\n\(.sender.login) · \($pr.head.ref) → \($pr.base.ref)"
+                + "\n🔗 \($pr.html_url)"
+              elif $event == "release" then
+                .release as $r
+                | (if ($r.name // "") == "" or $r.name == $r.tag_name then $r.tag_name else "\($r.name)（\($r.tag_name)）" end) as $title
+                | ($r.body // "" | gsub("\r"; "")) as $body
+                | "🚀 \($repo)\(.sender.login) \(if $r.prerelease then "发布了预发布版" else "发布了新版本" end) \($title)"
+                + (if $body == "" then "" else "\n\($body[:500])" + (if ($body | length) > 500 then "…" else "" end) end)
+                + "\n🔗 \($r.html_url)"
               else
-                (if .created then "🌱 \($who)创建了分支 \($branch)"
-                 elif .forced then "⚠️ \($who)强制推送到 \($branch)"
-                 else "📦 \($who)推送到 \($branch)" end)
-                + ([.commits[:10][] | "\n• \(.message | split("\n")[0]) (\(.id[0:7]) by \(.author.name))"] | join(""))
-                + (if (.commits | length) > 10 then "\n…其余提交见链接" else "" end)
-                + "\n🔗 \(.compare)"
+                "\($repo)收到 \($event) 事件"
               end' "$GITHUB_EVENT_PATH")
 
           payload=$(jq -n --arg text "$text" '{msg_type: "text", content: {text: $text}}')

@@ -28,6 +28,8 @@ var _lord_input: LineEdit
 var _seed_input: LineEdit
 var _heir_check: CheckBox
 var _heir_input: LineEdit
+var _tutorial_check: CheckBox
+var _tutorial_default: bool = true
 var _saves_count_lbl: Label
 var _saves_list_box: VBoxContainer
 
@@ -255,7 +257,7 @@ func _build_ui() -> void:
 		line.size_flags_horizontal = SIZE_EXPAND_FILL
 		rule.add_child(line)
 		if i == 0:
-			rule.add_child(IronTheme.make_badge("  V0.3.1  ","bronze"))
+			rule.add_child(IronTheme.make_badge("  V0.4.0  ","bronze"))
 	col.add_child(rule)
 	col.add_child(Control.new())
 	col.add_child(IronTheme.ForgedButton.new("开始游戏",_switch_page.bind(true),true))
@@ -280,7 +282,7 @@ func _build_ui() -> void:
 	IronTheme.style_button(leave,"ghost")
 	leave.pressed.connect(func(): get_tree().quit())
 	footer.add_child(leave)
-	var credit := IronTheme.make_label("V0.3.1 · Epsilon07Lab",13,IronTheme.INK_SECONDARY)
+	var credit := IronTheme.make_label("V0.4.0 · Epsilon07Lab",13,IronTheme.INK_SECONDARY)
 	credit.size_flags_horizontal = SIZE_EXPAND_FILL
 	credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	footer.add_child(credit)
@@ -431,6 +433,11 @@ func _build_ui() -> void:
 	heir_row.add_child(_heir_input)
 	setup_v.add_child(heir_row)
 
+	_tutorial_check = CheckBox.new()
+	_tutorial_check.text = "开启新手教程引导（首次游玩推荐，局内随时可重开或跳过）"
+	_tutorial_check.button_pressed = _tutorial_default
+	setup_v.add_child(_tutorial_check)
+
 	# 启程按钮栏
 	var launch_row := HBoxContainer.new()
 	launch_row.add_theme_constant_override("separation", 10)
@@ -576,7 +583,14 @@ func _on_start_pressed() -> void:
 		"registerHeir": reg_heir,
 		"heirName": heir if reg_heir else "",
 		"seed": seed_val,
+		"enableTutorial": _tutorial_check.button_pressed if _tutorial_check != null else _tutorial_default,
 	})
+
+
+func set_tutorial_default(enabled: bool) -> void:
+	_tutorial_default = enabled
+	if _tutorial_check != null:
+		_tutorial_check.button_pressed = enabled
 
 
 func set_saves(saves: Array) -> void:

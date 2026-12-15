@@ -114,14 +114,52 @@ jobs:
           fs.writeFileSync('/tmp/release-notes.md', notes, 'utf-8');
           fs.appendFileSync(process.env.GITHUB_ENV, `RELEASE_TITLE=${title.replace(/\r?\n/g, ' ')}\n`, 'utf-8');
           EOF
-      - name: Create Draft GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$TAG_NAME" \
             "dist/${ASSET_NAME}" \
             "dist/SHA256SUMS.txt" \
-            --draft \
             --verify-tag \
             --title "$RELEASE_TITLE" \
             --notes-file /tmp/release-notes.md
+      - name: Notify Feishu about release
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          FEISHU_SECRET: ${{ secrets.FEISHU_SECRET }}
+        run: |
+          if [ -z "$FEISHU_WEBHOOK" ]; then
+            echo "::notice::未配置 FEISHU_WEBHOOK，跳过飞书通知"
+            exit 0
+          fi
+
+          release_url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
+          body=$(cat /tmp/release-notes.md)
+          text=$(jq -rn \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg actor "$GITHUB_ACTOR" \
+            --arg title "$RELEASE_TITLE" \
+            --arg tag "$TAG_NAME" \
+            --arg body "$body" \
+            --arg url "$release_url" \
+            '($body | gsub("\r"; "")) as $clean
+            | (if $title == "" or $title == $tag then $tag else "\($title)（\($tag)）" end) as $display
+            | "🚀 [\($repo)] \($actor) 发布了新版本 \($display)"
+              + (if $clean == "" then "" else "\n\($clean[:500])" + (if ($clean | length) > 500 then "…" else "" end) end)
+              + "\n🔗 \($url)"')
+
+          payload=$(jq -n --arg text "$text" '{msg_type: "text", content: {text: $text}}')
+          if [ -n "$FEISHU_SECRET" ]; then
+            ts=$(date +%s)
+            sign=$(printf '' | openssl dgst -sha256 -hmac "$(printf '%s\n%s' "$ts" "$FEISHU_SECRET")" -binary | base64)
+            payload=$(jq --arg ts "$ts" --arg sign "$sign" '. + {timestamp: $ts, sign: $sign}' <<<"$payload")
+          fi
+
+          resp=$(curl -fsS --retry 3 -X POST -H 'Content-Type: application/json' -d "$payload" "$FEISHU_WEBHOOK")
+          code=$(jq -r '.code // .StatusCode // 0' <<<"$resp")
+          if [ "$code" != "0" ]; then
+            echo "::error::飞书返回错误 $code：$(jq -r '.msg // .StatusMessage // ""' <<<"$resp")"
+            exit 1
+          fi
+          echo "飞书发版通知已发送"

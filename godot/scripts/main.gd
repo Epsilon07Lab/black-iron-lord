@@ -29,6 +29,8 @@ var _military_panel: MilitaryPanel
 var _empire_panel: EmpirePanel
 var _chronicle_panel: ChroniclePanel
 var _modals: GameModals
+var _tutorial_guide: TutorialGuide
+var _nav_buttons_by_id: Dictionary = {}
 var _toast_stack: VBoxContainer
 
 
@@ -42,6 +44,7 @@ func _ready() -> void:
 	_ai_chronicler.connection_tested.connect(_on_ai_connection_tested)
 
 	_build_root_layout()
+	_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_refresh_saves()
 	_sync_screen_visibility()
 
@@ -71,6 +74,7 @@ func _build_root_layout() -> void:
 	_top_bar = TopBar.new()
 	_top_bar.end_month_requested.connect(func() -> void: _dispatch_player_action({ "type": "END_MONTH" }))
 	_top_bar.open_settings_requested.connect(func() -> void: _open_settings("saves"))
+	_top_bar.tutorial_requested.connect(_on_toggle_tutorial)
 	_desk_root.add_child(_top_bar)
 
 	var desk_body := HBoxContainer.new()
@@ -148,7 +152,24 @@ func _build_root_layout() -> void:
 	_chronicle_panel.polish_entry_requested.connect(_on_manual_polish_entry)
 	desk_body.add_child(_chronicle_panel)
 
-	# 3. 弹窗浮层
+	# 3. 新手教程引导浮层（位于指挥台之上、弹窗之下）
+	_tutorial_guide = TutorialGuide.new()
+	_tutorial_guide.set_target_provider(_resolve_tutorial_target)
+	_tutorial_guide.navigate_tab_requested.connect(_set_active_tab)
+	_tutorial_guide.tutorial_completed.connect(func() -> void:
+		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
+		_push_toast("success", "新手教程引导已完成，祝领主武运昌隆！")
+	)
+	_tutorial_guide.tutorial_dismissed.connect(func() -> void:
+		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
+		_push_toast("info", "已跳过新手引导，随时可点击顶部「新手引导」重新开启。")
+	)
+	_tutorial_guide.guide_state_changed.connect(func(is_open: bool) -> void:
+		_top_bar.set_tutorial_active(is_open)
+	)
+	add_child(_tutorial_guide)
+
+	# 4. 弹窗浮层
 	_modals = GameModals.new()
 	_modals.event_choice_selected.connect(func(cid: String) -> void:
 		_dispatch_player_action({ "type": "RESOLVE_EVENT", "choiceId": cid })
@@ -163,6 +184,8 @@ func _build_root_layout() -> void:
 		var behavior := Control.FOCUS_BEHAVIOR_DISABLED if _modals.visible else Control.FOCUS_BEHAVIOR_INHERITED
 		_title_screen.focus_behavior_recursive = behavior
 		_desk_root.focus_behavior_recursive = behavior
+		if _tutorial_guide != null:
+			_tutorial_guide.set_suppressed(_modals.visible)
 	)
 	add_child(_modals)
 
@@ -241,6 +264,8 @@ func _sync_screen_visibility() -> void:
 func _set_active_tab(tab: String) -> void:
 	_active_tab = tab
 	_refresh_desk(false)
+	if _tutorial_guide != null and _game_state != null:
+		_tutorial_guide.on_tab_changed(tab, _game_state as Dictionary)
 
 
 func _refresh_desk(force_map_fit: bool) -> void:
@@ -282,10 +307,14 @@ func _refresh_desk(force_map_fit: bool) -> void:
 		_modals.hide_event()
 		_modals.hide_ending()
 
+	if _tutorial_guide != null:
+		_tutorial_guide.sync_state(st, _active_tab)
+
 
 func _rebuild_nav_rail(st: Dictionary) -> void:
 	IronTheme.clear_children(_nav_buttons_box)
 	IronTheme.clear_children(_nav_summary_box)
+	_nav_buttons_by_id.clear()
 
 	var owned_hexes := 0
 	for h_var in st.get("hexes", []):
@@ -323,6 +352,7 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 		IronTheme.style_button(btn, "nav_active" if _active_tab == nid else "nav", false)
 		btn.pressed.connect(func() -> void: _set_active_tab(nid))
 		_nav_buttons_box.add_child(btn)
+		_nav_buttons_by_id[nid] = btn
 
 	# 左侧底部领地战略简报
 	if empire_est:
@@ -397,7 +427,11 @@ func _on_start_game(config: Dictionary) -> void:
 			if overrides.get("warnings") is Array and not overrides.warnings.is_empty():
 				mod_status += "，%d 条警告，请查看模组管理器" % overrides.warnings.size()
 
-	var created: Dictionary = TurnEngine.create_new_game(config)
+	var enable_tutorial := bool(config.get("enableTutorial", _tutorial_guide.should_auto_start() if _tutorial_guide != null else true))
+	var engine_config := config.duplicate(true)
+	engine_config.erase("enableTutorial")
+
+	var created: Dictionary = TurnEngine.create_new_game(engine_config)
 	_game_state = created
 	_selected_hex_id = _find_start_hex_id(created)
 	var dists: Array = created.get("districts", [])
@@ -409,6 +443,11 @@ func _on_start_game(config: Dictionary) -> void:
 
 	_autosave()
 	_sync_screen_visibility()
+	if _tutorial_guide != null:
+		if enable_tutorial:
+			_tutorial_guide.start_guide(_game_state as Dictionary, _active_tab, true)
+		else:
+			_tutorial_guide.close_without_saving()
 	_push_toast("success", "%s 建领敕令生效，第四纪元 %d年%d月启程。%s" % [
 		str(created.get("manorName", "")),
 		int(created.get("year", 1952)),
@@ -467,6 +506,8 @@ func _dispatch_player_action(action: Dictionary) -> void:
 		_autosave()
 
 	_refresh_desk(false)
+	if _tutorial_guide != null:
+		_tutorial_guide.on_action_succeeded(act_type, next_state, _active_tab)
 
 	# 若推进月份并启用了 AI 史官，异步润色最新一卷离线编年史
 	if act_type == "END_MONTH" and bool(_ai_chronicler.config.get("enabled", false)):
@@ -554,6 +595,8 @@ func _on_load_from_slot(slot_id: String) -> void:
 	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""
 	_active_tab = "map"
 	_modals.hide_settings()
+	if _tutorial_guide != null:
+		_tutorial_guide.close_without_saving()
 	_sync_screen_visibility()
 	_push_toast("success", "已载入档案：%s（%d年%d月 · 第 %d 月）。" % [
 		str(st.get("manorName", "")),
@@ -590,9 +633,43 @@ func _on_return_to_title() -> void:
 	_modals.hide_event()
 	_modals.hide_ending()
 	_game_state = null
+	if _tutorial_guide != null:
+		_tutorial_guide.close_without_saving()
+		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_title_screen.show_menu()
 	_refresh_saves()
 	_sync_screen_visibility()
+
+
+func _on_toggle_tutorial() -> void:
+	if _game_state == null or _tutorial_guide == null:
+		return
+	_tutorial_guide.toggle_from_toolbar(_game_state as Dictionary, _active_tab)
+
+
+func _resolve_tutorial_target(target_key: String) -> Control:
+	match target_key:
+		"top_bar":
+			return _top_bar
+		"end_month_btn":
+			return _top_bar.get_end_month_button()
+		"tutorial_btn":
+			return _top_bar.get_tutorial_button()
+		"map_workspace":
+			return _hex_map_view
+		"territory_workspace":
+			return _territory_panel
+		"military_workspace":
+			return _military_panel
+		"empire_workspace":
+			return _empire_panel
+		_:
+			if target_key.begins_with("nav_"):
+				var tab_id := target_key.substr(4)
+				var btn_var: Variant = _nav_buttons_by_id.get(tab_id, null)
+				if btn_var is Control and is_instance_valid(btn_var):
+					return btn_var as Control
+	return null
 
 
 func _on_start_fresh_campaign() -> void:

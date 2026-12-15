@@ -9,6 +9,7 @@ extends PanelContainer
 
 signal end_month_requested()
 signal open_settings_requested()
+signal tutorial_requested()
 
 const PRIMARY_RESOURCES: Array[String] = ["gold", "food", "wood", "stone", "metal"]
 const SECONDARY_RESOURCES: Array[String] = ["gems", "magicMaterials", "herbs", "tools", "weapons", "relics"]
@@ -18,6 +19,7 @@ var _realm_box: VBoxContainer
 var _metrics_box: HBoxContainer
 var _secondary_row: HBoxContainer
 var _btn_toggle_sec: Button
+var _btn_tutorial: Button
 var _btn_settings: Button
 var _btn_end_month: Button
 
@@ -60,6 +62,13 @@ func _ready() -> void:
 		_btn_toggle_sec.text = "物资栏 ▲" if _show_secondary else "物资栏 ▼"
 	)
 	right_box.add_child(_btn_toggle_sec)
+
+	_btn_tutorial = Button.new()
+	_btn_tutorial.text = "新手引导"
+	_btn_tutorial.tooltip_text = "打开或收起新手教程引导"
+	IronTheme.style_button(_btn_tutorial, "default", true)
+	_btn_tutorial.pressed.connect(func() -> void: tutorial_requested.emit())
+	right_box.add_child(_btn_tutorial)
 
 	_btn_settings = Button.new()
 	_btn_settings.text = "存档/设置"
@@ -233,3 +242,17 @@ func _make_metric_chip(
 		vh.add_child(IronTheme.make_label(delta_text, 11, delta_col))
 	vb.add_child(vh)
 	return pc
+
+
+func set_tutorial_active(active: bool) -> void:
+	if _btn_tutorial == null:
+		return
+	IronTheme.style_button(_btn_tutorial, "steel" if active else "default", true)
+
+
+func get_end_month_button() -> Button:
+	return _btn_end_month
+
+
+func get_tutorial_button() -> Button:
+	return _btn_tutorial

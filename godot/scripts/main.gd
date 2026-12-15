@@ -33,6 +33,7 @@ var _modals: GameModals
 var _tutorial_guide: TutorialGuide
 var _nav_buttons_by_id: Dictionary = {}
 var _toast_stack: VBoxContainer
+var _skip_end_month_info_reminders: bool = false
 
 
 func _ready() -> void:
@@ -73,7 +74,7 @@ func _build_root_layout() -> void:
 	add_child(_desk_root)
 
 	_top_bar = TopBar.new()
-	_top_bar.end_month_requested.connect(func() -> void: _dispatch_player_action({ "type": "END_MONTH" }))
+	_top_bar.end_month_requested.connect(_on_end_month_requested)
 	_top_bar.open_settings_requested.connect(func() -> void: _open_settings("saves"))
 	_top_bar.tutorial_requested.connect(_on_toggle_tutorial)
 	_desk_root.add_child(_top_bar)
@@ -196,6 +197,13 @@ func _build_root_layout() -> void:
 	_modals.start_fresh_campaign_requested.connect(_on_start_fresh_campaign)
 	_modals.ai_config_saved.connect(_on_ai_config_saved)
 	_modals.ai_connection_test_requested.connect(func(cfg: Dictionary) -> void: _ai_chronicler.test_connection(cfg))
+	_modals.end_month_confirmed.connect(func(skip_info: bool) -> void:
+		_skip_end_month_info_reminders = skip_info
+		_dispatch_player_action({ "type": "END_MONTH" })
+	)
+	_modals.end_month_jump_requested.connect(func(tab_id: String) -> void:
+		_set_active_tab(tab_id)
+	)
 	_modals.visibility_changed.connect(func():
 		var behavior := Control.FOCUS_BEHAVIOR_DISABLED if _modals.visible else Control.FOCUS_BEHAVIOR_INHERITED
 		_title_screen.focus_behavior_recursive = behavior
@@ -434,6 +442,7 @@ func _on_start_game(config: Dictionary) -> void:
 	_ai_chronicler.bump_session_epoch()
 	_polishing_ids.clear()
 	_last_config = config.duplicate(true)
+	_skip_end_month_info_reminders = false
 
 	var manager := _get_mod_manager()
 	var mod_status := "Mod 服务暂不可用"
@@ -459,6 +468,7 @@ func _on_start_game(config: Dictionary) -> void:
 	_modals.hide_ending()
 	_modals.hide_event()
 	_modals.hide_battle_report()
+	_modals.hide_end_month_confirm()
 
 	_autosave()
 	_sync_screen_visibility()
@@ -624,6 +634,7 @@ func _on_load_from_slot(slot_id: String) -> void:
 	var st: Dictionary = loaded
 	_ai_chronicler.bump_session_epoch()
 	_polishing_ids.clear()
+	_skip_end_month_info_reminders = false
 	_game_state = st
 	_selected_hex_id = _find_start_hex_id(st)
 	var dists: Array = st.get("districts", [])
@@ -632,6 +643,7 @@ func _on_load_from_slot(slot_id: String) -> void:
 	_intel_panel.reset_for_state(st)
 	_modals.hide_settings()
 	_modals.hide_battle_report()
+	_modals.hide_end_month_confirm()
 	if _tutorial_guide != null:
 		_tutorial_guide.close_without_saving()
 	_sync_screen_visibility()
@@ -670,6 +682,8 @@ func _on_return_to_title() -> void:
 	_modals.hide_event()
 	_modals.hide_ending()
 	_modals.hide_battle_report()
+	_modals.hide_end_month_confirm()
+	_skip_end_month_info_reminders = false
 	_game_state = null
 	if _tutorial_guide != null:
 		_tutorial_guide.close_without_saving()
@@ -677,6 +691,24 @@ func _on_return_to_title() -> void:
 	_title_screen.show_menu()
 	_refresh_saves()
 	_sync_screen_visibility()
+
+
+func _on_end_month_requested() -> void:
+	if _game_state == null:
+		return
+	var st: Dictionary = _game_state
+	if st.get("ending", null) != null:
+		return
+	if st.get("pendingEvent", null) != null:
+		_dispatch_player_action({ "type": "END_MONTH" })
+		return
+	var reminders := ActionPreview.collect_end_month_reminders(st)
+	if _skip_end_month_info_reminders:
+		reminders = reminders.filter(func(r): return str((r as Dictionary).get("severity", "info")) != "info")
+	if not reminders.is_empty():
+		_modals.show_end_month_confirm(reminders, _skip_end_month_info_reminders)
+		return
+	_dispatch_player_action({ "type": "END_MONTH" })
 
 
 func _on_toggle_tutorial() -> void:

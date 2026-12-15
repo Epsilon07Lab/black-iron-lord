@@ -141,8 +141,13 @@ func _rebuild() -> void:
 	var kpi_grid := GridContainer.new()
 	kpi_grid.columns = 4
 	kpi_grid.add_theme_constant_override("h_separation", 8)
+	var fl: Dictionary = MilitaryEngine.get_force_limit(_state)
+	var fl_soft := int(fl.get("softCap", 80))
+	var fl_hard := int(fl.get("hardCap", 100))
+	var fl_over := int(fl.get("overCount", 0))
+	var army_note := "超编 +%d · 维护 ×%.2f · 治安 -%d/月" % [fl_over, float(fl.get("upkeepMult", 1.0)), int(fl.get("orderPenalty", 0))] if fl_over > 0 else ("最大极限 %d · 待征平民 %d 人" % [fl_hard, int(pop.get("civilians", 0))])
 	kpi_grid.add_child(_make_kpi("现役军团 / 上限", "%d / %d" % [player_legions.size(), max_legions], ("含帝国加成 +%d" % int(empire.get("imperialLegionCapBonus", 0))) if empire_est else "晋升爵位可扩编上限"))
-	kpi_grid.add_child(_make_kpi("总在编兵员", "%d 人" % total_soldiers, "待征平民：%d 人" % int(pop.get("civilians", 0))))
+	kpi_grid.add_child(_make_kpi("全军兵力 / 软上限", "%d / %d" % [total_soldiers, fl_soft], army_note))
 	kpi_grid.add_child(_make_kpi("全军综合攻 / 防", "%d / %d" % [total_atk, total_def], "受兵种克制、将领统率与士气修正"))
 	kpi_grid.add_child(_make_kpi("每月军费维护", "%d金 · %d粮" % [total_upkeep_g, total_upkeep_f], ("魔法材料 %d/月" % total_upkeep_m) if total_upkeep_m > 0 else "无魔法兵维护消耗"))
 	_content.add_child(kpi_grid)
@@ -461,7 +466,12 @@ func _make_legion_card(
 	var morale := int(round(float(leg.get("morale", 0))))
 	var up_m := int(round(float(leg.get("upkeepMagic", 0))))
 	var upkeep_str := "%d金 %d粮%s" % [int(round(float(leg.get("upkeepGold", 0)))), int(round(float(leg.get("upkeepFood", 0)))), (" %d魔" % up_m) if up_m > 0 else ""]
-	stats_grid.add_child(_make_stat_cell("人数", "%d" % int(leg.get("size", 0))))
+	var cur_size := int(leg.get("size", 0))
+	var leg_cap := MilitaryEngine.get_legion_capacity(leg, _state)
+	var base_cap := 240 if is_imp else 140
+	var cmd_bonus := leg_cap - base_cap
+	var size_str := "%d / %d%s" % [cur_size, leg_cap, (" (统率+%d)" % cmd_bonus) if cmd_bonus > 0 else ""]
+	stats_grid.add_child(_make_stat_cell("人数 / 编制", size_str, IronTheme.AMBER if cur_size >= leg_cap else IronTheme.INK_PRIMARY))
 	stats_grid.add_child(_make_stat_cell("攻击", "%d" % int(leg.get("attack", 0))))
 	stats_grid.add_child(_make_stat_cell("防御", "%d" % int(leg.get("defense", 0))))
 	stats_grid.add_child(_make_stat_cell("机动(余/上限)", "%d / %d" % [int(leg.get("movesLeft", 0)), int(leg.get("mobility", 0))]))
@@ -488,8 +498,13 @@ func _make_legion_card(
 			var bldg_locked := not built_buildings.has(req_bldg)
 			var is_locked := stage_locked or bldg_locked
 			var rcost: Dictionary = udef.get("recruitCost", {})
-			var can10 := (not is_locked) and civilians >= 10 and IronTheme.can_afford(_state, rcost, 10.0)
-			var can30 := (not is_locked) and civilians >= 30 and IronTheme.can_afford(_state, rcost, 30.0)
+			var fl_now: Dictionary = MilitaryEngine.get_force_limit(_state)
+			var leg_cap_now := MilitaryEngine.get_legion_capacity(leg, _state)
+			var leg_size_now := int(leg.get("size", 0))
+			var fl_cur_now := int(fl_now.get("current", 0))
+			var fl_hard_now := int(fl_now.get("hardCap", 100))
+			var can10 := (not is_locked) and civilians >= 10 and leg_size_now + 10 <= leg_cap_now and fl_cur_now + 10 <= fl_hard_now and IronTheme.can_afford(_state, rcost, 10.0)
+			var can30 := (not is_locked) and civilians >= 30 and leg_size_now + 30 <= leg_cap_now and fl_cur_now + 30 <= fl_hard_now and IronTheme.can_afford(_state, rcost, 30.0)
 
 			var ucard := PanelContainer.new()
 			ucard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -545,6 +560,33 @@ func _make_legion_card(
 				uv.add_child(c_flow)
 
 			# 底部征募与裁撤按钮
+			var prev10: Dictionary = {}
+			var prev30: Dictionary = {}
+			if not is_locked:
+				prev10 = ActionPreview.preview_recruit(_state, lid, utype, 10)
+				prev30 = ActionPreview.preview_recruit(_state, lid, utype, 30)
+				var mob_d10 := int(prev10.get("mobilityDelta", 0))
+				var mob_txt := (" · 机动%s" % IronTheme.fmt_signed(float(mob_d10))) if mob_d10 != 0 else ""
+				var m_d10 := int(prev10.get("upkeepMagicDelta", 0))
+				var mag_txt := ("/%+d魔" % m_d10) if m_d10 != 0 else ""
+				uv.add_child(IronTheme.make_label(
+					"招10人预计：攻%s 防%s%s · 月维护%s金/%s粮%s" % [
+						IronTheme.fmt_signed(float(prev10.get("attackDelta", 0))),
+						IronTheme.fmt_signed(float(prev10.get("defenseDelta", 0))),
+						mob_txt,
+						IronTheme.fmt_signed(float(prev10.get("upkeepGoldDelta", 0))),
+						IronTheme.fmt_signed(float(prev10.get("upkeepFoodDelta", 0))),
+						mag_txt,
+					],
+					10,
+					IronTheme.MOSS_BRIGHT,
+					false,
+					true
+				))
+				var r_risks: Array = prev10.get("risks", [])
+				if not r_risks.is_empty():
+					uv.add_child(IronTheme.make_label("⚠ %s" % "；".join(r_risks), 10, IronTheme.RUST_BRIGHT, false, true))
+
 			var ufoot := HBoxContainer.new()
 			ufoot.add_theme_constant_override("separation", 4)
 			if is_locked:
@@ -560,6 +602,8 @@ func _make_legion_card(
 			var b10 := Button.new()
 			b10.text = "+10"
 			b10.disabled = not can10
+			if not prev10.is_empty():
+				b10.tooltip_text = _format_recruit_tooltip(10, rcost, prev10)
 			IronTheme.style_button(b10, "primary", true)
 			b10.pressed.connect(func() -> void: action_requested.emit({ "type": "RECRUIT_UNITS", "legionId": lid, "unitType": utype, "count": 10 }))
 			ufoot.add_child(b10)
@@ -567,6 +611,8 @@ func _make_legion_card(
 			var b30 := Button.new()
 			b30.text = "+30"
 			b30.disabled = not can30
+			if not prev30.is_empty():
+				b30.tooltip_text = _format_recruit_tooltip(30, rcost, prev30)
 			IronTheme.style_button(b30, "moss", true)
 			b30.pressed.connect(func() -> void: action_requested.emit({ "type": "RECRUIT_UNITS", "legionId": lid, "unitType": utype, "count": 30 }))
 			ufoot.add_child(b30)
@@ -584,6 +630,26 @@ func _make_legion_card(
 		vb.add_child(ugrid)
 
 	return card
+
+
+func _format_recruit_tooltip(count: int, rcost: Dictionary, prev: Dictionary) -> String:
+	var lines: Array[String] = [
+		"招募 %d 人造价：%s" % [count, IronTheme.format_cost(rcost, float(count))],
+		"军团变化：攻 %s · 防 %s · 机动 %d→%d" % [
+			IronTheme.fmt_signed(float(prev.get("attackDelta", 0))),
+			IronTheme.fmt_signed(float(prev.get("defenseDelta", 0))),
+			int(prev.get("mobilityBefore", 0)),
+			int(prev.get("mobilityAfter", 0)),
+		],
+		"招后月净值：金 %s · 粮 %s · 魔材 %s" % [
+			IronTheme.fmt_signed(float(prev.get("netGoldAfter", 0))),
+			IronTheme.fmt_signed(float(prev.get("netFoodAfter", 0))),
+			IronTheme.fmt_signed(float(prev.get("netMagicAfter", 0))),
+		],
+	]
+	for r_var in prev.get("risks", []):
+		lines.append("⚠ %s" % str(r_var))
+	return "\n".join(lines)
 
 
 func _make_stat_cell(lbl: String, val: String, col: Color = IronTheme.INK_PRIMARY) -> PanelContainer:

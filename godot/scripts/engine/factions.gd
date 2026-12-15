@@ -66,6 +66,7 @@ static func _retreat(s,enemy,target):
 static func _owner_name(s,owner_id):
 	if owner_id == null or str(owner_id) == "": return "无主之地"
 	if owner_id == "player": return str(s.get("manorName","领主"))
+	if owner_id == "raiders": return "荒野游匪"
 	var f = C.lookup(s.factions,owner_id)
 	return str(f.name) if f else str(owner_id)
 
@@ -126,7 +127,7 @@ static func _finish_defender_entry(entry,enemy,battle):
 	entry.retreated = bool(battle.won) and not entry.destroyed
 	entry.defeated = bool(battle.won)
 
-static func _battle_modifiers(target,local,ward_applied):
+static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = {},def_units: Dictionary = {},battle: Dictionary = {},ambushed: bool = false):
 	var mods = []
 	var terrain_bonus = M.TERRAIN.get(target.terrain,0)
 	if terrain_bonus: mods.append({"key":"terrain","terrain":str(target.terrain),"value":terrain_bonus})
@@ -134,6 +135,21 @@ static func _battle_modifiers(target,local,ward_applied):
 	if local: mods.append({"key":"localDefense","value":local})
 	if target.garrisonPower: mods.append({"key":"garrison","value":target.garrisonPower})
 	if ward_applied: mods.append({"key":"arcaneWard","value":1.2})
+	if ambushed: mods.append({"key":"ambush","value":15})
+	if not def_units.is_empty():
+		var cs = M.counter_summary(att_units,def_units)
+		var att_pct = roundi((float(battle.get("attackerCounterMult",1.0))-1.0)*100.0)
+		if att_pct >= 1:
+			mods.append({"key":"attackerCounter","value":att_pct,"pairs":cs.attackerPairs})
+		var def_pct = roundi((float(battle.get("defenderCounterMult",1.0))-1.0)*100.0)
+		if def_pct >= 1:
+			mods.append({"key":"defenderCounter","value":def_pct,"pairs":cs.defenderPairs})
+		var att_pursuit_pct = roundi(float(battle.get("attackerPursuit",0.0))*100.0)
+		if bool(battle.get("won",false)) and att_pursuit_pct >= 1:
+			mods.append({"key":"attackerPursuit","value":att_pursuit_pct})
+		var def_pursuit_pct = roundi(float(battle.get("defenderPursuit",0.0))*100.0)
+		if not bool(battle.get("won",false)) and def_pursuit_pct >= 1:
+			mods.append({"key":"defenderPursuit","value":def_pursuit_pct})
 	return mods
 
 static func _new_engagement(enemy,battle,mods):
@@ -159,7 +175,7 @@ static func _append_report(s,report):
 	if not s.get("battleReports",[]) is Array: s["battleReports"] = []
 	s.battleReports.append(report)
 
-static func invade(s,army,target,roll):
+static func invade(s,army,target,roll,ambushed: bool = false):
 	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != army.ownerId and l.size)
 	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id,0) if target.ownerId == "player" else 0
 	var bonus = local + (60 if target.nodeType == "fortress" else 0)
@@ -175,9 +191,14 @@ static func invade(s,army,target,roll):
 			defense.season = s.season
 			if enemy.ownerId == "player" and army.units.mage and s.empire.activeDecree == "arcane_inquisition":
 				defense.ward = 1.2
+		var use_ambush = ambushed and army.ownerId == "player"
+		if use_ambush:
+			defense["ambush"] = true
+		var att_units_before = _units_copy(army.units) if tracked else {}
+		var def_units_before = _units_copy(enemy.units) if (tracked and enemy) else {}
 		var entry = _new_defender_entry(s,target,enemy) if tracked else null
-		var mods = _battle_modifiers(target,local,defense.get("ward",1.0)>1.0) if tracked else []
 		var battle = M.resolve_combat(army,defense,target.terrain,bonus+target.garrisonPower,roll)
+		var mods = _battle_modifiers(target,local,defense.get("ward",1.0)>1.0,att_units_before,def_units_before,battle,use_ambush) if tracked else []
 		reports.append(battle.summary)
 		M.apply_losses(army,battle.attackerLosses,battle.attackerMoraleDelta)
 		if enemy:
@@ -243,10 +264,30 @@ static func _first(graph,army,goal,passage="own"):
 			if own or passage == "all" or kind == passage: queue.append(h.id)
 	return null
 
-static func _step(graph,f,army,roll):
+static func _first_unguarded_player(graph,army,legions):
+	var guarded = {}
+	for l in legions:
+		if str(l.get("ownerId","")) == "player" and int(l.get("size",0)) > 0:
+			guarded[str(l.get("hexId",""))] = true
+	var queue = [army.hexId]
+	var first = {army.hexId:null}
+	var i = 0
+	while i < queue.size():
+		var id = queue[i]
+		i += 1
+		for h in graph[id]:
+			if first.has(h.id): continue
+			first[h.id] = first[id] if first[id] else h
+			if h.ownerId == "player" and not guarded.has(h.id): return first[h.id]
+			if h.ownerId == army.ownerId or h.ownerId == null: queue.append(h.id)
+	return null
+
+static func _step(graph,f,army,roll,s={}):
 	var dest = null
 	if f.atWarWithPlayer:
-		dest = _first(graph,army,"player","neutral")
+		if str(army.get("id","")).begins_with("flank-") and not s.is_empty():
+			dest = _first_unguarded_player(graph,army,s.get("legions",[]))
+		if not dest: dest = _first(graph,army,"player","neutral")
 		if not dest: dest = _first(graph,army,"player","all")
 	if not dest and f.personality == "expansionist" and roll.call() < 0.2: dest = _first(graph,army,"rival")
 	if not dest: dest = _first(graph,army,"neutral")
@@ -255,6 +296,251 @@ static func _step(graph,f,army,roll):
 	var patrol = graph[army.hexId].filter(func(h): return h.ownerId == f.id)
 	var pick = floori(roll.call()*patrol.size())
 	return patrol[pick] if patrol else null
+
+static func _npc_pick_unit(f,turn: int,roll_fn: Callable) -> String:
+	var r = roll_fn.call()
+	if turn >= 21:
+		if (f.tier in ["kingdom","empire"]) and int(f.treasury) >= 40 and r < 0.12: return "special"
+		if r < 0.30: return "heavy_armor"
+		if r < 0.48: return "mage"
+		if r < 0.68: return "cavalry"
+		if r < 0.84: return "heavy_infantry"
+		return "archer"
+	if turn >= 9:
+		if r < 0.26: return "heavy_infantry"
+		if r < 0.50: return "cavalry"
+		if r < 0.72: return "archer"
+		if r < 0.86: return "spearman"
+		return "light_infantry"
+	if r < 0.38: return "light_infantry"
+	if r < 0.70: return "spearman"
+	return "archer"
+
+static func _record_raid_report(s: Dictionary, attacker_id: String, attacker_name: String, target: Dictionary, won: bool, loot_gold: int, loot_food: int) -> void:
+	var rep := {
+		"id": _next_report_id(s),
+		"turn": int(s.turn),
+		"year": int(s.year),
+		"month": int(s.month),
+		"hexId": str(target.id),
+		"hexName": str(target.name),
+		"terrain": str(target.terrain),
+		"kind": "raid",
+		"playerInvolved": true,
+		"attacker": {
+			"ownerId": attacker_id,
+			"ownerName": _owner_name(s, attacker_id),
+			"legionId": "raid-" + attacker_id,
+			"legionName": attacker_name,
+			"isPlayer": false,
+			"startUnits": C.empty_units(),
+			"startSize": 0,
+			"losses": C.empty_units(),
+			"lossTotal": 0,
+			"moraleBefore": 80,
+			"moraleAfter": 80,
+			"moraleDelta": 0,
+			"survived": true,
+		},
+		"defenders": [{
+			"type": "garrison",
+			"ownerId": "player",
+			"ownerName": _owner_name(s, "player"),
+			"isPlayer": true,
+			"legionId": "",
+			"legionName": "边境守备",
+			"startUnits": C.empty_units(),
+			"startSize": 0,
+			"losses": C.empty_units(),
+			"lossTotal": 0,
+			"moraleBefore": 0,
+			"moraleAfter": 0,
+			"moraleDelta": 0,
+			"destroyed": won,
+			"retreated": false,
+			"defeated": won,
+		}],
+		"engagements": [],
+		"attackerWon": won,
+		"occupied": false,
+		"ownerBefore": "player",
+		"ownerBeforeName": _owner_name(s, "player"),
+		"ownerAfter": "player",
+		"ownerAfterName": _owner_name(s, "player"),
+		"loot": {"gold": loot_gold, "food": loot_food},
+	}
+	_append_report(s, rep)
+
+static func _has_player_legion_at(s: Dictionary, hex_id: String) -> bool:
+	for l in s.legions:
+		if str(l.get("ownerId","")) == "player" and str(l.get("hexId","")) == hex_id and int(l.get("size",0)) > 0:
+			return true
+	return false
+
+static func _step_border_raids(s: Dictionary, graph: Dictionary, roll_fn: Callable, urgent: Array) -> void:
+	if int(s.turn) < 12: return
+	var defense_map: Dictionary = E.calculate_district_bonuses(s).defenseByHex
+	for f in s.factions:
+		if not f.alive or f.isVassalOfPlayer or f.hasAlliance or f.atWarWithPlayer: continue
+		if int(f.opinion) > -40: continue
+		if not (f.personality in ["expansionist","zealot"] or f.id == "death"): continue
+		var target_hex = null
+		for h in s.hexes:
+			if h.ownerId != f.id or not graph.has(h.id): continue
+			for nb in graph[h.id]:
+				if nb.ownerId == "player" and not _has_player_legion_at(s, nb.id) and int(defense_map.get(nb.id,0)) < 60:
+					target_hex = nb
+					break
+			if target_hex != null: break
+		if target_hex == null: continue
+		if roll_fn.call() >= 0.18: continue
+		var local_def := int(defense_map.get(target_hex.id, 0))
+		if local_def >= 30:
+			_record_raid_report(s, f.id, f.shortName + "掠骑", target_hex, false, 0, 0)
+			urgent.append("%s派掠骑奇袭%s，被我方边境守备击退" % [f.name, target_hex.name])
+		else:
+			var loot_gold := mini(int(s.resources.gold), 18 + floori(roll_fn.call() * 20))
+			var loot_food := mini(int(s.resources.food), 12 + floori(roll_fn.call() * 14))
+			s.resources.gold = maxi(0, int(s.resources.gold) - loot_gold)
+			s.resources.food = maxi(0, int(s.resources.food) - loot_food)
+			s.population.order = maxi(0, int(s.population.order) - 4)
+			f.opinion = maxi(-100, int(f.opinion) - 5)
+			_record_raid_report(s, f.id, f.shortName + "掠骑", target_hex, true, loot_gold, loot_food)
+			urgent.append("%s派兵奇袭边境%s，掠走%d金/%d粮" % [f.name, target_hex.name, loot_gold, loot_food])
+		return
+
+static func _clear_raider_camp(s: Dictionary, hex_id: String) -> void:
+	var camp := C.lookup(s.hexes, hex_id)
+	if not camp.is_empty() and str(camp.get("ownerId","")) == "raiders":
+		camp.ownerId = null
+
+static func _step_raiders_month(s: Dictionary, graph: Dictionary, roll_fn: Callable, urgent: Array) -> void:
+	if not s.has("raidWarnings") or not (s.raidWarnings is Array):
+		s["raidWarnings"] = []
+	if int(s.turn) < 12: return
+
+	var defense_map: Dictionary = E.calculate_district_bonuses(s).defenseByHex
+	var to_remove: Array = []
+	for l_var in s.legions:
+		var l: Dictionary = l_var
+		if str(l.get("ownerId","")) != "raiders": continue
+		var age := int(l.get("raiderAge", 0)) + 1
+		l["raiderAge"] = age
+		if age > 4 or int(l.get("size", 0)) <= 0:
+			_clear_raider_camp(s, str(l.get("hexId","")))
+			to_remove.append(l)
+			continue
+		var origin_id := str(l.get("hexId",""))
+		var target_hex = null
+		for nb in graph.get(origin_id, []):
+			if nb.ownerId == "player":
+				target_hex = nb
+				break
+		if target_hex != null:
+			var has_guard := _has_player_legion_at(s, target_hex.id)
+			var local_def := int(defense_map.get(target_hex.id, 0))
+			if has_guard or local_def >= 40:
+				var orig_owner = target_hex.ownerId
+				var orig_dist = target_hex.districtId
+				var res: Dictionary = invade(s, l, target_hex, roll_fn, false)
+				if res.won:
+					# 游匪不永久侵占玩家核心区块，仅劫掠后退回营寨
+					target_hex.ownerId = orig_owner
+					target_hex.districtId = orig_dist
+					l.hexId = origin_id
+					var lg := mini(int(s.resources.gold), 16 + floori(roll_fn.call() * 14))
+					var lf := mini(int(s.resources.food), 10 + floori(roll_fn.call() * 12))
+					s.resources.gold = maxi(0, int(s.resources.gold) - lg)
+					s.resources.food = maxi(0, int(s.resources.food) - lf)
+					s.population.order = maxi(0, int(s.population.order) - 5)
+					urgent.append("荒野游匪突袭%s并掠走%d金/%d粮" % [target_hex.name, lg, lf])
+				else:
+					urgent.append("荒野游匪袭击%s，被我军击退" % target_hex.name)
+					if int(l.get("size", 0)) <= 0:
+						_clear_raider_camp(s, origin_id)
+						to_remove.append(l)
+			else:
+				var lg := mini(int(s.resources.gold), 16 + floori(roll_fn.call() * 16))
+				var lf := mini(int(s.resources.food), 12 + floori(roll_fn.call() * 12))
+				s.resources.gold = maxi(0, int(s.resources.gold) - lg)
+				s.resources.food = maxi(0, int(s.resources.food) - lf)
+				s.population.order = maxi(0, int(s.population.order) - 5)
+				_record_raid_report(s, "raiders", str(l.get("name","荒野游匪")), target_hex, true, lg, lf)
+				urgent.append("荒野游匪劫掠无人设防的%s，夺走%d金/%d粮" % [target_hex.name, lg, lf])
+	for r_l in to_remove:
+		s.legions.erase(r_l)
+
+	# 到期预警兑现
+	var next_warnings: Array = []
+	for w_var in s.raidWarnings:
+		var w: Dictionary = w_var
+		var left := int(w.get("turnsLeft", 1)) - 1
+		if left > 0:
+			w["turnsLeft"] = left
+			next_warnings.append(w)
+			continue
+		var spawn_hex := C.lookup(s.hexes, str(w.get("spawnHexId","")))
+		if not spawn_hex.is_empty() and spawn_hex.get("ownerId", null) == null and str(spawn_hex.get("terrain","")) != "ocean":
+			spawn_hex.ownerId = "raiders"
+			var base_str := int(w.get("strength", 36))
+			var light_n := roundi(float(base_str) * 0.5)
+			var arch_n := roundi(float(base_str) * 0.25)
+			var cav_n := maxi(4, base_str - light_n - arch_n)
+			var raider_legion: Dictionary = M.new_legion(
+				"raider-" + str(s.turn) + "-" + str(spawn_hex.id),
+				str(w.get("name", "黑林游匪")),
+				"raiders",
+				str(spawn_hex.id),
+				{"light_infantry": light_n, "archer": arch_n, "cavalry": cav_n}
+			)
+			raider_legion["raiderAge"] = 0
+			raider_legion = M.recalculate_legion(raider_legion, s)
+			raider_legion.movesLeft = raider_legion.mobility
+			s.legions.append(raider_legion)
+			var tgt_hex := C.lookup(s.hexes, str(w.get("targetHexId","")))
+			var tgt_name := str(tgt_hex.get("name","边境")) if not tgt_hex.is_empty() else "边境"
+			urgent.append("敌袭爆发：%s在%s附近立寨，已逼近%s" % [raider_legion.name, spawn_hex.name, tgt_name])
+	s.raidWarnings = next_warnings
+
+	# 生成新预警（提前 1 月）
+	var active_raiders: int = s.legions.filter(func(l): return str(l.get("ownerId","")) == "raiders" and int(l.get("size",0)) > 0).size()
+	if s.raidWarnings.is_empty() and active_raiders < 2:
+		var chance := 0.06
+		var reasons: Array[String] = []
+		if int(s.population.get("order", 75)) < 60:
+			chance += 0.14
+			reasons.append("治安偏低")
+		var fl := M.get_force_limit(s)
+		if int(fl.overCount) > 0:
+			chance += 0.10
+			reasons.append("军费超编动荡")
+		var border_pair: Dictionary = {}
+		for h in s.hexes:
+			if h.ownerId != "player" or _has_player_legion_at(s, h.id) or not graph.has(h.id): continue
+			for nb in graph[h.id]:
+				if nb.ownerId == null and str(nb.terrain) != "ocean":
+					border_pair = {"target": h, "spawn": nb}
+					break
+			if not border_pair.is_empty(): break
+		if not border_pair.is_empty():
+			chance += 0.08
+			if reasons.is_empty():
+				reasons.append("边境无人驻守")
+			if roll_fn.call() < chance:
+				var stage_mult := 1 + int(C.STAGE_DEFS[s.stage].order)
+				var str_val := clampi(24 + stage_mult * 8 + floori(float(s.turn) * 0.8), 28, 115)
+				var names := ["黑林游匪", "荒原劫掠团", "裂谷流寇", "灰烬马贼"]
+				var pick_name: String = names[floori(roll_fn.call() * names.size())]
+				s.raidWarnings.append({
+					"id": "warn-" + str(s.turn),
+					"targetHexId": str(border_pair.target.id),
+					"spawnHexId": str(border_pair.spawn.id),
+					"turnsLeft": 1,
+					"name": pick_name,
+					"strength": str_val,
+					"reason": "、".join(reasons),
+				})
+				urgent.append("边境袭警：%s附近迷雾发现%s集结，下月可能来袭" % [border_pair.target.name, pick_name])
 
 static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 	var s = state
@@ -280,29 +566,40 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 				f.tributeGold = 0
 				urgent.append(f.name+"拒绝纳贡，举兵反叛")
 		update_relation(f)
-		var army = C.lookup(s.legions,f.id,"ownerId")
-		if not army:
-			army = M.new_legion("army-"+f.id,f.shortName+"新军",f.id,f.capitalHexId,{"light_infantry":18})
-			s.legions.append(army)
-		var recruits = maxi(0,min(4+floori(roll_fn.call()*5),floori(f.treasury/2.0),120+count*10-army.size))
-		army.units["spearman" if roll_fn.call()<0.5 else "light_infantry"] += recruits
-		f.treasury -= recruits*2
-		army.merge(M.recalculate_legion(army,s),true)
-		var dest = _step(graph,f,army,roll_fn)
-		if dest and dest.ownerId != f.id:
-			var rival = C.lookup(s.factions,dest.ownerId)
-			var result = invade(s,army,dest,roll_fn)
-			f.lastMoveNote = ("与"+rival.shortName+"交锋，" if rival else "")+result.summary
-		elif dest:
-			army.hexId = dest.id
-			f.lastMoveNote = "向"+dest.name+"调防"
-		else: f.lastMoveNote = "在首府补充%d名士兵" % recruits
+		var f_legions = s.legions.filter(func(l): return l.ownerId == f.id)
+		if f_legions.is_empty():
+			var new_army = M.new_legion("army-"+f.id,f.shortName+"新军",f.id,f.capitalHexId,{"light_infantry":18})
+			s.legions.append(new_army)
+			f_legions = [new_army]
+		if int(s.turn) >= 8 and (f.tier in ["kingdom","empire"] or count >= 6) and f_legions.size() < 2 and int(f.treasury) >= 80:
+			var flank = M.new_legion("flank-"+f.id,f.shortName+"游骑",f.id,f.capitalHexId,{"cavalry":12,"archer":10,"light_infantry":10})
+			f.treasury -= 60
+			s.legions.append(flank)
+			f_legions.append(flank)
+		var cap_per_legion = mini(360, 140 + count*14 + mini(100, int(s.turn)*2))
+		for army in f_legions:
+			var recruits = maxi(0,min(4+floori(roll_fn.call()*6),floori(f.treasury/2.0),cap_per_legion-army.size))
+			var unit_pick = _npc_pick_unit(f, int(s.turn), roll_fn)
+			army.units[unit_pick] += recruits
+			f.treasury -= recruits*2
+			army.merge(M.recalculate_legion(army,s),true)
+			var dest = _step(graph,f,army,roll_fn,s)
+			if dest and dest.ownerId != f.id:
+				var rival = C.lookup(s.factions,dest.ownerId)
+				var result = invade(s,army,dest,roll_fn)
+				f.lastMoveNote = ("与"+rival.shortName+"交锋，" if rival else "")+result.summary
+			elif dest:
+				army.hexId = dest.id
+				f.lastMoveNote = "向"+dest.name+"调防"
+			else: f.lastMoveNote = "在首府补充%d名士兵" % recruits
 		if not f.atWarWithPlayer and f.opinion >= 20 and roll_fn.call() < 0.5:
 			f.opinion = mini(100,f.opinion+1)
 			f.lastMoveNote += "，商队如期抵达" if f.hasTradePact else "，遣使商议通商"
 		var note = f.name+"："+f.lastMoveNote
 		if f.atWarWithPlayer: urgent.append(note)
 		else: news.append(note)
+	_step_border_raids(s, graph, roll_fn, urgent)
+	_step_raiders_month(s, graph, roll_fn, urgent)
 	s.legions = s.legions.map(func(l): return M.stats(l,s,alchemy))
 	for f in s.factions: f.powerRating = M.get_total_army_size(s,f.id)
 	var offset = int(s.turn)%maxi(1,news.size())

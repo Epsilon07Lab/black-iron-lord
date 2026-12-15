@@ -364,6 +364,28 @@ func _make_kpi(title: String, val: String, note: String, val_col: Color = IronTh
 	return pc
 
 
+static func _format_preview_effects(prev: Dictionary) -> String:
+	var parts: Array[String] = []
+	var net_delta: Dictionary = prev.get("netDelta", {})
+	for k in GameConstants.RESOURCE_KEYS:
+		var v := int(net_delta.get(k, 0))
+		if v != 0:
+			parts.append("%s%s" % [IronTheme.res_short(str(k)), IronTheme.fmt_signed(float(v))])
+	var pop_g := int(prev.get("popGrowthDelta", 0))
+	if pop_g != 0:
+		parts.append("增长%s" % IronTheme.fmt_signed(float(pop_g)))
+	var pop_c := int(prev.get("popCapDelta", 0))
+	if pop_c != 0:
+		parts.append("人口上限%s" % IronTheme.fmt_signed(float(pop_c)))
+	var ord_d := int(prev.get("orderDelta", 0))
+	if ord_d != 0:
+		parts.append("治安%s" % IronTheme.fmt_signed(float(ord_d)))
+	var def_d := int(prev.get("defenseDelta", 0))
+	if def_d != 0:
+		parts.append("防御%s" % IronTheme.fmt_signed(float(def_d)))
+	return " · ".join(parts)
+
+
 func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor_halls: int) -> PanelContainer:
 	var btype := str(slot.get("type", ""))
 	var slot_id := str(slot.get("id", ""))
@@ -451,10 +473,20 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 			var mult := float(bdef.get("upgradeMult2", 1.5)) if next_lv == 2 else float(bdef.get("upgradeMult3", 2.0))
 			var cost: Dictionary = bdef.get("cost", {})
 			var can_up := (not is_working) and IronTheme.can_afford(_state, cost, mult)
+			var up_prev := ActionPreview.preview_building(_state, district_id, btype, "upgrade", slot_id)
+			var up_eff := _format_preview_effects(up_prev)
+			var up_risks: Array = up_prev.get("risks", [])
+			if not up_risks.is_empty():
+				vb.add_child(IronTheme.make_label("⚠ 升级风险：%s" % str(up_risks[0]), 10, IronTheme.RUST_BRIGHT, false, true))
 			var btn_up := Button.new()
 			btn_up.text = "升至 Lv.%d" % next_lv
 			btn_up.disabled = not can_up
-			btn_up.tooltip_text = "升级至 Lv.%d 造价：%s" % [next_lv, IronTheme.format_cost(cost, mult)]
+			var tip_parts: Array[String] = ["升级至 Lv.%d 造价：%s（工期 %d 月）" % [next_lv, IronTheme.format_cost(cost, mult), int(up_prev.get("months", 1))]]
+			if not up_eff.is_empty():
+				tip_parts.append("预计净变化：%s" % up_eff)
+			for r_var in up_risks:
+				tip_parts.append("⚠ %s" % str(r_var))
+			btn_up.tooltip_text = "\n".join(tip_parts)
 			IronTheme.style_button(btn_up, "primary", true)
 			btn_up.pressed.connect(func() -> void:
 				action_requested.emit({ "type": "UPGRADE_BUILDING", "districtId": district_id, "buildingId": slot_id })
@@ -537,7 +569,15 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 
 	vb.add_child(IronTheme.make_label(str(bdef.get("shortEffect", "")), 11, IronTheme.INK_SECONDARY, false, true))
 	vb.add_child(IronTheme.make_label("造价：%s" % IronTheme.format_cost(cost), 11, IronTheme.INK_BODY, false, true))
-	vb.add_child(IronTheme.make_label("工期：%d 月 · 维护：%d金/月" % [int(bdef.get("months", 1)), int(bdef.get("upkeepGold", 0))], 11, IronTheme.INK_MUTED))
+	var b_prev := ActionPreview.preview_building(_state, str(active_dist.get("id", "")), btype, "build")
+	var eff_months := int(b_prev.get("months", int(bdef.get("months", 1))))
+	vb.add_child(IronTheme.make_label("工期：%d 月 · 维护：%d金/月" % [eff_months, int(bdef.get("upkeepGold", 0))], 11, IronTheme.INK_MUTED))
+	var eff_txt := _format_preview_effects(b_prev)
+	if not eff_txt.is_empty():
+		vb.add_child(IronTheme.make_label("投产预计：%s" % eff_txt, 10, IronTheme.MOSS_BRIGHT, false, true))
+	var b_risks: Array = b_prev.get("risks", [])
+	if not b_risks.is_empty():
+		vb.add_child(IronTheme.make_label("⚠ %s" % "；".join(b_risks), 10, IronTheme.RUST_BRIGHT, false, true))
 
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 6)

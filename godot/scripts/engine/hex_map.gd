@@ -40,6 +40,7 @@ const NODES: Array = [
 ]
 
 const ZONES = {"N":"north_continent","C":"central_isthmus","S":"south_continent","I":"islands",".":"ocean"}
+const COVER_TERRAINS: Array = ["forest", "mountain", "swamp"]
 # Row-major order is also the tie breaker for retreat and pathfinding.
 const OFFSETS = [[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1]]
 
@@ -63,6 +64,105 @@ static func find_hex(hexes: Array, target_id: String) -> Variant:
 static func reveal(hexes, center, radius = 2):
 	for h in hexes:
 		if hex_distance(h,center) <= radius: h.explored = true
+
+static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool:
+	var cmd_id = legion.get("commanderId", null)
+	if cmd_id != null and str(cmd_id) == "egg_char_suethekitten":
+		var officer := C.lookup(state.get("roster", []), "egg_char_suethekitten")
+		if not officer.is_empty() and int(officer.get("injuredMonthsLeft", 0)) == 0:
+			return true
+	var total := maxi(1, int(legion.get("size", 0)))
+	var cav := int(legion.get("units", {}).get("cavalry", 0))
+	return int(legion.get("size", 0)) > 0 and cav * 10 >= total * 3
+
+static func compute_player_vision(state: Dictionary) -> Dictionary:
+	var hexes: Array = state.get("hexes", [])
+	var visible := {}
+	var pierced := {}
+	var hex_by_id := {}
+	for h_var in hexes:
+		var h: Dictionary = h_var
+		hex_by_id[str(h.get("id", ""))] = h
+
+	var district_by_id := {}
+	for d_var in state.get("districts", []):
+		var d: Dictionary = d_var
+		district_by_id[str(d.get("id", ""))] = d
+
+	var friendly_owners := {}
+	for f_var in state.get("factions", []):
+		var f: Dictionary = f_var
+		if bool(f.get("alive", false)) and (bool(f.get("hasAlliance", false)) or bool(f.get("isVassalOfPlayer", false))):
+			friendly_owners[str(f.get("id", ""))] = true
+
+	var sources: Array = []
+	for h_var in hexes:
+		var h: Dictionary = h_var
+		var owner := str(h.get("ownerId", "")) if h.get("ownerId", null) != null else ""
+		if owner == "player":
+			var r := 1
+			var pierce_r := 0
+			var did = h.get("districtId", null)
+			if did != null and district_by_id.has(str(did)):
+				var d: Dictionary = district_by_id[str(did)]
+				for b_var in d.get("buildings", []):
+					var b: Dictionary = b_var
+					if int(b.get("activeLevel", 0)) > 0 and str(b.get("type", "")) in ["city_wall", "arcane_spire", "manor_hall"]:
+						r = 2
+						pierce_r = 1
+						break
+			if str(h.get("nodeType", "")) == "fortress":
+				r = 2
+				pierce_r = 1
+			sources.append({"hex": h, "radius": r, "pierce": pierce_r})
+		elif friendly_owners.has(owner):
+			sources.append({"hex": h, "radius": 1, "pierce": 1})
+
+	for l_var in state.get("legions", []):
+		var l: Dictionary = l_var
+		if str(l.get("ownerId", "")) != "player" or int(l.get("size", 0)) <= 0:
+			continue
+		var lhex: Dictionary = hex_by_id.get(str(l.get("hexId", "")), {})
+		if lhex.is_empty():
+			continue
+		var r := 1
+		var pierce_r := 0
+		var cmd_id = l.get("commanderId", null)
+		var sue_active := false
+		if cmd_id != null and str(cmd_id) == "egg_char_suethekitten":
+			var officer := C.lookup(state.get("roster", []), "egg_char_suethekitten")
+			sue_active = not officer.is_empty() and int(officer.get("injuredMonthsLeft", 0)) == 0
+		if sue_active:
+			r = 3
+			pierce_r = 3
+		elif is_scout_legion(l, state):
+			r = 2
+			pierce_r = 2
+		sources.append({"hex": lhex, "radius": r, "pierce": pierce_r})
+
+	for h_var in hexes:
+		var h: Dictionary = h_var
+		var hid := str(h.get("id", ""))
+		for src in sources:
+			var dist := hex_distance(h, src.hex)
+			if dist <= int(src.radius):
+				visible[hid] = true
+			if dist <= int(src.pierce):
+				pierced[hid] = true
+		if visible.has(hid):
+			var owner := str(h.get("ownerId", "")) if h.get("ownerId", null) != null else ""
+			if owner != "player" and str(h.get("terrain", "")) in COVER_TERRAINS and not pierced.has(hid):
+				visible.erase(hid)
+
+	return {"visible": visible, "pierced": pierced}
+
+static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String:
+	var hid := str(hex.get("id", ""))
+	if (vision.get("visible", {}) as Dictionary).has(hid):
+		return "visible"
+	if bool(hex.get("explored", false)):
+		return "fog"
+	return "unexplored"
 
 static func _terrain(kind,r):
 	if r == 0 or r == 15: return "tundra"

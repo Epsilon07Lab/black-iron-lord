@@ -9,13 +9,14 @@ const F = preload("res://scripts/engine/factions.gd")
 const Events = preload("res://scripts/content/events_data.gd")
 const History = preload("res://scripts/content/chronicle_templates.gd")
 const L = preload("res://scripts/content/battle_report_lore.gd")
+const P = preload("res://scripts/engine/action_preview.gd")
 var checks = 0
 var failures = 0
 var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -44,9 +45,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (current engine + hidden event chains + easter eggs baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (0.4.1 force limit + fog + NPC upgrades + raiders baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "40680c8ad81c6822ee979d554f7c9110a2040ec404519ac6918b51beccd6ac6e"
+	var expected = "c3b2207ce1c1bcf6a55bb00e2a7349d664975e6f5f98cf78c18e82ecaaa19ee0"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -320,6 +321,7 @@ func _governance():
 	_check(iron.previewLedger.income.weapons>base.weapons and iron.legions[0].attack>s.legions[0].attack,"iron")
 	_check(_decree(s,"mercantile_charter").previewLedger.income.gold>base.gold,"charter")
 	_check(_decree(s,"arcane_inquisition").previewLedger.income.magicMaterials>base.magicMaterials,"arcane")
+	s.legions[0].isImperial = true
 	s.legions[0].units.light_infantry = 180
 	s = _dip(s,"demand_vassal")
 	var tribute = s.previewLedger.income.gold
@@ -686,6 +688,143 @@ func _intel():
 	var rt_raw = T.serialize_game_state(s2)
 	var rt_loaded = T.deserialize_game_state(rt_raw)
 	_check(rt_loaded==s2 and rt_loaded.battleReports==s2.battleReports and T.serialize_game_state(rt_loaded)==rt_raw,"save roundtrip history")
+
+	# 6. 兵种克制与骑兵追击写入战报快照（整数百分比，不消耗额外 rng，存读一致）
+	var cs = _empire()
+	var ct = H.find_hex(cs.hexes,"4,2")
+	var c_green = C.lookup(cs.factions,"green")
+	c_green.atWarWithPlayer = true
+	ct.ownerId = c_green.id
+	ct.garrisonPower = 0
+	var cav = M.recalculate_legion(M.new_legion("cav-test","奔袭铁骑","player","3,3",{"cavalry":120}),cs)
+	cav.movesLeft = cav.mobility
+	cs.legions.append(cav)
+	var archers = M.recalculate_legion(M.new_legion("foe-arch","林间长弓",c_green.id,"4,2",{"archer":60}),cs)
+	archers.movesLeft = archers.mobility
+	cs.legions.append(archers)
+	var c_rng_before = int(cs.rngState)
+	var cs2 = _run(cs,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"cav-test","targetHexId":"4,2"})
+	var c_rec = cs2.battleReports[0]
+	var c_mods = c_rec.engagements[0].modifiers
+	var has_counter = c_mods.any(func(m): return m.key == "attackerCounter" and m.value is int and m.value >= 1)
+	var has_pursuit = c_mods.any(func(m): return m.key == "attackerPursuit" and m.value is int and m.value >= 1)
+	_check(has_counter and has_pursuit,"counter and pursuit recorded in battle report")
+	var c_rs = c_rng_before
+	for i in 2: c_rs = (1664525*c_rs+1013904223)&0xFFFFFFFF
+	_check(int(cs2.rngState)==c_rs,"counter modifiers consume no extra rng")
+	var mod_text = "\n".join(L.modifier_lines(c_rec.engagements[0]))
+	_check("攻方兵种克制" in mod_text and "骑兵克弓弩兵" in mod_text and "攻方骑兵追击" in mod_text,"counter lore wording")
+	_check("结算有效战力：" in L.engagement_power_line(c_rec.engagements[0]),"engagement power wording")
+	var c_raw = T.serialize_game_state(cs2)
+	var c_loaded = T.deserialize_game_state(c_raw)
+	_check(c_loaded==cs2 and T.serialize_game_state(c_loaded)==c_raw,"counter battle report roundtrip")
+	return true
+
+func _previews():
+	var s = _game()
+	var before_json = T.serialize_game_state(s)
+	var bp_farm = P.preview_building(s,"manor","farm","build")
+	_check(bp_farm.netDelta.food > 0 and bp_farm.netDelta.gold < 0 and bp_farm.months == 1,"preview farm build")
+	var bp_forge = P.preview_building(s,"manor","forge","build")
+	_check(not bp_forge.risks.is_empty(),"preview forge scarcity risk")
+	var bp_up = P.preview_building(s,"manor","housing","upgrade","housing")
+	_check(bp_up.popGrowthDelta > 0 and bp_up.popCapDelta > 0,"preview housing upgrade")
+
+	var rp_slow = P.preview_recruit(s,"private","heavy_armor",10)
+	_check(rp_slow.mobilityDelta < 0 and rp_slow.risks.any(func(r): return "机动" in r),"preview slow unit mobility drop")
+	var low_s = s.duplicate(true)
+	low_s.resources.food = 0
+	low_s.resources.gold = 0
+	var rp_starve = P.preview_recruit(low_s,"private","heavy_armor",200)
+	_check(rp_starve.risks.any(func(r): return "缺粮" in r or "亏空" in r or "负值" in r),"preview high recruit shortage risk")
+
+	var cp_occ = P.preview_combat(s,"private","4,2")
+	_check(cp_occ.kind in ["occupation","battle"] and not cp_occ.gains.is_empty(),"preview adjacent tile")
+	var rem_base = P.collect_end_month_reminders(s)
+	_check(rem_base.any(func(r): return r.id == "unregistered_heir") and rem_base.any(func(r): return r.id == "unused_mobility"),"end month reminders")
+	_check(T.serialize_game_state(s)==before_json,"ActionPreview leaves state immutable")
+
+	var war_s = s.duplicate(true)
+	H.find_hex(war_s.hexes,"4,2").ownerId = "green"
+	var cp_war = P.preview_combat(war_s,"private","4,2")
+	_check(cp_war.needsWarDeclaration and cp_war.risks.any(func(r): return "宣战" in r),"preview war declaration risk")
+	return true
+
+func _limits_fog_raids():
+	# 1. 部队容量软上限、统率加成与硬上限校验
+	var s = _rich()
+	var fl0 = M.get_force_limit(s)
+	_check(fl0.softCap == 80 and fl0.hardCap == 100 and fl0.overCount == 0,"initial force limit")
+	var base_cap = M.get_legion_capacity(s.legions[0], s)
+	var gen = Events.get_tavern_character_pool()[7] # 奥兰多 command=10
+	s.roster.append(gen)
+	s.legions[0].commanderId = gen.id
+	var cmd_cap = M.get_legion_capacity(s.legions[0], s)
+	_check(cmd_cap == base_cap + gen.command * 15,"commander increases legion capacity")
+	# 超过软上限 80 -> 95 (在硬上限 100 内)，触发维护倍增与治安扣减
+	s = _run(s,{"type":"RECRUIT_UNITS","legionId":"private","unitType":"light_infantry","count":55})
+	var fl_over = M.get_force_limit(s)
+	_check(fl_over.overCount == 15 and fl_over.upkeepMult > 1.0 and fl_over.orderPenalty > 0,"soft cap penalty")
+	_check("软上限" in str(s.previewLedger.alerts),"soft cap alert in ledger")
+	# 超过硬上限 100 被拒绝且不改状态
+	_fail(s,{"type":"RECRUIT_UNITS","legionId":"private","unitType":"light_infantry","count":10})
+
+	# 2. 三态战争迷雾与隐蔽地形侦察（5,2 距主城府邸 2 格，不受府邸近距破雾影响）
+	var fs = _game()
+	var step_hex = H.find_hex(fs.hexes,"4,2")
+	step_hex.ownerId = "player"
+	step_hex.terrain = "plains"
+	fs.legions[0].hexId = "4,2"
+	var forest_hex = H.find_hex(fs.hexes,"5,2")
+	forest_hex.terrain = "forest"
+	forest_hex.ownerId = null
+	var v_plain = H.compute_player_vision(fs)
+	_check(H.get_hex_visibility(forest_hex, v_plain) != "visible","forest conceals without scout")
+	# 编入 >= 30% 骑兵成为斥候军团即可破雾
+	fs.legions[0].units.cavalry = 20
+	fs.legions[0] = M.recalculate_legion(fs.legions[0], fs)
+	var v_scout = H.compute_player_vision(fs)
+	_check(H.get_hex_visibility(forest_hex, v_scout) == "visible","cavalry scout pierces forest")
+
+	# 3. 迷雾伏击惩罚与战报记录
+	var amb_s = _empire()
+	H.find_hex(amb_s.hexes,"4,2").ownerId = "player"
+	amb_s.legions[0].hexId = "4,2"
+	var amb_hex = H.find_hex(amb_s.hexes,"5,2")
+	amb_hex.terrain = "forest"
+	amb_hex.ownerId = "green"
+	C.lookup(amb_s.factions,"green").atWarWithPlayer = true
+	var amb_foe = M.recalculate_legion(M.new_legion("foe-amb","伏兵","green","5,2",{"light_infantry":30}),amb_s)
+	amb_s.legions.append(amb_foe)
+	var amb_res = T.dispatch_action(amb_s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":"5,2"})
+	_check(amb_res.ok,"ambush attack executes")
+	var amb_mods = amb_res.state.battleReports[0].engagements[0].modifiers
+	_check(amb_mods.any(func(m): return m.key == "ambush" and int(m.value) == 15),"ambush modifier recorded")
+	_check("迷雾伏击" in "\n".join(L.modifier_lines(amb_res.state.battleReports[0].engagements[0])),"ambush lore")
+
+	# 4. NPC 加强：王国级中后期双军团与多兵种
+	var ns = _rich()
+	ns.turn = 10
+	ns.pendingEvent = null
+	ns = _month(ns)
+	var green_legions = ns.legions.filter(func(l): return l.ownerId == "green")
+	_check(green_legions.size() == 2,"kingdom NPC spawns second flank legion")
+
+	# 5. 动态游匪预警与旧档兼容
+	var rs = _rich()
+	rs.turn = 12
+	rs.raidWarnings = [{"id":"warn-7","targetHexId":"3,3","spawnHexId":"4,2","turnsLeft":1,"name":"黑林游匪","strength":32,"reason":"边境无人驻守"}]
+	H.find_hex(rs.hexes,"4,2").ownerId = null
+	rs.pendingEvent = null
+	var rs2 = _month(rs)
+	var raider_camps = rs2.hexes.filter(func(h): return h.ownerId == "raiders")
+	var raider_legions = rs2.legions.filter(func(l): return l.ownerId == "raiders")
+	_check(not raider_camps.is_empty() and not raider_legions.is_empty(),"raid warning spawns raider camp & legion")
+	# 旧档缺失 raidWarnings 兼容
+	var legacy_json = JSON.parse_string(T.serialize_game_state(_game()))
+	legacy_json.erase("raidWarnings")
+	var legacy_loaded = T.deserialize_game_state(JSON.stringify(legacy_json))
+	_check(legacy_loaded is Dictionary and legacy_loaded.raidWarnings.is_empty(),"legacy save missing raidWarnings compat")
 	return true
 
 func _saves():

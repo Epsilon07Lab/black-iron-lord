@@ -54,6 +54,9 @@ class HexCanvas extends Control:
 	var legions_by_hex: Dictionary = {}
 	var reachable_move_ids: Dictionary = {}
 	var reachable_attack_ids: Dictionary = {}
+	var vision_visible: Dictionary = {}
+	var raid_target_ids: Dictionary = {}
+	var raid_spawn_ids: Dictionary = {}
 	var selected_hex_id: String = ""
 	var hovered_hex_id: String = ""
 	var map_mode: String = "regional"
@@ -235,22 +238,45 @@ class HexCanvas extends Control:
 
 			var terrain := str(hex.get("terrain", "ocean"))
 			var is_ocean := terrain == "ocean"
-			var owner_id: Variant = hex.get("ownerId", null)
-			var is_player := owner_id != null and str(owner_id) == "player"
-			var owner_fac: Dictionary = {}
-			if owner_id != null and not is_player and faction_by_id.has(str(owner_id)):
-				owner_fac = faction_by_id[str(owner_id)]
+			var is_visible_now := vision_visible.has(hid)
+			var is_explored := bool(hex.get("explored", false)) or is_visible_now
+			var vis_state := "visible" if is_visible_now else ("fog" if is_explored else "unexplored")
 
 			var poly := build_hex_polygon(sc, r_outer)
+			if vis_state == "unexplored":
+				draw_colored_polygon(poly, Color("#0f141b"))
+				var u_loop := poly.duplicate()
+				u_loop.append(poly[0])
+				draw_polyline(u_loop, Color("#1b232e"), 1.0, true)
+				var is_sel_u := hid == selected_hex_id
+				var is_hov_u := hid == hovered_hex_id
+				var is_mv_u := reachable_move_ids.has(hid)
+				var is_atk_u := reachable_attack_ids.has(hid)
+				if is_sel_u or is_hov_u or is_mv_u or is_atk_u:
+					highlight_queue.append({"loop": u_loop, "selected": is_sel_u, "hovered": is_hov_u, "move": is_mv_u, "attack": is_atk_u})
+				if zoom_level >= 0.7 and not is_ocean:
+					_draw_centered_text(font_reg, Vector2(sc.x, sc.y + 4.0 * zoom_level), "?", clampi(int(round(11.0 * zoom_level)), 8, 15), Color("#3c4654"), false)
+				continue
+
+			var owner_id: Variant = hex.get("ownerId", null)
+			var is_player := owner_id != null and str(owner_id) == "player"
+			var is_raider_camp := owner_id != null and str(owner_id) == "raiders"
+			var owner_fac: Dictionary = {}
+			if owner_id != null and not is_player and not is_raider_camp and faction_by_id.has(str(owner_id)):
+				owner_fac = faction_by_id[str(owner_id)]
+
 			var fill_col: Color = TERRAIN_COLORS.get(terrain, Color("#2b323b"))
 			draw_colored_polygon(poly, fill_col)
 
 			if not is_ocean and is_player:
 				var tint_poly := build_hex_polygon(sc, r_tint)
 				draw_colored_polygon(tint_poly, Color(0.784, 0.608, 0.329, 0.26))
+			elif not is_ocean and is_raider_camp and is_visible_now:
+				var tint_poly := build_hex_polygon(sc, r_tint)
+				draw_colored_polygon(tint_poly, Color(0.722, 0.290, 0.224, 0.30))
 			elif not is_ocean and not owner_fac.is_empty():
 				var fcol := Color(str(owner_fac.get("color", "#b84a39")))
-				fcol.a = 0.24
+				fcol.a = 0.24 if is_visible_now else 0.12
 				var tint_poly := build_hex_polygon(sc, r_tint)
 				draw_colored_polygon(tint_poly, fcol)
 
@@ -260,6 +286,9 @@ class HexCanvas extends Control:
 			if is_player:
 				stroke_col = IronTheme.BRONZE_BRIGHT
 				stroke_w = 2.1
+			elif is_raider_camp and is_visible_now:
+				stroke_col = IronTheme.RUST_BRIGHT
+				stroke_w = 2.0
 			elif not owner_fac.is_empty():
 				stroke_col = Color(str(owner_fac.get("color", "#b84a39")))
 				stroke_w = 1.9
@@ -290,9 +319,11 @@ class HexCanvas extends Control:
 				})
 
 			if is_ocean:
+				if vis_state == "fog":
+					draw_colored_polygon(poly, Color(0.04, 0.05, 0.07, 0.42))
 				continue
 
-			var stationed: Array = legions_by_hex.get(hid, [])
+			var stationed: Array = legions_by_hex.get(hid, []) if is_visible_now else []
 			var player_unit: Dictionary = {}
 			var enemy_unit: Dictionary = {}
 			for l_var in stationed:
@@ -311,28 +342,31 @@ class HexCanvas extends Control:
 			if not node_tag.is_empty() and zoom_level >= 0.55:
 				var ny := sc.y - (8.0 * zoom_level if stationed.size() > 0 else 1.0 * zoom_level)
 				var f_use := font_bold if (ntype == "manor_seat" or ntype == "city") else font_reg
-				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY)
+				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
 
 			# 地区模式或放大后显示地名/守军
 			if stationed.is_empty() and (map_mode == "regional" or zoom_level >= 1.1) and zoom_level >= 0.65:
-				var garrison := int(hex.get("garrisonPower", 0))
+				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * zoom_level if not node_tag.is_empty() else 3.0 * zoom_level)
 				var sub_col := IronTheme.AMBER if garrison > 0 else IronTheme.INK_SECONDARY
 				_draw_centered_text(font_reg, Vector2(sc.x, sy), sub_text, sub_sz, sub_col)
 
-			# 军团徽章
+			# 军团徽章（仅实时视野内绘制）
 			if not player_unit.is_empty() or not enemy_unit.is_empty():
 				var unit_dict := player_unit if not player_unit.is_empty() else enemy_unit
 				var is_mine := not player_unit.is_empty()
-				var pill_w := clampf(34.0 * zoom_level, 22.0, 48.0)
+				var pill_w := clampf(36.0 * zoom_level, 22.0, 50.0)
 				var pill_h := clampf(15.0 * zoom_level, 11.0, 22.0)
 				var pill_rect := Rect2(sc.x - pill_w * 0.5, sc.y + 1.5 * zoom_level, pill_w, pill_h)
 				var pill_bg := IronTheme.BRONZE
 				var pill_fg := IronTheme.INK_INVERSE
+				var is_raider_unit := str(unit_dict.get("ownerId", "")) == "raiders"
 				if not is_mine:
 					var f_owner := str(unit_dict.get("ownerId", ""))
-					if faction_by_id.has(f_owner):
+					if is_raider_unit:
+						pill_bg = IronTheme.RUST
+					elif faction_by_id.has(f_owner):
 						pill_bg = Color(str((faction_by_id[f_owner] as Dictionary).get("color", "#b84a39")))
 					else:
 						pill_bg = IronTheme.RUST
@@ -340,8 +374,25 @@ class HexCanvas extends Control:
 				draw_rect(pill_rect, pill_bg, true)
 				draw_rect(pill_rect, IronTheme.BG_VOID, false, 1.1)
 				var cnt_sz := clampi(int(round(9.5 * zoom_level)), 8, 14)
-				var cnt_str := "%d" % int(unit_dict.get("size", 0))
+				var cnt_str := ("匪%d" % int(unit_dict.get("size", 0))) if is_raider_unit else ("%d" % int(unit_dict.get("size", 0)))
 				_draw_centered_text(font_bold, Vector2(sc.x, pill_rect.position.y + pill_h * 0.72), cnt_str, cnt_sz, pill_fg, false)
+
+			# 已探索但无实时视野的战争迷雾蒙层
+			if vis_state == "fog":
+				draw_colored_polygon(poly, Color(0.05, 0.06, 0.08, 0.45))
+
+			# 边境袭警标记
+			if raid_target_ids.has(hid) or raid_spawn_ids.has(hid):
+				var warn_col := IronTheme.RUST_BRIGHT if raid_spawn_ids.has(hid) else IronTheme.AMBER
+				var wy := sc.y - 14.0 * zoom_level
+				var ws := 5.5 * zoom_level
+				var diamond := PackedVector2Array([
+					Vector2(sc.x, wy - ws),
+					Vector2(sc.x + ws, wy),
+					Vector2(sc.x, wy + ws),
+					Vector2(sc.x - ws, wy),
+				])
+				draw_colored_polygon(diamond, warn_col)
 
 		for hl_var in highlight_queue:
 			var hl: Dictionary = hl_var
@@ -684,11 +735,23 @@ func _refresh_all(fit_camera: bool) -> void:
 					move_ids[nb_id] = true
 
 	# 更新画布数据
+	var vision: Dictionary = HexMapEngine.compute_player_vision(_state)
+	var raid_targets := {}
+	var raid_spawns := {}
+	for w_var in _state.get("raidWarnings", []):
+		if w_var is Dictionary:
+			var w: Dictionary = w_var
+			raid_targets[str(w.get("targetHexId", ""))] = true
+			raid_spawns[str(w.get("spawnHexId", ""))] = true
+
 	_canvas.visible_hexes = visible_hexes
 	_canvas.faction_by_id = faction_by_id
 	_canvas.legions_by_hex = legions_by_hex
 	_canvas.reachable_move_ids = move_ids
 	_canvas.reachable_attack_ids = attack_ids
+	_canvas.vision_visible = vision.get("visible", {})
+	_canvas.raid_target_ids = raid_targets
+	_canvas.raid_spawn_ids = raid_spawns
 	_canvas.selected_hex_id = _selected_hex_id
 	_canvas.map_mode = _map_mode
 	if fit_camera:
@@ -698,7 +761,7 @@ func _refresh_all(fit_camera: bool) -> void:
 
 	_rebuild_legion_toolbar(player_legions, active_legion)
 	_rebuild_legend(factions)
-	_rebuild_drawer(selected_hex, active_legion, hex_by_id, faction_by_id, legions_by_hex, attack_ids)
+	_rebuild_drawer(selected_hex, active_legion, hex_by_id, faction_by_id, legions_by_hex, attack_ids, vision)
 	_rebuild_world_moves()
 
 
@@ -755,6 +818,8 @@ func _rebuild_legend(factions: Array) -> void:
 	_add_legend_dot(IronTheme.BRONZE, IronTheme.BRONZE_BRIGHT, "我方领土/军团")
 	_add_legend_dot(Color(0, 0, 0, 0), Color("#7cb386"), "可一步进驻")
 	_add_legend_dot(Color(0, 0, 0, 0), Color("#d46250"), "可发起攻占")
+	_add_legend_dot(Color("#0f141b"), Color("#3c4654"), "战争迷雾")
+	_add_legend_dot(IronTheme.RUST, IronTheme.RUST_BRIGHT, "荒野游匪/袭警")
 	_add_legend_dot(Color("#15212d"), Color("#1f3142"), "五海")
 	var shown := 0
 	for f in factions:
@@ -786,7 +851,8 @@ func _rebuild_drawer(
 	hex_by_id: Dictionary,
 	faction_by_id: Dictionary,
 	legions_by_hex: Dictionary,
-	attack_ids: Dictionary
+	attack_ids: Dictionary,
+	vision: Dictionary = {}
 ) -> void:
 	IronTheme.clear_children(_drawer_body)
 	if selected_hex.is_empty():
@@ -796,11 +862,41 @@ func _rebuild_drawer(
 	var hid := str(selected_hex.get("id", ""))
 	var terrain := str(selected_hex.get("terrain", "ocean"))
 	var zone := str(selected_hex.get("zone", "ocean"))
+	var vis_state := HexMapEngine.get_hex_visibility(selected_hex, vision) if not vision.is_empty() else "visible"
 	var owner_id: Variant = selected_hex.get("ownerId", null)
 	var is_player := owner_id != null and str(owner_id) == "player"
+	var is_raider_camp := owner_id != null and str(owner_id) == "raiders"
 	var owner_fac: Dictionary = {}
-	if owner_id != null and not is_player and faction_by_id.has(str(owner_id)):
+	if owner_id != null and not is_player and not is_raider_camp and faction_by_id.has(str(owner_id)):
 		owner_fac = faction_by_id[str(owner_id)]
+
+	if vis_state == "unexplored":
+		var u_head := HBoxContainer.new()
+		var u_title := IronTheme.make_label("未知迷雾地带", 15, IronTheme.INK_PRIMARY, true)
+		u_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		u_head.add_child(u_title)
+		u_head.add_child(IronTheme.make_badge("(%d,%d)" % [int(selected_hex.get("q", 0)), int(selected_hex.get("r", 0))]))
+		_drawer_body.add_child(u_head)
+		_drawer_body.add_child(IronTheme.make_badge("未探索区域 · 地形与敌情未知", "steel"))
+		_drawer_body.add_child(IronTheme.make_label("派遣军团靠近或编入骑兵斥候（≥30%骑兵）可提前探明此地迷雾；盲目踏入隐蔽地形可能遭遇伏击。", 11, IronTheme.INK_SECONDARY, false, true))
+		if terrain != "ocean" and not active_legion.is_empty():
+			var leg_hid := str(active_legion.get("hexId", ""))
+			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
+			var dist_steps := HexMapEngine.hex_distance(leg_hex, selected_hex) if not leg_hex.is_empty() else 99
+			var can_reach := int(active_legion.get("size", 0)) > 0 and int(active_legion.get("movesLeft", 0)) > 0 and dist_steps == 1
+			var c_prev := ActionPreview.preview_combat(_state, str(active_legion.get("id", "")), hid)
+			if not c_prev.is_empty():
+				_drawer_body.add_child(_build_combat_preview_box(c_prev))
+			var btn_exp_fog := Button.new()
+			btn_exp_fog.text = "%s · 探路进军" % str(active_legion.get("name", ""))
+			btn_exp_fog.disabled = not can_reach
+			IronTheme.style_button(btn_exp_fog, "primary", false)
+			var lid := str(active_legion.get("id", ""))
+			btn_exp_fog.pressed.connect(func() -> void:
+				action_requested.emit({"type": "MOVE_OR_ATTACK_LEGION", "legionId": lid, "targetHexId": hid})
+			)
+			_drawer_body.add_child(btn_exp_fog)
+		return
 
 	# 标题与坐标
 	var head := HBoxContainer.new()
@@ -818,6 +914,8 @@ func _rebuild_drawer(
 	tags.add_child(IronTheme.make_badge(str(WorldLore.TERRAIN_LABELS.get(terrain, terrain))))
 	if is_player:
 		tags.add_child(IronTheme.make_badge("我方领土", "bronze"))
+	elif is_raider_camp:
+		tags.add_child(IronTheme.make_badge("荒野游匪营寨", "rust"))
 	elif not owner_fac.is_empty():
 		var rel_key := str(owner_fac.get("relation", "neutral"))
 		var rel_str := str(WorldLore.RELATION_LABELS.get(rel_key, rel_key))
@@ -828,6 +926,8 @@ func _rebuild_drawer(
 		tags.add_child(fac_badge)
 	elif terrain != "ocean":
 		tags.add_child(IronTheme.make_badge("无主荒野"))
+	if vis_state == "fog":
+		tags.add_child(IronTheme.make_badge("战争迷雾 · 实时敌情未知", "amber"))
 	_drawer_body.add_child(tags)
 
 	# 资源点卡片
@@ -887,8 +987,8 @@ func _rebuild_drawer(
 	info_grid.add_child(d_box)
 	_drawer_body.add_child(info_grid)
 
-	# 驻扎军团
-	var stationed: Array = legions_by_hex.get(hid, [])
+	# 驻扎军团（迷雾下隐藏敌军细节）
+	var stationed: Array = legions_by_hex.get(hid, []) if vis_state == "visible" else []
 	if stationed.size() > 0:
 		var s_box := PanelContainer.new()
 		s_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
@@ -898,8 +998,11 @@ func _rebuild_drawer(
 		for l_var in stationed:
 			var l: Dictionary = l_var
 			var mine := str(l.get("ownerId", "")) == "player"
+			var is_raider_u := str(l.get("ownerId", "")) == "raiders"
 			var fname := ""
-			if not mine and faction_by_id.has(str(l.get("ownerId", ""))):
+			if is_raider_u:
+				fname = "（荒野游匪）"
+			elif not mine and faction_by_id.has(str(l.get("ownerId", ""))):
 				fname = "（%s）" % str((faction_by_id[str(l.get("ownerId", ""))] as Dictionary).get("shortName", ""))
 			var row := HBoxContainer.new()
 			var nlbl := IronTheme.make_label("%s%s" % [str(l.get("name", "")), fname], 12, IronTheme.BRONZE_BRIGHT if mine else IronTheme.RUST_BRIGHT, true)
@@ -919,6 +1022,11 @@ func _rebuild_drawer(
 			var dist_steps := HexMapEngine.hex_distance(leg_hex, selected_hex) if not leg_hex.is_empty() else 99
 			var can_reach := int(active_legion.get("size", 0)) > 0 and int(active_legion.get("movesLeft", 0)) > 0 and dist_steps == 1
 			var is_attack := attack_ids.has(hid)
+
+			if leg_hid != hid and int(active_legion.get("size", 0)) > 0:
+				var c_prev := ActionPreview.preview_combat(_state, str(active_legion.get("id", "")), hid)
+				if not c_prev.is_empty():
+					_drawer_body.add_child(_build_combat_preview_box(c_prev))
 
 			var btn_march := Button.new()
 			btn_march.text = "%s · %s" % [str(active_legion.get("name", "")), "发起攻占" if is_attack else "行军进驻"]
@@ -990,3 +1098,58 @@ func _rebuild_world_moves() -> void:
 		var max_show := mini(moves.size(), 3)
 		for i in range(max_show):
 			_world_moves_box.add_child(IronTheme.make_label("• %s" % str(moves[i]), 11, IronTheme.INK_BODY, false, true))
+
+
+func _build_combat_preview_box(prev: Dictionary) -> PanelContainer:
+	var risk_lv := str(prev.get("riskLevel", "safe"))
+	var badge_var := "moss" if risk_lv in ["safe", "low"] else ("amber" if risk_lv == "medium" else "rust")
+	var bg := IronTheme.RUST_SUBTLE if risk_lv in ["high", "extreme"] else (IronTheme.AMBER_SUBTLE if risk_lv == "medium" else IronTheme.BG_INSET)
+	var bd := IronTheme.RUST_BORDER if risk_lv in ["high", "extreme"] else (IronTheme.AMBER_BORDER if risk_lv == "medium" else IronTheme.BORDER_STRONG)
+
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 4, 1, 8, 7))
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	box.add_child(vb)
+
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 5)
+	var title := IronTheme.make_label("出征前预估", 11, IronTheme.INK_MUTED, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(IronTheme.make_badge(str(prev.get("winLabel", "")), badge_var))
+	vb.add_child(head)
+
+	if str(prev.get("kind", "")) == "battle":
+		vb.add_child(IronTheme.make_label(
+			"有效战力：攻方 %d vs 守方 %d" % [int(prev.get("expectedAttackPower", 0)), int(prev.get("expectedDefensePower", 0))],
+			11,
+			IronTheme.INK_PRIMARY,
+			true
+		))
+		var lmin := int(prev.get("lossMin", 0))
+		var lmax := int(prev.get("lossMax", 0))
+		var loss_txt := ("预计我军伤亡：%d 人" % lmin) if lmin == lmax else ("预计我军伤亡：%d ~ %d 人" % [lmin, lmax])
+		if bool(prev.get("wipeoutRisk", false)):
+			loss_txt += "（含覆灭风险）"
+		vb.add_child(IronTheme.make_label(loss_txt, 11, IronTheme.RUST_BRIGHT if bool(prev.get("wipeoutRisk", false)) else IronTheme.INK_BODY, false, true))
+
+		var tags := HFlowContainer.new()
+		tags.add_theme_constant_override("h_separation", 4)
+		tags.add_theme_constant_override("v_separation", 3)
+		for m_var in prev.get("modNotes", []):
+			tags.add_child(IronTheme.make_badge(str(m_var), "steel"))
+		for c_var in prev.get("counterNotes", []):
+			var c_str := str(c_var)
+			tags.add_child(IronTheme.make_badge(c_str, "moss" if c_str.begins_with("我方") else "rust"))
+		if tags.get_child_count() > 0:
+			vb.add_child(tags)
+
+	var gains: Array = prev.get("gains", [])
+	if not gains.is_empty():
+		vb.add_child(IronTheme.make_label("占领收益：%s" % " · ".join(gains), 10, IronTheme.MOSS_BRIGHT, false, true))
+
+	for r_var in prev.get("risks", []):
+		vb.add_child(IronTheme.make_label("⚠ %s" % str(r_var), 10, IronTheme.RUST_BRIGHT, false, true))
+
+	return box

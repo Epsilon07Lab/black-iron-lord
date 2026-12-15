@@ -58,7 +58,8 @@ black-iron-lord/
 │   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
 │   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、8 兵种克制与战斗结算
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
-│   │   │   └── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
+│   │   │   ├── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
+│   │   │   └── action_preview.gd      # ActionPreview：建造/征兵/出征前纯确定性收益风险预估与月结提醒
 │   │   ├── content/                   # 世界观、事件与离线史官模板
 │   │   │   ├── world_lore.gd          # WorldLore：第四纪元世界观与各维度中文文案字典
 │   │   │   ├── events_data.gd         # EventsData：酒馆人物池、月度/帝国事件库与确定性抽取
@@ -146,7 +147,14 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.4.0）
+## 7. 本版技术记录（0.4.1）
+
+- **纯确定性预估引擎**：新增 `godot/scripts/engine/action_preview.gd`（`ActionPreview`），提供 `preview_building`、`preview_recruit`、`preview_combat` 与 `collect_end_month_reminders`，严格只读输入状态且零随机源消耗，并在 `territory_panel.gd`、`military_panel.gd` 与 `hex_map_view.gd` 实时展示收益与风险。
+- **月结未处理事项确认**：在 `GameModals` 新增 `EndMonthConfirmModal`，配合 `TopBar` 风险计数徽标与 `main.gd` 的 `_skip_end_month_info_reminders` 会话开关，实现推进下月前的分级预警（高危风险 / 重要提醒 / 常规待办）与一键跳转。
+- **兵种克制与追击战报快照**：`MilitaryEngine.resolve_combat` 补充 `counter_summary` 与克制/追击/伏击倍率返回；`FactionsEngine.invade` 在交战前快照兵种并在 `_battle_modifiers` 记录整数百分比的 `attackerCounter` / `defenderCounter` / `attackerPursuit` / `defenderPursuit` / `ambush`；`BattleReportLore` 与战报弹窗补充有效战力对比、克制明细与 `raid` 劫掠战报展示，保持 `GameState.version == 2` 与旧档缺失 `battleReports` / `raidWarnings` 平滑兼容。
+- **部队容量软上限、三态战争迷雾与偷袭**：`MilitaryEngine` 新增 `get_force_limit`（软上限 + 125% 硬上限，超编军费倍增与治安惩罚）及 `get_legion_capacity`（统率加成）；`HexMapEngine.compute_player_vision` 实现 `visible`/`fog`/`unexplored` 三态视野与密林/山地/沼泽隐蔽破雾；`FactionsEngine` 加强中后期 NPC 多兵种与大国双军团绕后，并实装迷雾伏击、敌对势力边境奇袭及带 1 回合预警（`raidWarnings`）的荒野游匪军团。
+
+## 8. 历史技术记录（0.4.0）
 
 - **交互式新手教程引导**：新增 `godot/scripts/ui/tutorial_guide.gd`（8 步非阻塞引导浮层、脉冲目标高亮、页签跳转、标题栏拖拽、收起胶囊与弹窗抑制），并在 `top_bar.gd`、`title_screen.gd` 与 `main.gd` 接入开关及生命周期回调；状态独立持久化于 `user://tutorial_config.json`（`.tmp` 原子写入）。
 - **情报官军情与单场战报**：新增 `battle_report_lore.gd`、`intelligence_panel.gd` 及 `modals.gd` 单场战报弹窗，在 `FactionsEngine.invade` 统一快照记录玩家交战/占领战报至 `GameState.battleReports`（旧档缺失按空历史兼容，不改动 `version: 2` 与 120 个月重放）。

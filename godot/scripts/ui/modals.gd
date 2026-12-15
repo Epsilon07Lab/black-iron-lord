@@ -16,6 +16,8 @@ signal start_fresh_campaign_requested()
 signal ai_config_saved(config: Dictionary)
 signal ai_connection_test_requested(config: Dictionary)
 signal settings_closed()
+signal end_month_confirmed(skip_info: bool)
+signal end_month_jump_requested(tab_id: String)
 
 const EVENT_CATEGORY_META: Dictionary = {
 	"economy": { "label": "经济与商贸", "variant": "bronze" },
@@ -56,6 +58,9 @@ var _ai_draft: Dictionary = {}
 var _show_api_key: bool = false
 var _ai_testing: bool = false
 var _ai_test_result: Variant = null
+var _end_month_open: bool = false
+var _end_month_reminders: Array = []
+var _end_month_skip_info: bool = false
 
 
 func _init() -> void:
@@ -81,7 +86,7 @@ func _ready() -> void:
 
 
 func has_active_modal() -> bool:
-	return _mods_open or _settings_open or _battle_report != null or _ending_state != null or _active_event != null
+	return _mods_open or _settings_open or _end_month_open or _battle_report != null or _ending_state != null or _active_event != null
 
 
 func show_event(event_data: Dictionary, state: Dictionary) -> void:
@@ -153,6 +158,19 @@ func hide_settings() -> void:
 	_render_active()
 
 
+func show_end_month_confirm(reminders: Array, skip_info_default: bool = false) -> void:
+	_end_month_open = true
+	_end_month_reminders = reminders.duplicate(true)
+	_end_month_skip_info = skip_info_default
+	_render_active()
+
+
+func hide_end_month_confirm() -> void:
+	_end_month_open = false
+	_end_month_reminders = []
+	_render_active()
+
+
 func _render_active() -> void:
 	if _host_box == null:
 		return
@@ -166,6 +184,10 @@ func _render_active() -> void:
 		visible = true
 		_host_box.custom_minimum_size = Vector2(720, 520)
 		_build_settings_modal()
+	elif _end_month_open:
+		visible = true
+		_host_box.custom_minimum_size = Vector2(640, 420)
+		_build_end_month_modal()
 	elif _battle_report != null:
 		visible = true
 		_host_box.custom_minimum_size = Vector2(680, 480)
@@ -287,7 +309,8 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 	_host_box.add_child(root)
 
 	var head := HBoxContainer.new()
-	var modal_title := "占领消息 · %s" % str(report.get("hexName", "")) if str(report.get("kind", "battle")) == "occupation" else "战报 · %s" % BattleReportLore.outcome_title(report)
+	var r_kind := str(report.get("kind", "battle"))
+	var modal_title := "占领消息 · %s" % str(report.get("hexName", "")) if r_kind == "occupation" else ("边境袭警战报 · %s" % BattleReportLore.outcome_title(report) if r_kind == "raid" else "战报 · %s" % BattleReportLore.outcome_title(report))
 	var title := IronTheme.make_label(modal_title, 17, IronTheme.BRONZE_BRIGHT, true, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
@@ -311,6 +334,9 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 		int(report.get("turn", 1)),
 	]))
 	tags.add_child(IronTheme.make_badge(str(report.get("hexName", "")), "bronze"))
+	var t_key := str(report.get("terrain", ""))
+	if not t_key.is_empty():
+		tags.add_child(IronTheme.make_badge(str(WorldLore.TERRAIN_LABELS.get(t_key, t_key)), "steel"))
 	root.add_child(tags)
 	root.add_child(HSeparator.new())
 
@@ -331,8 +357,11 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 	sv.add_theme_constant_override("separation", 7)
 	summary.add_child(sv)
 	sv.add_child(_battle_field("战果", BattleReportLore.outcome_title(report), IronTheme.INK_PRIMARY))
-	sv.add_child(_battle_field("攻方总损失", BattleReportLore.attacker_loss_line(report)))
-	sv.add_child(_battle_field("守方总损失", "\n".join(BattleReportLore.defender_loss_lines(report))))
+	if str(report.get("kind", "battle")) == "raid":
+		sv.add_child(_battle_field("战况详情", BattleReportLore.summary_line(report)))
+	else:
+		sv.add_child(_battle_field("攻方总损失", BattleReportLore.attacker_loss_line(report)))
+		sv.add_child(_battle_field("守方总损失", "\n".join(BattleReportLore.defender_loss_lines(report))))
 	sv.add_child(_battle_field("领地归属", BattleReportLore.ownership_line(report)))
 	body.add_child(summary)
 
@@ -409,6 +438,7 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 		for i in range(engagements.size()):
 			var eng: Dictionary = engagements[i]
 			dv.add_child(IronTheme.make_label(BattleReportLore.engagement_heading(eng, i), 12, IronTheme.INK_PRIMARY, true, true))
+			dv.add_child(IronTheme.make_label(BattleReportLore.engagement_power_line(eng), 12, IronTheme.BRONZE_BRIGHT, false, true))
 			for line in BattleReportLore.modifier_lines(eng):
 				dv.add_child(IronTheme.make_label("· %s" % str(line), 12, IronTheme.INK_BODY, false, true))
 
@@ -803,10 +833,12 @@ func _make_end_stat(title: String, val: String) -> PanelContainer:
 
 
 func _input(event: InputEvent) -> void:
-	if (_mods_open or _settings_open) and event.is_action_pressed("ui_cancel"):
+	if (_mods_open or _settings_open or _end_month_open) and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		if _mods_open:
 			_close_mods()
+		elif _end_month_open:
+			hide_end_month_confirm()
 		else:
 			hide_settings()
 			settings_closed.emit()
@@ -938,3 +970,113 @@ func _add_mod_row(list: VBoxContainer, item: Dictionary) -> void:
 	col.add_child(hooks)
 	for hook in item.hooks:
 		hooks.add_child(IronTheme.make_badge(str(hook),"steel"))
+
+
+# ── EndMonthConfirmModal ──────────────────────────────────────────────────────
+func _build_end_month_modal() -> void:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	_host_box.add_child(root)
+
+	var head := HBoxContainer.new()
+	var title := IronTheme.make_label("推进下月前 · 未处理事项与风险提示", 17, IronTheme.BRONZE_BRIGHT, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var btn_x := Button.new()
+	btn_x.text = "取消 ✕"
+	IronTheme.style_button(btn_x, "ghost", true)
+	btn_x.pressed.connect(hide_end_month_confirm)
+	head.add_child(btn_x)
+	root.add_child(head)
+
+	root.add_child(IronTheme.make_label("以下事项尚未处理或存在下月结算风险，您可先行前往调整，或直接确认推进下月。", 12, IronTheme.INK_SECONDARY, false, true))
+	root.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(0, 210)
+	root.add_child(scroll)
+
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 7)
+	scroll.add_child(list)
+
+	var tab_labels := {
+		"map": "前往地图",
+		"territory": "前往领地",
+		"military": "前往军团",
+		"empire": "前往帝国",
+	}
+
+	for item_var in _end_month_reminders:
+		var item: Dictionary = item_var
+		var sev := str(item.get("severity", "info"))
+		var bg := IronTheme.RUST_SUBTLE if sev == "danger" else (IronTheme.AMBER_SUBTLE if sev == "warning" else IronTheme.BG_INSET)
+		var bd := IronTheme.RUST_BORDER if sev == "danger" else (IronTheme.AMBER_BORDER if sev == "warning" else IronTheme.BORDER_STRONG)
+		var b_var := "rust" if sev == "danger" else ("amber" if sev == "warning" else "steel")
+		var b_lbl := "高危风险" if sev == "danger" else ("重要提醒" if sev == "warning" else "待办事项")
+
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 1, 10, 8))
+		var ch := HBoxContainer.new()
+		ch.add_theme_constant_override("separation", 8)
+		card.add_child(ch)
+
+		var cv := VBoxContainer.new()
+		cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cv.add_theme_constant_override("separation", 3)
+		var top_r := HBoxContainer.new()
+		top_r.add_theme_constant_override("separation", 6)
+		top_r.add_child(IronTheme.make_badge(b_lbl, b_var))
+		top_r.add_child(IronTheme.make_label(str(item.get("title", "")), 13, IronTheme.INK_PRIMARY, true, true))
+		cv.add_child(top_r)
+		cv.add_child(IronTheme.make_label(str(item.get("detail", "")), 11, IronTheme.INK_BODY, false, true))
+		ch.add_child(cv)
+
+		var tab_id := str(item.get("tab", ""))
+		if not tab_id.is_empty():
+			var btn_go := Button.new()
+			btn_go.text = str(tab_labels.get(tab_id, "前往处理"))
+			btn_go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			IronTheme.style_button(btn_go, "steel" if sev == "info" else "default", true)
+			btn_go.pressed.connect(func() -> void:
+				hide_end_month_confirm()
+				end_month_jump_requested.emit(tab_id)
+			)
+			ch.add_child(btn_go)
+
+		list.add_child(card)
+
+	root.add_child(HSeparator.new())
+	var skip_chk := CheckBox.new()
+	skip_chk.text = "本局忽略常规待办（仍提醒缺粮、亏空、魔材不足等风险）"
+	skip_chk.button_pressed = _end_month_skip_info
+	skip_chk.toggled.connect(func(p: bool) -> void: _end_month_skip_info = p)
+	root.add_child(skip_chk)
+
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 8)
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(sp)
+
+	var btn_cancel := Button.new()
+	btn_cancel.text = "取消返回"
+	IronTheme.style_button(btn_cancel, "default", false)
+	btn_cancel.pressed.connect(hide_end_month_confirm)
+	foot.add_child(btn_cancel)
+
+	var btn_confirm := Button.new()
+	btn_confirm.text = "确认推进下月 ▶"
+	IronTheme.style_button(btn_confirm, "primary", false)
+	btn_confirm.pressed.connect(func() -> void:
+		var skip := _end_month_skip_info
+		hide_end_month_confirm()
+		end_month_confirmed.emit(skip)
+	)
+	foot.add_child(btn_confirm)
+	btn_confirm.grab_focus()
+	root.add_child(foot)

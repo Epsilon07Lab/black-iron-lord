@@ -13,7 +13,7 @@
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
 3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
    - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
-   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）
+   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
 6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
@@ -52,7 +52,7 @@
 - `static func build_ending_epilogue(state: Dictionary, ending_type: String) -> Dictionary` — 返回 `{ "title": String, "epilogue": String }`
 
 ### 2.4 `res://scripts/content/battle_report_lore.gd` -> `class_name BattleReportLore extends RefCounted`
-- 情报官军情与单场战报的确定性文案函数：`summary_line`, `outcome_badge`, `outcome_title`, `attacker_loss_line`, `defender_loss_lines`, `ownership_line`, `unit_loss_text`, `morale_text`, `modifier_lines`, `engagement_heading` — 只格式化 `battleReports` 快照中的事实，不虚构败因。
+- 情报官军情与单场战报的确定性文案函数：`summary_line`, `outcome_badge`, `outcome_title`, `attacker_loss_line`, `defender_loss_lines`, `ownership_line`, `unit_loss_text`, `morale_text`, `modifier_lines`, `engagement_power_line`, `engagement_heading` — 只格式化 `battleReports` 快照中的事实，不虚构败因。
 
 ---
 
@@ -81,7 +81,7 @@
 - `static func hex_distance(a: Dictionary, b: Dictionary) -> int`
 - `static func get_neighbor_ids(q: int, r: int) -> Array`
 - `static func generate_world_hexes(race: String, manor_name: String) -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary }`（14x16 美洲式双大陆与群岛蜂窝六边形地图）
-- `static func find_hex(hexes: Array, target_id: String) -> Variant`
+- `static func compute_player_vision(state: Dictionary) -> Dictionary`、`static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String`、`static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool` — 三态战争迷雾与隐蔽地形侦察判定
 
 ### 3.3 `res://scripts/engine/economy.gd` -> `class_name EconomyEngine extends RefCounted`
 - `static func has_resources(current: Dictionary, cost: Dictionary) -> bool`
@@ -90,6 +90,8 @@
 - `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、11 项资源收支与工业加工、季节系数、总督与帝国法令加成）
 
 ### 3.4 `res://scripts/engine/military.gd` -> `class_name MilitaryEngine extends RefCounted`
+- `static func get_legion_capacity(legion: Dictionary, state: Dictionary) -> int` — 单军团动态编制（常规 140 / 帝国 240 + 指挥官统率×15）
+- `static func get_force_limit(state: Dictionary) -> Dictionary` — 全军软上限与 125% 硬上限、超编维护倍率与治安惩罚
 - `static func recalculate_legion(legion: Dictionary, state: Dictionary) -> Dictionary` — 重算六维属性（`size`, `attack`, `defense`, `mobility`, `morale`, `upkeepGold`, `upkeepFood`, `upkeepMagic`）
 - `static func get_total_army_size(state: Dictionary, owner_id: String = "player") -> int`
 - `static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: String, defender_bonus: float, roll_fn: Callable) -> Dictionary`
@@ -99,7 +101,7 @@
 - `static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array`
 - `static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array` — 返回本月世界势力动态字符串数组 `worldChanges`，并原地更新传入的（已克隆）`state`
 - `static func invade(s, army, target, roll)` — 玩家进攻与 NPC 月度行动的唯一交战汇合点；涉及玩家的交战/占领在此向 `state.battleReports` 追加一条快照（纯 NPC 互打不记录，不额外消耗随机数）
-- `GameState.battleReports` 每条记录字段：`id`, `turn`, `year`, `month`, `hexId`, `hexName`, `terrain`, `kind` (`"battle"` | `"occupation"`), `playerInvolved`, `attacker` (`ownerId`, `ownerName`, `legionId`, `legionName`, `isPlayer`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `survived`), `defenders`（元素含 `type` (`"legion"` | `"garrison"`), `ownerId`, `ownerName`, `isPlayer`, `legionId`, `legionName`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `destroyed`, `retreated`, `defeated`）, `attackerWon`, `occupied`, `ownerBefore`, `ownerBeforeName`, `ownerAfter`, `ownerAfterName`, `engagements`（元素含 `defenderType`, `defenderLegionId`, `defenderName`, `won`, `attackPower`, `defensePower`, `modifiers`）
+- `GameState.battleReports` 每条记录字段：`id`, `turn`, `year`, `month`, `hexId`, `hexName`, `terrain`, `kind` (`"battle"` | `"occupation"`), `playerInvolved`, `attacker` (`ownerId`, `ownerName`, `legionId`, `legionName`, `isPlayer`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `survived`), `defenders`（元素含 `type` (`"legion"` | `"garrison"`), `ownerId`, `ownerName`, `isPlayer`, `legionId`, `legionName`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `destroyed`, `retreated`, `defeated`）, `attackerWon`, `occupied`, `ownerBefore`, `ownerBeforeName`, `ownerAfter`, `ownerAfterName`, `engagements`（元素含 `defenderType`, `defenderLegionId`, `defenderName`, `won`, `attackPower`, `defensePower`, `modifiers`——除地形/要塞/本地防御/守备/法抗外，野战交锋另含整数百分比 `attackerCounter`, `defenderCounter`, `attackerPursuit`, `defenderPursuit`）
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
@@ -107,6 +109,13 @@
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全），非法返回 `null`
+
+### 3.7 `res://scripts/engine/action_preview.gd` -> `class_name ActionPreview extends RefCounted`
+- 纯确定性操作前预估与月结提醒（零 SceneTree/Node/随机源依赖，不修改传入 `state`）：
+  - `static func preview_building(state: Dictionary, district_id: String, building_type: String, mode: String = "build", building_id: String = "") -> Dictionary`
+  - `static func preview_recruit(state: Dictionary, legion_id: String, unit_type: String, count: int) -> Dictionary`
+  - `static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: String) -> Dictionary`
+  - `static func collect_end_month_reminders(state: Dictionary) -> Array`
 
 ---
 
@@ -142,5 +151,5 @@
   - 左侧 4 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国）+ 简报摘要
   - 中央工作区：`HexMapView`（支持地区↔世界切换、拖拽平移、滚轮缩放、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
-  - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化与实际生效修正）
-  - 弹窗：`EventModal`、`SettingsModal`（存档管理 + AI 史官配置与联通测试）、`EndingModal`
+  - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化、有效战力对比与含兵种克制在内的实际生效修正）
+  - 弹窗：`EventModal`、`EndMonthConfirmModal`（推进下月前未处理事项与风险确认）、`SettingsModal`（存档管理 + AI 史官配置与联通测试）、`EndingModal`

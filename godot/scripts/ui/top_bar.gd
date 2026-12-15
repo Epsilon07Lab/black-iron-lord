@@ -178,7 +178,32 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 	var has_event := state.get("pendingEvent", null) != null
 	var has_ending := state.get("ending", null) != null
 	_btn_end_month.disabled = has_event or has_ending
-	_btn_end_month.tooltip_text = "请先处理当前弹出的月度事件" if has_event else "结算本月收支、建筑工期、人口增长、军团机动与列强动态"
+	if has_event:
+		_btn_end_month.text = "推进下月 ▶"
+		_btn_end_month.tooltip_text = "请先处理当前弹出的月度事件"
+	else:
+		var reminders := ActionPreview.collect_end_month_reminders(state)
+		var danger_cnt := 0
+		var warn_cnt := 0
+		var tip_lines: Array[String] = []
+		for r_var in reminders:
+			var r: Dictionary = r_var
+			var sev := str(r.get("severity", "info"))
+			if sev == "danger":
+				danger_cnt += 1
+			elif sev == "warning":
+				warn_cnt += 1
+			if tip_lines.size() < 4:
+				tip_lines.append("· %s" % str(r.get("title", "")))
+		if danger_cnt > 0:
+			_btn_end_month.text = "推进下月 ⚠%d" % danger_cnt
+			_btn_end_month.tooltip_text = "存在 %d 项高危风险：\n%s" % [danger_cnt, "\n".join(tip_lines)]
+		elif warn_cnt > 0:
+			_btn_end_month.text = "推进下月 (%d)" % reminders.size()
+			_btn_end_month.tooltip_text = "推进前提醒（%d 项）：\n%s" % [reminders.size(), "\n".join(tip_lines)]
+		else:
+			_btn_end_month.text = "推进下月 ▶"
+			_btn_end_month.tooltip_text = "结算本月收支、建筑工期、人口增长、军团机动与列强动态" + (("\n" + "\n".join(tip_lines)) if not tip_lines.is_empty() else "")
 
 	# 次级物资行
 	IronTheme.clear_children(_secondary_row)
@@ -208,6 +233,23 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 
 	if bool(ledger.get("foodShortage", false)) and str(state.get("race", "")) != "undead":
 		sec_tags.add_child(IronTheme.make_badge("粮荒预警", "rust"))
+
+	var fl: Dictionary = MilitaryEngine.get_force_limit(state)
+	if int(fl.get("overCount", 0)) > 0:
+		var ob := IronTheme.make_badge("超编 +%d" % int(fl.get("overCount", 0)), "amber")
+		ob.tooltip_text = "全军兵力超出软上限（%d/%d），军费 ×%.2f、治安 -%d/月" % [
+			int(fl.get("current", 0)),
+			int(fl.get("softCap", 80)),
+			float(fl.get("upkeepMult", 1.0)),
+			int(fl.get("orderPenalty", 0)),
+		]
+		sec_tags.add_child(ob)
+
+	var raid_warnings: Array = state.get("raidWarnings", []) if state.get("raidWarnings", []) is Array else []
+	if not raid_warnings.is_empty():
+		var rb := IronTheme.make_badge("边境袭警", "rust")
+		rb.tooltip_text = "迷雾中发现游匪集结：%s" % str((raid_warnings[0] as Dictionary).get("name", "荒野游匪"))
+		sec_tags.add_child(rb)
 
 	var active_decree: Variant = empire.get("activeDecree", null)
 	if active_decree != null and GameConstants.IMPERIAL_DECREES.has(str(active_decree)):

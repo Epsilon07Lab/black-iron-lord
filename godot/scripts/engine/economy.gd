@@ -137,11 +137,13 @@ static func ledger(s,bonuses):
 	for c in s.roster: costs.gold += c.upkeepGold
 	var owned = s.hexes.filter(func(h): return h.ownerId == "player").size()
 	costs.gold += maxi(0,owned-10)*(1 if s.empire.hasPrivyCouncil else 3)
+	var fl = M.get_force_limit(s)
+	var fl_mult = float(fl.upkeepMult)
 	for army in s.legions:
 		if army.ownerId != "player": continue
 		var stats = M.stats(army,s,bonuses.alchemy>0)
-		costs.gold += stats.upkeepGold
-		costs.food += stats.upkeepFood
+		costs.gold += ceili(float(stats.upkeepGold)*fl_mult - 1e-9)
+		costs.food += ceili(float(stats.upkeepFood)*fl_mult - 1e-9)
 		costs.magicMaterials += stats.upkeepMagic
 	var net = {}
 	for k in C.RESOURCE_KEYS:
@@ -150,6 +152,8 @@ static func ledger(s,bonuses):
 	var shortage = s.resources.food+net.food < 0
 	var deficit = s.resources.gold+net.gold < 0
 	var alerts = bonuses.alerts
+	if fl.overCount > 0:
+		alerts.append("兵力超出软上限（%d/%d），军费 +%d%%、治安 -%d/月" % [fl.current, fl.softCap, roundi((fl_mult-1.0)*100.0), fl.orderPenalty])
 	if shortage: alerts.append("缺粮，人口流失")
 	if deficit: alerts.append("国库亏空，军心动摇")
 	if s.resources.magicMaterials+net.magicMaterials < 0: alerts.append("魔材短缺，魔法部队士气受损")
@@ -158,6 +162,6 @@ static func ledger(s,bonuses):
 	return {"turn":s.turn,"year":s.year,"month":s.month,"season":s.season,"income":income,"consumption":costs,
 		"net":net,"populationStart":start,"populationGrowth":growth,"populationEnd":start+growth,
 		"populationCap":bonuses.populationCap,"foodShortage":shortage,
-		"orderDelta":bonuses.orderDelta-(6 if shortage else 0)-(3 if deficit else 0),
+		"orderDelta":bonuses.orderDelta-(6 if shortage else 0)-(3 if deficit else 0)-int(fl.orderPenalty),
 		"actionsTaken":s.turnActions.duplicate(),"worldChanges":[],
 		"eventSummaries":s.turnActions.filter(func(a): return a.begins_with("事件：")),"alerts":alerts}

@@ -257,7 +257,8 @@ func _build_ui() -> void:
 		line.size_flags_horizontal = SIZE_EXPAND_FILL
 		rule.add_child(line)
 		if i == 0:
-			rule.add_child(IronTheme.make_badge("  V0.4.0  ","bronze"))
+			var app_ver := str(ProjectSettings.get_setting("application/config/version", "0.4.1"))
+			rule.add_child(IronTheme.make_badge("  V%s  " % app_ver, "bronze"))
 	col.add_child(rule)
 	col.add_child(Control.new())
 	col.add_child(IronTheme.ForgedButton.new("开始游戏",_switch_page.bind(true),true))

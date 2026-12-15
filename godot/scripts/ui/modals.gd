@@ -15,7 +15,12 @@ signal return_to_title_requested()
 signal start_fresh_campaign_requested()
 signal ai_config_saved(config: Dictionary)
 signal ai_connection_test_requested(config: Dictionary)
+signal user_settings_previewed(settings: Dictionary)
+signal user_settings_saved(settings: Dictionary)
+signal sfx_test_requested()
 signal settings_closed()
+signal end_month_confirmed(skip_info: bool)
+signal end_month_jump_requested(tab_id: String)
 
 const EVENT_CATEGORY_META: Dictionary = {
 	"economy": { "label": "经济与商贸", "variant": "bronze" },
@@ -56,6 +61,11 @@ var _ai_draft: Dictionary = {}
 var _show_api_key: bool = false
 var _ai_testing: bool = false
 var _ai_test_result: Variant = null
+var _user_settings_saved: Dictionary = {}
+var _user_settings_draft: Dictionary = {}
+var _end_month_open: bool = false
+var _end_month_reminders: Array = []
+var _end_month_skip_info: bool = false
 
 
 func _init() -> void:
@@ -81,7 +91,7 @@ func _ready() -> void:
 
 
 func has_active_modal() -> bool:
-	return _mods_open or _settings_open or _battle_report != null or _ending_state != null or _active_event != null
+	return _mods_open or _settings_open or _end_month_open or _battle_report != null or _ending_state != null or _active_event != null
 
 
 func show_event(event_data: Dictionary, state: Dictionary) -> void:
@@ -118,14 +128,19 @@ func hide_ending() -> void:
 	_render_active()
 
 
-func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary) -> void:
+func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary, user_settings: Dictionary = {}) -> void:
 	_settings_open = true
 	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
-	_settings_tab = "saves" if _settings_game != null and initial_tab != "ai" else "ai"
+	if _settings_game != null:
+		_settings_tab = initial_tab if initial_tab in ["saves", "display", "ai"] else "saves"
+	else:
+		_settings_tab = initial_tab if initial_tab in ["display", "ai"] else "display"
 	_saves = saves
 	_ai_draft = ai_config.duplicate(true)
 	_ai_testing = false
 	_ai_test_result = null
+	_user_settings_saved = UserSettings.sanitize_settings(user_settings)
+	_user_settings_draft = _user_settings_saved.duplicate(true)
 	_render_active()
 
 
@@ -148,8 +163,24 @@ func set_ai_test_result(ok: bool, message: String) -> void:
 
 
 func hide_settings() -> void:
+	var was_open := _settings_open
 	_settings_open = false
 	_ai_testing = false
+	if was_open and not _user_settings_saved.is_empty():
+		user_settings_previewed.emit(_user_settings_saved.duplicate(true))
+	_render_active()
+
+
+func show_end_month_confirm(reminders: Array, skip_info_default: bool = false) -> void:
+	_end_month_open = true
+	_end_month_reminders = reminders.duplicate(true)
+	_end_month_skip_info = skip_info_default
+	_render_active()
+
+
+func hide_end_month_confirm() -> void:
+	_end_month_open = false
+	_end_month_reminders = []
 	_render_active()
 
 
@@ -166,6 +197,10 @@ func _render_active() -> void:
 		visible = true
 		_host_box.custom_minimum_size = Vector2(720, 520)
 		_build_settings_modal()
+	elif _end_month_open:
+		visible = true
+		_host_box.custom_minimum_size = Vector2(640, 420)
+		_build_end_month_modal()
 	elif _battle_report != null:
 		visible = true
 		_host_box.custom_minimum_size = Vector2(680, 480)
@@ -287,7 +322,8 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 	_host_box.add_child(root)
 
 	var head := HBoxContainer.new()
-	var modal_title := "占领消息 · %s" % str(report.get("hexName", "")) if str(report.get("kind", "battle")) == "occupation" else "战报 · %s" % BattleReportLore.outcome_title(report)
+	var r_kind := str(report.get("kind", "battle"))
+	var modal_title := "占领消息 · %s" % str(report.get("hexName", "")) if r_kind == "occupation" else ("边境袭警战报 · %s" % BattleReportLore.outcome_title(report) if r_kind == "raid" else "战报 · %s" % BattleReportLore.outcome_title(report))
 	var title := IronTheme.make_label(modal_title, 17, IronTheme.BRONZE_BRIGHT, true, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
@@ -311,6 +347,9 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 		int(report.get("turn", 1)),
 	]))
 	tags.add_child(IronTheme.make_badge(str(report.get("hexName", "")), "bronze"))
+	var t_key := str(report.get("terrain", ""))
+	if not t_key.is_empty():
+		tags.add_child(IronTheme.make_badge(str(WorldLore.TERRAIN_LABELS.get(t_key, t_key)), "steel"))
 	root.add_child(tags)
 	root.add_child(HSeparator.new())
 
@@ -331,8 +370,11 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 	sv.add_theme_constant_override("separation", 7)
 	summary.add_child(sv)
 	sv.add_child(_battle_field("战果", BattleReportLore.outcome_title(report), IronTheme.INK_PRIMARY))
-	sv.add_child(_battle_field("攻方总损失", BattleReportLore.attacker_loss_line(report)))
-	sv.add_child(_battle_field("守方总损失", "\n".join(BattleReportLore.defender_loss_lines(report))))
+	if str(report.get("kind", "battle")) == "raid":
+		sv.add_child(_battle_field("战况详情", BattleReportLore.summary_line(report)))
+	else:
+		sv.add_child(_battle_field("攻方总损失", BattleReportLore.attacker_loss_line(report)))
+		sv.add_child(_battle_field("守方总损失", "\n".join(BattleReportLore.defender_loss_lines(report))))
 	sv.add_child(_battle_field("领地归属", BattleReportLore.ownership_line(report)))
 	body.add_child(summary)
 
@@ -409,6 +451,7 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 		for i in range(engagements.size()):
 			var eng: Dictionary = engagements[i]
 			dv.add_child(IronTheme.make_label(BattleReportLore.engagement_heading(eng, i), 12, IronTheme.INK_PRIMARY, true, true))
+			dv.add_child(IronTheme.make_label(BattleReportLore.engagement_power_line(eng), 12, IronTheme.BRONZE_BRIGHT, false, true))
 			for line in BattleReportLore.modifier_lines(eng):
 				dv.add_child(IronTheme.make_label("· %s" % str(line), 12, IronTheme.INK_BODY, false, true))
 
@@ -438,7 +481,7 @@ func _build_settings_modal() -> void:
 
 	# 标题栏
 	var head := HBoxContainer.new()
-	var title := IronTheme.make_label("全局设置  ·  外部 AI 史官接口" if _settings_game == null else "存档与设置", 17, IronTheme.BRONZE_BRIGHT, true)
+	var title := IronTheme.make_label("系统设置  ·  显示、音频与 AI 史官" if _settings_game == null else "存档与设置", 17, IronTheme.BRONZE_BRIGHT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	var btn_x := Button.new()
@@ -452,10 +495,10 @@ func _build_settings_modal() -> void:
 	root.add_child(head)
 	btn_x.grab_focus()
 
+	# 页签切换
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
 	if _settings_game != null:
-		# 页签切换
-		var tabs := HBoxContainer.new()
-		tabs.add_theme_constant_override("separation", 8)
 		var b_saves := Button.new()
 		b_saves.text = "本地存档管理（5 槽）"
 		IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
@@ -465,15 +508,24 @@ func _build_settings_modal() -> void:
 		)
 		tabs.add_child(b_saves)
 
-		var b_ai := Button.new()
-		b_ai.text = "外部 AI 史官接口"
-		IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
-		b_ai.pressed.connect(func() -> void:
-			_settings_tab = "ai"
-			_render_active.call_deferred()
-		)
-		tabs.add_child(b_ai)
-		root.add_child(tabs)
+	var b_disp := Button.new()
+	b_disp.text = "显示与视听"
+	IronTheme.style_button(b_disp, "primary" if _settings_tab == "display" else "default", false)
+	b_disp.pressed.connect(func() -> void:
+		_settings_tab = "display"
+		_render_active.call_deferred()
+	)
+	tabs.add_child(b_disp)
+
+	var b_ai := Button.new()
+	b_ai.text = "外部 AI 史官接口"
+	IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
+	b_ai.pressed.connect(func() -> void:
+		_settings_tab = "ai"
+		_render_active.call_deferred()
+	)
+	tabs.add_child(b_ai)
+	root.add_child(tabs)
 	root.add_child(HSeparator.new())
 
 	var scroll := ScrollContainer.new()
@@ -487,8 +539,10 @@ func _build_settings_modal() -> void:
 	body.add_theme_constant_override("separation", 8)
 	scroll.add_child(body)
 
-	if _settings_tab == "saves":
+	if _settings_tab == "saves" and _settings_game != null:
 		_build_saves_tab(body)
+	elif _settings_tab == "display":
+		_build_display_audio_tab(body)
 	else:
 		_build_ai_tab(body)
 
@@ -683,6 +737,177 @@ func _build_ai_tab(body: VBoxContainer) -> void:
 	body.add_child(btn_row)
 
 
+func _build_display_audio_tab(body: VBoxContainer) -> void:
+	var disp_sec := IronTheme.make_section("画面与界面显示")
+	var disp_body: VBoxContainer = disp_sec["body"]
+	body.add_child(disp_sec["panel"])
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 8)
+	disp_body.add_child(grid)
+
+	# 窗口模式
+	var wm_col := VBoxContainer.new()
+	wm_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wm_col.add_child(IronTheme.make_label("显示模式", 12, IronTheme.INK_SECONDARY))
+	var wm_opt := OptionButton.new()
+	var cur_wm := str(_user_settings_draft.get("windowMode", "windowed"))
+	for i in range(UserSettings.WINDOW_MODES.size()):
+		var mode_k: String = UserSettings.WINDOW_MODES[i]
+		wm_opt.add_item(str(UserSettings.WINDOW_MODE_LABELS.get(mode_k, mode_k)), i)
+		if mode_k == cur_wm:
+			wm_opt.select(i)
+	wm_col.add_child(wm_opt)
+	grid.add_child(wm_col)
+
+	# 窗口分辨率
+	var res_col := VBoxContainer.new()
+	res_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	res_col.add_child(IronTheme.make_label("窗口分辨率（仅窗口模式生效）", 12, IronTheme.INK_SECONDARY))
+	var res_opt := OptionButton.new()
+	var cur_res := str(_user_settings_draft.get("resolution", "1360x860"))
+	for i in range(UserSettings.RESOLUTIONS.size()):
+		var r_str: String = UserSettings.RESOLUTIONS[i]
+		res_opt.add_item(r_str.replace("x", " × "), i)
+		if r_str == cur_res:
+			res_opt.select(i)
+	res_opt.disabled = cur_wm != "windowed"
+	res_opt.item_selected.connect(func(idx: int) -> void:
+		_user_settings_draft["resolution"] = UserSettings.RESOLUTIONS[idx]
+	)
+	wm_opt.item_selected.connect(func(idx: int) -> void:
+		var next_wm: String = UserSettings.WINDOW_MODES[idx]
+		_user_settings_draft["windowMode"] = next_wm
+		res_opt.disabled = next_wm != "windowed"
+	)
+	res_col.add_child(res_opt)
+	grid.add_child(res_col)
+
+	# 界面缩放
+	var scale_col := VBoxContainer.new()
+	scale_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scale_col.add_child(IronTheme.make_label("界面整体缩放", 12, IronTheme.INK_SECONDARY))
+	var scale_opt := OptionButton.new()
+	var cur_scale := float(_user_settings_draft.get("uiScale", 1.0))
+	for i in range(UserSettings.UI_SCALES.size()):
+		var sc: float = UserSettings.UI_SCALES[i]
+		scale_opt.add_item("%d%%" % int(round(sc * 100.0)), i)
+		if absf(sc - cur_scale) < 0.02:
+			scale_opt.select(i)
+	scale_opt.item_selected.connect(func(idx: int) -> void:
+		_user_settings_draft["uiScale"] = UserSettings.UI_SCALES[idx]
+	)
+	scale_col.add_child(scale_opt)
+	grid.add_child(scale_col)
+
+	# 字体大小
+	var font_col := VBoxContainer.new()
+	font_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	font_col.add_child(IronTheme.make_label("正文字体大小", 12, IronTheme.INK_SECONDARY))
+	var font_opt := OptionButton.new()
+	var cur_fs := str(_user_settings_draft.get("fontSize", "normal"))
+	for i in range(UserSettings.FONT_SIZES.size()):
+		var fk: String = UserSettings.FONT_SIZES[i]
+		font_opt.add_item(str(UserSettings.FONT_SIZE_LABELS.get(fk, fk)), i)
+		if fk == cur_fs:
+			font_opt.select(i)
+	font_opt.item_selected.connect(func(idx: int) -> void:
+		_user_settings_draft["fontSize"] = UserSettings.FONT_SIZES[idx]
+	)
+	font_col.add_child(font_opt)
+	grid.add_child(font_col)
+
+	# 音频与音量区
+	var aud_sec := IronTheme.make_section("音频与音量控制")
+	var aud_body: VBoxContainer = aud_sec["body"]
+	body.add_child(aud_sec["panel"])
+
+	var mute_chk := CheckBox.new()
+	mute_chk.text = "全局静音（关闭全部主题曲、四季环境音与音效）"
+	mute_chk.button_pressed = bool(_user_settings_draft.get("muted", false))
+	mute_chk.toggled.connect(func(pressed: bool) -> void:
+		_user_settings_draft["muted"] = pressed
+		user_settings_previewed.emit(_user_settings_draft.duplicate(true))
+	)
+	aud_body.add_child(mute_chk)
+
+	var sliders_spec := [
+		{ "key": "masterVolume", "label": "主音量" },
+		{ "key": "bgmVolume", "label": "主题曲（BGM）" },
+		{ "key": "ambientVolume", "label": "四季环境音" },
+		{ "key": "sfxVolume", "label": "界面与战斗音效" },
+	]
+	for spec_var in sliders_spec:
+		var spec: Dictionary = spec_var
+		var key := str(spec["key"])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var lbl := IronTheme.make_label(str(spec["label"]), 12, IronTheme.INK_BODY)
+		lbl.custom_minimum_size = Vector2(140, 0)
+		row.add_child(lbl)
+
+		var slider := HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 100.0
+		slider.step = 1.0
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var cur_pct := int(round(float(_user_settings_draft.get(key, 0.8)) * 100.0))
+		slider.value = float(cur_pct)
+		row.add_child(slider)
+
+		var val_lbl := IronTheme.make_label("%d%%" % cur_pct, 12, IronTheme.BRONZE_BRIGHT, true)
+		val_lbl.custom_minimum_size = Vector2(46, 0)
+		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(val_lbl)
+
+		slider.value_changed.connect(func(v: float) -> void:
+			var pct := int(round(v))
+			val_lbl.text = "%d%%" % pct
+			_user_settings_draft[key] = clampf(v / 100.0, 0.0, 1.0)
+			user_settings_previewed.emit(_user_settings_draft.duplicate(true))
+		)
+		aud_body.add_child(row)
+
+	var audio_hint := IronTheme.make_label("提示：可在 user://audio/ 放置同名 .ogg / .wav 文件替换内置曲目与音效。", 11, IronTheme.INK_MUTED, false, true)
+	aud_body.add_child(audio_hint)
+
+	# 底部操作行
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	var btn_test_sfx := Button.new()
+	btn_test_sfx.text = "试听音效"
+	IronTheme.style_button(btn_test_sfx, "default", false)
+	btn_test_sfx.pressed.connect(func() -> void: sfx_test_requested.emit())
+	act_row.add_child(btn_test_sfx)
+
+	var btn_reset := Button.new()
+	btn_reset.text = "恢复默认"
+	IronTheme.style_button(btn_reset, "ghost", false)
+	btn_reset.pressed.connect(func() -> void:
+		_user_settings_draft = UserSettings.default_settings()
+		user_settings_previewed.emit(_user_settings_draft.duplicate(true))
+		_render_active.call_deferred()
+	)
+	act_row.add_child(btn_reset)
+
+	var sp_act := Control.new()
+	sp_act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act_row.add_child(sp_act)
+
+	var btn_apply := Button.new()
+	btn_apply.text = "应用并保存"
+	IronTheme.style_button(btn_apply, "primary", false)
+	btn_apply.pressed.connect(func() -> void:
+		_user_settings_saved = UserSettings.sanitize_settings(_user_settings_draft)
+		_user_settings_draft = _user_settings_saved.duplicate(true)
+		user_settings_saved.emit(_user_settings_saved.duplicate(true))
+	)
+	act_row.add_child(btn_apply)
+	body.add_child(act_row)
+
+
 # ── EndingModal ──────────────────────────────────────────────────────────────
 func _build_ending_modal(state: Dictionary) -> void:
 	var ending_var: Variant = state.get("ending", null)
@@ -803,10 +1028,12 @@ func _make_end_stat(title: String, val: String) -> PanelContainer:
 
 
 func _input(event: InputEvent) -> void:
-	if (_mods_open or _settings_open) and event.is_action_pressed("ui_cancel"):
+	if (_mods_open or _settings_open or _end_month_open) and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		if _mods_open:
 			_close_mods()
+		elif _end_month_open:
+			hide_end_month_confirm()
 		else:
 			hide_settings()
 			settings_closed.emit()
@@ -938,3 +1165,113 @@ func _add_mod_row(list: VBoxContainer, item: Dictionary) -> void:
 	col.add_child(hooks)
 	for hook in item.hooks:
 		hooks.add_child(IronTheme.make_badge(str(hook),"steel"))
+
+
+# ── EndMonthConfirmModal ──────────────────────────────────────────────────────
+func _build_end_month_modal() -> void:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	_host_box.add_child(root)
+
+	var head := HBoxContainer.new()
+	var title := IronTheme.make_label("推进下月前 · 未处理事项与风险提示", 17, IronTheme.BRONZE_BRIGHT, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var btn_x := Button.new()
+	btn_x.text = "取消 ✕"
+	IronTheme.style_button(btn_x, "ghost", true)
+	btn_x.pressed.connect(hide_end_month_confirm)
+	head.add_child(btn_x)
+	root.add_child(head)
+
+	root.add_child(IronTheme.make_label("以下事项尚未处理或存在下月结算风险，您可先行前往调整，或直接确认推进下月。", 12, IronTheme.INK_SECONDARY, false, true))
+	root.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(0, 210)
+	root.add_child(scroll)
+
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 7)
+	scroll.add_child(list)
+
+	var tab_labels := {
+		"map": "前往地图",
+		"territory": "前往领地",
+		"military": "前往军团",
+		"empire": "前往帝国",
+	}
+
+	for item_var in _end_month_reminders:
+		var item: Dictionary = item_var
+		var sev := str(item.get("severity", "info"))
+		var bg := IronTheme.RUST_SUBTLE if sev == "danger" else (IronTheme.AMBER_SUBTLE if sev == "warning" else IronTheme.BG_INSET)
+		var bd := IronTheme.RUST_BORDER if sev == "danger" else (IronTheme.AMBER_BORDER if sev == "warning" else IronTheme.BORDER_STRONG)
+		var b_var := "rust" if sev == "danger" else ("amber" if sev == "warning" else "steel")
+		var b_lbl := "高危风险" if sev == "danger" else ("重要提醒" if sev == "warning" else "待办事项")
+
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 1, 10, 8))
+		var ch := HBoxContainer.new()
+		ch.add_theme_constant_override("separation", 8)
+		card.add_child(ch)
+
+		var cv := VBoxContainer.new()
+		cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cv.add_theme_constant_override("separation", 3)
+		var top_r := HBoxContainer.new()
+		top_r.add_theme_constant_override("separation", 6)
+		top_r.add_child(IronTheme.make_badge(b_lbl, b_var))
+		top_r.add_child(IronTheme.make_label(str(item.get("title", "")), 13, IronTheme.INK_PRIMARY, true, true))
+		cv.add_child(top_r)
+		cv.add_child(IronTheme.make_label(str(item.get("detail", "")), 11, IronTheme.INK_BODY, false, true))
+		ch.add_child(cv)
+
+		var tab_id := str(item.get("tab", ""))
+		if not tab_id.is_empty():
+			var btn_go := Button.new()
+			btn_go.text = str(tab_labels.get(tab_id, "前往处理"))
+			btn_go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			IronTheme.style_button(btn_go, "steel" if sev == "info" else "default", true)
+			btn_go.pressed.connect(func() -> void:
+				hide_end_month_confirm()
+				end_month_jump_requested.emit(tab_id)
+			)
+			ch.add_child(btn_go)
+
+		list.add_child(card)
+
+	root.add_child(HSeparator.new())
+	var skip_chk := CheckBox.new()
+	skip_chk.text = "本局忽略常规待办（仍提醒缺粮、亏空、魔材不足等风险）"
+	skip_chk.button_pressed = _end_month_skip_info
+	skip_chk.toggled.connect(func(p: bool) -> void: _end_month_skip_info = p)
+	root.add_child(skip_chk)
+
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 8)
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(sp)
+
+	var btn_cancel := Button.new()
+	btn_cancel.text = "取消返回"
+	IronTheme.style_button(btn_cancel, "default", false)
+	btn_cancel.pressed.connect(hide_end_month_confirm)
+	foot.add_child(btn_cancel)
+
+	var btn_confirm := Button.new()
+	btn_confirm.text = "确认推进下月 ▶"
+	IronTheme.style_button(btn_confirm, "primary", false)
+	btn_confirm.pressed.connect(func() -> void:
+		var skip := _end_month_skip_info
+		hide_end_month_confirm()
+		end_month_confirmed.emit(skip)
+	)
+	foot.add_child(btn_confirm)
+	btn_confirm.grab_focus()
+	root.add_child(foot)

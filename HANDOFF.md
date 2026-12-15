@@ -50,6 +50,9 @@ black-iron-lord/
 │   ├── icon.svg                       # 应用图标
 │   ├── scenes/
 │   │   └── main.tscn                  # 根场景入口（挂载 res://scripts/main.gd）
+│   ├── assets/
+│   │   ├── textures/                  # 256×256 无缝地形/羊皮纸/迷雾/海浪贴图与 LICENSES.txt
+│   │   └── audio/                     # bgm/、ambient/（四季）.ogg、sfx/*.wav 与 LICENSES.txt
 │   ├── scripts/
 │   │   ├── main.gd                    # 顶层场景控制器（标题页、四页签指挥台、弹窗、服务调度）
 │   │   ├── engine/                    # 纯确定性规则引擎（零 SceneTree/UI 依赖）
@@ -58,7 +61,8 @@ black-iron-lord/
 │   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
 │   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、8 兵种克制与战斗结算
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
-│   │   │   └── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
+│   │   │   ├── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
+│   │   │   └── action_preview.gd      # ActionPreview：建造/征兵/出征前纯确定性收益风险预估与月结提醒
 │   │   ├── content/                   # 世界观、事件与离线史官模板
 │   │   │   ├── world_lore.gd          # WorldLore：第四纪元世界观与各维度中文文案字典
 │   │   │   ├── events_data.gd         # EventsData：酒馆人物池、月度/帝国事件库与确定性抽取
@@ -80,7 +84,9 @@ black-iron-lord/
 │   │   └── services/
 │   │       ├── save_manager.gd        # SaveManager：user://saves/ 原子落盘读写删（兼容 version=2）
 │   │       ├── ai_chronicler.gd       # AiChronicler：HTTPRequest 异步润色、事实锚点与防串档校验
-│   │       └── mod_manager.gd         # ModManager：本地 Mod 扫描、启停持久化、示例生成与安全覆盖钩子
+│   │       ├── mod_manager.gd         # ModManager：本地 Mod 扫描、启停持久化、示例生成与安全覆盖钩子
+│   │       ├── user_settings.gd       # UserSettings：user://user_settings.json 显示/缩放/字号/音量原子持久化
+│   │       └── audio_manager.gd       # AudioManager：Master→BGM/Ambient/SFX 总线、四季交叉淡化与外部热替换
 │   └── tests/
 │       └── run_engine_tests.gd        # Godot headless 确定性引擎回归测试（含 120 个月模拟）
 ├── tools/
@@ -146,7 +152,22 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.4.0）
+## 7. 本版技术记录（0.5.0）
+
+- **地形与战争迷雾美术升级**：在 `godot/assets/textures/` 引入 CC0 1.0 蓝噪点 `terrain_grain.png` 及脚本生成的无缝 `parchment_grain.png`、`fog_cloud.png`、`ocean_waves.png`；`HexCanvas` 按世界坐标 UV 平铺纹理，绘制 8 种地形古海图细节、陆海邻接海岸线、资源点微徽记及三态战争迷雾层次，保持零额外随机源消耗。
+- **四通道音频系统**：新增 `godot/scripts/services/audio_manager.gd`（`AudioManager`），动态创建 `Master -> BGM / Ambient / SFX` 总线，支持标题/战役主题曲与四季环境音双通道交叉淡化无缝循环、全局按钮防抖点击音与 20 种操作/战事音效，并优先加载 `user://audio/` 同名外部替换文件。
+- **显示、缩放、字号与音量设置**：新增 `godot/scripts/services/user_settings.gd`（`UserSettings`），原子持久化至 `user://user_settings.json`；`IronTheme` 新增 `_font_size_delta` 与 `apply_font_size_recursive` 实时刷新字号及 `HSlider` 样式；`GameModals` 新增「显示与视听」页签，支持实时音量预览、关闭回滚与窗口/缩放/字号即时生效。
+
+## 8. 历史技术记录（0.4.1 / 0.4.0）
+
+### 0.4.1
+
+- **纯确定性预估引擎**：新增 `godot/scripts/engine/action_preview.gd`（`ActionPreview`），提供 `preview_building`、`preview_recruit`、`preview_combat` 与 `collect_end_month_reminders`，严格只读输入状态且零随机源消耗，并在 `territory_panel.gd`、`military_panel.gd` 与 `hex_map_view.gd` 实时展示收益与风险。
+- **月结未处理事项确认**：在 `GameModals` 新增 `EndMonthConfirmModal`，配合 `TopBar` 风险计数徽标与 `main.gd` 的 `_skip_end_month_info_reminders` 会话开关，实现推进下月前的分级预警（高危风险 / 重要提醒 / 常规待办）与一键跳转。
+- **兵种克制与追击战报快照**：`MilitaryEngine.resolve_combat` 补充 `counter_summary` 与克制/追击/伏击倍率返回；`FactionsEngine.invade` 在交战前快照兵种并在 `_battle_modifiers` 记录整数百分比的 `attackerCounter` / `defenderCounter` / `attackerPursuit` / `defenderPursuit` / `ambush`；`BattleReportLore` 与战报弹窗补充有效战力对比、克制明细与 `raid` 劫掠战报展示，保持 `GameState.version == 2` 与旧档缺失 `battleReports` / `raidWarnings` 平滑兼容。
+- **部队容量软上限、三态战争迷雾与偷袭**：`MilitaryEngine` 新增 `get_force_limit`（软上限 + 125% 硬上限，超编军费倍增与治安惩罚）及 `get_legion_capacity`（统率加成）；`HexMapEngine.compute_player_vision` 实现 `visible`/`fog`/`unexplored` 三态视野与密林/山地/沼泽隐蔽破雾；`FactionsEngine` 加强中后期 NPC 多兵种与大国双军团绕后，并实装迷雾伏击、敌对势力边境奇袭及带 1 回合预警（`raidWarnings`）的荒野游匪军团。
+
+### 0.4.0
 
 - **交互式新手教程引导**：新增 `godot/scripts/ui/tutorial_guide.gd`（8 步非阻塞引导浮层、脉冲目标高亮、页签跳转、标题栏拖拽、收起胶囊与弹窗抑制），并在 `top_bar.gd`、`title_screen.gd` 与 `main.gd` 接入开关及生命周期回调；状态独立持久化于 `user://tutorial_config.json`（`.tmp` 原子写入）。
 - **情报官军情与单场战报**：新增 `battle_report_lore.gd`、`intelligence_panel.gd` 及 `modals.gd` 单场战报弹窗，在 `FactionsEngine.invade` 统一快照记录玩家交战/占领战报至 `GameState.battleReports`（旧档缺失按空历史兼容，不改动 `version: 2` 与 120 个月重放）。

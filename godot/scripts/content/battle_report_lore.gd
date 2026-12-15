@@ -29,7 +29,12 @@ static func player_won(report: Dictionary) -> bool:
 static func outcome_badge(report: Dictionary) -> Dictionary:
 	var attacker: Dictionary = report.get("attacker", {})
 	var attacker_player := bool(attacker.get("isPlayer", false))
-	if str(report.get("kind", "battle")) == "occupation":
+	var kind := str(report.get("kind", "battle"))
+	if kind == "raid":
+		if bool(report.get("attackerWon", false)):
+			return {"text": "遭劫掠", "variant": "rust"}
+		return {"text": "击退奇袭", "variant": "moss"}
+	if kind == "occupation":
 		if attacker_player:
 			return {"text": "占领", "variant": "bronze"}
 		return {"text": "失守", "variant": "rust"}
@@ -41,7 +46,10 @@ static func outcome_title(report: Dictionary) -> String:
 	var hex_name := str(report.get("hexName", ""))
 	var attacker: Dictionary = report.get("attacker", {})
 	var attacker_player := bool(attacker.get("isPlayer", false))
-	if str(report.get("kind", "battle")) == "occupation":
+	var kind := str(report.get("kind", "battle"))
+	if kind == "raid":
+		return "%s 遭边境劫掠" % hex_name if bool(report.get("attackerWon", false)) else "击退 %s 奇袭" % hex_name
+	if kind == "occupation":
 		return "占领 %s" % hex_name if attacker_player else "%s 失守（无抵抗占领）" % hex_name
 	var attacker_won := bool(report.get("attackerWon", false))
 	if attacker_player:
@@ -85,6 +93,14 @@ static func summary_line(report: Dictionary) -> String:
 	var owner_before := str(report.get("ownerBeforeName", ""))
 	var owner_after := str(report.get("ownerAfterName", ""))
 	var defenders: Array = report.get("defenders", [])
+
+	if str(report.get("kind", "battle")) == "raid":
+		var loot: Dictionary = report.get("loot", {})
+		var lg := int(loot.get("gold", 0))
+		var lf := int(loot.get("food", 0))
+		if attacker_won:
+			return "%s遭奇袭｜%s的%s掠走 %d 金与 %d 粮。" % [hex_name, a_owner, a_name, lg, lf]
+		return "%s击退奇袭｜%s的%s企图劫掠边境，被我方守备击退。" % [hex_name, a_owner, a_name]
 
 	if str(report.get("kind", "battle")) == "occupation":
 		if attacker_player:
@@ -187,11 +203,23 @@ static func morale_text(entry: Dictionary) -> String:
 	var after := int(entry.get("moraleAfter", 0))
 	return "%d → %d（%s）" % [before, after, _fmt_signed(after - before)]
 
+static func _format_counter_pairs(pairs: Array) -> String:
+	var parts: Array[String] = []
+	for p_var in pairs:
+		if not (p_var is Dictionary):
+			continue
+		var p: Dictionary = p_var
+		var u := str(p.get("unit", ""))
+		var t := str(p.get("target", ""))
+		if not u.is_empty() and not t.is_empty():
+			parts.append("%s克%s" % [unit_name(u), unit_name(t)])
+	return "、".join(parts)
+
 static func modifier_lines(engagement: Dictionary) -> Array:
 	var out: Array = []
 	var mods: Array = engagement.get("modifiers", [])
 	if mods.is_empty():
-		out.append("无额外防御修正")
+		out.append("无额外地形或兵种克制修正")
 		return out
 	for m_var in mods:
 		var m: Dictionary = m_var
@@ -209,9 +237,33 @@ static func modifier_lines(engagement: Dictionary) -> Array:
 				out.append("地块守备：守方防御 +%s" % _fmt_num(value))
 			"arcaneWard":
 				out.append("秘法审判：守军获得法抗护盾 ×%s" % _fmt_num(value))
+			"ambush":
+				out.append("迷雾伏击：未侦察踏入隐蔽地形，攻方有效攻击 -%d%%" % int(round(float(value))))
+			"attackerCounter":
+				var pairs_txt := _format_counter_pairs(m.get("pairs", []))
+				if pairs_txt.is_empty():
+					out.append("攻方兵种克制：攻方有效攻击 +%d%%" % int(round(float(value))))
+				else:
+					out.append("攻方兵种克制：攻方有效攻击 +%d%%（%s）" % [int(round(float(value))), pairs_txt])
+			"defenderCounter":
+				var pairs_txt := _format_counter_pairs(m.get("pairs", []))
+				if pairs_txt.is_empty():
+					out.append("守方兵种克制：守方有效防御 +%d%%" % int(round(float(value))))
+				else:
+					out.append("守方兵种克制：守方有效防御 +%d%%（%s）" % [int(round(float(value))), pairs_txt])
+			"attackerPursuit":
+				out.append("攻方骑兵追击：守方败退额外伤亡 +%d%%" % int(round(float(value))))
+			"defenderPursuit":
+				out.append("守方骑兵追击：攻方败退额外伤亡 +%d%%" % int(round(float(value))))
 			_:
 				out.append("%s：%s" % [str(m.get("key", "")), _fmt_num(value)])
 	return out
+
+static func engagement_power_line(engagement: Dictionary) -> String:
+	var att_p := int(round(float(engagement.get("attackPower", 0))))
+	var def_p := int(round(float(engagement.get("defensePower", 0))))
+	var outcome := "攻方胜" if bool(engagement.get("won", false)) else "守方胜"
+	return "结算有效战力：攻方 %d vs 守方 %d（%s）" % [att_p, def_p, outcome]
 
 static func engagement_heading(engagement: Dictionary, index: int) -> String:
 	return "第 %d 次交锋 · 对 %s（%s）" % [

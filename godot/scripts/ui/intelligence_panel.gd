@@ -185,8 +185,16 @@ func _render() -> void:
 	_next_btn.disabled = int(b["view"]) >= int(b["max"])
 
 	IronTheme.clear_children(_list_box)
+	var cur_y := int(_state.get("year", 1952))
+	var cur_m := int(_state.get("month", 3))
+	var raid_warnings: Array = _state.get("raidWarnings", []) if _state.get("raidWarnings", []) is Array else []
+	if _view_year == cur_y and _view_month == cur_m and not raid_warnings.is_empty():
+		for w_var in raid_warnings:
+			if w_var is Dictionary:
+				_list_box.add_child(_build_warning_card(w_var as Dictionary))
+
 	var reports := _month_reports()
-	if reports.is_empty():
+	if reports.is_empty() and (_view_year != cur_y or _view_month != cur_m or raid_warnings.is_empty()):
 		var empty := PanelContainer.new()
 		empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 10, 10))
 		var ev := VBoxContainer.new()
@@ -245,4 +253,31 @@ func _build_report_card(report: Dictionary) -> PanelContainer:
 	btn_report.pressed.connect(func() -> void: view_report_requested.emit(report_copy))
 	acts.add_child(btn_report)
 	cv.add_child(acts)
+	return card
+
+
+func _build_warning_card(warning: Dictionary) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.RUST_SUBTLE, IronTheme.RUST_BORDER, 5, 1, 8, 7))
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 5)
+	card.add_child(cv)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	top.add_child(IronTheme.make_badge("袭警", "rust"))
+	var name_lbl := IronTheme.make_label(str(warning.get("name", "荒野游匪")), 12, IronTheme.RUST_BRIGHT, true)
+	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(name_lbl)
+	cv.add_child(top)
+
+	var reason := str(warning.get("reason", "边境无人驻守"))
+	cv.add_child(IronTheme.make_label("迷雾中发现游匪集结（%s），预计兵力约 %d 人，下月可能立寨来袭。" % [reason, int(warning.get("strength", 35))], 11, IronTheme.INK_BODY, false, true))
+
+	var btn_loc := Button.new()
+	btn_loc.text = "定位受威胁边境"
+	IronTheme.style_button(btn_loc, "danger", true)
+	var target_hid := str(warning.get("targetHexId", ""))
+	btn_loc.pressed.connect(func() -> void: locate_requested.emit(target_hid))
+	cv.add_child(btn_loc)
 	return card

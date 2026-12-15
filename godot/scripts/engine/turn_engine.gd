@@ -67,7 +67,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
 		"roster":[],"tavernCandidates":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],
-		"seenEventIds":[],"chronicles":[],"ending":null,"battleReports":[]}
+		"seenEventIds":[],"chronicles":[],"ending":null,"battleReports":[],"raidWarnings":[]}
 	var world = H.generate_seeded(race,manor,s)
 	s.hexes = world.hexes
 	var start = world.playerStartHexId
@@ -182,11 +182,17 @@ static func _officer_error(s,id):
 	if C.lookup(s.legions,id,"commanderId") or C.lookup(s.empire.governors,id,"characterId"): return "人物已任职"
 	return ""
 
-static func _capacity(l):
-	return 1000 if l.isImperial else 400
+static func _capacity(l, s):
+	return M.get_legion_capacity(l, s)
 
 static func _count(n):
 	return (n is int or n is float) and is_finite(n) and n>=0 and n<=9007199254740991 and int(n)==n
+
+static func _has_hostile_legion(s: Dictionary, hex_id: String) -> bool:
+	for l in s.legions:
+		if str(l.get("hexId", "")) == hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0:
+			return true
+	return false
 
 static func _move(s,l,id):
 	var origin = C.lookup(s.hexes,l.hexId)
@@ -195,15 +201,24 @@ static func _move(s,l,id):
 	if not origin or not h or H.hex_distance(origin,h)!=1 or h.terrain=="ocean": return _error("请选择相邻陆地")
 	var enemy = C.lookup(s.factions,h.ownerId)
 	if enemy and not enemy.atWarWithPlayer: return _error("请先向该势力宣战")
+	var pre_vision = H.compute_player_vision(s)
+	var has_hostile = h.ownerId != "player" or _has_hostile_legion(s, h.id)
+	var is_ambushed = has_hostile and not pre_vision.visible.has(h.id)
+	var was_raider_camp = h.ownerId == "raiders"
 	l.movesLeft -= 1
 	var reveal_radius = 3 if l.get("commanderId") == "egg_char_suethekitten" and _has_active_officer(s, "egg_char_suethekitten") else 2
 	H.reveal(s.hexes,h,reveal_radius)
 	var report = "进驻"+h.name
-	if h.ownerId!="player":
-		var battle = F.invade(s,l,h,C.roll.bind(s))
+	if has_hostile:
+		var battle = F.invade(s,l,h,C.roll.bind(s),is_ambushed)
 		if not battle.won: return battle.summary
 		report = battle.summary
-		s.reputation += 3 if enemy else 1
+		if was_raider_camp:
+			s.resources.gold += 25
+			s.reputation += 2
+			report += "，清剿游匪营寨缴获 25 金"
+		else:
+			s.reputation += 3 if enemy else 1
 	else: l.hexId = h.id
 	if h.nodeType=="ancient_ruin" and not h.get("ruinExplored"):
 		h.ruinExplored = true
@@ -232,7 +247,9 @@ static func _army_action(s,a):
 		s.population.civilians += n
 		if not M.size_of(l.units): s.legions.erase(l)
 		return "遣散%d名%s" % [n,u.name]
-	if s.population.civilians<n or l.size+n>_capacity(l): return _error("人口不足或超出编制")
+	if s.population.civilians<n or l.size+n>_capacity(l, s): return _error("人口不足或超出编制")
+	var fl = M.get_force_limit(s)
+	if fl.current+n>fl.hardCap: return _error("超出全军最大动员极限（%d/%d）" % [fl.current+n, fl.hardCap])
 	var training = E.has_building(s,u.requiredBuilding) or (u.type=="light_infantry" and E.has_building(s,"barracks"))
 	if not _at_least(s,u.requiredStage) or not training: return _error("缺少征募建筑或爵位不足")
 	if not _pay(s,E.scaled(u.recruitCost,n)): return _error("资源不足")
@@ -253,7 +270,7 @@ static func _diplomacy(s,a):
 				return "安抚"+f.name
 			"levy_troops":
 				for l in _armies(s):
-					if l.size+20<=_capacity(l) and f.vassalLoyalty>=30:
+					if l.size+20<=_capacity(l, s) and f.vassalLoyalty>=30:
 						l.units.light_infantry += 20
 						f.vassalLoyalty -= 15
 						return f.name+"征调二十人入伍"
@@ -561,6 +578,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	if not _count(saved_at): return {}
 	var s = _normalize(state)
 	if not s.has("battleReports"): s["battleReports"] = []
+	if not s.has("raidWarnings"): s["raidWarnings"] = []
 	if not _valid_state(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 
@@ -574,8 +592,10 @@ static func _valid_state(s) -> bool:
 	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return false
 	for key in ["empire","population","heir","previewLedger"]:
 		if not s.get(key) is Dictionary or s[key].is_empty(): return false
-	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds","battleReports"]:
+	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds","battleReports","raidWarnings"]:
 		if not s.get(key) is Array: return false
+	for w in s.raidWarnings:
+		if not w is Dictionary or not w.has_all(["id","targetHexId","spawnHexId","turnsLeft","name","strength","reason"]): return false
 	for r in s.battleReports:
 		if not r is Dictionary or not r.has_all(["id","year","month","hexId","hexName","attacker","defenders","engagements","attackerWon","occupied"]): return false
 		if not r.get("attacker") is Dictionary or not r.get("defenders") is Array or not r.get("engagements") is Array: return false

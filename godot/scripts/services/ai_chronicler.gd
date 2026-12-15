@@ -24,28 +24,7 @@ const DEFAULT_CONFIG: Dictionary = {
 	"styleNote": "严肃厚重的黑铁时代奇幻史官笔法，凝练克制，180~260字",
 }
 
-const BUILDING_LABELS: Dictionary = {
-	"farm": "农场",
-	"lumber_camp": "伐木场",
-	"quarry": "采石场",
-	"iron_mine": "铁矿场",
-	"forge": "锻造厂",
-	"workshop": "工坊",
-	"alchemy_lab": "炼金室",
-	"housing": "民居",
-	"tavern": "酒馆",
-	"market": "市场",
-	"barracks": "兵营",
-	"archery_range": "靶场与马厩",
-	"city_wall": "城墙",
-	"arcane_spire": "法师塔/种族秘殿",
-	"manor_hall": "领主府邸",
-	"council_hall": "议事厅",
-	"royal_palace": "王宫",
-	"imperial_senate": "帝国枢密院",
-}
-
-var config: Dictionary = DEFAULT_CONFIG.duplicate(true)
+var config: Dictionary = DEFAULT_CONFIG.duplicate()
 var session_epoch: int = 1
 
 var _next_request_id: int = 1
@@ -60,55 +39,31 @@ func _ready() -> void:
 
 
 static func normalize_config(raw: Variant) -> Dictionary:
-	var out := DEFAULT_CONFIG.duplicate(true)
-	if typeof(raw) != TYPE_DICTIONARY:
-		return out
-	var d: Dictionary = raw
-	if d.has("enabled"):
-		out["enabled"] = bool(d["enabled"])
-	if d.has("baseUrl") and typeof(d["baseUrl"]) == TYPE_STRING:
-		out["baseUrl"] = str(d["baseUrl"])
-	if d.has("apiKey") and typeof(d["apiKey"]) == TYPE_STRING:
-		out["apiKey"] = str(d["apiKey"])
-	if d.has("model") and typeof(d["model"]) == TYPE_STRING:
-		out["model"] = str(d["model"])
-	if d.has("styleNote") and typeof(d["styleNote"]) == TYPE_STRING:
-		out["styleNote"] = str(d["styleNote"])
+	var out := DEFAULT_CONFIG.duplicate()
+	if raw is Dictionary:
+		for key in DEFAULT_CONFIG:
+			var value: Variant = raw.get(key)
+			if typeof(value) == typeof(DEFAULT_CONFIG[key]):
+				out[key] = value.strip_edges() if value is String else value
+		if not out.apiKey.is_empty() and not raw.get("baseUrl") is String:
+			out.baseUrl = ""
 	return out
 
 
 func load_config() -> Dictionary:
-	if not FileAccess.file_exists(CONFIG_PATH):
-		config = DEFAULT_CONFIG.duplicate(true)
-		return config.duplicate(true)
 	var file := FileAccess.open(CONFIG_PATH, FileAccess.READ)
-	if file == null:
-		config = DEFAULT_CONFIG.duplicate(true)
-		return config.duplicate(true)
-	var raw := file.get_as_text()
-	file.close()
 	var json := JSON.new()
-	if json.parse(raw) != OK:
-		config = DEFAULT_CONFIG.duplicate(true)
-		return config.duplicate(true)
-	config = normalize_config(json.data)
-	return config.duplicate(true)
+	config = normalize_config(json.data if file and json.parse(file.get_as_text()) == OK else null)
+	return config.duplicate()
 
 
 func save_config(next_cfg: Dictionary) -> Dictionary:
 	var norm := normalize_config(next_cfg)
-	norm["baseUrl"] = str(norm["baseUrl"]).strip_edges()
-	norm["apiKey"] = str(norm["apiKey"]).strip_edges()
-	norm["model"] = str(norm["model"]).strip_edges()
-	norm["styleNote"] = str(norm["styleNote"]).strip_edges()
-	config = norm
-
 	var file := FileAccess.open(CONFIG_PATH, FileAccess.WRITE)
-	if file != null:
-		file.store_string(JSON.stringify(norm, "  "))
-		file.flush()
-		file.close()
-	return config.duplicate(true)
+	if not file or not file.store_string(JSON.stringify(norm, "  ")):
+		return {}
+	config = norm
+	return config.duplicate()
 
 
 func bump_session_epoch() -> int:
@@ -124,19 +79,54 @@ func bump_session_epoch() -> int:
 
 
 static func is_valid_http_url(url: String) -> bool:
-	var lower := url.strip_edges().to_lower()
-	return lower.begins_with("http://") or lower.begins_with("https://")
+	var parts := url.split("://", true, 1)
+	if parts.size() != 2 or parts[0].to_lower() not in ["http", "https"]:
+		return false
+	var host := parts[1].get_slice("/", 0)
+	return not host.is_empty() and "@" not in host and url == url.strip_escapes() and " " not in url
 
 
 static func build_endpoint(base_url: String) -> String:
-	var trimmed := base_url.strip_edges()
-	while trimmed.ends_with("/"):
-		trimmed = trimmed.substr(0, trimmed.length() - 1)
-	if trimmed.is_empty():
-		return ""
-	if trimmed.ends_with("/chat/completions"):
-		return trimmed
-	return "%s/chat/completions" % trimmed
+	var url := base_url.strip_edges().rstrip("/")
+	if url.is_empty() or url.ends_with("/chat/completions"):
+		return url
+	return url + "/chat/completions"
+
+
+static func _config_error(cfg: Dictionary) -> String:
+	if cfg.baseUrl.is_empty() or cfg.model.is_empty():
+		return "请先填写 API Base URL 与模型名称"
+	if not is_valid_http_url(cfg.baseUrl):
+		return "请填写有效的 HTTP 或 HTTPS 接口地址"
+	if cfg.apiKey != cfg.apiKey.strip_escapes():
+		return "API Key 包含无效控制字符"
+	return ""
+
+
+func _new_request(timeout: float) -> HTTPRequest:
+	var http := HTTPRequest.new()
+	http.timeout = timeout
+	http.max_redirects = 0
+	http.body_size_limit = 1024 * 1024
+	add_child(http)
+	return http
+
+
+static func _post_chat(http: HTTPRequest, cfg: Dictionary, system_prompt: String, user_prompt: String,
+		temperature: float, max_tokens: int) -> Error:
+	var headers := PackedStringArray(["Content-Type: application/json"])
+	if not cfg.apiKey.is_empty():
+		headers.append("Authorization: Bearer %s" % cfg.apiKey)
+	var body := JSON.stringify({
+		"model": cfg.model,
+		"messages": [
+			{ "role": "system", "content": system_prompt },
+			{ "role": "user", "content": user_prompt },
+		],
+		"temperature": temperature,
+		"max_tokens": max_tokens,
+	})
+	return http.request(build_endpoint(cfg.baseUrl), headers, HTTPClient.METHOD_POST, body)
 
 
 static func _truncate_text(text: String, max_len: int) -> String:
@@ -147,13 +137,8 @@ static func _truncate_text(text: String, max_len: int) -> String:
 
 
 static func _strip_outer_quotes(text: String) -> String:
-	var s := text.strip_edges()
-	var quotes := PackedStringArray(["\"", "'", "“", "”"])
-	while s.length() > 0 and quotes.has(s.substr(0, 1)):
-		s = s.substr(1).strip_edges()
-	while s.length() > 0 and quotes.has(s.substr(s.length() - 1, 1)):
-		s = s.substr(0, s.length() - 1).strip_edges()
-	return s
+	const QUOTES := "\"'“”"
+	return text.strip_edges().lstrip(QUOTES).rstrip(QUOTES).strip_edges()
 
 
 static func _cleanup_wrapped_text(text: String) -> String:
@@ -170,24 +155,15 @@ static func _cleanup_wrapped_text(text: String) -> String:
 
 static func _extract_chat_text(raw_body: String) -> String:
 	var json := JSON.new()
-	if json.parse(raw_body) != OK:
+	if json.parse(raw_body) != OK or not json.data is Dictionary:
 		return ""
-	if typeof(json.data) != TYPE_DICTIONARY:
+	var choices: Variant = json.data.get("choices")
+	if not choices is Array or choices.is_empty() or not choices[0] is Dictionary:
 		return ""
-	var data: Dictionary = json.data
-	var choices: Variant = data.get("choices", [])
-	if typeof(choices) != TYPE_ARRAY or (choices as Array).is_empty():
+	var msg: Variant = choices[0].get("message")
+	if not msg is Dictionary or not msg.get("content") is String:
 		return ""
-	var first: Variant = (choices as Array)[0]
-	if typeof(first) != TYPE_DICTIONARY:
-		return ""
-	var msg: Variant = (first as Dictionary).get("message", null)
-	if typeof(msg) != TYPE_DICTIONARY:
-		return ""
-	var content: Variant = (msg as Dictionary).get("content", "")
-	if typeof(content) != TYPE_STRING:
-		return ""
-	return str(content).strip_edges()
+	return msg.content.strip_edges()
 
 
 static func parse_ai_chronicle(text: String, fallback: Dictionary) -> Variant:
@@ -205,8 +181,6 @@ static func parse_ai_chronicle(text: String, fallback: Dictionary) -> Variant:
 			var parsed: Dictionary = json.data
 			var h := _strip_outer_quotes(str(parsed.get("headline", ""))) if typeof(parsed.get("headline", null)) == TYPE_STRING else ""
 			var b := _strip_outer_quotes(str(parsed.get("body", ""))) if typeof(parsed.get("body", null)) == TYPE_STRING else ""
-			if not h.is_empty() and not b.is_empty():
-				return { "headline": h, "body": b }
 			if not b.is_empty():
 				return { "headline": h if not h.is_empty() else fallback_headline, "body": b }
 
@@ -262,7 +236,7 @@ func build_state_anchor(state: Dictionary, ledger: Dictionary) -> Dictionary:
 			var s: Dictionary = slot
 			var b_type := str(s.get("type", ""))
 			b_list.append({
-				"name": str(BUILDING_LABELS.get(b_type, b_type)),
+				"name": GameConstants.BUILDING_DEFS.get(b_type, {}).get("name", b_type),
 				"level": int(s.get("level", 1)),
 				"activeLevel": int(s.get("activeLevel", 1)),
 				"monthsLeft": int(s.get("monthsLeft", 0)),
@@ -395,41 +369,18 @@ func request_polish(state: Dictionary, entry: Dictionary, cfg_override: Dictiona
 	var fallback := {
 		"headline": str(entry.get("headline", "")),
 		"body": str(entry.get("body", "")),
+		"source": "deterministic",
 	}
 
-	var cfg := normalize_config(cfg_override) if not cfg_override.is_empty() else config.duplicate(true)
-	var base_url := str(cfg.get("baseUrl", "")).strip_edges()
-	var model := str(cfg.get("model", "")).strip_edges()
-	var api_key := str(cfg.get("apiKey", "")).strip_edges()
-	var style_note := str(cfg.get("styleNote", "")).strip_edges()
-	if style_note.is_empty():
-		style_note = str(DEFAULT_CONFIG["styleNote"])
-
-	if not bool(cfg.get("enabled", false)) or base_url.is_empty() or model.is_empty():
-		call_deferred("emit_signal", "chronicle_polished", req_id, entry_id, {
-			"headline": fallback["headline"],
-			"body": fallback["body"],
-			"source": "deterministic",
-		})
+	var cfg := normalize_config(cfg_override) if not cfg_override.is_empty() else config
+	var error := _config_error(cfg) if cfg.enabled else ""
+	if not cfg.enabled or not error.is_empty():
+		fallback["error"] = error
+		call_deferred("emit_signal", "chronicle_polished", req_id, entry_id, fallback)
 		return req_id
 
-	var endpoint := build_endpoint(base_url)
-	if not is_valid_http_url(endpoint):
-		call_deferred("emit_signal", "chronicle_polished", req_id, entry_id, {
-			"headline": fallback["headline"],
-			"body": fallback["body"],
-			"source": "deterministic",
-			"error": "API Base URL 必须以 http:// 或 https:// 开头",
-		})
-		return req_id
-
+	var style_note: String = cfg.styleNote if not cfg.styleNote.is_empty() else DEFAULT_CONFIG.styleNote
 	var ledger: Dictionary = entry.get("ledger", state.get("previewLedger", {}))
-	var stage_key := str(state.get("stage", "manor_lord"))
-	var stage_title := str((WorldLore.STAGE_LORE.get(stage_key, {}) as Dictionary).get("title", stage_key))
-	var season_key := str(ledger.get("season", state.get("season", "spring")))
-	var season_label := str(WorldLore.SEASON_LABELS.get(season_key, season_key))
-	var month_num := int(ledger.get("month", state.get("month", 3)))
-
 	var system_prompt := "\n".join([
 		"你是《黑铁领主》第四纪元黑铁时代的皇家史官。",
 		"写作风格：%s。" % style_note,
@@ -441,55 +392,25 @@ func request_polish(state: Dictionary, entry: Dictionary, cfg_override: Dictiona
 	])
 
 	var anchor := build_state_anchor(state, ledger)
-	var ev_arr: Array = ledger.get("eventSummaries", [])
-	var world_arr: Array = ledger.get("worldChanges", [])
-	var event_line := "；".join(ev_arr) if ev_arr.size() > 0 else "无"
-	var world_line := "；".join(world_arr) if world_arr.size() > 0 else "无"
-
 	var user_prompt := "\n\n".join([
-		"【事实锚点】\n%s" % JSON.stringify(anchor, "  "),
-		"【本月事件摘要】%s" % event_line,
-		"【列国势力动态】%s" % world_line,
+		"【事实锚点】\n%s" % JSON.stringify(anchor, "", false),
 		"【离线草稿（仅供改写参考，数字不可改）】\n标题：%s\n正文：%s" % [fallback["headline"], fallback["body"]],
-		"请基于以上事实锚点，以皇家史官口吻改写本月编年史（当前爵位阶段：%s，%s·%s季），输出 JSON 或“标题：...\\n正文：...”格式，180~260 字。" % [stage_title, _month_label(month_num), season_label],
+		"请基于以上事实锚点，以皇家史官口吻改写本月编年史。",
 	])
 
-	var http := HTTPRequest.new()
-	http.timeout = REQUEST_TIMEOUT_SEC
-	add_child(http)
-
-	var req_epoch := session_epoch
+	var http := _new_request(REQUEST_TIMEOUT_SEC)
 	_active_requests[req_id] = {
 		"http": http,
-		"epoch": req_epoch,
+		"epoch": session_epoch,
 		"entry_id": entry_id,
 		"fallback": fallback,
 	}
 	http.request_completed.connect(_on_polish_completed.bind(req_id))
-
-	var headers := PackedStringArray(["Content-Type: application/json"])
-	if not api_key.is_empty():
-		headers.append("Authorization: Bearer %s" % api_key)
-
-	var body_json := JSON.stringify({
-		"model": model,
-		"messages": [
-			{ "role": "system", "content": system_prompt },
-			{ "role": "user", "content": user_prompt },
-		],
-		"temperature": 0.7,
-		"max_tokens": 560,
-	})
-
-	var err := http.request(endpoint, headers, HTTPClient.METHOD_POST, body_json)
+	var err := _post_chat(http, cfg, system_prompt, user_prompt, 0.7, 560)
 	if err != OK:
 		_cleanup_request(req_id)
-		call_deferred("emit_signal", "chronicle_polished", req_id, entry_id, {
-			"headline": fallback["headline"],
-			"body": fallback["body"],
-			"source": "deterministic",
-			"error": "发起 AI HTTP 请求失败（错误码 %d），已回退离线史官" % err,
-		})
+		fallback["error"] = "发起 AI HTTP 请求失败（错误码 %d），已回退离线史官" % err
+		call_deferred("emit_signal", "chronicle_polished", req_id, entry_id, fallback)
 	return req_id
 
 
@@ -522,94 +443,37 @@ func _on_polish_completed(
 		return
 
 	if result_code != HTTPRequest.RESULT_SUCCESS:
-		var err_reason := "AI 请求超时" if result_code == HTTPRequest.RESULT_TIMEOUT else "网络异常（代码 %d）" % result_code
-		chronicle_polished.emit(req_id, entry_id, {
-			"headline": fallback.get("headline", ""),
-			"body": fallback.get("body", ""),
-			"source": "deterministic",
-			"error": "AI 编年史调用失败（%s），已回退离线史官文本" % err_reason,
-		})
-		return
-
-	var body_text := body.get_string_from_utf8()
-	if response_code < 200 or response_code >= 300:
-		var suffix := "：%s" % _truncate_text(body_text, 100) if not body_text.strip_edges().is_empty() else ""
-		chronicle_polished.emit(req_id, entry_id, {
-			"headline": fallback.get("headline", ""),
-			"body": fallback.get("body", ""),
-			"source": "deterministic",
-			"error": "AI 编年史调用失败（HTTP %d%s），已回退离线史官文本" % [response_code, suffix],
-		})
-		return
-
-	var content := _extract_chat_text(body_text)
-	if content.is_empty():
-		chronicle_polished.emit(req_id, entry_id, {
-			"headline": fallback.get("headline", ""),
-			"body": fallback.get("body", ""),
-			"source": "deterministic",
-			"error": "AI 接口返回内容为空，已回退离线史官文本",
-		})
-		return
-
-	var parsed: Variant = parse_ai_chronicle(content, fallback)
-	if typeof(parsed) != TYPE_DICTIONARY:
-		chronicle_polished.emit(req_id, entry_id, {
-			"headline": fallback.get("headline", ""),
-			"body": fallback.get("body", ""),
-			"source": "deterministic",
-			"error": "AI 返回内容格式无法解析，已回退离线史官文本",
-		})
-		return
-
-	var p: Dictionary = parsed
-	chronicle_polished.emit(req_id, entry_id, {
-		"headline": str(p.get("headline", fallback.get("headline", ""))),
-		"body": str(p.get("body", fallback.get("body", ""))),
-		"source": "ai",
-	})
+		fallback["error"] = "AI 请求超时" if result_code == HTTPRequest.RESULT_TIMEOUT else "AI 请求失败（代码 %d）" % result_code
+	elif response_code < 200 or response_code >= 300:
+		fallback["error"] = "AI 编年史调用失败（HTTP %d）" % response_code
+	else:
+		var content := _extract_chat_text(body.get_string_from_utf8())
+		var parsed: Variant = parse_ai_chronicle(content, fallback)
+		if parsed is Dictionary:
+			parsed["source"] = "ai"
+			chronicle_polished.emit(req_id, entry_id, parsed)
+			return
+		fallback["error"] = "AI 返回内容格式无法解析，已回退离线史官文本"
+	chronicle_polished.emit(req_id, entry_id, fallback)
 
 
 func test_connection(cfg_input: Dictionary) -> void:
 	var cfg := normalize_config(cfg_input)
-	var base_url := str(cfg.get("baseUrl", "")).strip_edges()
-	var model := str(cfg.get("model", "")).strip_edges()
-	var api_key := str(cfg.get("apiKey", "")).strip_edges()
-
-	if base_url.is_empty() or model.is_empty():
-		call_deferred("emit_signal", "connection_tested", false, "请先填写 API Base URL 与模型名称")
-		return
-	var endpoint := build_endpoint(base_url)
-	if not is_valid_http_url(endpoint):
-		call_deferred("emit_signal", "connection_tested", false, "API Base URL 必须以 http:// 或 https:// 开头")
+	var error := _config_error(cfg)
+	if not error.is_empty():
+		call_deferred("emit_signal", "connection_tested", false, error)
 		return
 
 	if is_instance_valid(_test_http):
 		_test_http.cancel_request()
 		_test_http.queue_free()
 
-	_test_http = HTTPRequest.new()
-	_test_http.timeout = TEST_TIMEOUT_SEC
-	add_child(_test_http)
+	_test_http = _new_request(TEST_TIMEOUT_SEC)
 	_test_started_msec = Time.get_ticks_msec()
-	_test_model = model
+	_test_model = cfg.model
 	_test_http.request_completed.connect(_on_test_completed)
-
-	var headers := PackedStringArray(["Content-Type: application/json"])
-	if not api_key.is_empty():
-		headers.append("Authorization: Bearer %s" % api_key)
-
-	var body_json := JSON.stringify({
-		"model": model,
-		"messages": [
-			{ "role": "system", "content": "你是连通性测试助手，只回复指定短语，不输出任何其他内容。" },
-			{ "role": "user", "content": "请只回复：连通正常" },
-		],
-		"temperature": 0.0,
-		"max_tokens": 24,
-	})
-
-	var err := _test_http.request(endpoint, headers, HTTPClient.METHOD_POST, body_json)
+	var err := _post_chat(_test_http, cfg, "你是连通性测试助手，只回复指定短语，不输出任何其他内容。",
+		"请只回复：连通正常", 0.0, 24)
 	if err != OK:
 		_test_http.queue_free()
 		_test_http = null
@@ -633,13 +497,11 @@ func _on_test_completed(
 		connection_tested.emit(false, "连接失败（%d ms）：%s" % [latency, reason])
 		return
 
-	var body_text := body.get_string_from_utf8()
 	if response_code < 200 or response_code >= 300:
-		var suffix := "：%s" % _truncate_text(body_text, 100) if not body_text.strip_edges().is_empty() else ""
-		connection_tested.emit(false, "连接失败（%d ms）：HTTP %d%s" % [latency, response_code, suffix])
+		connection_tested.emit(false, "连接失败（%d ms）：HTTP %d" % [latency, response_code])
 		return
 
-	var text := _extract_chat_text(body_text)
+	var text := _extract_chat_text(body.get_string_from_utf8())
 	if text.is_empty():
 		connection_tested.emit(false, "连接失败（%d ms）：接口未返回有效文本" % latency)
 		return

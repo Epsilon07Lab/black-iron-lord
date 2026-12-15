@@ -3,7 +3,7 @@ extends RefCounted
 
 # ============================================================================
 # 《黑铁领主》V0.3.0 酒馆人物池与月度事件库
-# 1:1 移植自 src/content/events.ts（Godot 4.7.2-stable 标准版 GDScript）
+# 由 0.2.x 版本 1:1 移植（Godot 4.7.2-stable 标准版 GDScript）
 # - TAVERN_CHARACTER_POOL：15 位可招募人物（三维 1~10 档）
 # - EVENT_LIBRARY：30 个月度大战略事件（花费一律走 cost 字段）
 # - pick_month_event：纯确定性 roll_fn 驱动，零随机源

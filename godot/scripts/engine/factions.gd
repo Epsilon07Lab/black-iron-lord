@@ -41,19 +41,14 @@ static func update_relation(f):
 	elif f.opinion < 0: f.relation = "tense"
 	else: f.relation = "neutral"
 
-static func check_territories(s):
-	for f in s.factions:
-		if not f.alive: continue
-		var holdings = s.hexes.filter(func(h): return h.ownerId == f.id)
-		if not holdings:
-			f.alive = false
-			f.atWarWithPlayer = false
-			f.hasAlliance = false
-			f.isVassalOfPlayer = false
-			f.hasTradePact = false
-			s.legions = s.legions.filter(func(l): return l.ownerId != f.id)
-			f.powerRating = 0
-		elif not C.lookup(holdings,f.capitalHexId): f.capitalHexId = holdings[0].id
+static func eliminate(s,f):
+	f.alive = false
+	f.atWarWithPlayer = false
+	f.hasAlliance = false
+	f.isVassalOfPlayer = false
+	f.hasTradePact = false
+	s.legions = s.legions.filter(func(l): return l.ownerId != f.id)
+	f.powerRating = 0
 
 static func _retreat(s,enemy,target):
 	var fallback = null
@@ -97,10 +92,15 @@ static func invade(s,army,target,roll):
 	if target.ownerId == "player":
 		s.legions = s.legions.filter(func(l): return l.hexId != target.id or l.ownerId != "player" or l.size > 0)
 		target.districtId = null
+	var former = C.lookup(s.factions,target.ownerId)
 	army.hexId = target.id
 	target.ownerId = army.ownerId
 	target.garrisonPower = 0
-	check_territories(s)
+	# Only a displaced capital needs a replacement, in map order.
+	if former and former.capitalHexId == target.id:
+		var seat = C.lookup(s.hexes,former.id,"ownerId")
+		if seat: former.capitalHexId = seat.id
+		else: eliminate(s,former)
 	reports.append(army.name+"占领"+target.name)
 	return {"won":true,"summary":"；".join(reports)}
 
@@ -153,7 +153,9 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 	var alchemy = E.calculate_district_bonuses(s).alchemy > 0
 	for f in s.factions:
 		if not f.alive: continue
-		var count = s.hexes.filter(func(h): return h.ownerId == f.id).size()
+		var count = 0
+		for h in s.hexes:
+			if h.ownerId == f.id: count += 1
 		if not count: continue
 		f.treasury += 12+count*4
 		if s.empire.activeDecree == "mercantile_charter": f.opinion += 1

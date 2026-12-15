@@ -1,7 +1,7 @@
 # 《黑铁领主》Godot 4.7.2-stable 标准版（GDScript）跨模块接口契约（Single Source of Truth）
 
 所有并行 Worker（引擎 / 内容 / UI 与服务）必须严格遵守本文档的 `class_name`、方法签名与 Dictionary 键名。
-本契约与现有 TypeScript 版本 `src/types/game.ts` 的 `GameState`（`version: 2`）保持 **100% JSON 键名兼容**。
+本契约中 `GameState`（`version: 2`）的 JSON 键名与 0.2.x（TypeScript 版）存档保持 **100% 兼容**，旧存档可直接读取。
 
 ---
 
@@ -11,12 +11,12 @@
 2. **禁止在 `scripts/engine/` 和 `scripts/content/` 中依赖 SceneTree、Node、Input、Time、OS 或 `randf()`/`randi()`**：
    - 所有随机性必须走状态内的线性同余 `rngState`（确定性同 seed 可复现）。
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
-3. **JSON 键名严格保持 camelCase**（与 `src/types/game.ts` 一致）：
+3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
    - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
    - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
-6. **严禁修改 `godot/CONTRACT.md`、`src/`、`tests/`、`desktop/`、`electron/`**（各 Worker 只写自己负责的目录）。
+6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
 
 ---
 
@@ -27,7 +27,7 @@
 - `const RACE_LORE: Dictionary` — 键 `'human' | 'elf' | 'giant' | 'undead'`，每项含：`id`, `name`, `subtitle`, `summary`, `strengths` (Array), `weaknesses` (Array), `defaultManor`, `defaultLord`, `defaultHeir`, `specialUnitName`, `specialUnitDesc`
 - `const RESOURCE_LORE: Dictionary` — 11 项资源，每项含：`name`, `short`, `desc`
 - `const SEASON_LABELS: Dictionary` — `'spring' | 'summer' | 'autumn' | 'winter'` -> 中文季节名
-- `const MONTH_LABELS: Dictionary` — `1..12` (int 键) -> 中文月份名（如 `1: "一月·严冬"` 等，与 `src/content/worldLore.ts` 一致）
+- `const MONTH_LABELS: Dictionary` — `1..12` (int 键) -> 中文月份名（如 `1: "一月·严冬"` 等）
 - `const STAGE_LORE: Dictionary` — 5 阶段，每项含：`title`, `badge`, `desc`, `unlocks` (Array)
 - `const BUILDING_CATEGORY_LABELS: Dictionary` — 5 分类中文名
 - `const CONTINENT_LABELS: Dictionary` — 5 大陆区域中文名
@@ -37,9 +37,9 @@
 - `const RELATION_LABELS: Dictionary` — 6 外交关系中文名
 
 ### 2.2 `res://scripts/content/events_data.gd` -> `class_name EventsData extends RefCounted`
-- `static func get_tavern_character_pool() -> Array` — 返回 15 位 `CharacterProfile` 字典副本（键与 `src/types/game.ts` 一致：`id`, `name`, `title`, `race`, `role`, `command`, `stewardship`, `diplomacy`, `upkeepGold`, `hireCostGold`, `injuredMonthsLeft`, `bio`, `trait`）
+- `static func get_tavern_character_pool() -> Array` — 返回 15 位 `CharacterProfile` 字典副本（键：`id`, `name`, `title`, `race`, `role`, `command`, `stewardship`, `diplomacy`, `upkeepGold`, `hireCostGold`, `injuredMonthsLeft`, `bio`, `trait`）
 - `static func get_event_library() -> Array` — 返回全部 30 个事件定义字典
-- `static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant` — 确定性月度事件抽取（`turn <= 1` 固定返回 `null`；从第 2 月起按原逻辑约 45% 概率触发；返回 `GameEvent` Dictionary 或 `null`；事件选项与 `src/content/events.ts` 一致）
+- `static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant` — 确定性月度事件抽取（`turn <= 1` 固定返回 `null`；从第 2 月起约 45% 概率触发；返回 `GameEvent` Dictionary 或 `null`）
 
 ### 2.3 `res://scripts/content/chronicle_templates.gd` -> `class_name ChronicleTemplates extends RefCounted`
 - `static func build_deterministic_chronicle(state: Dictionary, ledger: Dictionary) -> Dictionary` — 返回 `{ "headline": String, "body": String }`
@@ -56,7 +56,7 @@
 - `const SEASON_EFFECTS: Dictionary` — 含 `name`, `foodMult`, `buildSpeedBonus`, `tradeMult`, `mobilityPenalty`, `supplyCostMult`, `summary`
 - `const RESOURCE_MARKET_PRICES: Dictionary`
 - `const RACE_MODIFIERS: Dictionary`
-- `const BUILDING_DEFS: Dictionary` — 18 种建筑完整定义（与 `src/engine/constants.ts` 数值 1:1 一致）
+- `const BUILDING_DEFS: Dictionary` — 18 种建筑完整定义
 - `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
 - `const NODE_YIELDS: Dictionary` — 资源点产出定义
 - `const STAGE_DEFS: Dictionary` — 5 阶段定义（`maxLegions`, `maxDistricts`, `nextRequirements` 等）
@@ -71,7 +71,7 @@
 - `static func hex_id(q: int, r: int) -> String`
 - `static func hex_distance(a: Dictionary, b: Dictionary) -> int`
 - `static func get_neighbor_ids(q: int, r: int) -> Array`
-- `static func generate_world_hexes(race: String, manor_name: String) -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary }`（14x16 美洲式双大陆与群岛蜂窝六边形地图，与 `src/engine/hexMap.ts` 一致）
+- `static func generate_world_hexes(race: String, manor_name: String) -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary }`（14x16 美洲式双大陆与群岛蜂窝六边形地图）
 - `static func find_hex(hexes: Array, target_id: String) -> Variant`
 
 ### 3.3 `res://scripts/engine/economy.gd` -> `class_name EconomyEngine extends RefCounted`
@@ -92,7 +92,7 @@
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持 `src/types/game.ts` 中全部 20 种 `PlayerAction`（`type` 字符串与字段名完全一致）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 20 种 `PlayerAction`（`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全），非法返回 `null`

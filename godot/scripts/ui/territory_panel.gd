@@ -375,6 +375,8 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if WorldLore.BUILDING_LORE.has(btype):
+		card.tooltip_text = str(WorldLore.BUILDING_LORE[btype])
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
 		IronTheme.BG_PARCHMENT if is_working else IronTheme.BG_INSET,
 		IronTheme.AMBER_BORDER if is_working else IronTheme.BORDER_STRONG,
@@ -511,6 +513,8 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if WorldLore.BUILDING_LORE.has(btype):
+		card.tooltip_text = str(WorldLore.BUILDING_LORE[btype])
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
 		IronTheme.BG_VOID if is_locked else IronTheme.BG_INSET,
 		IronTheme.BORDER_SUBTLE if is_locked else IronTheme.BORDER_STRONG,

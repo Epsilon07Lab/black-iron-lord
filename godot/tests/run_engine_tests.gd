@@ -6,6 +6,8 @@ const H = preload("res://scripts/engine/hex_map.gd")
 const E = preload("res://scripts/engine/economy.gd")
 const M = preload("res://scripts/engine/military.gd")
 const F = preload("res://scripts/engine/factions.gd")
+const Events = preload("res://scripts/content/events_data.gd")
+const History = preload("res://scripts/content/chronicle_templates.gd")
 var checks = 0
 var failures = 0
 var actions = {}
@@ -41,9 +43,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON from the TypeScript engine, accumulated monthly.
+	# SHA-256 of sorted compact JSON accumulated monthly (current engine + hidden event chains baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "5c953c0e787f32012f419288bab25592d1feafc45940abae976413cbc4ec15d8"
+	var expected = "e59d1d8d1c44064af848348b0f4a6bb048b45a8ae224e728f2c26fc0e9fb540c"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -356,8 +358,35 @@ func _events():
 	for c in event.choices:
 		if not c.get("requiresMinArmySize"):
 			s = _run(s,{"type":"RESOLVE_EVENT","choiceId":c.id})
-			_check(event.id in s.seenEventIds and c.outcome.summaryText in str(_month(s).chronicles[0].ledger.eventSummaries),"event log")
+			_check(event.id in s.seenEventIds and "flag:dusk_sanctuary" in s.seenEventIds and c.outcome.summaryText in str(_month(s).chronicles[0].ledger.eventSummaries),"event log")
 			break
+	# 隐藏事件触发与断契移除人物回归断言
+	var hs = _game()
+	hs.turn = 10
+	hs.roster.append(Events.get_tavern_character_pool()[7]) # 奥兰多·所罗门
+	var h_picked = Events.pick_month_event(hs, func(): return 0.1)
+	_check(h_picked != null and h_picked.id == "hid_split_ring_whisper", "hidden event trigger")
+	var ds = _empire()
+	var sebastian = null
+	for ch in Events.get_tavern_character_pool():
+		if ch.id == "tavern_general_sebastian":
+			sebastian = ch
+			break
+	ds.roster.append(sebastian)
+	ds.legions[0].commanderId = "tavern_general_sebastian"
+	ds.districts[0].governorId = "tavern_general_sebastian"
+	ds.empire.governors.append({"id":"gov-manor","districtId":"manor","characterId":"tavern_general_sebastian","policy":"balanced","autonomy":40})
+	ds.pendingEvent = {"id":"hid_test_pact","title":"暗契","category":"politics","description":"","seasonTag":"",
+		"choices":[{"id":"pact","label":"","hint":"","outcome":{"removeCharacterId":"tavern_general_sebastian","storyFlag":"flag:dark_pact","summaryText":"暗门开启"}}]}
+	ds = _run(ds, {"type":"RESOLVE_EVENT","choiceId":"pact"})
+	_check("flag:dark_pact" in ds.seenEventIds and ds.roster.is_empty() and ds.legions[0].commanderId == null and ds.districts[0].governorId == null and ds.empire.governors.is_empty(), "remove character cleanup")
+	_check(T.deserialize_game_state(T.serialize_game_state(ds)) == ds, "hidden flag save compat")
+	ds.turn = 6
+	var marg = History.build_deterministic_chronicle(ds, ds.previewLedger)
+	_check("卷末密注：" in marg.body, "hidden marginalia")
+	ds.seenEventIds.append("flag:chain_dragon_covenant")
+	var ep = History.build_ending_epilogue(ds, "world_hegemony_victory")
+	_check("【密档补遗】" in ep.epilogue, "hidden epilogue addendum")
 	s = _game()
 	s.pendingEvent = {"id":"risk","title":"遇刺","category":"politics","description":"","seasonTag":"",
 		"choices":[{"id":"c","label":"","hint":"","cost":{"gold":20},"outcome":{"assassinationRisk":1,"summaryText":"领主遇刺"}}]}

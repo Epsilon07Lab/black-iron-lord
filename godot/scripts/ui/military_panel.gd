@@ -279,6 +279,10 @@ func _rebuild() -> void:
 			rrow.add_theme_constant_override("separation", 5)
 			var nlbl := IronTheme.make_label("%s · %s（%s）" % [str(c.get("name", "")), str(c.get("title", "")), str(c.get("trait", ""))], 11, IronTheme.INK_BODY)
 			nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var bio := str(c.get("bio", ""))
+			if not bio.is_empty():
+				nlbl.mouse_filter = Control.MOUSE_FILTER_PASS
+				nlbl.tooltip_text = bio
 			rrow.add_child(nlbl)
 			rrow.add_child(IronTheme.make_badge("统%d 政%d 交%d" % [int(c.get("command", 0)), int(c.get("stewardship", 0)), int(c.get("diplomacy", 0))]))
 			var inj := int(c.get("injuredMonthsLeft", 0))

@@ -412,7 +412,23 @@ static func _resolve(s,id):
 		s.tavernCandidates = s.tavernCandidates.filter(func(c): return c.id!=o.grantCharacter.id)
 	s.pendingEvent = null
 	if event.id not in s.seenEventIds: s.seenEventIds.append(event.id)
+	var story_flag = o.get("storyFlag", "")
+	if story_flag is String and not story_flag.is_empty() and story_flag not in s.seenEventIds:
+		s.seenEventIds.append(story_flag)
 	var message = "事件："+event.title+"，"+o.summaryText
+	var remove_id = o.get("removeCharacterId", "")
+	if remove_id is String and not remove_id.is_empty():
+		var departed = C.lookup(s.roster, remove_id)
+		if not departed.is_empty():
+			s.roster.erase(departed)
+			for l in s.legions:
+				if l.get("commanderId") == remove_id:
+					l.commanderId = null
+			for d in s.districts:
+				if d.get("governorId") == remove_id:
+					d.governorId = null
+			s.empire.governors = s.empire.governors.filter(func(g): return g.get("characterId") != remove_id)
+			message += "，" + str(departed.get("name", "")) + "怒而拂袖离去"
 	var risk = o.get("assassinationRisk",0)*(0.8 if s.empire.activeDecree=="arcane_inquisition" else 1.0)
 	if risk and C.roll(s)<risk:
 		if not s.heir.registered: _finish(s,"halt_defeat")

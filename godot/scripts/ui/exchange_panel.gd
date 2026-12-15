@@ -14,6 +14,7 @@ const TRADABLE_RESOURCES: Array[String] = [
 
 var _state: Dictionary = {}
 var _selected_stock: String = ""
+var _trade_qty: int = 10
 var _content: VBoxContainer
 
 
@@ -57,9 +58,32 @@ func _rebuild() -> void:
 	header.add_child(title)
 	header.add_child(IronTheme.make_badge("国库 %d 金" % gold, "bronze"))
 	_content.add_child(header)
+	_content.add_child(_build_portfolio_summary())
 
 	_content.add_child(_build_stock_section(ex_lv, gold))
 	_content.add_child(_build_market_section(gold))
+
+
+func _build_portfolio_summary() -> Label:
+	var value := 0
+	var cost := 0
+	var held := 0
+	for sid_var in GameConstants.STOCK_ORDER:
+		var st := _stock_state(str(sid_var))
+		var sh := int(st.get("shares", 0))
+		if sh <= 0:
+			continue
+		held += 1
+		value += sh * int(st.get("price", 0))
+		cost += sh * int(st.get("avgCost", 0))
+	var month := int(_state.get("month", 3))
+	var next_q := month + posmod(3 - month % 3, 3)
+	var div_total := int(EconomyEngine.compute_quarterly_dividends(_state).total)
+	if held == 0:
+		return IronTheme.make_label("尚未持股。股价按月随战事、季节与行业景气涨跌，季末（3/6/9/12 月）按持仓派发分红。", 11, IronTheme.INK_SECONDARY, false, true)
+	var pnl := value - cost
+	var txt := "持有 %d 只 · 市值 %d 金 · 浮盈 %s 金 · %d月末预计分红 %d 金" % [held, value, IronTheme.fmt_signed(float(pnl)), next_q, div_total]
+	return IronTheme.make_label(txt, 12, IronTheme.delta_color(float(pnl)), true, true)
 
 
 func _stock_state(sid: String) -> Dictionary:
@@ -201,33 +225,52 @@ func _build_stock_detail(sid: String, ex_lv: int, gold: int) -> VBoxContainer:
 		info = "持 %d 股 · 均价 %d 金 · 浮盈 %s 金 ｜ %s" % [shares, avg_cost, IronTheme.fmt_signed(float((price - avg_cost) * shares)), info]
 	box.add_child(IronTheme.make_label(info, 11, IronTheme.INK_BODY, false, true))
 
+	# 交易行：自选股数 + 买入/卖出，另留一键清仓
 	var trade := HBoxContainer.new()
 	trade.add_theme_constant_override("separation", 6)
 	box.add_child(trade)
-	for n in [5, 20]:
-		var q := EconomyEngine.quote_stock_trade(_state, sid, "buy", n)
-		var cost := int(q.get("netGold", 999999))
-		var b := Button.new()
-		b.text = "买 %d 股 · %d金" % [n, cost]
-		b.disabled = ex_lv <= 0 or shares + n > GameConstants.STOCK_MAX_SHARES or gold < cost
-		b.tooltip_text = "股价 %d→%d 金（单只上限 %d 股）" % [int(q.get("startPrice", price)), int(q.get("endPrice", price)), GameConstants.STOCK_MAX_SHARES]
-		IronTheme.style_button(b, "moss", true)
-		b.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "buy", "shares": n}))
-		trade.add_child(b)
+	trade.add_child(IronTheme.make_label("股数", 11, IronTheme.INK_SECONDARY))
+	var qty := SpinBox.new()
+	qty.min_value = 1
+	qty.max_value = GameConstants.STOCK_MAX_SHARES
+	qty.step = 1
+	qty.value = clampi(_trade_qty, 1, GameConstants.STOCK_MAX_SHARES)
+	qty.custom_minimum_size = Vector2(86, 0)
+	trade.add_child(qty)
+	var b_buy := Button.new()
+	IronTheme.style_button(b_buy, "moss", true)
+	trade.add_child(b_buy)
+	var b_sell := Button.new()
+	IronTheme.style_button(b_sell, "default", true)
+	trade.add_child(b_sell)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	trade.add_child(sp)
-	for spec in [[5, false], [shares, true]]:
-		var n := int(spec[0])
-		var all := bool(spec[1])
-		var q := EconomyEngine.quote_stock_trade(_state, sid, "sell", maxi(1, n))
-		var b := Button.new()
-		b.text = ("清仓 · 得%d金" if all else "卖 5 股 · 得%d金") % int(q.get("netGold", 0)) if shares >= maxi(1, n) else ("清仓" if all else "卖 5 股")
-		b.disabled = ex_lv <= 0 or shares <= 0 or shares < n
-		b.tooltip_text = "卖出 %d 股，扣印花税 %d 金" % [maxi(1, n), int(q.get("feeGold", 0))]
-		IronTheme.style_button(b, "default", true)
-		b.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": n}))
-		trade.add_child(b)
+	var b_all := Button.new()
+	var q_all := EconomyEngine.quote_stock_trade(_state, sid, "sell", maxi(1, shares))
+	b_all.text = ("清仓 · 得%d金" % int(q_all.get("netGold", 0))) if shares > 0 else "清仓"
+	b_all.disabled = ex_lv <= 0 or shares <= 0
+	b_all.tooltip_text = "卖出全部 %d 股，扣印花税 %d 金" % [shares, int(q_all.get("feeGold", 0))]
+	IronTheme.style_button(b_all, "ghost", true)
+	b_all.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": shares}))
+	trade.add_child(b_all)
+
+	var refresh := func(v: float) -> void:
+		var n := int(v)
+		_trade_qty = n
+		var qb := EconomyEngine.quote_stock_trade(_state, sid, "buy", n)
+		var cost := int(qb.get("netGold", 999999))
+		b_buy.text = "买入 · %d金" % cost
+		b_buy.disabled = ex_lv <= 0 or shares + n > GameConstants.STOCK_MAX_SHARES or gold < cost
+		b_buy.tooltip_text = "买入 %d 股，股价 %d→%d 金（单只上限 %d 股）" % [n, int(qb.get("startPrice", price)), int(qb.get("endPrice", price)), GameConstants.STOCK_MAX_SHARES]
+		var qs := EconomyEngine.quote_stock_trade(_state, sid, "sell", n)
+		b_sell.text = "卖出 · 得%d金" % int(qs.get("netGold", 0)) if shares >= n else "卖出"
+		b_sell.disabled = ex_lv <= 0 or shares < n
+		b_sell.tooltip_text = "卖出 %d 股，扣印花税 %d 金" % [n, int(qs.get("feeGold", 0))] if shares >= n else "持股不足 %d 股" % n
+	refresh.call(qty.value)
+	qty.value_changed.connect(refresh)
+	b_buy.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "buy", "shares": int(qty.value)}))
+	b_sell.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": int(qty.value)}))
 	return box
 
 

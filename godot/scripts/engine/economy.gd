@@ -451,6 +451,12 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("垦殖安民")
 				eligible = not (season == "autumn" and int(market.get("food", 100)) <= 85)
 			"maritime_trade":
+				if season == "summer":
+					pct_delta += 3.0
+					reasons.append("夏季航运旺季")
+				elif season == "winter":
+					pct_delta -= 3.0
+					reasons.append("冬季封港")
 				if trade_pacts > 0:
 					pct_delta += float(mini(4, trade_pacts)) * 3.5
 					reasons.append("多国通商畅行")
@@ -496,6 +502,9 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("魔材供给短缺")
 					eligible = false
 			"iron_mining":
+				if season == "spring":
+					pct_delta += 3.0
+					reasons.append("开春动工")
 				if expanded:
 					pct_delta += 7.0
 					reasons.append("开拓新区块")
@@ -515,6 +524,18 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					pct_delta -= 6.0
 					reasons.append("拆建缩减")
 					eligible = false
+
+		# 行业景气周期：按回合推进的三角波（只用整数取模与四则运算，不消耗随机数）
+		var period := int(def.get("cycleMonths", 0))
+		if period >= 2:
+			var phase := posmod(cur_turn + int(def.get("cycleOffset", 0)), period)
+			var tri := 1.0 - 4.0 * absf(float(phase) / float(period) - 0.5)
+			var cyc := float(def.get("cycleAmp", 0)) * tri
+			pct_delta += cyc
+			if cyc >= 2.5:
+				reasons.append("行业景气上行")
+			elif cyc <= -2.5:
+				reasons.append("行业景气回落")
 
 		pct_delta = clampf(pct_delta, -25.0, 28.0)
 		var next_p := clampi(roundi(float(cur_p) * (1.0 + pct_delta / 100.0)), int(def.minPrice), int(def.maxPrice))

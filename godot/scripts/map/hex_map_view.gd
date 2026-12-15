@@ -698,20 +698,23 @@ func _build_ui() -> void:
 	tb.add_child(_btn_world)
 
 	var btn_zin := Button.new()
-	btn_zin.text = "放大 +"
-	IronTheme.style_button(btn_zin, "default", true)
+	btn_zin.text = "+"
+	btn_zin.tooltip_text = "放大（也可用鼠标滚轮）"
+	IronTheme.style_button(btn_zin, "ghost", true)
 	btn_zin.pressed.connect(func() -> void: _canvas.adjust_zoom(1.18))
 	tb.add_child(btn_zin)
 
 	var btn_zout := Button.new()
-	btn_zout.text = "缩小 -"
-	IronTheme.style_button(btn_zout, "default", true)
+	btn_zout.text = "−"
+	btn_zout.tooltip_text = "缩小（也可用鼠标滚轮）"
+	IronTheme.style_button(btn_zout, "ghost", true)
 	btn_zout.pressed.connect(func() -> void: _canvas.adjust_zoom(1.0 / 1.18))
 	tb.add_child(btn_zout)
 
 	var btn_reset := Button.new()
-	btn_reset.text = "居中重置"
-	IronTheme.style_button(btn_reset, "default", true)
+	btn_reset.text = "⟲"
+	btn_reset.tooltip_text = "居中并重置缩放"
+	IronTheme.style_button(btn_reset, "ghost", true)
 	btn_reset.pressed.connect(_on_reset_view)
 	tb.add_child(btn_reset)
 
@@ -792,8 +795,8 @@ func _build_ui() -> void:
 func _update_mode_buttons() -> void:
 	if _btn_regional == null or _btn_world == null:
 		return
-	IronTheme.style_button(_btn_regional, "primary" if _map_mode == "regional" else "default", true)
-	IronTheme.style_button(_btn_world, "primary" if _map_mode == "world" else "default", true)
+	IronTheme.style_button(_btn_regional, "selected" if _map_mode == "regional" else "default", true)
+	IronTheme.style_button(_btn_world, "selected" if _map_mode == "world" else "default", true)
 
 
 func _set_map_mode(mode: String) -> void:
@@ -1050,8 +1053,6 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 
 		var org := int(active_legion.get("organization", 100))
 		var forced := bool(active_legion.get("forcedMarch", false))
-		var org_variant := "rust" if forced or org < 60 else ("amber" if org < 90 else "moss")
-		_legion_box.add_child(IronTheme.make_badge("组织度 %d%%%s" % [org, " · 急行军" if forced else ""], org_variant))
 
 		var race_key := str(_state.get("race", "human"))
 		var fm_cost := MilitaryEngine.get_forced_march_org_cost(race_key)
@@ -1059,12 +1060,13 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 		btn_fm.text = "已急行军" if forced else "急行军 +%d" % GameConstants.FORCED_MARCH_BONUS_MOVES
 		var has_size := int(active_legion.get("size", 0)) > 0
 		btn_fm.disabled = forced or not has_size or org < GameConstants.FORCED_MARCH_MIN_ORG
+		var org_tip := "当前组织度 %d%%\n" % org
 		if forced:
-			btn_fm.tooltip_text = "本月已执行急行军，下月休整后恢复"
+			btn_fm.tooltip_text = org_tip + "本月已执行急行军，下月休整后恢复"
 		elif org < GameConstants.FORCED_MARCH_MIN_ORG:
-			btn_fm.tooltip_text = "组织度不足 %d%%，无法急行军" % GameConstants.FORCED_MARCH_MIN_ORG
+			btn_fm.tooltip_text = org_tip + "组织度不足 %d%%，无法急行军" % GameConstants.FORCED_MARCH_MIN_ORG
 		else:
-			btn_fm.tooltip_text = "本月机动 +%d，组织度 -%d%%；当月遇伏惩罚升至 -30%% 且遭袭防御 -20%%" % [GameConstants.FORCED_MARCH_BONUS_MOVES, fm_cost]
+			btn_fm.tooltip_text = org_tip + "本月机动 +%d，组织度 -%d%%；当月遇伏惩罚升至 -30%% 且遭袭防御 -20%%" % [GameConstants.FORCED_MARCH_BONUS_MOVES, fm_cost]
 		IronTheme.style_button(btn_fm, "amber" if not forced else "default", true)
 		var lid_fm := str(active_legion.get("id", ""))
 		btn_fm.pressed.connect(func() -> void:

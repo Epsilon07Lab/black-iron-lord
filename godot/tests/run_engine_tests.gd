@@ -45,9 +45,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 stock price history baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 stock history + sector cycle baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "cff8fdb5d1074fa8f39823d10fcadec99a329225c51aa402d6426abe06e42dc1"
+	var expected = "7e40be6a4576283058c8517ea3409eee06f11d3faada3135d123ea38086748b9"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -224,6 +224,12 @@ func _economy():
 		hist_s.pendingEvent = null
 		hist_s = _month(hist_s)
 	_check(hist_s.stocks.iron_arms.history.size() == C.STOCK_HISTORY_MONTHS,"stock history capped")
+	var calm_moving := true
+	for sid in C.STOCK_ORDER:
+		var distinct := {}
+		for v in hist_s.stocks[sid].history: distinct[int(v)] = true
+		if distinct.size() < 3: calm_moving = false
+	_check(calm_moving,"peacetime sector cycles keep every stock moving")
 	ex_s.month = 6
 	ex_s.season = "summer"
 	ex_s.stocks.iron_arms.dividendEligible = true

@@ -70,7 +70,7 @@
 - `const TERRAIN_PURSUIT_MULT: Dictionary` — 各地形对骑兵追击伤亡加成的系数
 - `const FORCED_MARCH_BONUS_MOVES: int = 2`、`const FORCED_MARCH_DEFAULT_ORG_COST: int = 35`、`const FORCED_MARCH_MIN_ORG: int = 20`、`const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30`、`const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20`
 - `const BUILDING_DEFS: Dictionary` — 19 种建筑完整定义（含 `stock_exchange` 黑铁交易所）
-- `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`、`const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`
+- `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`（含 `cycleMonths` / `cycleOffset` / `cycleAmp` 行业景气周期参数）、`const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`
 - `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
 - `const NODE_YIELDS: Dictionary` — 资源点产出定义
 - `const STAGE_DEFS: Dictionary` — 5 阶段定义（`maxLegions`, `maxDistricts`, `nextRequirements` 等）

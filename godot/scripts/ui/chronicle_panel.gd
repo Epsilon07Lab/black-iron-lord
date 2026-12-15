@@ -3,13 +3,11 @@ extends PanelContainer
 
 # ============================================================================
 # 《黑铁领主》V0.3.0 右侧常驻皇家编年史与月度收支流水面板
-# - 本月预计收支摘要、预警、已执行政令、上月列强动向
+# - 本月预警、已执行政令、上月列强动向（资源净额见顶栏）
 # - 可滚动皇家编年史（离线/AI 来源徽章 + 手动触发 AI 润色按钮）
 # ============================================================================
 
 signal polish_entry_requested(entry: Dictionary)
-
-const PREVIEW_KEYS: Array[String] = ["gold", "food", "wood", "stone", "metal", "weapons"]
 
 var _preview_box: VBoxContainer
 var _feed_count_lbl: Label
@@ -65,44 +63,22 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 		return
 
 	var ledger: Dictionary = state.get("previewLedger", {})
-	var net_map: Dictionary = ledger.get("net", {})
 	var turn_actions: Array = state.get("turnActions", [])
 	var last_world_moves: Array = state.get("lastWorldMoves", [])
 	var chronicles: Array = state.get("chronicles", [])
 
-	# 1. 重建本月预计流水
+	# 1. 重建本月动态
 	IronTheme.clear_children(_preview_box)
 	var ph := HBoxContainer.new()
-	var plbl := IronTheme.make_label("本月预计流水", 12, IronTheme.INK_PRIMARY, true)
+	var plbl := IronTheme.make_label("本月动态", 12, IronTheme.INK_PRIMARY, true)
 	plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ph.add_child(plbl)
 	ph.add_child(IronTheme.make_badge("%d年%d月 · 第%d月" % [int(state.get("year", 1952)), int(state.get("month", 3)), int(state.get("turn", 1))]))
 	_preview_box.add_child(ph)
-
-	var pgrid := GridContainer.new()
-	pgrid.columns = 2
-	pgrid.add_theme_constant_override("h_separation", 8)
-	pgrid.add_theme_constant_override("v_separation", 2)
-	for key in PREVIEW_KEYS:
-		var net := float(net_map.get(key, 0.0))
-		var kv := _make_kv("%s净额" % IronTheme.res_short(key), IronTheme.fmt_signed(net), IronTheme.delta_color(net))
-		if key == "gold":
-			var gb_tip := IronTheme.format_gold_breakdown_tooltip(ledger)
-			if not gb_tip.is_empty():
-				kv.mouse_filter = Control.MOUSE_FILTER_PASS
-				kv.tooltip_text = gb_tip
-		pgrid.add_child(kv)
-	var pg := float(ledger.get("populationGrowth", 0))
-	pgrid.add_child(_make_kv("人口净增", "%s/月" % IronTheme.fmt_signed(pg), IronTheme.delta_color(pg)))
+	# 资源净额已在顶栏显示，这里只补顶栏没有的治安变动
 	var od := float(ledger.get("orderDelta", 0))
-	pgrid.add_child(_make_kv("治安变动", IronTheme.fmt_signed(od), IronTheme.delta_color(od)))
-	_preview_box.add_child(pgrid)
-	var gb_compact := IronTheme.format_gold_breakdown_compact(ledger)
-	if not gb_compact.is_empty():
-		var gbl := IronTheme.make_label(gb_compact, 10, IronTheme.INK_MUTED, false, true)
-		gbl.mouse_filter = Control.MOUSE_FILTER_PASS
-		gbl.tooltip_text = IronTheme.format_gold_breakdown_tooltip(ledger)
-		_preview_box.add_child(gbl)
+	if absf(od) >= 1.0:
+		_preview_box.add_child(IronTheme.make_label("治安 %s/月" % IronTheme.fmt_signed(od), 11, IronTheme.delta_color(od)))
 
 	var alerts: Array = ledger.get("alerts", [])
 	if alerts.size() > 0:
@@ -193,13 +169,3 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 
 		cv.add_child(foot)
 		_feed_list.add_child(card)
-
-
-func _make_kv(k: String, v: String, col: Color) -> HBoxContainer:
-	var hb := HBoxContainer.new()
-	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var kl := IronTheme.make_label(k, 11, IronTheme.INK_SECONDARY)
-	kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hb.add_child(kl)
-	hb.add_child(IronTheme.make_label(v, 11, col, true))
-	return hb

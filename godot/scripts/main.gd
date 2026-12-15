@@ -26,6 +26,7 @@ var _desk_root: VBoxContainer
 var _top_bar: TopBar
 var _nav_buttons_box: VBoxContainer
 var _nav_summary_box: VBoxContainer
+var _nav_advice_box: VBoxContainer
 var _hex_map_view: HexMapView
 var _territory_panel: TerritoryPanel
 var _exchange_panel: ExchangePanel
@@ -113,6 +114,13 @@ func _build_root_layout() -> void:
 	_nav_buttons_box = VBoxContainer.new()
 	_nav_buttons_box.add_theme_constant_override("separation", 5)
 	nav_v.add_child(_nav_buttons_box)
+
+	nav_v.add_child(HSeparator.new())
+
+	# 本月建议：把推进下月前的提醒常驻出来，告诉玩家下一步点哪里
+	_nav_advice_box = VBoxContainer.new()
+	_nav_advice_box.add_theme_constant_override("separation", 6)
+	nav_v.add_child(_nav_advice_box)
 
 	var nav_sp := Control.new()
 	nav_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -377,6 +385,7 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	IronTheme.clear_children(_nav_buttons_box)
 	IronTheme.clear_children(_nav_summary_box)
 	_nav_buttons_by_id.clear()
+	_rebuild_nav_advice(st)
 
 	var owned_hexes := 0
 	for h_var in st.get("hexes", []):
@@ -433,6 +442,59 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	_nav_summary_box.add_child(IronTheme.make_label("爵位：%s" % str((WorldLore.STAGE_LORE.get(stage_key, {}) as Dictionary).get("title", stage_key)), 11, IronTheme.INK_SECONDARY))
 	var heir_txt := str(heir.get("name", "")) if bool(heir.get("registered", false)) else "未册封（高危）"
 	_nav_summary_box.add_child(IronTheme.make_label("继承人：%s" % heir_txt, 11, IronTheme.MOSS_BRIGHT if bool(heir.get("registered", false)) else IronTheme.RUST_BRIGHT, false, true))
+
+
+func _rebuild_nav_advice(st: Dictionary) -> void:
+	IronTheme.clear_children(_nav_advice_box)
+	_nav_advice_box.add_child(IronTheme.make_label("本月建议", 12, IronTheme.BRONZE_BRIGHT, true))
+	var reminders := ActionPreview.collect_end_month_reminders(st)
+	if reminders.is_empty():
+		_nav_advice_box.add_child(IronTheme.make_label("诸事妥当，可以点右上角「推进下月」。", 11, IronTheme.MOSS_BRIGHT, false, true))
+		return
+	for i in range(mini(3, reminders.size())):
+		var r: Dictionary = reminders[i]
+		var sev := str(r.get("severity", "info"))
+		var col := IronTheme.RUST_BRIGHT if sev == "danger" else (IronTheme.AMBER if sev == "warning" else IronTheme.INK_SECONDARY)
+		var btn := Button.new()
+		btn.text = "%s ›" % str(r.get("title", ""))
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		btn.tooltip_text = str(r.get("detail", ""))
+		IronTheme.style_button(btn, "ghost", true)
+		btn.add_theme_color_override("font_color", col)
+		var tab_id := str(r.get("tab", ""))
+		btn.pressed.connect(func() -> void:
+			if not tab_id.is_empty():
+				_set_active_tab(tab_id)
+		)
+		_nav_advice_box.add_child(btn)
+	if reminders.size() > 3:
+		_nav_advice_box.add_child(IronTheme.make_label("另有 %d 项，推进下月时一并列出" % (reminders.size() - 3), 10, IronTheme.INK_MUTED, false, true))
+
+
+func _notify_stock_month(prev: Dictionary, next: Dictionary) -> void:
+	# 月末行情播报：持仓或交易所已开市时，提示大幅涨跌与分红到账
+	if EconomyEngine.get_stock_exchange_level(next) <= 0:
+		return
+	var next_stocks: Dictionary = next.get("stocks", {}) if next.get("stocks", {}) is Dictionary else {}
+	var moves: Array[String] = []
+	for sid_var in GameConstants.STOCK_ORDER:
+		var sid := str(sid_var)
+		var st: Variant = next_stocks.get(sid, {})
+		if not (st is Dictionary):
+			continue
+		var chg := int((st as Dictionary).get("changePct", 0))
+		if absi(chg) >= 10:
+			moves.append("%s %s%%" % [str((GameConstants.STOCK_DEFS[sid] as Dictionary).name), IronTheme.fmt_signed(float(chg))])
+	var gb: Dictionary = (prev.get("previewLedger", {}) as Dictionary).get("goldBreakdown", {})
+	var div_g := int((gb.get("income", {}) as Dictionary).get("dividends", 0))
+	var parts: Array[String] = []
+	if not moves.is_empty():
+		parts.append("大幅波动：" + "、".join(moves))
+	if div_g > 0:
+		parts.append("季末分红到账 %d 金" % div_g)
+	if not parts.is_empty():
+		_push_toast("info", "交易所 · " + "；".join(parts))
 
 
 func _exchange_nav_tail(st: Dictionary) -> String:
@@ -546,6 +608,8 @@ func _dispatch_player_action(action: Dictionary) -> void:
 		_push_toast("info", notice)
 
 	var act_type := str(action.get("type", ""))
+	if act_type == "END_MONTH":
+		_notify_stock_month(current, next_state)
 	var next_reports: Array = next_state.get("battleReports", []) if next_state.get("battleReports", []) is Array else []
 	_play_action_sfx(act_type, action, current, next_state, prev_report_count, next_reports)
 	if next_reports.size() > prev_report_count:

@@ -32,7 +32,8 @@ const BUILDING_ORDER: Array[String] = [
 
 var _state: Dictionary = {}
 var _selected_district_id: String = ""
-var _catalog_open: bool = true
+var _catalog_open: bool = false
+var _show_locked: bool = false
 var _category_filter: String = "all"
 var _confirm_demolish_id: String = ""
 
@@ -159,7 +160,7 @@ func _rebuild() -> void:
 		var tbtn := Button.new()
 		tbtn.text = str(tdef.name)
 		tbtn.tooltip_text = str(tdef.summary)
-		IronTheme.style_button(tbtn, "primary" if cur_tax_lv == lv_key else "default", true)
+		IronTheme.style_button(tbtn, "selected" if cur_tax_lv == lv_key else "default", true)
 		tbtn.pressed.connect(func() -> void: action_requested.emit({"type": "SET_TAX_POLICY", "level": lv_key, "warTax": cur_war_tax}))
 		tax_row.add_child(tbtn)
 	var wbtn := Button.new()
@@ -186,7 +187,7 @@ func _rebuild() -> void:
 		var max_b := int(d.get("maxBuildings", 6))
 		var btn := Button.new()
 		btn.text = "%s · %s (%d/%d)" % [str(d.get("name", "")), kind_str, b_cnt, max_b]
-		IronTheme.style_button(btn, "primary" if is_act else "default", true)
+		IronTheme.style_button(btn, "selected" if is_act else "default", true)
 		btn.pressed.connect(func() -> void:
 			_selected_district_id = did
 			_confirm_demolish_id = ""
@@ -262,13 +263,13 @@ func _rebuild() -> void:
 
 		# 5. 五大类建筑目录
 		var toggle_btn := Button.new()
-		toggle_btn.text = "收起蓝图" if _catalog_open else "展开五大类 18 种建筑蓝图"
-		IronTheme.style_button(toggle_btn, "default", true)
+		toggle_btn.text = "收起蓝图" if _catalog_open else "展开建筑蓝图"
+		IronTheme.style_button(toggle_btn, "default" if _catalog_open else "moss", true)
 		toggle_btn.pressed.connect(func() -> void:
 			_catalog_open = not _catalog_open
 			_rebuild()
 		)
-		var cat_sec := IronTheme.make_section("在「%s」兴建新建筑（五大类建筑目录）" % str(active_dist.get("name", "")), toggle_btn)
+		var cat_sec := IronTheme.make_section("在「%s」兴建新建筑" % str(active_dist.get("name", "")), toggle_btn)
 		var cat_body: VBoxContainer = cat_sec["body"]
 		if _catalog_open:
 			var filter_row := HFlowContainer.new()
@@ -277,7 +278,7 @@ func _rebuild() -> void:
 			for cat in CATEGORY_ORDER:
 				var fbtn := Button.new()
 				fbtn.text = "全部 %d 种建筑" % BUILDING_ORDER.size() if cat == "all" else str(WorldLore.BUILDING_CATEGORY_LABELS.get(cat, cat))
-				IronTheme.style_button(fbtn, "primary" if _category_filter == cat else "default", true)
+				IronTheme.style_button(fbtn, "selected" if _category_filter == cat else "default", true)
 				fbtn.pressed.connect(func() -> void:
 					_category_filter = cat
 					_rebuild()
@@ -291,13 +292,28 @@ func _rebuild() -> void:
 			catalog_grid.add_theme_constant_override("v_separation", 8)
 			cat_body.add_child(catalog_grid)
 
+			var hidden_locked := 0
 			for btype in BUILDING_ORDER:
 				if not GameConstants.BUILDING_DEFS.has(btype):
 					continue
 				var bdef: Dictionary = GameConstants.BUILDING_DEFS[btype]
 				if _category_filter != "all" and str(bdef.get("category", "")) != _category_filter:
 					continue
+				if not _show_locked and not _catalog_lock_reason(active_dist, bdef, built_types, current_stage_order).is_empty():
+					hidden_locked += 1
+					continue
 				catalog_grid.add_child(_make_catalog_card(active_dist, bdef, built_types, current_stage_order))
+			if catalog_grid.get_child_count() == 0:
+				cat_body.add_child(IronTheme.make_label("本区块暂无可建建筑（槽位已满或尚未解锁）。", 11, IronTheme.INK_MUTED, false, true))
+			if hidden_locked > 0 or _show_locked:
+				var lock_btn := Button.new()
+				lock_btn.text = "隐藏暂不可建的建筑" if _show_locked else "另有 %d 种建筑暂不可建，点击查看解锁条件" % hidden_locked
+				IronTheme.style_button(lock_btn, "ghost", true)
+				lock_btn.pressed.connect(func() -> void:
+					_show_locked = not _show_locked
+					_rebuild()
+				)
+				cat_body.add_child(lock_btn)
 
 		_content.add_child(cat_sec["panel"])
 
@@ -425,7 +441,7 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 			for r_var in up_risks:
 				tip_parts.append("⚠ %s" % str(r_var))
 			btn_up.tooltip_text = "\n".join(tip_parts)
-			IronTheme.style_button(btn_up, "primary", true)
+			IronTheme.style_button(btn_up, "default", true)
 			btn_up.pressed.connect(func() -> void:
 				action_requested.emit({ "type": "UPGRADE_BUILDING", "districtId": district_id, "buildingId": slot_id })
 			)
@@ -447,36 +463,30 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 	return card
 
 
-func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: Dictionary, current_stage_order: int) -> PanelContainer:
+func _catalog_lock_reason(active_dist: Dictionary, bdef: Dictionary, built_types: Dictionary, current_stage_order: int) -> String:
 	var btype := str(bdef.get("type", ""))
 	var req_stage := str(bdef.get("requiredStage", "manor_lord"))
 	var req_stage_order := int((GameConstants.STAGE_DEFS.get(req_stage, {}) as Dictionary).get("order", 1))
 	var empire_est := bool((_state.get("empire", {}) as Dictionary).get("established", false))
-	var empire_locked := bool(bdef.get("requiresEmpire", false)) and not empire_est
-	var stage_locked := current_stage_order < req_stage_order
+	if bool(bdef.get("requiresEmpire", false)) and not empire_est:
+		return "需建立帝国"
+	if current_stage_order < req_stage_order:
+		return "需阶段：%s" % str((WorldLore.STAGE_LORE.get(req_stage, {}) as Dictionary).get("title", req_stage))
 	var req_bldg := str(bdef.get("requiredBuilding", "")) if bdef.get("requiredBuilding", null) != null else ""
-	var req_bldg_missing := not req_bldg.is_empty() and not built_types.has(req_bldg)
-
-	var dup_unique := false
+	if not req_bldg.is_empty() and not built_types.has(req_bldg):
+		return "需前置：%s" % str((GameConstants.BUILDING_DEFS.get(req_bldg, {}) as Dictionary).get("name", req_bldg))
 	if bool(bdef.get("uniquePerDistrict", false)):
 		for b_var in active_dist.get("buildings", []):
 			if str((b_var as Dictionary).get("type", "")) == btype:
-				dup_unique = true
-				break
-	var slots_full := (active_dist.get("buildings", []) as Array).size() >= int(active_dist.get("maxBuildings", 6))
+				return "每区块限建 1 座"
+	if (active_dist.get("buildings", []) as Array).size() >= int(active_dist.get("maxBuildings", 6)):
+		return "当前区块 6 槽已满"
+	return ""
 
-	var lock_reason := ""
-	if empire_locked:
-		lock_reason = "需建立帝国"
-	elif stage_locked:
-		lock_reason = "需阶段：%s" % str((WorldLore.STAGE_LORE.get(req_stage, {}) as Dictionary).get("title", req_stage))
-	elif req_bldg_missing:
-		lock_reason = "需前置：%s" % str((GameConstants.BUILDING_DEFS.get(req_bldg, {}) as Dictionary).get("name", req_bldg))
-	elif dup_unique:
-		lock_reason = "每区块限建 1 座"
-	elif slots_full:
-		lock_reason = "当前区块 6 槽已满"
 
+func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: Dictionary, current_stage_order: int) -> PanelContainer:
+	var btype := str(bdef.get("type", ""))
+	var lock_reason := _catalog_lock_reason(active_dist, bdef, built_types, current_stage_order)
 	var is_locked := not lock_reason.is_empty()
 	var cost: Dictionary = bdef.get("cost", {})
 	var affordable := IronTheme.can_afford(_state, cost)
@@ -528,7 +538,7 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 	var btn_build := Button.new()
 	btn_build.text = "兴建" if affordable else "资源不足"
 	btn_build.disabled = is_locked or not affordable
-	IronTheme.style_button(btn_build, "primary", true)
+	IronTheme.style_button(btn_build, "moss", true)
 	var did := str(active_dist.get("id", ""))
 	btn_build.pressed.connect(func() -> void:
 		action_requested.emit({ "type": "BUILD_BUILDING", "districtId": did, "buildingType": btype })

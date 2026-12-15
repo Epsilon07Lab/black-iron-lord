@@ -232,11 +232,11 @@ const STOCK_MAX_SHARES: int = 200
 const STOCK_HISTORY_MONTHS: int = 24
 
 const STOCK_DEFS: Dictionary = {
-	"iron_arms": {"id":"iron_arms","name":"弗利茨黑铁军工","sector":"军工","basePrice":40,"minPrice":14,"maxPrice":120,"desc":"承接列强战备与黑铁军械订单，战火愈烈行情愈高。"},
-	"grain_guild": {"id":"grain_guild","name":"丰穗粮商会","sector":"农粮","basePrice":25,"minPrice":9,"maxPrice":75,"desc":"掌控双陆谷仓与粮道，严冬缺粮时走强、秋收丰稔时回落。"},
-	"maritime_trade": {"id":"maritime_trade","name":"百舌海商联合","sector":"商贸","basePrice":35,"minPrice":12,"maxPrice":105,"desc":"仰赖多国通商与和平商路，最惧宣战断商与战争苛税。"},
-	"arcane_spire_co": {"id":"arcane_spire_co","name":"星辉魔导行会","sector":"魔导","basePrice":55,"minPrice":20,"maxPrice":165,"desc":"主营魔晶法器与秘术工坊，受抑魔肃清令与魔材短缺压制。"},
-	"iron_mining": {"id":"iron_mining","name":"寒铁矿业托拉斯","sector":"矿建","basePrice":30,"minPrice":11,"maxPrice":90,"desc":"专营采矿冶铁与大型土木基建，拓荒扩建潮中持续受益。"}
+	"iron_arms": {"id":"iron_arms","name":"弗利茨黑铁军工","sector":"军工","basePrice":40,"minPrice":14,"maxPrice":120,"cycleMonths":11,"cycleOffset":0,"cycleAmp":4,"desc":"承接列强战备与黑铁军械订单，战火愈烈行情愈高。"},
+	"grain_guild": {"id":"grain_guild","name":"丰穗粮商会","sector":"农粮","basePrice":25,"minPrice":9,"maxPrice":75,"cycleMonths":9,"cycleOffset":3,"cycleAmp":3,"desc":"掌控双陆谷仓与粮道，严冬缺粮时走强、秋收丰稔时回落。"},
+	"maritime_trade": {"id":"maritime_trade","name":"百舌海商联合","sector":"商贸","basePrice":35,"minPrice":12,"maxPrice":105,"cycleMonths":10,"cycleOffset":5,"cycleAmp":5,"desc":"仰赖多国通商与和平商路，最惧宣战断商与战争苛税。"},
+	"arcane_spire_co": {"id":"arcane_spire_co","name":"星辉魔导行会","sector":"魔导","basePrice":55,"minPrice":20,"maxPrice":165,"cycleMonths":13,"cycleOffset":7,"cycleAmp":6,"desc":"主营魔晶法器与秘术工坊，受抑魔肃清令与魔材短缺压制。"},
+	"iron_mining": {"id":"iron_mining","name":"寒铁矿业托拉斯","sector":"矿建","basePrice":30,"minPrice":11,"maxPrice":90,"cycleMonths":8,"cycleOffset":2,"cycleAmp":4,"desc":"专营采矿冶铁与大型土木基建，拓荒扩建潮中持续受益。"}
 }
 
 const TAX_LEVEL_ORDER: Array = ["low", "normal", "high", "extortion"]

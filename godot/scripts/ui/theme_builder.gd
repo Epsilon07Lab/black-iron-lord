@@ -304,6 +304,15 @@ static func style_button(btn: Button, variant: String = "default", compact: bool
 			btn.add_theme_stylebox_override("pressed", make_box(BG_INSET, BRONZE_DIM, 4, 1, pad_h, pad_v))
 			btn.add_theme_color_override("font_color", INK_SECONDARY)
 			btn.add_theme_color_override("font_hover_color", INK_PRIMARY)
+		"selected":
+			# 已选中的选项（税率档位、区块、筛选、地图模式）：表示状态而非待执行操作
+			btn.add_theme_stylebox_override("normal", make_box(BRONZE_SUBTLE, BRONZE, 4, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("hover", make_box(BRONZE_SUBTLE, BRONZE_BRIGHT, 4, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("pressed", make_box(BRONZE_SUBTLE, BRONZE_BRIGHT, 4, 1, pad_h, pad_v))
+			btn.add_theme_color_override("font_color", BRONZE_BRIGHT)
+			btn.add_theme_color_override("font_hover_color", BRONZE_BRIGHT)
+			btn.add_theme_color_override("font_pressed_color", BRONZE_BRIGHT)
+			btn.add_theme_font_override("font", get_font(true))
 		"nav":
 			btn.add_theme_stylebox_override("normal", make_box(Color(0, 0, 0, 0), BORDER_SUBTLE, 5, 1, 10, 8))
 			btn.add_theme_stylebox_override("hover", make_box(BG_ELEVATED, BORDER_STRONG, 5, 1, 10, 8))

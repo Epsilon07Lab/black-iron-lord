@@ -1,0 +1,563 @@
+extends Control
+
+# ============================================================================
+# 《黑铁领主》V0.3.0 主场景根控制器（挂载于 res://scenes/main.tscn）
+# - 协调 TitleScreen、战略指挥台（TopBar + 左导航 + 4 工作区 + ChroniclePanel）
+# - 协调 GameModals、SaveManager、AiChronicler 与 Toast 消息流
+# ============================================================================
+
+var _save_manager: SaveManager
+var _ai_chronicler: AiChronicler
+
+var _game_state: Variant = null
+var _last_config: Dictionary = {}
+var _active_tab: String = "map"
+var _selected_hex_id: String = ""
+var _selected_district_id: String = ""
+var _polishing_ids: Dictionary = {}
+var _saves_cache: Array = []
+
+var _title_screen: TitleScreen
+var _desk_root: VBoxContainer
+var _top_bar: TopBar
+var _nav_buttons_box: VBoxContainer
+var _nav_summary_box: VBoxContainer
+var _hex_map_view: HexMapView
+var _territory_panel: TerritoryPanel
+var _military_panel: MilitaryPanel
+var _empire_panel: EmpirePanel
+var _chronicle_panel: ChroniclePanel
+var _modals: GameModals
+var _toast_stack: VBoxContainer
+
+
+func _ready() -> void:
+	theme = IronTheme.build_theme()
+
+	_save_manager = SaveManager.new()
+	_ai_chronicler = AiChronicler.new()
+	add_child(_ai_chronicler)
+	_ai_chronicler.chronicle_polished.connect(_on_ai_chronicle_polished)
+	_ai_chronicler.connection_tested.connect(_on_ai_connection_tested)
+
+	_build_root_layout()
+	_refresh_saves()
+	_sync_screen_visibility()
+
+
+func _build_root_layout() -> void:
+	# 背景底板
+	var bg := Panel.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_DESK, IronTheme.BORDER_SUBTLE, 0, 0, 0, 0))
+	add_child(bg)
+
+	# 1. 标题页
+	_title_screen = TitleScreen.new()
+	_title_screen.start_game_requested.connect(_on_start_game)
+	_title_screen.load_save_requested.connect(_on_load_from_slot)
+	_title_screen.delete_save_requested.connect(_on_delete_slot)
+	_title_screen.open_ai_settings_requested.connect(func() -> void: _open_settings("ai"))
+	add_child(_title_screen)
+
+	# 2. 战略指挥台
+	_desk_root = VBoxContainer.new()
+	_desk_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_desk_root.add_theme_constant_override("separation", 0)
+	add_child(_desk_root)
+
+	_top_bar = TopBar.new()
+	_top_bar.end_month_requested.connect(func() -> void: _dispatch_player_action({ "type": "END_MONTH" }))
+	_top_bar.open_settings_requested.connect(func() -> void: _open_settings("saves"))
+	_desk_root.add_child(_top_bar)
+
+	var desk_body := HBoxContainer.new()
+	desk_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	desk_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	desk_body.add_theme_constant_override("separation", 0)
+	_desk_root.add_child(desk_body)
+
+	# 左侧导航与简报栏
+	var nav_rail := PanelContainer.new()
+	nav_rail.custom_minimum_size = Vector2(182, 0)
+	nav_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nav_rail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 0, 1, 8, 10))
+	desk_body.add_child(nav_rail)
+
+	var nav_v := VBoxContainer.new()
+	nav_v.add_theme_constant_override("separation", 10)
+	nav_rail.add_child(nav_v)
+
+	_nav_buttons_box = VBoxContainer.new()
+	_nav_buttons_box.add_theme_constant_override("separation", 5)
+	nav_v.add_child(_nav_buttons_box)
+
+	var nav_sp := Control.new()
+	nav_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nav_v.add_child(nav_sp)
+
+	nav_v.add_child(HSeparator.new())
+
+	_nav_summary_box = VBoxContainer.new()
+	_nav_summary_box.add_theme_constant_override("separation", 5)
+	nav_v.add_child(_nav_summary_box)
+
+	# 中央主工作区
+	var center_margin := MarginContainer.new()
+	center_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_margin.add_theme_constant_override("margin_left", 10)
+	center_margin.add_theme_constant_override("margin_right", 10)
+	center_margin.add_theme_constant_override("margin_top", 8)
+	center_margin.add_theme_constant_override("margin_bottom", 8)
+	desk_body.add_child(center_margin)
+
+	_hex_map_view = HexMapView.new()
+	_hex_map_view.hex_selected.connect(func(hid: String) -> void: _selected_hex_id = hid)
+	_hex_map_view.action_requested.connect(_dispatch_player_action)
+	_hex_map_view.jump_to_district.connect(func(did: String) -> void:
+		_selected_district_id = did
+		_set_active_tab("territory")
+	)
+	_hex_map_view.jump_to_military.connect(func() -> void: _set_active_tab("military"))
+	center_margin.add_child(_hex_map_view)
+
+	_territory_panel = TerritoryPanel.new()
+	_territory_panel.action_requested.connect(_dispatch_player_action)
+	_territory_panel.district_selected.connect(func(did: String) -> void: _selected_district_id = did)
+	_territory_panel.jump_to_map.connect(func() -> void: _set_active_tab("map"))
+	_territory_panel.jump_to_empire.connect(func() -> void: _set_active_tab("empire"))
+	center_margin.add_child(_territory_panel)
+
+	_military_panel = MilitaryPanel.new()
+	_military_panel.action_requested.connect(_dispatch_player_action)
+	_military_panel.locate_hex_requested.connect(func(hid: String) -> void:
+		_selected_hex_id = hid
+		_set_active_tab("map")
+	)
+	center_margin.add_child(_military_panel)
+
+	_empire_panel = EmpirePanel.new()
+	_empire_panel.action_requested.connect(_dispatch_player_action)
+	center_margin.add_child(_empire_panel)
+
+	# 右侧常驻编年史
+	_chronicle_panel = ChroniclePanel.new()
+	_chronicle_panel.polish_entry_requested.connect(_on_manual_polish_entry)
+	desk_body.add_child(_chronicle_panel)
+
+	# 3. 弹窗浮层
+	_modals = GameModals.new()
+	_modals.event_choice_selected.connect(func(cid: String) -> void:
+		_dispatch_player_action({ "type": "RESOLVE_EVENT", "choiceId": cid })
+	)
+	_modals.save_to_slot_requested.connect(_on_save_to_slot)
+	_modals.load_from_slot_requested.connect(_on_load_from_slot)
+	_modals.delete_slot_requested.connect(_on_delete_slot)
+	_modals.return_to_title_requested.connect(_on_return_to_title)
+	_modals.start_fresh_campaign_requested.connect(_on_start_fresh_campaign)
+	_modals.ai_config_saved.connect(_on_ai_config_saved)
+	_modals.ai_connection_test_requested.connect(func(cfg: Dictionary) -> void: _ai_chronicler.test_connection(cfg))
+	add_child(_modals)
+
+	# 4. 右下角 Toast 提示容器
+	var toast_anchor := MarginContainer.new()
+	toast_anchor.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	toast_anchor.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	toast_anchor.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	toast_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_anchor.add_theme_constant_override("margin_right", 18)
+	toast_anchor.add_theme_constant_override("margin_bottom", 18)
+	add_child(toast_anchor)
+
+	_toast_stack = VBoxContainer.new()
+	_toast_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_stack.add_theme_constant_override("separation", 6)
+	toast_anchor.add_child(_toast_stack)
+
+
+func _push_toast(kind: String, message: String) -> void:
+	if _toast_stack == null or message.strip_edges().is_empty():
+		return
+	while _toast_stack.get_child_count() >= 4:
+		var oldest := _toast_stack.get_child(0)
+		_toast_stack.remove_child(oldest)
+		oldest.queue_free()
+
+	var bg := IronTheme.BG_ELEVATED
+	var bd := IronTheme.BRONZE_BORDER
+	var fg := IronTheme.INK_PRIMARY
+	if kind == "error":
+		bg = Color(0.24, 0.11, 0.10, 0.96)
+		bd = IronTheme.RUST_BRIGHT
+		fg = IronTheme.RUST_BRIGHT
+	elif kind == "success":
+		bg = Color(0.11, 0.21, 0.13, 0.96)
+		bd = IronTheme.MOSS_BRIGHT
+		fg = IronTheme.MOSS_BRIGHT
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(260, 0)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 1, 12, 8))
+	card.add_child(IronTheme.make_label(message, 12, fg, false, true))
+	_toast_stack.add_child(card)
+
+	var timer := get_tree().create_timer(3.6)
+	timer.timeout.connect(func() -> void:
+		if is_instance_valid(card):
+			card.queue_free()
+	)
+
+
+func _refresh_saves() -> void:
+	_saves_cache = _save_manager.list_save_slots()
+	if _title_screen != null:
+		_title_screen.set_saves(_saves_cache)
+	if _modals != null:
+		_modals.refresh_saves(_saves_cache)
+
+
+func _sync_screen_visibility() -> void:
+	var in_game := _game_state != null
+	_title_screen.visible = not in_game
+	_desk_root.visible = in_game
+	if in_game:
+		_refresh_desk(true)
+
+
+func _set_active_tab(tab: String) -> void:
+	_active_tab = tab
+	_refresh_desk(false)
+
+
+func _refresh_desk(force_map_fit: bool) -> void:
+	if _game_state == null:
+		return
+	var st: Dictionary = _game_state
+	var ai_enabled := bool(_ai_chronicler.config.get("enabled", false))
+
+	_top_bar.update_view(st, ai_enabled)
+	_rebuild_nav_rail(st)
+
+	_hex_map_view.visible = _active_tab == "map"
+	_territory_panel.visible = _active_tab == "territory"
+	_military_panel.visible = _active_tab == "military"
+	_empire_panel.visible = _active_tab == "empire"
+
+	match _active_tab:
+		"map":
+			_hex_map_view.update_view(st, _selected_hex_id, force_map_fit)
+		"territory":
+			_territory_panel.update_view(st, _selected_district_id)
+		"military":
+			_military_panel.update_view(st)
+		"empire":
+			_empire_panel.update_view(st)
+
+	_chronicle_panel.update_view(st, ai_enabled, _polishing_ids)
+
+	# 同步事件与终局弹窗
+	var ending_var: Variant = st.get("ending", null)
+	var pending_ev: Variant = st.get("pendingEvent", null)
+	if typeof(ending_var) == TYPE_DICTIONARY:
+		_modals.hide_event()
+		_modals.show_ending(st)
+	elif typeof(pending_ev) == TYPE_DICTIONARY:
+		_modals.hide_ending()
+		_modals.show_event(pending_ev as Dictionary, st)
+	else:
+		_modals.hide_event()
+		_modals.hide_ending()
+
+
+func _rebuild_nav_rail(st: Dictionary) -> void:
+	IronTheme.clear_children(_nav_buttons_box)
+	IronTheme.clear_children(_nav_summary_box)
+
+	var owned_hexes := 0
+	for h_var in st.get("hexes", []):
+		if str((h_var as Dictionary).get("ownerId", "")) == "player":
+			owned_hexes += 1
+
+	var player_legions := 0
+	var total_army := 0
+	for l_var in st.get("legions", []):
+		var l: Dictionary = l_var
+		if str(l.get("ownerId", "")) == "player":
+			player_legions += 1
+			total_army += int(l.get("size", 0))
+
+	var districts_cnt := (st.get("districts", []) as Array).size()
+	var food_shortage := str(st.get("race", "")) != "undead" and bool((st.get("previewLedger", {}) as Dictionary).get("foodShortage", false))
+	var stage_key := str(st.get("stage", "manor_lord"))
+	var empire: Dictionary = st.get("empire", {})
+	var empire_est := bool(empire.get("established", false))
+	var adv_info: Dictionary = TurnEngine.can_advance_stage(st)
+	var stage_ready := stage_key != "emperor" and bool(adv_info.get("ready", adv_info.get("ok", false)))
+	var stage_badge := str((WorldLore.STAGE_LORE.get(stage_key, {}) as Dictionary).get("badge", ""))
+
+	var nav_items: Array = [
+		{ "id": "map", "label": "六边形地图", "tail": "%d格" % owned_hexes },
+		{ "id": "territory", "label": "领地与建设", "tail": "缺粮!" if food_shortage else ("%d区" % districts_cnt) },
+		{ "id": "military", "label": "军团与人物", "tail": "%d人" % total_army },
+		{ "id": "empire", "label": "外交与帝国", "tail": "可晋升" if stage_ready else ("帝国" if empire_est else stage_badge) },
+	]
+	for item in nav_items:
+		var nid := str(item["id"])
+		var btn := Button.new()
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.text = "%s  [%s]" % [str(item["label"]), str(item["tail"])]
+		IronTheme.style_button(btn, "nav_active" if _active_tab == nid else "nav", false)
+		btn.pressed.connect(func() -> void: _set_active_tab(nid))
+		_nav_buttons_box.add_child(btn)
+
+	# 左侧底部领地战略简报
+	if empire_est:
+		var hscore := int(empire.get("hegemonyScore", 0))
+		_nav_summary_box.add_child(IronTheme.make_label("世界霸权：%d%%" % hscore, 11, IronTheme.BRONZE_BRIGHT, true))
+		var hbar := ProgressBar.new()
+		hbar.custom_minimum_size = Vector2(0, 8)
+		hbar.min_value = 0.0
+		hbar.max_value = 100.0
+		hbar.value = clampf(float(hscore), 0.0, 100.0)
+		hbar.show_percentage = false
+		_nav_summary_box.add_child(hbar)
+
+	var rep := int(st.get("reputation", 0))
+	_nav_summary_box.add_child(_make_nav_stat("外交信誉", IronTheme.fmt_signed(float(rep))))
+	_nav_summary_box.add_child(_make_nav_stat("领土 / 区块", "%d格 / %d区" % [owned_hexes, districts_cnt]))
+	_nav_summary_box.add_child(_make_nav_stat("现役军团", "%d支 (%d人)" % [player_legions, total_army]))
+
+	var alive_facs := 0
+	for f_var in st.get("factions", []):
+		if bool((f_var as Dictionary).get("alive", false)):
+			alive_facs += 1
+	_nav_summary_box.add_child(_make_nav_stat("存活列强", "%d 国" % alive_facs))
+
+	_nav_summary_box.add_child(HSeparator.new())
+	var race_k := str(st.get("race", "human"))
+	var heir: Dictionary = st.get("heir", {})
+	_nav_summary_box.add_child(IronTheme.make_label("%s · %s" % [str(st.get("lordName", "")), str((WorldLore.RACE_LORE.get(race_k, {}) as Dictionary).get("name", race_k))], 11, IronTheme.INK_PRIMARY, true, true))
+	_nav_summary_box.add_child(IronTheme.make_label("爵位：%s" % str((WorldLore.STAGE_LORE.get(stage_key, {}) as Dictionary).get("title", stage_key)), 11, IronTheme.INK_SECONDARY))
+	var heir_txt := str(heir.get("name", "")) if bool(heir.get("registered", false)) else "未册封（高危）"
+	_nav_summary_box.add_child(IronTheme.make_label("继承人：%s" % heir_txt, 11, IronTheme.MOSS_BRIGHT if bool(heir.get("registered", false)) else IronTheme.RUST_BRIGHT, false, true))
+
+
+func _make_nav_stat(k: String, v: String) -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	var kl := IronTheme.make_label(k, 11, IronTheme.INK_MUTED)
+	kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(kl)
+	hb.add_child(IronTheme.make_label(v, 11, IronTheme.INK_PRIMARY, true))
+	return hb
+
+
+# ── 游戏流程与动作调度 ────────────────────────────────────────────────────────
+func _on_start_game(config: Dictionary) -> void:
+	_ai_chronicler.bump_session_epoch()
+	_polishing_ids.clear()
+	_last_config = config.duplicate(true)
+
+	var created: Dictionary = TurnEngine.create_new_game(config)
+	_game_state = created
+	_selected_hex_id = _find_start_hex_id(created)
+	var dists: Array = created.get("districts", [])
+	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""
+	_active_tab = "map"
+	_modals.hide_settings()
+	_modals.hide_ending()
+	_modals.hide_event()
+
+	_save_manager.save_game("autosave", created)
+	_refresh_saves()
+	_sync_screen_visibility()
+	_push_toast("success", "%s 建领敕令生效，第四纪元 %d年%d月启程。" % [
+		str(created.get("manorName", "")),
+		int(created.get("year", 1952)),
+		int(created.get("month", 3)),
+	])
+
+
+func _find_start_hex_id(state: Dictionary) -> String:
+	for h_var in state.get("hexes", []):
+		var h: Dictionary = h_var
+		if str(h.get("ownerId", "")) == "player" and str(h.get("nodeType", "")) == "manor_seat":
+			return str(h.get("id", ""))
+	for h_var in state.get("hexes", []):
+		var h: Dictionary = h_var
+		if str(h.get("ownerId", "")) == "player":
+			return str(h.get("id", ""))
+	return ""
+
+
+func _dispatch_player_action(action: Dictionary) -> void:
+	if _game_state == null:
+		return
+	var current: Dictionary = _game_state
+	var prev_chronicles: Array = current.get("chronicles", [])
+	var prev_top_id := str((prev_chronicles[0] as Dictionary).get("id", "")) if prev_chronicles.size() > 0 else ""
+
+	var result: Dictionary = TurnEngine.dispatch_action(current, action)
+	if not bool(result.get("ok", false)):
+		var err_msg := str(result.get("error", ""))
+		_push_toast("error", err_msg if not err_msg.is_empty() else "该政令当前无法执行。")
+		return
+
+	var next_state: Dictionary = result["state"]
+	_game_state = next_state
+	var notice := str(result.get("notice", ""))
+	if not notice.is_empty():
+		_push_toast("info", notice)
+
+	var act_type := str(action.get("type", ""))
+	if act_type == "EXPAND_DISTRICT":
+		var target_hid := str(action.get("hexId", ""))
+		for d_var in next_state.get("districts", []):
+			var d: Dictionary = d_var
+			if str(d.get("hexId", "")) == target_hid:
+				_selected_district_id = str(d.get("id", ""))
+				break
+
+	var should_autosave := (
+		act_type == "END_MONTH"
+		or act_type == "RESOLVE_EVENT"
+		or act_type == "ADVANCE_STAGE"
+		or next_state.get("ending", null) != null
+	)
+	if should_autosave:
+		var save_res := _save_manager.save_game("autosave", next_state)
+		if bool(save_res.get("ok", false)):
+			_refresh_saves()
+		else:
+			_push_toast("error", "自动存档写入失败：%s" % str(save_res.get("error", "")))
+
+	_refresh_desk(false)
+
+	# 若推进月份并启用了 AI 史官，异步润色最新一卷离线编年史
+	if act_type == "END_MONTH" and bool(_ai_chronicler.config.get("enabled", false)):
+		var next_chrons: Array = next_state.get("chronicles", [])
+		if next_chrons.size() > 0:
+			var latest: Dictionary = next_chrons[0]
+			var lid := str(latest.get("id", ""))
+			if lid != prev_top_id and str(latest.get("source", "")) == "deterministic":
+				_polishing_ids[lid] = true
+				_chronicle_panel.update_view(next_state, true, _polishing_ids)
+				_ai_chronicler.request_polish(next_state, latest)
+
+
+func _on_manual_polish_entry(entry: Dictionary) -> void:
+	if _game_state == null:
+		return
+	if not bool(_ai_chronicler.config.get("enabled", false)):
+		_push_toast("info", "请先在「存档/设置」中开启并配置外部 AI 史官接口。")
+		return
+	var eid := str(entry.get("id", ""))
+	_polishing_ids[eid] = true
+	_chronicle_panel.update_view(_game_state as Dictionary, true, _polishing_ids)
+	_ai_chronicler.request_polish(_game_state as Dictionary, entry)
+
+
+func _on_ai_chronicle_polished(_request_id: int, entry_id: String, result: Dictionary) -> void:
+	_polishing_ids.erase(entry_id)
+	if _game_state == null:
+		return
+	var st: Dictionary = _game_state
+	if str(result.get("source", "")) == "ai":
+		var updated := false
+		var chrons: Array = st.get("chronicles", [])
+		for i in range(chrons.size()):
+			var item: Dictionary = chrons[i]
+			if str(item.get("id", "")) == entry_id:
+				item["headline"] = str(result.get("headline", item.get("headline", "")))
+				item["body"] = str(result.get("body", item.get("body", "")))
+				item["source"] = "ai"
+				chrons[i] = item
+				updated = true
+				break
+		if updated:
+			_save_manager.save_game("autosave", st)
+			_refresh_saves()
+			_push_toast("success", "皇家编年史已完成外部 AI 润色。")
+	elif result.has("error") and not str(result["error"]).is_empty():
+		_push_toast("info", str(result["error"]))
+
+	_chronicle_panel.update_view(st, bool(_ai_chronicler.config.get("enabled", false)), _polishing_ids)
+
+
+func _on_ai_connection_tested(ok: bool, message: String) -> void:
+	_modals.set_ai_test_result(ok, message)
+
+
+func _open_settings(tab: String) -> void:
+	_refresh_saves()
+	_modals.show_settings(tab, _game_state, _saves_cache, _ai_chronicler.config)
+
+
+func _on_save_to_slot(slot_id: String) -> void:
+	if _game_state == null:
+		return
+	var res := _save_manager.save_game(slot_id, _game_state as Dictionary)
+	if bool(res.get("ok", false)):
+		_refresh_saves()
+		_push_toast("success", "当前领地档案已保存至 %s。" % IronTheme.slot_display_name(slot_id, false))
+	else:
+		_push_toast("error", "写入存档失败：%s" % str(res.get("error", "")))
+
+
+func _on_load_from_slot(slot_id: String) -> void:
+	var loaded: Variant = _save_manager.load_game(slot_id)
+	if typeof(loaded) != TYPE_DICTIONARY:
+		_push_toast("error", "存档文件损坏或不存在。")
+		return
+	var st: Dictionary = loaded
+	_ai_chronicler.bump_session_epoch()
+	_polishing_ids.clear()
+	_game_state = st
+	_selected_hex_id = _find_start_hex_id(st)
+	var dists: Array = st.get("districts", [])
+	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""
+	_active_tab = "map"
+	_modals.hide_settings()
+	_sync_screen_visibility()
+	_push_toast("success", "已载入档案：%s（%d年%d月 · 第 %d 月）。" % [
+		str(st.get("manorName", "")),
+		int(st.get("year", 1952)),
+		int(st.get("month", 3)),
+		int(st.get("turn", 1)),
+	])
+
+
+func _on_delete_slot(slot_id: String) -> void:
+	if _save_manager.delete_save(slot_id):
+		_refresh_saves()
+		_push_toast("info", "存档已删除。")
+	else:
+		_push_toast("error", "删除存档失败或槽位为空。")
+
+
+func _on_ai_config_saved(next_cfg: Dictionary) -> void:
+	var saved := _ai_chronicler.save_config(next_cfg)
+	_push_toast("success", "外部 AI 史官配置已保存并启用。" if bool(saved.get("enabled", false)) else "AI 史官配置已保存（当前为离线史官模式）。")
+	if _game_state != null:
+		_refresh_desk(false)
+
+
+func _on_return_to_title() -> void:
+	_ai_chronicler.bump_session_epoch()
+	_polishing_ids.clear()
+	_modals.hide_settings()
+	_modals.hide_event()
+	_modals.hide_ending()
+	_game_state = null
+	_refresh_saves()
+	_sync_screen_visibility()
+
+
+func _on_start_fresh_campaign() -> void:
+	if not _last_config.is_empty():
+		var fresh := _last_config.duplicate(true)
+		fresh["seed"] = (int(Time.get_unix_time_from_system()) ^ int(Time.get_ticks_usec())) & 0x7fffffff
+		_on_start_game(fresh)
+	else:
+		_on_return_to_title()

@@ -1,35 +1,39 @@
 # 《黑铁领主》开发者交接文档
 
-> 给新加入的协作者与 AI Agent：这份文档覆盖**项目定位、三端运行方式、代码分层、双宿主与存档契约、本地验证方法、常见坑位与本版技术记录**。
+> 给新加入的协作者与 AI Agent：这份文档覆盖**项目定位、Godot 4.7.2-stable 运行与导出方式、代码分层、引擎/存档/AI 契约、本地验证方法、常见坑位与本版技术记录**。
 > 协作规则、版本号与发版流程见 [AGENTS.md](AGENTS.md)；后续规划与玩家向限制见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ---
 
 ## 1. 这是什么
 
-《黑铁领主》（Black Iron Lord）是一款以奇幻黑铁时代（第四纪元 1952 起）为背景的**蜂窝六边形地图文字模拟经营与大战略桌面游戏**：
+《黑铁领主》（Black Iron Lord）是一款基于 **Godot 4.7.2-stable 标准版（GDScript）** 打造的**蜂窝六边形地图文字模拟经营与大战略桌面游戏**：
 
 - **核心玩法**：1 回合 = 1 个月、无 AP 行动点限制；围绕 14×16 双大陆蜂窝六边形地图、11 项细分资源、5 大类 18 种可拆改建筑、8 大兵种六维军团、8 大动态 NPC 势力，以及从「庄园领主」到「皇帝」的五阶段帝国治理体系展开。
-- **离线确定性引擎**：游戏核心规则全部在本地确定性引擎（`src/engine/`）运行，零联网即可完整游玩。
-- **可选外部 AI 史官**：玩家可在设置中配置任意 OpenAI 兼容接口（`/chat/completions`）润色月度编年史战报；任何网络异常或格式错误均无缝回退到离线模板。
+- **离线确定性引擎**：核心规则全部在 `godot/scripts/engine/` 纯 GDScript 确定性引擎运行，零联网即可完整游玩。
+- **可选外部 AI 史官**：玩家可在设置中配置任意 OpenAI 兼容接口（`/chat/completions`），通过 Godot 原生 `HTTPRequest` 异步润色月度编年史战报；任何网络异常、超时或格式错误均无缝回退到离线模板。
 
 ---
 
-## 2. 快速开始与三端运行方式
+## 2. 快速开始与运行/导出方式
 
-环境要求：**Node.js 20+** 与 **pnpm**。
+环境要求：**Godot 4.7.2-stable 标准版**（无需 `.NET SDK`，无需 Node.js 运行游戏；仅运行发版说明校验脚本需要 Node.js 20+）。
 
-```bash
-pnpm install
-```
+- 官方下载：https://github.com/godotengine/godot/releases/tag/4.7.2-stable （选择 `Godot_v4.7.2-stable_win64.exe.zip`）
+- 推荐解压目录：`%LOCALAPPDATA%\Programs\Godot\4.7.2-stable\`（或设置环境变量 `GODOT_BIN`）
 
-本项目支持三种运行方式：
-
-| 模式 | 启动命令 | 适用场景 | 存档位置 | AI 接口调用方式 |
+| 模式 | 启动方式 | 适用场景 | 存档位置 | AI 接口调用方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Node 无框桌面窗口（推荐）** | `pnpm run dev:desktop`（或双击 `启动黑铁领主.bat` → `desktop/launch-silent.vbs`） | Windows 日常游玩与桌面端联调（调用本机 Edge / Chrome `--app=` 窗口） | 项目根目录 `saves/<slotId>.json` | 本地 Node HTTP 代理（无 CORS 限制） |
-| **Electron 桌面端** | `pnpm run start` / `pnpm run pack:win` | 独立桌面打包发布 | 系统 `app.getPath('userData')/saves/<slotId>.json` | Electron 主进程 `ipcMain` 代理（无 CORS 限制） |
-| **浏览器开发预览** | `pnpm run dev:vite` | 快速开发 UI（`http://localhost:5173`） | 浏览器 `localStorage`（`black_iron_lord_v2_save_*`） | 浏览器直接 `fetch`（受目标 API 的 CORS 策略限制） |
+| **独立单文件 `.exe`** | 双击 `exports/BlackIronLord.exe`（或双击 `启动黑铁领主.bat` 自动优先启动） | 玩家直接分发、零依赖游玩 | `user://saves/<slotId>.json` | Godot 原生 `HTTPRequest`（无 CORS 限制，35 秒超时） |
+| **源码直跑 / 编辑器调试** | 双击 `启动黑铁领主.bat`，或在 Godot 4.7.2 编辑器打开 `godot/project.godot` 按 `F5` | 日常开发、修改场景与 GDScript | `user://saves/<slotId>.json` | Godot 原生 `HTTPRequest`（无 CORS 限制，35 秒超时） |
+
+### 导出独立 Windows 单文件 `.exe`
+
+安装 `Godot_v4.7.2-stable_export_templates.tpz` 中的 Windows 导出模板到 `%APPDATA%\Godot\export_templates\4.7.2.stable\` 后执行：
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe" --headless --path godot --export-release "Windows Desktop" "../exports/BlackIronLord.exe"
+```
 
 ---
 
@@ -37,72 +41,70 @@ pnpm install
 
 ```text
 black-iron-lord/
-├── desktop/
-│   ├── server.mjs               # Node 本地桌面宿主（静态托管、Token 鉴权、/api/saves、/api/ai/complete、--self-test）
-│   └── launch-silent.vbs        # Windows 静默启动脚本（由 启动黑铁领主.bat 调用）
-├── electron/
-│   ├── main.ts                  # Electron 主进程（窗口安全配置、assertTrustedSender、saves:* 与 ai:complete IPC）
-│   └── preload.ts               # contextBridge 暴露 window.ironLordAPI
-├── src/
-│   ├── types/game.ts            # 全局唯一类型契约（GameState、PlayerAction、Window.ironLordAPI 等）
-│   ├── engine/
-│   │   ├── constants.ts         # 季节、建筑、兵种、阶段、法令、种族、资源点常量表
-│   │   ├── hexMap.ts            # 六边形坐标、邻接/距离与双大陆地图生成
-│   │   ├── economy.ts           # 区块加成、月度预览账本与资源扣减
-│   │   ├── military.ts          # 六维军团属性重算、兵种克制与战斗结算
-│   │   ├── factions.ts          # NPC 势力月度自主扩地、征兵与交战演化
-│   │   ├── turn.ts              # createNewGame、dispatchAction 状态机、月度结算与序列化
-│   │   └── index.ts             # 引擎统一导出门面
-│   ├── content/
-│   │   ├── worldLore.ts         # 第四纪元世界观地理志与名称常量
-│   │   ├── events.ts            # 月度/帝国事件库与酒馆将领池
-│   │   └── chronicleTemplates.ts# 离线确定性皇家史官与结局尾声模板
-│   ├── services/
-│   │   ├── storage.ts           # 多槽存档读写门面（优先 window.ironLordAPI，降级 localStorage）
-│   │   └── aiChronicler.ts      # AI 史官配置、事实锚点构建、超时控制与离线回退
-│   ├── components/              # React 19 UI（六边形地图、领地、军团、外交、事件、设置、编年史等）
-│   └── styles/                  # Design Tokens 与全局样式
-├── tests/
-│   └── engine.test.ts           # Vitest 确定性引擎回归测试（含 120 个月长程模拟）
+├── godot/
+│   ├── project.godot                  # Godot 4.7.2-stable 工程配置与应用版本号（config/version）
+│   ├── export_presets.cfg             # Windows Desktop 独立单文件（embed_pck=true）导出预设
+│   ├── CONTRACT.md                    # 跨模块 class_name、静态方法签名与 JSON 键名契约
+│   ├── icon.svg                       # 应用图标
+│   ├── scenes/
+│   │   └── main.tscn                  # 根场景入口（挂载 res://scripts/main.gd）
+│   ├── scripts/
+│   │   ├── main.gd                    # 顶层场景控制器（标题页、四页签指挥台、弹窗、服务调度）
+│   │   ├── engine/                    # 纯确定性规则引擎（零 SceneTree/UI 依赖）
+│   │   │   ├── constants.gd           # GameConstants：季节、资源、建筑、兵种、阶段、法令、种族常量
+│   │   │   ├── hex_map.gd             # HexMapEngine：14×16 双大陆六边形拓扑与地图生成
+│   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
+│   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、8 兵种克制与战斗结算
+│   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
+│   │   │   └── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
+│   │   ├── content/                   # 世界观、事件与离线史官模板
+│   │   │   ├── world_lore.gd          # WorldLore：第四纪元世界观与各维度中文文案字典
+│   │   │   ├── events_data.gd         # EventsData：酒馆人物池、月度/帝国事件库与确定性抽取
+│   │   │   └── chronicle_templates.gd # ChronicleTemplates：离线确定性皇家史官与 4 结局碑文
+│   │   ├── map/
+│   │   │   └── hex_map_view.gd        # HexMapView：原生 2D 尖顶蜂窝六边形画布（平移/缩放/地区↔世界）
+│   │   ├── ui/                        # 铸铁青铜与羊皮纸战略案台 UI 组件
+│   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
+│   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
+│   │   │   ├── top_bar.gd             # TopBar：年月季节、11 项资源净值与推进下月
+│   │   │   ├── territory_panel.gd     # TerritoryPanel：区块切换、6 槽建升拆与领地商栈
+│   │   │   ├── military_panel.gd      # MilitaryPanel：六维军团、8 兵种征募、酒馆与继承人
+│   │   │   ├── empire_panel.gd        # EmpirePanel：5 阶段晋升、帝国枢密院/法令/总督/臣属与外交
+│   │   │   ├── chronicle_panel.gd     # ChroniclePanel：右侧编年史与月度流水
+│   │   │   └── modals.gd              # GameModals：事件决断、设置（存档+AI）、结局弹窗
+│   │   └── services/
+│   │       ├── save_manager.gd        # SaveManager：user://saves/ 原子落盘读写删（兼容 version=2）
+│   │       └── ai_chronicler.gd       # AiChronicler：HTTPRequest 异步润色、事实锚点与防串档校验
+│   └── tests/
+│       └── run_engine_tests.gd        # Godot headless 确定性引擎回归测试（含 120 个月模拟）
 ├── tools/
-│   └── check-release-notes.mjs  # CHANGELOG 与版本号一致性校验脚本
-├── package.json                 # 应用版本号（version）与脚本入口
-├── tsconfig.json                # 前端与测试 TS 配置
-└── tsconfig.electron.json       # Electron 主进程/预加载 TS 配置
+│   └── check-release-notes.mjs        # CHANGELOG 与 godot/project.godot 版本号一致性校验
+├── 启动黑铁领主.bat                   # Windows 一键启动脚本（优先拉起 exports\BlackIronLord.exe）
+└── docs/ROADMAP.md                    # 版本规划与玩家向限制
 ```
 
 ---
 
 ## 4. 核心架构契约
 
-### 4.1 双桌面宿主契约（`window.ironLordAPI`）
+详细签名见 [godot/CONTRACT.md](godot/CONTRACT.md)，核心红线如下：
 
-`desktop/server.mjs` 与 `electron/main.ts` + `electron/preload.ts` 必须对前端暴露完全一致的 `window.ironLordAPI` 接口（类型声明在 `src/types/game.ts`）：
+### 4.1 确定性引擎契约（`godot/scripts/engine/`）
 
-- `isElectron: true`（在 Node 桌面模式中也设为 `true`，供 `storage.ts` 与 `aiChronicler.ts` 统一走宿主代理）
-- `listSaves()` / `writeSave(slotId, rawJson)` / `readSave(slotId)` / `deleteSave(slotId)`
-- `completeAi(payload)`
+- 所有玩家操作统一通过 `TurnEngine.dispatch_action(state, action)` 执行，返回 `{ "ok", "state", "error", "notice" }`。
+- 校验失败时（`ok == false`）**不得修改原 `state`**；成功时先 `state.duplicate(true)` 再变更。
+- 随机数统一走状态内 32 位线性同余 `rngState`（`& 0xFFFFFFFF` 掩码），严禁在引擎层调用 `randf()`/`randi()` 或系统时间。
 
-**共同约束**：
-- 存档槽位白名单固定为 `autosave`、`slot_1`、`slot_2`、`slot_3`、`slot_4`，宿主层正则校验 `SAVE_SLOT_PATTERN = /^[a-zA-Z0-9_-]{1,32}$/`。
-- 写删操作必须通过 `slotWriteQueues` 按槽位串行排队，并使用 `.tmp` 临时文件 + `fs.rename` 原子落盘。
-- `completeAi` 仅接受 `http://` / `https://` 地址，请求 `/chat/completions`，超时 35 秒。
+### 4.2 存档校验契约（`godot/scripts/services/save_manager.gd`）
 
-### 4.2 确定性引擎契约（`src/engine/`）
+- 存档槽位白名单固定为 `autosave`、`slot_1`、`slot_2`、`slot_3`、`slot_4`，正则校验 `^[a-zA-Z0-9_-]{1,32}$`。
+- 写入采用 `.tmp` 临时文件 + `DirAccess.rename_absolute` 原子落盘，包装格式 `{ "savedAt", "state" }`（兼容裸 `GameState`）。
+- `GameState.version` 当前固定为 `2`，与 `godot/project.godot` 的 `config/version` 独立演化。
 
-- 所有玩家操作统一通过 `dispatchAction(state, action)` 执行，返回 `ActionResult { ok, state, error?, notice? }`。
-- 校验失败时（`ok: false`）**不得修改原 `state`**。
-- 随机数统一走状态内的线性同余 `rngState`（不可在引擎内直接调用 `Math.random()` 或依赖系统时间），保证同 `seed` 下可复现、可回归测试。
+### 4.3 AI 史官契约（`godot/scripts/services/ai_chronicler.gd`）
 
-### 4.3 存档校验契约（`src/services/storage.ts`）
-
-- 存档包装结构为 `{ savedAt: number, state: GameState }`（也兼容裸 `GameState`），读取时经 `deserializeGameState` 与必填字段校验。
-- `GameState.version` 当前固定为 `2`，与 `package.json` 的应用版本号独立演化。
-
-### 4.4 AI 史官契约（`src/services/aiChronicler.ts`）
-
-- 发送给模型的上下文由 `buildStateAnchor(state, ledger)` 构造，明确约束模型不得编造或篡改事实锚点中的数字。
-- 响应仅接受合法 JSON（`{"headline","body"}`）或 `标题：...\n正文：...` 两行结构；解析失败、超时或返回空文本时，必须回退到 `fallback` 离线文本。
+- 仅接受 `http://` / `https://` 地址，请求 `/chat/completions`，超时 35 秒，配置保存在 `user://ai_config.json`。
+- 响应仅接受合法 JSON（`{"headline","body"}`）或 `标题：...\n正文：...` 两行结构；解析失败、超时或异常时无缝回退离线模板，且以 `session_epoch` + `request_id` 防止读档/新开局串档覆盖。
 
 ---
 
@@ -110,20 +112,19 @@ black-iron-lord/
 
 修改代码后按顺序执行以下检查（不要在文档中硬编码具体用例数量，以命令实际输出为准）：
 
-```bash
-# 1. 全仓严格 TypeScript 类型校验（覆盖前端 + 测试 + Electron）
-pnpm run typecheck
+```powershell
+$godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe"
 
-# 2. 确定性引擎回归测试
-pnpm run test
+# 1. 导入工程与校验全部 GDScript 全局类与语法
+& $godot --headless --import --path godot
 
-# 3. 编译前端产物与 Electron 主进程
-pnpm run build
+# 2. 运行确定性引擎回归测试
+& $godot --headless --path godot --script res://tests/run_engine_tests.gd
 
-# 4. Node 桌面宿主自检（需在 build 后执行，验证本地服务与注入桥接脚本）
-node desktop/server.mjs --self-test
+# 3. 校验主场景无错加载
+& $godot --headless --path godot --quit
 
-# 5. 发版前校验 CHANGELOG 与版本号同步
+# 4. 发版前校验 CHANGELOG 与版本号同步
 node tools/check-release-notes.mjs
 ```
 
@@ -131,14 +132,15 @@ node tools/check-release-notes.mjs
 
 ## 6. 已知技术坑位
 
-1. **双宿主漂移**：仅改 `electron/main.ts` 而漏改 `desktop/server.mjs`（或反之），会导致双击 `.bat` 与 Electron 打包版行为不一致。
-2. **自检依赖构建产物**：`node desktop/server.mjs --self-test` 读取 `dist/index.html`；若未先执行 `pnpm run build`（或 `build:vite`），会返回 404 导致自检失败。
-3. **浏览器预览的 CORS 限制**：`pnpm run dev:vite` 下没有本地宿主代理，调用未开放浏览器跨域头的第三方 AI 接口会被浏览器拦截，属预期差异；验证 AI 联调请使用 `pnpm run dev:desktop`。
-4. **存档与配置残留**：Node 桌面模式会在仓库根生成 `saves/` 与 `.desktop-profile/`（已在 `.gitignore` 忽略），提交前注意不要用 `git add -f` 误纳入。
+1. **首次 headless 类缓存**：全新克隆仓库后若直接跑 `--script` 而不先跑 `--headless --import`，可能提示找不到全局 `class_name`；请先执行一次 `--import` 生成 `.godot/` 本地缓存（已加入 `.gitignore`）。
+2. **GDScript JSON 数字类型**：`JSON.parse_string()` 反序列化后数字为 `float`，比较、下标索引与字典整数键（如月份 `1..12`）务必显式 `int(...)`。
+3. **跨小版本编辑器冲突**：团队务必统一使用 `Godot 4.7.2-stable` 标准版，避免高/低版本打开工程自动改写 `.tscn` 与 `project.godot`。
+4. **导出产物与本地存档**：`exports/`、`godot/.godot/` 与 `saves/` 均在 `.gitignore` 中忽略，切勿用 `git add -f` 误提交到仓库。
 
 ---
 
-## 7. 本版技术记录（0.2.0）
+## 7. 本版技术记录（0.3.0）
 
-- **V0.2 基线**：完成 React 19 + TypeScript + Vite 前端、14×16 双大陆蜂窝六边形地图、11 项细分资源与 18 种建筑、8 兵种六维军团与 8 大 NPC 势力月度演化、五阶段帝国治理体系，以及 Node/Electron 双桌面宿主。
-- **工程规范化基线**：建立 `AGENTS.md` / `CLAUDE.md` / `HANDOFF.md` / `docs/ROADMAP.md` / `CHANGELOG.md` / `PRIVACY.md` / `SECURITY.md` 文档体系，补充 `tools/check-release-notes.mjs` 校验脚本、GitHub Issue 模板与 CI 常规检查流水线。
+- **全面切换至 Godot 4.7.2-stable 标准版（GDScript）**：完成纯 GDScript 确定性规则引擎、世界观与 30 事件库、原生 2D 蜂窝六边形交互地图、`SystemFont` 中文铸铁青铜主题四页签 UI、原生存档管理器与异步 `HTTPRequest` AI 史官，并完成 120 个月累计状态 SHA-256 与旧版引擎逐字节对拍一致。
+- **彻底清理旧版 Web / Electron 栈**：移除原 `src/`、`tests/`、`desktop/`、`electron/`、`package.json` 及构建配置，仓库全面轻量化为纯 Godot 4 工程，同步将 GitHub Actions CI（`.github/workflows/checks.yml`）与 `tools/check-release-notes.mjs` 切换为 Godot 4.7.2 headless 校验与 `godot/project.godot` 版本源。
+- **支持独立单文件 Windows `.exe` 导出**：新增 `godot/export_presets.cfg`（`embed_pck=true`），可一键导出无外部依赖的 `exports/BlackIronLord.exe`，并升级 `启动黑铁领主.bat` 优先拉起独立 `.exe`、缺省回退本机 Godot 4.7.2。

@@ -6,15 +6,12 @@
 
 - **无遥测、无账号、无作者后端**：游戏不收集任何玩家行为数据，不接入统计埋点，也没有开发者服务器。
 - **游戏存档全量保存在玩家本机**：
-  - Node 桌面端（`pnpm run dev:desktop` / `启动黑铁领主.bat`）：保存在项目目录下的 `saves/<slotId>.json`
-  - Electron 桌面端：保存在系统应用数据目录 `userData/saves/<slotId>.json`
-  - 浏览器开发预览（`pnpm run dev:vite`）：保存在浏览器的 `localStorage`（键前缀 `black_iron_lord_v2_save_`）
+  - Godot 原生桌面端（含独立 `.exe` 与源码运行）：保存在 Godot 应用数据目录 `user://saves/<slotId>.json`（Windows 下通常位于 `%APPDATA%\Godot\app_userdata\黑铁领主\saves\`）。
 
 ## 可选外部 AI 史官接口
 
 - 外部 AI 史官润色功能**默认关闭**，完全使用本地离线模板生成编年史。
-- 仅当玩家在「设置」中主动开启并填写自己的 API Base URL、API Key 与模型名后，游戏才会在月度结算或点击「测试连接」时发出网络请求：
-  - 桌面端（Node / Electron）由本地宿主直接转发到玩家填写的接口地址，不经过任何第三方中转。
-  - 请求内容仅包含当月游戏内的事实锚点摘要（时间、气候、资源收支、领地、军团、势力动态与离线草稿），不包含本机系统信息。
-- **API Key 存储边界（现状披露）**：当前版本中，AI 史官配置（含 `apiKey`）保存在前端 `localStorage` 的 `black_iron_lord_ai_config` 键中（明文 JSON）。请勿在公共电脑留存真实密钥，也不要在提交 Bug 报告或截图时附上真实 Key。
+- 仅当玩家在「设置」中主动开启并填写自己的 API Base URL、API Key 与模型名后，游戏才会在月度结算或点击「测试连接」时通过 Godot 原生 `HTTPRequest` 直接向玩家填写的接口地址发出请求，不经过任何第三方中转。
+- 请求内容仅包含当月游戏内的事实锚点摘要（时间、气候、资源收支、领地、军团、势力动态与离线草稿），不包含本机系统信息。
+- **API Key 存储边界（现状披露）**：当前版本中，AI 史官配置（含 `apiKey`）保存在本地 `user://ai_config.json`（明文 JSON）。请勿在公共电脑留存真实密钥，也不要在提交 Bug 报告或截图时附上真实 Key。
 - 你所选用的第三方模型服务商如何处理请求数据，适用该服务商自身的隐私政策。

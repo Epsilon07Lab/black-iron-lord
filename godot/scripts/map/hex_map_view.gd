@@ -1,0 +1,962 @@
+class_name HexMapView
+extends Control
+
+# ============================================================================
+# 《黑铁领主》V0.3.0 原生交互式 2D 蜂窝六边形双大陆地图视图
+# - Pointy-top 六边形网格自定义 _draw() 渲染
+# - 左键点选格子、右键/中键拖拽平移、滚轮缩放、地区↔世界地图一键切换与居中重置
+# - 侧边地块详情栏：开辟领地区块 / 跳转领地建设 / 军团行军攻城
+# ============================================================================
+
+signal hex_selected(hex_id: String)
+signal action_requested(action: Dictionary)
+signal jump_to_district(district_id: String)
+signal jump_to_military()
+
+const HEX_SIZE := 32.0
+const SQRT3 := 1.7320508075688772
+
+const TERRAIN_COLORS: Dictionary = {
+	"ocean": Color("#15212d"),
+	"plains": Color("#3b4432"),
+	"forest": Color("#273c2c"),
+	"hills": Color("#494133"),
+	"mountain": Color("#3d3b3c"),
+	"tundra": Color("#3f4b52"),
+	"swamp": Color("#2d3a36"),
+	"desert": Color("#584a32"),
+}
+
+const NODE_SHORT_TAG: Dictionary = {
+	"none": "",
+	"manor_seat": "庄园",
+	"village": "村庄",
+	"farmland": "良田",
+	"forest_grove": "密林",
+	"iron_mine": "铁矿",
+	"stone_quarry": "采石",
+	"gold_mine": "金矿",
+	"silver_mine": "银矿",
+	"mana_crystal": "魔晶",
+	"spice_estate": "香料",
+	"ancient_ruin": "遗迹",
+	"fortress": "要塞",
+	"port": "港口",
+	"city": "城镇",
+}
+
+
+class HexCanvas extends Control:
+	signal hex_clicked(hex_id: String)
+
+	var visible_hexes: Array = []
+	var faction_by_id: Dictionary = {}
+	var legions_by_hex: Dictionary = {}
+	var reachable_move_ids: Dictionary = {}
+	var reachable_attack_ids: Dictionary = {}
+	var selected_hex_id: String = ""
+	var hovered_hex_id: String = ""
+	var map_mode: String = "regional"
+
+	var camera_center: Vector2 = Vector2.ZERO
+	var pan_offset: Vector2 = Vector2.ZERO
+	var zoom_level: float = 1.0
+
+	var _dragging: bool = false
+	var _drag_button: int = 0
+	var _drag_start_pos: Vector2 = Vector2.ZERO
+	var _drag_last_pos: Vector2 = Vector2.ZERO
+	var _drag_moved: bool = false
+	var _needs_initial_fit: bool = true
+
+	func _init() -> void:
+		clip_contents = true
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		size_flags_vertical = Control.SIZE_EXPAND_FILL
+		custom_minimum_size = Vector2(420, 320)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED and _needs_initial_fit and size.x > 10.0 and size.y > 10.0 and visible_hexes.size() > 0:
+			fit_to_visible()
+
+	static func hex_to_world(q: int, r: int) -> Vector2:
+		var x := HEX_SIZE * SQRT3 * (float(q) + float(r) * 0.5)
+		var y := HEX_SIZE * 1.5 * float(r)
+		return Vector2(x, y)
+
+	static func build_hex_polygon(center: Vector2, radius: float) -> PackedVector2Array:
+		var pts := PackedVector2Array()
+		pts.resize(6)
+		for i in range(6):
+			var ang := deg_to_rad(60.0 * float(i) - 30.0)
+			pts[i] = Vector2(center.x + radius * cos(ang), center.y + radius * sin(ang))
+		return pts
+
+	func world_to_screen(world_pt: Vector2) -> Vector2:
+		return (world_pt - camera_center) * zoom_level + size * 0.5 + pan_offset
+
+	func screen_to_world(screen_pt: Vector2) -> Vector2:
+		return (screen_pt - size * 0.5 - pan_offset) / zoom_level + camera_center
+
+	func fit_to_visible() -> void:
+		if visible_hexes.is_empty():
+			return
+		var min_x := 1e9
+		var max_x := -1e9
+		var min_y := 1e9
+		var max_y := -1e9
+		for h_var in visible_hexes:
+			var h: Dictionary = h_var
+			var p := hex_to_world(int(h.get("q", 0)), int(h.get("r", 0)))
+			min_x = minf(min_x, p.x)
+			max_x = maxf(max_x, p.x)
+			min_y = minf(min_y, p.y)
+			max_y = maxf(max_y, p.y)
+		var pad := HEX_SIZE * 1.6
+		var span_x := maxf(100.0, (max_x - min_x) + pad * 2.0)
+		var span_y := maxf(100.0, (max_y - min_y) + pad * 2.0)
+		camera_center = Vector2((min_x + max_x) * 0.5, (min_y + max_y) * 0.5)
+		pan_offset = Vector2.ZERO
+		if size.x > 20.0 and size.y > 20.0:
+			var zx := size.x / span_x
+			var zy := size.y / span_y
+			zoom_level = clampf(minf(zx, zy), 0.45, 1.85)
+			_needs_initial_fit = false
+		else:
+			zoom_level = 1.0
+		queue_redraw()
+
+	func adjust_zoom(factor: float, pivot_screen: Vector2 = Vector2(-1, -1)) -> void:
+		var pivot := pivot_screen if pivot_screen.x >= 0.0 else size * 0.5
+		var world_before := screen_to_world(pivot)
+		zoom_level = clampf(zoom_level * factor, 0.45, 2.45)
+		var screen_after := world_to_screen(world_before)
+		pan_offset += (pivot - screen_after)
+		queue_redraw()
+
+	func center_on_hex(hex: Dictionary) -> void:
+		if hex.is_empty():
+			return
+		var world_pt := hex_to_world(int(hex.get("q", 0)), int(hex.get("r", 0)))
+		camera_center = world_pt
+		pan_offset = Vector2.ZERO
+		queue_redraw()
+
+	func _pick_hex_at(screen_pos: Vector2) -> String:
+		var world_pt := screen_to_world(screen_pos)
+		var best_id := ""
+		var best_dist_sq := (HEX_SIZE * 1.08) * (HEX_SIZE * 1.08)
+		for h_var in visible_hexes:
+			var h: Dictionary = h_var
+			var center := hex_to_world(int(h.get("q", 0)), int(h.get("r", 0)))
+			var d_sq := center.distance_squared_to(world_pt)
+			if d_sq < best_dist_sq:
+				var poly := build_hex_polygon(center, HEX_SIZE)
+				if Geometry2D.is_point_in_polygon(world_pt, poly):
+					best_dist_sq = d_sq
+					best_id = str(h.get("id", ""))
+		return best_id
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+				adjust_zoom(1.14, mb.position)
+				accept_event()
+				return
+			if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+				adjust_zoom(1.0 / 1.14, mb.position)
+				accept_event()
+				return
+			if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
+				if mb.pressed:
+					_dragging = true
+					_drag_button = mb.button_index
+					_drag_start_pos = mb.position
+					_drag_last_pos = mb.position
+					_drag_moved = false
+				else:
+					_dragging = false
+				accept_event()
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					_dragging = true
+					_drag_button = MOUSE_BUTTON_LEFT
+					_drag_start_pos = mb.position
+					_drag_last_pos = mb.position
+					_drag_moved = false
+				else:
+					var was_drag := _drag_moved
+					_dragging = false
+					if not was_drag:
+						var hit_id := _pick_hex_at(mb.position)
+						if not hit_id.is_empty():
+							hex_clicked.emit(hit_id)
+				accept_event()
+				return
+		elif event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			if _dragging:
+				var delta := mm.position - _drag_last_pos
+				_drag_last_pos = mm.position
+				if _drag_button != MOUSE_BUTTON_LEFT or mm.position.distance_to(_drag_start_pos) > 6.0:
+					_drag_moved = true
+					pan_offset += delta
+					queue_redraw()
+				accept_event()
+				return
+			var next_hover := _pick_hex_at(mm.position)
+			if next_hover != hovered_hex_id:
+				hovered_hex_id = next_hover
+				queue_redraw()
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#10151b"), true)
+		if visible_hexes.is_empty():
+			return
+
+		var font_reg := IronTheme.get_font(false)
+		var font_bold := IronTheme.get_font(true)
+		var r_outer := (HEX_SIZE - 1.0) * zoom_level
+		var r_tint := (HEX_SIZE - 3.6) * zoom_level
+		var r_dist := (HEX_SIZE - 6.6) * zoom_level
+
+		var highlight_queue: Array = []
+
+		for h_var in visible_hexes:
+			var hex: Dictionary = h_var
+			var hid := str(hex.get("id", ""))
+			var world_c := hex_to_world(int(hex.get("q", 0)), int(hex.get("r", 0)))
+			var sc := world_to_screen(world_c)
+			if sc.x < -r_outer * 1.5 or sc.x > size.x + r_outer * 1.5 or sc.y < -r_outer * 1.5 or sc.y > size.y + r_outer * 1.5:
+				continue
+
+			var terrain := str(hex.get("terrain", "ocean"))
+			var is_ocean := terrain == "ocean"
+			var owner_id: Variant = hex.get("ownerId", null)
+			var is_player := owner_id != null and str(owner_id) == "player"
+			var owner_fac: Dictionary = {}
+			if owner_id != null and not is_player and faction_by_id.has(str(owner_id)):
+				owner_fac = faction_by_id[str(owner_id)]
+
+			var poly := build_hex_polygon(sc, r_outer)
+			var fill_col: Color = TERRAIN_COLORS.get(terrain, Color("#2b323b"))
+			draw_colored_polygon(poly, fill_col)
+
+			if not is_ocean and is_player:
+				var tint_poly := build_hex_polygon(sc, r_tint)
+				draw_colored_polygon(tint_poly, Color(0.784, 0.608, 0.329, 0.26))
+			elif not is_ocean and not owner_fac.is_empty():
+				var fcol := Color(str(owner_fac.get("color", "#b84a39")))
+				fcol.a = 0.24
+				var tint_poly := build_hex_polygon(sc, r_tint)
+				draw_colored_polygon(tint_poly, fcol)
+
+			# 基础边框
+			var stroke_col := Color("#1f3142") if is_ocean else Color("#2a2620")
+			var stroke_w := 1.0 if is_ocean else 1.3
+			if is_player:
+				stroke_col = IronTheme.BRONZE_BRIGHT
+				stroke_w = 2.1
+			elif not owner_fac.is_empty():
+				stroke_col = Color(str(owner_fac.get("color", "#b84a39")))
+				stroke_w = 1.9
+
+			var loop_pts := poly.duplicate()
+			loop_pts.append(poly[0])
+			draw_polyline(loop_pts, stroke_col, stroke_w, true)
+
+			# 已建领地区块内框
+			if hex.get("districtId", null) != null and str(hex.get("districtId", "")) != "":
+				var dist_poly := build_hex_polygon(sc, r_dist)
+				var dist_loop := dist_poly.duplicate()
+				dist_loop.append(dist_poly[0])
+				draw_polyline(dist_loop, IronTheme.BRONZE_BRIGHT, 1.25, true)
+
+			# 延迟绘制高亮框（保证不被邻格覆盖）
+			var is_sel := hid == selected_hex_id
+			var is_hov := hid == hovered_hex_id
+			var is_mv := reachable_move_ids.has(hid)
+			var is_atk := reachable_attack_ids.has(hid)
+			if is_sel or is_hov or is_mv or is_atk:
+				highlight_queue.append({
+					"loop": loop_pts,
+					"selected": is_sel,
+					"hovered": is_hov,
+					"move": is_mv,
+					"attack": is_atk,
+				})
+
+			if is_ocean:
+				continue
+
+			var stationed: Array = legions_by_hex.get(hid, [])
+			var player_unit: Dictionary = {}
+			var enemy_unit: Dictionary = {}
+			for l_var in stationed:
+				var leg: Dictionary = l_var
+				if str(leg.get("ownerId", "")) == "player" and player_unit.is_empty():
+					player_unit = leg
+				elif str(leg.get("ownerId", "")) != "player" and enemy_unit.is_empty():
+					enemy_unit = leg
+
+			var ntype := str(hex.get("nodeType", "none"))
+			var node_tag := str(NODE_SHORT_TAG.get(ntype, ""))
+			var label_sz := clampi(int(round(10.5 * zoom_level)), 8, 15)
+			var sub_sz := clampi(int(round(8.5 * zoom_level)), 7, 12)
+
+			# 资源点文字
+			if not node_tag.is_empty() and zoom_level >= 0.55:
+				var ny := sc.y - (8.0 * zoom_level if stationed.size() > 0 else 1.0 * zoom_level)
+				var f_use := font_bold if (ntype == "manor_seat" or ntype == "city") else font_reg
+				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY)
+
+			# 地区模式或放大后显示地名/守军
+			if stationed.is_empty() and (map_mode == "regional" or zoom_level >= 1.1) and zoom_level >= 0.65:
+				var garrison := int(hex.get("garrisonPower", 0))
+				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
+				var sy := sc.y + (11.5 * zoom_level if not node_tag.is_empty() else 3.0 * zoom_level)
+				var sub_col := IronTheme.AMBER if garrison > 0 else IronTheme.INK_SECONDARY
+				_draw_centered_text(font_reg, Vector2(sc.x, sy), sub_text, sub_sz, sub_col)
+
+			# 军团徽章
+			if not player_unit.is_empty() or not enemy_unit.is_empty():
+				var unit_dict := player_unit if not player_unit.is_empty() else enemy_unit
+				var is_mine := not player_unit.is_empty()
+				var pill_w := clampf(34.0 * zoom_level, 22.0, 48.0)
+				var pill_h := clampf(15.0 * zoom_level, 11.0, 22.0)
+				var pill_rect := Rect2(sc.x - pill_w * 0.5, sc.y + 1.5 * zoom_level, pill_w, pill_h)
+				var pill_bg := IronTheme.BRONZE
+				var pill_fg := IronTheme.INK_INVERSE
+				if not is_mine:
+					var f_owner := str(unit_dict.get("ownerId", ""))
+					if faction_by_id.has(f_owner):
+						pill_bg = Color(str((faction_by_id[f_owner] as Dictionary).get("color", "#b84a39")))
+					else:
+						pill_bg = IronTheme.RUST
+					pill_fg = IronTheme.INK_PRIMARY
+				draw_rect(pill_rect, pill_bg, true)
+				draw_rect(pill_rect, IronTheme.BG_VOID, false, 1.1)
+				var cnt_sz := clampi(int(round(9.5 * zoom_level)), 8, 14)
+				var cnt_str := "%d" % int(unit_dict.get("size", 0))
+				_draw_centered_text(font_bold, Vector2(sc.x, pill_rect.position.y + pill_h * 0.72), cnt_str, cnt_sz, pill_fg, false)
+
+		for hl_var in highlight_queue:
+			var hl: Dictionary = hl_var
+			var lp: PackedVector2Array = hl["loop"]
+			if bool(hl["move"]):
+				draw_polyline(lp, Color("#7cb386"), 2.6, true)
+			elif bool(hl["attack"]):
+				draw_polyline(lp, Color("#d46250"), 2.8, true)
+			if bool(hl["hovered"]) and not bool(hl["selected"]):
+				draw_polyline(lp, Color(0.96, 0.90, 0.78, 0.55), 2.2, true)
+			if bool(hl["selected"]):
+				draw_polyline(lp, Color("#f5e6c8"), 3.2, true)
+
+	func _draw_centered_text(font: Font, center_baseline: Vector2, text: String, font_size: int, color: Color, with_shadow: bool = true) -> void:
+		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var pos := Vector2(center_baseline.x - tw * 0.5, center_baseline.y)
+		if with_shadow:
+			draw_string(font, pos + Vector2(1, 1), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0.03, 0.03, 0.03, 0.90))
+		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
+
+
+var _state: Dictionary = {}
+var _selected_hex_id: String = ""
+var _map_mode: String = "regional"
+var _active_legion_id: String = ""
+var _custom_district_name: String = ""
+
+var _btn_regional: Button
+var _btn_world: Button
+var _legion_box: HBoxContainer
+var _canvas: HexCanvas
+var _legend_box: HFlowContainer
+var _drawer_body: VBoxContainer
+var _world_moves_box: VBoxContainer
+
+
+func _init() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+
+func _ready() -> void:
+	_build_ui()
+
+
+func _build_ui() -> void:
+	var root := VBoxContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 6)
+	add_child(root)
+
+	# 顶部工具栏
+	var toolbar_panel := PanelContainer.new()
+	toolbar_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 10, 6))
+	root.add_child(toolbar_panel)
+
+	var tb := HBoxContainer.new()
+	tb.add_theme_constant_override("separation", 6)
+	toolbar_panel.add_child(tb)
+
+	_btn_regional = Button.new()
+	_btn_regional.text = "地区地图"
+	_btn_regional.pressed.connect(func() -> void: _set_map_mode("regional"))
+	tb.add_child(_btn_regional)
+
+	_btn_world = Button.new()
+	_btn_world.text = "世界地图"
+	_btn_world.pressed.connect(func() -> void: _set_map_mode("world"))
+	tb.add_child(_btn_world)
+
+	var btn_zin := Button.new()
+	btn_zin.text = "放大 +"
+	IronTheme.style_button(btn_zin, "default", true)
+	btn_zin.pressed.connect(func() -> void: _canvas.adjust_zoom(1.18))
+	tb.add_child(btn_zin)
+
+	var btn_zout := Button.new()
+	btn_zout.text = "缩小 -"
+	IronTheme.style_button(btn_zout, "default", true)
+	btn_zout.pressed.connect(func() -> void: _canvas.adjust_zoom(1.0 / 1.18))
+	tb.add_child(btn_zout)
+
+	var btn_reset := Button.new()
+	btn_reset.text = "居中重置"
+	IronTheme.style_button(btn_reset, "default", true)
+	btn_reset.pressed.connect(_on_reset_view)
+	tb.add_child(btn_reset)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tb.add_child(spacer)
+
+	_legion_box = HBoxContainer.new()
+	_legion_box.add_theme_constant_override("separation", 6)
+	tb.add_child(_legion_box)
+
+	# 中间主工作区（左画布 + 右侧详情）
+	var work := HBoxContainer.new()
+	work.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	work.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	work.add_theme_constant_override("separation", 8)
+	root.add_child(work)
+
+	var left_col := VBoxContainer.new()
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 5)
+	work.add_child(left_col)
+
+	var canvas_frame := PanelContainer.new()
+	canvas_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	canvas_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	canvas_frame.add_theme_stylebox_override("panel", IronTheme.make_box(Color("#10151b"), IronTheme.BORDER_STRONG, 5, 1, 2, 2))
+	left_col.add_child(canvas_frame)
+
+	_canvas = HexCanvas.new()
+	_canvas.hex_clicked.connect(func(hid: String) -> void:
+		_selected_hex_id = hid
+		hex_selected.emit(hid)
+		_refresh_all(false)
+	)
+	canvas_frame.add_child(_canvas)
+
+	var legend_panel := PanelContainer.new()
+	legend_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 4, 1, 8, 4))
+	left_col.add_child(legend_panel)
+
+	_legend_box = HFlowContainer.new()
+	_legend_box.add_theme_constant_override("h_separation", 10)
+	_legend_box.add_theme_constant_override("v_separation", 4)
+	legend_panel.add_child(_legend_box)
+
+	# 右侧地块详情与指令栏
+	var drawer_panel := PanelContainer.new()
+	drawer_panel.custom_minimum_size = Vector2(276, 0)
+	drawer_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	drawer_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 1, 10, 8))
+	work.add_child(drawer_panel)
+
+	var drawer_scroll := ScrollContainer.new()
+	drawer_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	drawer_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	drawer_panel.add_child(drawer_scroll)
+
+	_drawer_body = VBoxContainer.new()
+	_drawer_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_body.add_theme_constant_override("separation", 8)
+	drawer_scroll.add_child(_drawer_body)
+
+	# 底部世界势力动态条
+	var moves_panel := PanelContainer.new()
+	moves_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 10, 5))
+	root.add_child(moves_panel)
+
+	_world_moves_box = VBoxContainer.new()
+	_world_moves_box.add_theme_constant_override("separation", 2)
+	moves_panel.add_child(_world_moves_box)
+
+	_update_mode_buttons()
+
+
+func _update_mode_buttons() -> void:
+	if _btn_regional == null or _btn_world == null:
+		return
+	IronTheme.style_button(_btn_regional, "primary" if _map_mode == "regional" else "default", true)
+	IronTheme.style_button(_btn_world, "primary" if _map_mode == "world" else "default", true)
+
+
+func _set_map_mode(mode: String) -> void:
+	if _map_mode == mode:
+		return
+	_map_mode = mode
+	_update_mode_buttons()
+	_refresh_all(true)
+
+
+func _on_reset_view() -> void:
+	var focus := _get_default_focus_hex()
+	if not focus.is_empty():
+		var hid := str(focus.get("id", ""))
+		_selected_hex_id = hid
+		hex_selected.emit(hid)
+	_refresh_all(true)
+
+
+func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = false) -> void:
+	var first_time := _state.is_empty()
+	_state = state
+	if not selected_hex_id.is_empty():
+		_selected_hex_id = selected_hex_id
+	_refresh_all(first_time or force_fit)
+
+
+func _get_default_focus_hex() -> Dictionary:
+	var hexes: Array = _state.get("hexes", [])
+	for h in hexes:
+		var d: Dictionary = h
+		if str(d.get("ownerId", "")) == "player" and str(d.get("nodeType", "")) == "manor_seat":
+			return d
+	for h in hexes:
+		var d: Dictionary = h
+		if str(d.get("ownerId", "")) == "player":
+			return d
+	for h in hexes:
+		var d: Dictionary = h
+		if str(d.get("terrain", "")) != "ocean":
+			return d
+	return hexes[0] if hexes.size() > 0 else {}
+
+
+func _refresh_all(fit_camera: bool) -> void:
+	if _state.is_empty() or _canvas == null:
+		return
+
+	var hexes: Array = _state.get("hexes", [])
+	var factions: Array = _state.get("factions", [])
+	var legions: Array = _state.get("legions", [])
+
+	var faction_by_id: Dictionary = {}
+	for f in factions:
+		var fd: Dictionary = f
+		faction_by_id[str(fd.get("id", ""))] = fd
+
+	var hex_by_id: Dictionary = {}
+	for h in hexes:
+		var hd: Dictionary = h
+		hex_by_id[str(hd.get("id", ""))] = hd
+
+	var legions_by_hex: Dictionary = {}
+	var player_legions: Array = []
+	for l in legions:
+		var ld: Dictionary = l
+		if str(ld.get("ownerId", "")) == "player":
+			player_legions.append(ld)
+		if int(ld.get("size", 0)) <= 0:
+			continue
+		var lhid := str(ld.get("hexId", ""))
+		if not legions_by_hex.has(lhid):
+			legions_by_hex[lhid] = []
+		(legions_by_hex[lhid] as Array).append(ld)
+
+	# 解析当前选中军团
+	var active_legion: Dictionary = {}
+	for pl in player_legions:
+		if str((pl as Dictionary).get("id", "")) == _active_legion_id:
+			active_legion = pl
+			break
+	if active_legion.is_empty():
+		for pl in player_legions:
+			if int((pl as Dictionary).get("movesLeft", 0)) > 0:
+				active_legion = pl
+				break
+	if active_legion.is_empty() and player_legions.size() > 0:
+		active_legion = player_legions[0]
+	_active_legion_id = str(active_legion.get("id", ""))
+
+	# 解析当前选中地块
+	var selected_hex: Dictionary = {}
+	if not _selected_hex_id.is_empty() and hex_by_id.has(_selected_hex_id):
+		selected_hex = hex_by_id[_selected_hex_id]
+	else:
+		selected_hex = _get_default_focus_hex()
+		_selected_hex_id = str(selected_hex.get("id", ""))
+
+	# 计算可见地块
+	var visible_hexes: Array = []
+	if _map_mode == "world":
+		visible_hexes = hexes
+	else:
+		var anchors: Array = []
+		var legion_hex_set: Dictionary = {}
+		for pl in player_legions:
+			legion_hex_set[str((pl as Dictionary).get("hexId", ""))] = true
+		for h in hexes:
+			var hd: Dictionary = h
+			if str(hd.get("ownerId", "")) == "player" or legion_hex_set.has(str(hd.get("id", ""))):
+				anchors.append(hd)
+		if anchors.is_empty():
+			visible_hexes = hexes
+		else:
+			for h in hexes:
+				var hd: Dictionary = h
+				if bool(hd.get("explored", false)) or str(hd.get("ownerId", "")) == "player":
+					visible_hexes.append(hd)
+					continue
+				for a in anchors:
+					if HexMapEngine.hex_distance(a, hd) <= 3:
+						visible_hexes.append(hd)
+						break
+			if visible_hexes.is_empty():
+				visible_hexes = hexes
+
+	# 计算可达进驻/攻占格
+	var move_ids: Dictionary = {}
+	var attack_ids: Dictionary = {}
+	if not active_legion.is_empty() and int(active_legion.get("movesLeft", 0)) > 0 and int(active_legion.get("size", 0)) > 0:
+		var lhid := str(active_legion.get("hexId", ""))
+		if hex_by_id.has(lhid):
+			var lhex: Dictionary = hex_by_id[lhid]
+			var nb_ids: Array = HexMapEngine.get_neighbor_ids(int(lhex.get("q", 0)), int(lhex.get("r", 0)))
+			for nb_id_var in nb_ids:
+				var nb_id := str(nb_id_var)
+				if not hex_by_id.has(nb_id):
+					continue
+				var nb: Dictionary = hex_by_id[nb_id]
+				if str(nb.get("terrain", "")) == "ocean":
+					continue
+				var enemies_here := false
+				for st_l in legions_by_hex.get(nb_id, []):
+					if str((st_l as Dictionary).get("ownerId", "")) != "player" and int((st_l as Dictionary).get("size", 0)) > 0:
+						enemies_here = true
+						break
+				var nb_owner: Variant = nb.get("ownerId", null)
+				var is_hostile := (nb_owner != null and str(nb_owner) != "player") or int(nb.get("garrisonPower", 0)) > 0 or enemies_here
+				if is_hostile:
+					attack_ids[nb_id] = true
+				else:
+					move_ids[nb_id] = true
+
+	# 更新画布数据
+	_canvas.visible_hexes = visible_hexes
+	_canvas.faction_by_id = faction_by_id
+	_canvas.legions_by_hex = legions_by_hex
+	_canvas.reachable_move_ids = move_ids
+	_canvas.reachable_attack_ids = attack_ids
+	_canvas.selected_hex_id = _selected_hex_id
+	_canvas.map_mode = _map_mode
+	if fit_camera:
+		_canvas.fit_to_visible()
+	else:
+		_canvas.queue_redraw()
+
+	_rebuild_legion_toolbar(player_legions, active_legion)
+	_rebuild_legend(factions)
+	_rebuild_drawer(selected_hex, active_legion, hex_by_id, faction_by_id, legions_by_hex, attack_ids)
+	_rebuild_world_moves()
+
+
+func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -> void:
+	IronTheme.clear_children(_legion_box)
+	_legion_box.add_child(IronTheme.make_label("指挥军团：", 12, IronTheme.INK_SECONDARY))
+	if player_legions.is_empty():
+		var btn := Button.new()
+		btn.text = "前往组建军团"
+		IronTheme.style_button(btn, "steel", true)
+		btn.pressed.connect(func() -> void: jump_to_military.emit())
+		_legion_box.add_child(btn)
+		return
+
+	var opt := OptionButton.new()
+	opt.custom_minimum_size = Vector2(210, 0)
+	var sel_idx := 0
+	for i in range(player_legions.size()):
+		var l: Dictionary = player_legions[i]
+		opt.add_item("%s（%d人 · 机动 %d/%d）" % [
+			str(l.get("name", "")),
+			int(l.get("size", 0)),
+			int(l.get("movesLeft", 0)),
+			int(l.get("mobility", 0)),
+		], i)
+		if str(l.get("id", "")) == str(active_legion.get("id", "")):
+			sel_idx = i
+	opt.select(sel_idx)
+	opt.item_selected.connect(func(idx: int) -> void:
+		if idx >= 0 and idx < player_legions.size():
+			_active_legion_id = str((player_legions[idx] as Dictionary).get("id", ""))
+			_refresh_all(false)
+	)
+	_legion_box.add_child(opt)
+
+	if not active_legion.is_empty():
+		var btn_loc := Button.new()
+		btn_loc.text = "定位"
+		IronTheme.style_button(btn_loc, "default", true)
+		var target_hid := str(active_legion.get("hexId", ""))
+		btn_loc.pressed.connect(func() -> void:
+			_selected_hex_id = target_hid
+			hex_selected.emit(target_hid)
+			var h: Variant = HexMapEngine.find_hex(_state.get("hexes", []), target_hid)
+			if typeof(h) == TYPE_DICTIONARY:
+				_canvas.center_on_hex(h)
+			_refresh_all(false)
+		)
+		_legion_box.add_child(btn_loc)
+
+
+func _rebuild_legend(factions: Array) -> void:
+	IronTheme.clear_children(_legend_box)
+	_add_legend_dot(IronTheme.BRONZE, IronTheme.BRONZE_BRIGHT, "我方领土/军团")
+	_add_legend_dot(Color(0, 0, 0, 0), Color("#7cb386"), "可一步进驻")
+	_add_legend_dot(Color(0, 0, 0, 0), Color("#d46250"), "可发起攻占")
+	_add_legend_dot(Color("#15212d"), Color("#1f3142"), "五海")
+	var shown := 0
+	for f in factions:
+		var fd: Dictionary = f
+		if not bool(fd.get("alive", false)):
+			continue
+		var c := Color(str(fd.get("color", "#888888")))
+		_add_legend_dot(c, c, str(fd.get("shortName", fd.get("name", ""))))
+		shown += 1
+		if shown >= 5:
+			break
+
+
+func _add_legend_dot(fill: Color, border: Color, label_text: String) -> void:
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 4)
+	var dot := Panel.new()
+	dot.custom_minimum_size = Vector2(10, 10)
+	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	dot.add_theme_stylebox_override("panel", IronTheme.make_box(fill, border, 2, 1, 0, 0))
+	hb.add_child(dot)
+	hb.add_child(IronTheme.make_label(label_text, 11, IronTheme.INK_SECONDARY))
+	_legend_box.add_child(hb)
+
+
+func _rebuild_drawer(
+	selected_hex: Dictionary,
+	active_legion: Dictionary,
+	hex_by_id: Dictionary,
+	faction_by_id: Dictionary,
+	legions_by_hex: Dictionary,
+	attack_ids: Dictionary
+) -> void:
+	IronTheme.clear_children(_drawer_body)
+	if selected_hex.is_empty():
+		_drawer_body.add_child(IronTheme.make_label("点击任意六边形地块查看资源特性、守军与战略指令。", 12, IronTheme.INK_MUTED, false, true))
+		return
+
+	var hid := str(selected_hex.get("id", ""))
+	var terrain := str(selected_hex.get("terrain", "ocean"))
+	var zone := str(selected_hex.get("zone", "ocean"))
+	var owner_id: Variant = selected_hex.get("ownerId", null)
+	var is_player := owner_id != null and str(owner_id) == "player"
+	var owner_fac: Dictionary = {}
+	if owner_id != null and not is_player and faction_by_id.has(str(owner_id)):
+		owner_fac = faction_by_id[str(owner_id)]
+
+	# 标题与坐标
+	var head := HBoxContainer.new()
+	var title_lbl := IronTheme.make_label(str(selected_hex.get("name", hid)), 15, IronTheme.INK_PRIMARY, true)
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title_lbl)
+	head.add_child(IronTheme.make_badge("(%d,%d)" % [int(selected_hex.get("q", 0)), int(selected_hex.get("r", 0))]))
+	_drawer_body.add_child(head)
+
+	# 标签流
+	var tags := HFlowContainer.new()
+	tags.add_theme_constant_override("h_separation", 5)
+	tags.add_theme_constant_override("v_separation", 4)
+	tags.add_child(IronTheme.make_badge(str(WorldLore.CONTINENT_LABELS.get(zone, zone))))
+	tags.add_child(IronTheme.make_badge(str(WorldLore.TERRAIN_LABELS.get(terrain, terrain))))
+	if is_player:
+		tags.add_child(IronTheme.make_badge("我方领土", "bronze"))
+	elif not owner_fac.is_empty():
+		var rel_key := str(owner_fac.get("relation", "neutral"))
+		var rel_str := str(WorldLore.RELATION_LABELS.get(rel_key, rel_key))
+		tags.add_child(IronTheme.make_badge("%s · %s" % [str(owner_fac.get("name", "")), rel_str], "default", Color(str(owner_fac.get("color", "#c89b54")))))
+	elif terrain != "ocean":
+		tags.add_child(IronTheme.make_badge("无主荒野"))
+	_drawer_body.add_child(tags)
+
+	# 资源点卡片
+	var ntype := str(selected_hex.get("nodeType", "none"))
+	var nlore: Dictionary = WorldLore.NODE_LORE.get(ntype, {})
+	var nyields := IronTheme.get_node_yields(ntype)
+	var node_box := PanelContainer.new()
+	node_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+	var nv := VBoxContainer.new()
+	nv.add_theme_constant_override("separation", 4)
+	node_box.add_child(nv)
+	nv.add_child(IronTheme.make_label("资源点特性", 11, IronTheme.INK_MUTED))
+	nv.add_child(IronTheme.make_label(str(nlore.get("name", ntype)), 13, IronTheme.BRONZE_BRIGHT, true))
+	if nlore.has("flavor"):
+		nv.add_child(IronTheme.make_label(str(nlore["flavor"]), 11, IronTheme.INK_SECONDARY, false, true))
+
+	var yield_flow := HFlowContainer.new()
+	yield_flow.add_theme_constant_override("h_separation", 4)
+	yield_flow.add_theme_constant_override("v_separation", 4)
+	for yk in nyields.keys():
+		var yv := float(nyields[yk])
+		if yv > 0.0:
+			yield_flow.add_child(IronTheme.make_badge("+%d %s/月" % [int(round(yv)), IronTheme.res_short(str(yk))], "moss"))
+	if ntype == "ancient_ruin":
+		var ruin_txt := "遗迹已探索" if bool(selected_hex.get("ruinExplored", false)) else "进驻可探索遗物"
+		yield_flow.add_child(IronTheme.make_badge(ruin_txt, "arcane"))
+	if yield_flow.get_child_count() > 0:
+		nv.add_child(yield_flow)
+	_drawer_body.add_child(node_box)
+
+	# 守军 & 领地区块双格
+	var info_grid := GridContainer.new()
+	info_grid.columns = 2
+	info_grid.add_theme_constant_override("h_separation", 6)
+	var g_box := PanelContainer.new()
+	g_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+	var gv := VBoxContainer.new()
+	gv.add_child(IronTheme.make_label("常驻守军战力", 11, IronTheme.INK_MUTED))
+	gv.add_child(IronTheme.make_label("%d" % int(selected_hex.get("garrisonPower", 0)), 14, IronTheme.INK_PRIMARY, true))
+	g_box.add_child(gv)
+	info_grid.add_child(g_box)
+
+	var d_box := PanelContainer.new()
+	d_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	d_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+	var dv := VBoxContainer.new()
+	dv.add_child(IronTheme.make_label("领地区块", 11, IronTheme.INK_MUTED))
+	var dist_id := str(selected_hex.get("districtId", "")) if selected_hex.get("districtId", null) != null else ""
+	dv.add_child(IronTheme.make_label("已开辟（6槽）" if not dist_id.is_empty() else "未开辟", 13, IronTheme.BRONZE_BRIGHT if not dist_id.is_empty() else IronTheme.INK_SECONDARY, true))
+	d_box.add_child(dv)
+	info_grid.add_child(d_box)
+	_drawer_body.add_child(info_grid)
+
+	# 驻扎军团
+	var stationed: Array = legions_by_hex.get(hid, [])
+	if stationed.size() > 0:
+		var s_box := PanelContainer.new()
+		s_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 4)
+		sv.add_child(IronTheme.make_label("驻扎军团", 11, IronTheme.INK_MUTED))
+		for l_var in stationed:
+			var l: Dictionary = l_var
+			var mine := str(l.get("ownerId", "")) == "player"
+			var fname := ""
+			if not mine and faction_by_id.has(str(l.get("ownerId", ""))):
+				fname = "（%s）" % str((faction_by_id[str(l.get("ownerId", ""))] as Dictionary).get("shortName", ""))
+			var row := HBoxContainer.new()
+			var nlbl := IronTheme.make_label("%s%s" % [str(l.get("name", "")), fname], 12, IronTheme.BRONZE_BRIGHT if mine else IronTheme.RUST_BRIGHT, true)
+			nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(nlbl)
+			row.add_child(IronTheme.make_label("%d人 攻%d/防%d" % [int(l.get("size", 0)), int(l.get("attack", 0)), int(l.get("defense", 0))], 11, IronTheme.INK_SECONDARY))
+			sv.add_child(row)
+		s_box.add_child(sv)
+		_drawer_body.add_child(s_box)
+
+	# 战略操作区
+	if terrain != "ocean":
+		_drawer_body.add_child(HSeparator.new())
+		if not active_legion.is_empty():
+			var leg_hid := str(active_legion.get("hexId", ""))
+			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
+			var dist_steps := HexMapEngine.hex_distance(leg_hex, selected_hex) if not leg_hex.is_empty() else 99
+			var can_reach := int(active_legion.get("size", 0)) > 0 and int(active_legion.get("movesLeft", 0)) > 0 and dist_steps == 1
+			var is_attack := attack_ids.has(hid)
+
+			var btn_march := Button.new()
+			btn_march.text = "%s · %s" % [str(active_legion.get("name", "")), "发起攻占" if is_attack else "行军进驻"]
+			btn_march.disabled = not can_reach
+			IronTheme.style_button(btn_march, "danger" if is_attack else "primary", false)
+			var lid := str(active_legion.get("id", ""))
+			btn_march.pressed.connect(func() -> void:
+				action_requested.emit({
+					"type": "MOVE_OR_ATTACK_LEGION",
+					"legionId": lid,
+					"targetHexId": hid,
+				})
+			)
+			_drawer_body.add_child(btn_march)
+
+			if not can_reach and leg_hid != hid:
+				var reason := ""
+				if int(active_legion.get("size", 0)) <= 0:
+					reason = "所选军团尚无兵员，请先前往「军团与人物」征募。"
+				elif int(active_legion.get("movesLeft", 0)) <= 0:
+					reason = "%s 本月机动力已耗尽，下月自动恢复。" % str(active_legion.get("name", ""))
+				else:
+					reason = "需位于相邻六边形格方可一步行军或进攻（当前距离 %d 格）。" % dist_steps
+				_drawer_body.add_child(IronTheme.make_label(reason, 11, IronTheme.INK_MUTED, false, true))
+
+		if is_player and not dist_id.is_empty():
+			var btn_jump := Button.new()
+			btn_jump.text = "前往建设此领地区块"
+			IronTheme.style_button(btn_jump, "steel", false)
+			btn_jump.pressed.connect(func() -> void: jump_to_district.emit(dist_id))
+			_drawer_body.add_child(btn_jump)
+
+		var stage_key := str(_state.get("stage", "manor_lord"))
+		var max_districts := int((GameConstants.STAGE_DEFS.get(stage_key, {}) as Dictionary).get("maxDistricts", 3))
+		var cur_districts := (_state.get("districts", []) as Array).size()
+		if is_player and dist_id.is_empty() and IronTheme.can_node_expand_district(ntype):
+			var name_input := LineEdit.new()
+			name_input.placeholder_text = "区块名（默认：%s）" % str(selected_hex.get("name", ""))
+			name_input.text = _custom_district_name
+			name_input.max_length = 18
+			name_input.text_changed.connect(func(t: String) -> void: _custom_district_name = t)
+			_drawer_body.add_child(name_input)
+
+			var btn_exp := Button.new()
+			btn_exp.text = "开辟为新领地区块 (%d/%d)" % [cur_districts, max_districts]
+			btn_exp.disabled = cur_districts >= max_districts
+			IronTheme.style_button(btn_exp, "moss", false)
+			btn_exp.pressed.connect(func() -> void:
+				var act := { "type": "EXPAND_DISTRICT", "hexId": hid }
+				var trimmed := _custom_district_name.strip_edges()
+				if not trimmed.is_empty():
+					act["name"] = trimmed
+				_custom_district_name = ""
+				action_requested.emit(act)
+			)
+			_drawer_body.add_child(btn_exp)
+			if cur_districts >= max_districts:
+				_drawer_body.add_child(IronTheme.make_label("已达当前爵位区块上限，晋升下一阶段可解锁更多区块。", 11, IronTheme.AMBER, false, true))
+
+
+func _rebuild_world_moves() -> void:
+	IronTheme.clear_children(_world_moves_box)
+	var moves: Array = _state.get("lastWorldMoves", [])
+	var head := IronTheme.make_label("本月世界势力动态", 11, IronTheme.BRONZE_BRIGHT, true)
+	_world_moves_box.add_child(head)
+	if moves.is_empty():
+		_world_moves_box.add_child(IronTheme.make_label("第四纪元 1952 初春局势暂稳，列强正整军备战；进入下月后将实时呈报诸国扩张与征伐动向。", 11, IronTheme.INK_SECONDARY, false, true))
+	else:
+		var max_show := mini(moves.size(), 3)
+		for i in range(max_show):
+			_world_moves_box.add_child(IronTheme.make_label("• %s" % str(moves[i]), 11, IronTheme.INK_BODY, false, true))

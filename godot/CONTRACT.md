@@ -1,0 +1,121 @@
+# 《黑铁领主》Godot 4.7.2-stable 标准版（GDScript）跨模块接口契约（Single Source of Truth）
+
+所有并行 Worker（引擎 / 内容 / UI 与服务）必须严格遵守本文档的 `class_name`、方法签名与 Dictionary 键名。
+本契约与现有 TypeScript 版本 `src/types/game.ts` 的 `GameState`（`version: 2`）保持 **100% JSON 键名兼容**。
+
+---
+
+## 1. 通用编码纪律（Godot 4.7.2-stable GDScript）
+
+1. **禁止使用任何第三方插件**，全部使用 Godot 4.7.2 标准版内置类。
+2. **禁止在 `scripts/engine/` 和 `scripts/content/` 中依赖 SceneTree、Node、Input、Time、OS 或 `randf()`/`randi()`**：
+   - 所有随机性必须走状态内的线性同余 `rngState`（确定性同 seed 可复现）。
+   - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
+3. **JSON 键名严格保持 camelCase**（与 `src/types/game.ts` 一致）：
+   - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
+   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`
+4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
+5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
+6. **严禁修改 `godot/CONTRACT.md`、`src/`、`tests/`、`desktop/`、`electron/`**（各 Worker 只写自己负责的目录）。
+
+---
+
+## 2. 内容模块接口（`godot/scripts/content/`）
+
+### 2.1 `res://scripts/content/world_lore.gd` -> `class_name WorldLore extends RefCounted`
+静态方法或常量：
+- `const RACE_LORE: Dictionary` — 键 `'human' | 'elf' | 'giant' | 'undead'`，每项含：`id`, `name`, `subtitle`, `summary`, `strengths` (Array), `weaknesses` (Array), `defaultManor`, `defaultLord`, `defaultHeir`, `specialUnitName`, `specialUnitDesc`
+- `const RESOURCE_LORE: Dictionary` — 11 项资源，每项含：`name`, `short`, `desc`
+- `const SEASON_LABELS: Dictionary` — `'spring' | 'summer' | 'autumn' | 'winter'` -> 中文季节名
+- `const MONTH_LABELS: Dictionary` — `1..12` (int 键) -> 中文月份名（如 `1: "一月·严冬"` 等，与 `src/content/worldLore.ts` 一致）
+- `const STAGE_LORE: Dictionary` — 5 阶段，每项含：`title`, `badge`, `desc`, `unlocks` (Array)
+- `const BUILDING_CATEGORY_LABELS: Dictionary` — 5 分类中文名
+- `const CONTINENT_LABELS: Dictionary` — 5 大陆区域中文名
+- `const TERRAIN_LABELS: Dictionary` — 8 地形中文名
+- `const NODE_LORE: Dictionary` — 15 类资源点，每项含：`name`, `flavor`
+- `const UNIT_LORE: Dictionary` — 8 兵种，每项含：`name`, `role`, `desc`
+- `const RELATION_LABELS: Dictionary` — 6 外交关系中文名
+
+### 2.2 `res://scripts/content/events_data.gd` -> `class_name EventsData extends RefCounted`
+- `static func get_tavern_character_pool() -> Array` — 返回 15 位 `CharacterProfile` 字典副本（键与 `src/types/game.ts` 一致：`id`, `name`, `title`, `race`, `role`, `command`, `stewardship`, `diplomacy`, `upkeepGold`, `hireCostGold`, `injuredMonthsLeft`, `bio`, `trait`）
+- `static func get_event_library() -> Array` — 返回全部 30 个事件定义字典
+- `static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant` — 确定性月度事件抽取（`turn <= 1` 固定返回 `null`；从第 2 月起按原逻辑约 45% 概率触发；返回 `GameEvent` Dictionary 或 `null`；事件选项与 `src/content/events.ts` 一致）
+
+### 2.3 `res://scripts/content/chronicle_templates.gd` -> `class_name ChronicleTemplates extends RefCounted`
+- `static func build_deterministic_chronicle(state: Dictionary, ledger: Dictionary) -> Dictionary` — 返回 `{ "headline": String, "body": String }`
+- `static func build_ending_epilogue(state: Dictionary, ending_type: String) -> Dictionary` — 返回 `{ "title": String, "epilogue": String }`
+
+---
+
+## 3. 引擎模块接口（`godot/scripts/engine/`）
+
+### 3.1 `res://scripts/engine/constants.gd` -> `class_name GameConstants extends RefCounted`
+- `const RESOURCE_KEYS: Array` — 11 资源键顺序数组
+- `const UNIT_TYPES: Array` — 8 兵种键顺序数组
+- `const STAGE_ORDER: Array` — `["manor_lord", "regional_lord", "duke", "king", "emperor"]`
+- `const SEASON_EFFECTS: Dictionary` — 含 `name`, `foodMult`, `buildSpeedBonus`, `tradeMult`, `mobilityPenalty`, `supplyCostMult`, `summary`
+- `const RESOURCE_MARKET_PRICES: Dictionary`
+- `const RACE_MODIFIERS: Dictionary`
+- `const BUILDING_DEFS: Dictionary` — 18 种建筑完整定义（与 `src/engine/constants.ts` 数值 1:1 一致）
+- `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
+- `const NODE_YIELDS: Dictionary` — 资源点产出定义
+- `const STAGE_DEFS: Dictionary` — 5 阶段定义（`maxLegions`, `maxDistricts`, `nextRequirements` 等）
+- `const IMPERIAL_DECREES: Dictionary` — 5 项帝国法令
+- `static func get_season_by_month(month: int) -> String`
+- `static func empty_resources() -> Dictionary`
+- `static func empty_units() -> Dictionary`
+
+### 3.2 `res://scripts/engine/hex_map.gd` -> `class_name HexMapEngine extends RefCounted`
+- `const MAP_COLS: int = 16`
+- `const MAP_ROWS: int = 14`
+- `static func hex_id(q: int, r: int) -> String`
+- `static func hex_distance(a: Dictionary, b: Dictionary) -> int`
+- `static func get_neighbor_ids(q: int, r: int) -> Array`
+- `static func generate_world_hexes(race: String, manor_name: String) -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary }`（14x16 美洲式双大陆与群岛蜂窝六边形地图，与 `src/engine/hexMap.ts` 一致）
+- `static func find_hex(hexes: Array, target_id: String) -> Variant`
+
+### 3.3 `res://scripts/engine/economy.gd` -> `class_name EconomyEngine extends RefCounted`
+- `static func has_resources(current: Dictionary, cost: Dictionary) -> bool`
+- `static func spend_resources(current: Dictionary, cost: Dictionary) -> Dictionary`
+- `static func add_resources(current: Dictionary, delta: Dictionary) -> Dictionary`
+- `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、11 项资源收支与工业加工、季节系数、总督与帝国法令加成）
+
+### 3.4 `res://scripts/engine/military.gd` -> `class_name MilitaryEngine extends RefCounted`
+- `static func recalculate_legion(legion: Dictionary, state: Dictionary) -> Dictionary` — 重算六维属性（`size`, `attack`, `defense`, `mobility`, `morale`, `upkeepGold`, `upkeepFood`, `upkeepMagic`）
+- `static func get_total_army_size(state: Dictionary, owner_id: String = "player") -> int`
+- `static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: String, defender_bonus: float, roll_fn: Callable) -> Dictionary`
+
+### 3.5 `res://scripts/engine/factions.gd` -> `class_name FactionsEngine extends RefCounted`
+- `static func create_initial_factions(faction_capitals: Dictionary) -> Array` — 8 大初始 NPC 势力
+- `static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array`
+- `static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array` — 返回本月世界势力动态字符串数组 `worldChanges`，并原地更新传入的（已克隆）`state`
+
+### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
+- `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持 `src/types/game.ts` 中全部 20 种 `PlayerAction`（`type` 字符串与字段名完全一致）
+- `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
+- `static func serialize_game_state(state: Dictionary) -> String`
+- `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全），非法返回 `null`
+
+---
+
+## 4. 服务与 UI 模块接口（`godot/scripts/services/`, `godot/scripts/map/`, `godot/scripts/ui/`, `godot/scripts/main.gd`）
+
+### 4.1 `res://scripts/services/save_manager.gd` -> `class_name SaveManager extends RefCounted`
+- 槽位白名单：`["autosave", "slot_1", "slot_2", "slot_3", "slot_4"]`
+- 存档目录：`user://saves/`，原子写入（`.tmp` -> `DirAccess.rename_absolute`），包装格式 `{ "savedAt": int, "state": GameState }`（同时兼容读取裸 `GameState`）
+- 方法：`list_save_slots() -> Array`、`save_game(slot_id: String, state: Dictionary) -> Dictionary`、`load_game(slot_id: String) -> Variant`、`delete_save(slot_id: String) -> bool`
+
+### 4.2 `res://scripts/services/ai_chronicler.gd` -> `class_name AiChronicler extends Node`
+- 信号：`chronicle_polished(request_id: int, entry_id: String, result: Dictionary)`、`connection_tested(ok: bool, message: String)`
+- 配置持久化：`user://ai_config.json`（含 `enabled`, `baseUrl`, `apiKey`, `model`, `styleNote`）
+- 内置 `HTTPRequest`（35 秒超时），仅允许 `http://` / `https://`，调用 `/chat/completions`，异常/超时/解析失败无缝降级回离线模板，并以 `session_epoch` + `request_id` 防止跨档/重开串档。
+
+### 4.3 `res://scripts/main.gd`
+- 启动进入 `TitleScreen`（4 族选择、领地/领主/继承人命名、种子、读档列表）
+- 开局/读档进入战略案台：
+  - 顶部 `TopBar`（年月季节、11 项资源与月净值、保存/设置按钮、「推进下月」按钮）
+  - 左侧 4 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国）+ 简报摘要
+  - 中央工作区：`HexMapView`（支持地区↔世界切换、拖拽平移、滚轮缩放、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
+  - 右侧常驻 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
+  - 弹窗：`EventModal`、`SettingsModal`（存档管理 + AI 史官配置与联通测试）、`EndingModal`

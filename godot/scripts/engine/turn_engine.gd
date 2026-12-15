@@ -1,0 +1,596 @@
+class_name TurnEngine
+extends RefCounted
+
+const C = preload("constants.gd")
+const H = preload("hex_map.gd")
+const E = preload("economy.gd")
+const M = preload("military.gd")
+const F = preload("factions.gd")
+const EVENTS = "res://scripts/content/events_data.gd"
+const HISTORY = "res://scripts/content/chronicle_templates.gd"
+
+static func _content(path,method,args,fallback):
+	if ResourceLoader.exists(path):
+		# A clean --script checkout may lack the global class cache used by ChronicleTemplates.
+		if path == HISTORY:
+			if not ResourceLoader.exists("res://scripts/content/world_lore.gd"): return fallback
+			if not ProjectSettings.get_global_class_list().any(func(item): return item["class"]=="WorldLore"):
+				return fallback
+		var script = ResourceLoader.load(path)
+		if script and script.has_method(method): return script.callv(method,args)
+	return fallback
+
+static func _name(value,default_name):
+	var label = value.strip_edges()
+	return label if label else default_name
+
+static func _next_id(prefix,items):
+	var index = items.size()+1
+	while C.lookup(items,prefix+str(index)): index += 1
+	return prefix+str(index)
+
+static func _tavern(s):
+	var pool = _content(EVENTS,"get_tavern_character_pool",[],null)
+	if pool == null:
+		pool = []
+		for i in 15:
+			pool.append({"id":"guest-"+str(i),"name":"游侠%d" % (i+1),"title":"游侠","race":s.race,
+				"role":"general","command":5,"stewardship":5,"diplomacy":5,"upkeepGold":3,
+				"hireCostGold":30,"injuredMonthsLeft":0,"bio":"","trait":""})
+	pool = pool.filter(func(c): return not C.lookup(s.roster,c.id))
+	s.tavernCandidates = []
+	for i in mini(3,pool.size()):
+		s.tavernCandidates.append(pool.pop_at(floori(C.roll(s)*pool.size())).duplicate(true))
+
+static func _armies(s):
+	return s.legions.filter(func(l): return l.ownerId == "player")
+
+static func _refresh(s,reset=false):
+	s.districts = s.districts.filter(func(d): return C.lookup(s.hexes,d.hexId).get("ownerId") == "player")
+	s.empire.governors = s.empire.governors.filter(func(g): return not C.lookup(s.districts,g.districtId).is_empty())
+	s.empire.hasPrivyCouncil = E.has_building(s,"imperial_senate")
+	var bonuses = E.calculate_district_bonuses(s)
+	s.legions = s.legions.map(func(l): return M.stats(l,s,bonuses.alchemy>0))
+	if reset:
+		for l in s.legions: l.movesLeft = l.mobility
+	s.population.military = M.get_total_army_size(s)
+	s.reputation = clampi(s.reputation,-100,100)
+	s.population.order = clampi(s.population.order,0,100)
+	s.population.civilians = maxi(0,s.population.civilians)
+	for f in s.factions: F.update_relation(f)
+	var independent = s.factions.filter(func(f): return f.alive and not f.isVassalOfPlayer).size()
+	s.empire.hegemonyScore = floori(100*(1-float(independent)/maxi(1,s.factions.size()))) if s.empire.established else 0
+	s.previewLedger = E.ledger(s,bonuses)
+	s.population.capacity = s.previewLedger.populationCap
+
+static func _active(kind):
+	return {"id":kind,"type":kind,"level":1,"monthsLeft":0,"activeLevel":1}
+
+static func _district(id,label,tile,kind,buildings):
+	return {"id":id,"name":label,"hexId":tile,"kind":kind,"maxBuildings":6,"buildings":buildings,"governorId":null}
+
+static func create_new_game(config: Dictionary) -> Dictionary:
+	var initial_seed = int(config.get("seed",42)) & 0xFFFFFFFF
+	var race = config.get("race","human")
+	var manor = _name(config.get("manorName",""),"黑铁庄园")
+	var registered = config.get("registerHeir",false)
+	var s = {"version":2,"seed":initial_seed,"rngState":initial_seed,"turn":1,"year":1952,"month":3,
+		"season":"spring","race":race,"manorName":manor,"lordName":_name(config.get("lordName",""),"黑铁领主"),
+		"stage":"manor_lord","reputation":0,"empire":{"established":false,"establishedYear":null,
+			"establishedMonth":null,"empireName":"","hasPrivyCouncil":false,"imperialLegionCapBonus":0,
+			"activeDecree":null,"governors":[],"hegemonyScore":0},
+		"resources":{"gold":260,"food":180,"wood":100,"stone":80,"metal":32,"gems":6,
+			"magicMaterials":16,"herbs":20,"tools":4,"weapons":20,"relics":0},
+		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
+		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
+			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
+		"roster":[],"tavernCandidates":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],
+		"seenEventIds":[],"chronicles":[],"ending":null}
+	var world = H.generate_seeded(race,manor,s)
+	s.hexes = world.hexes
+	var start = world.playerStartHexId
+	var village = world.secondHexId
+	H.find_hex(s.hexes,start).districtId = "manor"
+	H.find_hex(s.hexes,village).districtId = "village"
+	s.districts = [_district("manor",manor,start,"manor",[_active("manor_hall"),_active("housing")]),
+		_district("village","溪畔村",village,"village",[_active("farm")])]
+	s.factions = F.create_initial_factions(world.factionCapitals)
+	s.legions = [M.new_legion("private","庄园卫队","player",start,{"light_infantry":30,"archer":10})]
+	s.legions.append_array(F.create_initial_npc_legions(s.factions,s.hexes))
+	_tavern(s)
+	_refresh(s,true)
+	return s
+
+static func _check(checks,label,current,required):
+	checks.append({"label":label,"current":current,"required":required,"met":current>=required})
+
+static func can_advance_stage(state: Dictionary) -> Dictionary:
+	var s = state
+	var r = C.STAGE_DEFS[s.stage].get("nextRequirements")
+	var next = C.STAGE_ORDER[C.STAGE_DEFS[s.stage].order] if r else null
+	var checks = []
+	if r:
+		_check(checks,"领地",s.hexes.filter(func(h): return h.ownerId=="player").size(),r.minHexes)
+		_check(checks,"区块",s.districts.size(),r.minDistricts)
+		_check(checks,"军力",M.get_total_army_size(s),r.minArmySize)
+		if r.minGoldIncome: _check(checks,"月金收入",E.compute_preview_ledger(s).income.gold,r.minGoldIncome)
+		if r.has("minReputation"): _check(checks,"信誉",s.reputation,r.minReputation)
+		if r.has("minAlliesOrVassals"):
+			var allies = s.factions.filter(func(f): return f.alive and (f.hasAlliance or f.isVassalOfPlayer))
+			_check(checks,"盟友或臣属",allies.size(),r.minAlliesOrVassals)
+		if r.has("requiredBuilding"):
+			_check(checks,C.BUILDING_DEFS[r.requiredBuilding].name,int(E.has_building(s,r.requiredBuilding)),1)
+		if next == "emperor": _check(checks,"议事厅",int(E.has_building(s,"council_hall")),1)
+	return {"ready":next != null and checks.all(func(c): return c.met),"nextStage":next,"checks":checks}
+
+static func _advance(s,a):
+	var info = can_advance_stage(s)
+	if not info.nextStage: return _error("已达最高阶段")
+	if not info.ready:
+		var missing = []
+		for c in info.checks:
+			if not c.met: missing.append("%s %d/%d" % [c.label,c.current,c.required])
+		return _error("、".join(missing))
+	s.stage = info.nextStage
+	if s.stage == "king":
+		for d in s.districts:
+			if d.buildings.any(func(b): return b.type=="royal_palace" and b.activeLevel):
+				d.kind = "capital"
+				break
+	if s.stage == "emperor":
+		s.empire.merge({"established":true,"establishedYear":s.year,"establishedMonth":s.month,
+			"empireName":_name(a.get("empireName",""),s.manorName+"帝国"),"imperialLegionCapBonus":4},true)
+		return "建立"+s.empire.empireName+"，解锁枢密院、总督、臣属治理、帝国军团、法令与世界霸权外交"
+	return "晋升为"+C.STAGE_DEFS[s.stage].title
+
+# Action handlers return a notice string or a validation error.
+static func _error(message):
+	return {"error":message}
+
+static func _pay(s,cost):
+	if not E.has_resources(s.resources,cost): return false
+	E.spend_resources(s.resources,cost)
+	return true
+
+static func _at_least(s,stage):
+	return C.STAGE_DEFS[s.stage].order >= C.STAGE_DEFS[stage].order
+
+static func get_upgrade_cost(kind,level):
+	var info = C.BUILDING_DEFS[kind]
+	return E.scaled(info.cost,info.upgradeMult2 if level==2 else info.upgradeMult3)
+
+static func _build(s,d,kind):
+	if not d or d.buildings.size()>=6: return _error("区块不存在或六个槽位已满")
+	var b = C.BUILDING_DEFS.get(kind)
+	if not b or not _at_least(s,b.requiredStage) or (b.get("requiresEmpire") and not s.empire.established):
+		return _error("爵位不足")
+	if b.get("requiredBuilding") and not E.has_building(s,b.requiredBuilding): return _error("前置建筑尚未投产")
+	if b.get("uniquePerDistrict") and C.lookup(d.buildings,kind,"type"): return _error("本区块已有该建筑")
+	var slots = []
+	for district in s.districts: slots.append_array(district.buildings)
+	if kind=="imperial_senate" and C.lookup(slots,kind,"type"): return _error("枢密院已存在或在建")
+	if not _pay(s,b.cost): return _error("资源不足")
+	d.buildings.append({"id":_next_id("slot-",slots),"type":kind,"monthsLeft":b.months,"level":1,"activeLevel":0})
+	return d.name+"开建"+b.name
+
+static func _alter(s,a,d):
+	var b = C.lookup(d.get("buildings",[]),a.get("buildingId"))
+	if not b: return _error("建筑不存在")
+	var info = C.BUILDING_DEFS[b.type]
+	if a.type=="UPGRADE_BUILDING":
+		if b.monthsLeft or b.level>=3: return _error("建筑在施工或已满级")
+		if not _pay(s,get_upgrade_cost(b.type,b.level+1)): return _error("资源不足")
+		b.level += 1
+		b.monthsLeft = info.months+b.level-2
+		return "升级"+info.name
+	d.buildings.erase(b)
+	if b.type=="manor_hall" and b.activeLevel and not E.has_building(s,b.type): return _error("须保留最后一座已投产府邸")
+	var invested = E.add_resources(C.empty_resources(),info.cost)
+	for level in range(2,int(b.level)+1): E.add_resources(invested,get_upgrade_cost(b.type,level))
+	for k in ["wood","stone","metal"]: s.resources[k] += floori(invested[k]/2.0)
+	return "拆除"+info.name+"，回收半数木材、石料和金属"
+
+static func _officer_error(s,id):
+	var c = C.lookup(s.roster,id)
+	if not c or c.injuredMonthsLeft: return "人物不在任或仍在养伤"
+	if C.lookup(s.legions,id,"commanderId") or C.lookup(s.empire.governors,id,"characterId"): return "人物已任职"
+	return ""
+
+static func _capacity(l):
+	return 1000 if l.isImperial else 400
+
+static func _count(n):
+	return (n is int or n is float) and is_finite(n) and n>=0 and n<=9007199254740991 and int(n)==n
+
+static func _move(s,l,id):
+	var origin = C.lookup(s.hexes,l.hexId)
+	var h = C.lookup(s.hexes,id)
+	if not l.size or l.movesLeft<=0: return _error("军团无人或机动不足")
+	if not origin or not h or H.hex_distance(origin,h)!=1 or h.terrain=="ocean": return _error("请选择相邻陆地")
+	var enemy = C.lookup(s.factions,h.ownerId)
+	if enemy and not enemy.atWarWithPlayer: return _error("请先向该势力宣战")
+	l.movesLeft -= 1
+	H.reveal(s.hexes,h)
+	var report = "进驻"+h.name
+	if h.ownerId!="player":
+		var battle = F.invade(s,l,h,C.roll.bind(s))
+		if not battle.won: return battle.summary
+		report = battle.summary
+		s.reputation += 3 if enemy else 1
+	else: l.hexId = h.id
+	if h.nodeType=="ancient_ruin" and not h.get("ruinExplored"):
+		h.ruinExplored = true
+		s.resources.relics += 1
+		s.resources.magicMaterials += 6
+		report += "，发现古代遗物与魔法材料"
+	return report
+
+static func _army_action(s,a):
+	var l = C.lookup(_armies(s),a.get("legionId"))
+	if not l: return _error("军团不存在")
+	if a.type=="ASSIGN_COMMANDER":
+		var id = a.get("characterId")
+		if id and id!=l.commanderId:
+			var error = _officer_error(s,id)
+			if error: return _error(error)
+		l.commanderId = id
+		return l.name+"调整指挥官"
+	if a.type=="MOVE_OR_ATTACK_LEGION": return _move(s,l,a.get("targetHexId"))
+	var u = C.UNIT_DEFS.get(a.get("unitType"))
+	if not u or not _count(a.get("count")) or not a.count: return _error("人数必须是正整数")
+	var n = int(a.count)
+	if a.type=="DISBAND_UNITS":
+		if l.units[u.type]<n: return _error("兵力不足")
+		l.units[u.type] -= n
+		s.population.civilians += n
+		if not M.size_of(l.units): s.legions.erase(l)
+		return "遣散%d名%s" % [n,u.name]
+	if s.population.civilians<n or l.size+n>_capacity(l): return _error("人口不足或超出编制")
+	var training = E.has_building(s,u.requiredBuilding) or (u.type=="light_infantry" and E.has_building(s,"barracks"))
+	if not _at_least(s,u.requiredStage) or not training: return _error("缺少征募建筑或爵位不足")
+	if not _pay(s,E.scaled(u.recruitCost,n)): return _error("资源不足")
+	l.units[u.type] += n
+	s.population.civilians -= n
+	if not l.size: l.movesLeft = 4
+	return "招募%d名%s" % [n,u.name]
+
+static func _diplomacy(s,a):
+	var f = C.lookup(s.factions,a.get("factionId"))
+	if not f or not f.alive: return _error("势力已不存在")
+	if a.type=="VASSAL_ACTION":
+		if not s.empire.established or not f.isVassalOfPlayer: return _error("须先建立帝国并收为臣属")
+		match a.get("mode"):
+			"pacify":
+				if not _pay(s,{"gold":50}): return _error("资源不足")
+				f.vassalLoyalty += 20
+				return "安抚"+f.name
+			"levy_troops":
+				for l in _armies(s):
+					if l.size+20<=_capacity(l) and f.vassalLoyalty>=30:
+						l.units.light_infantry += 20
+						f.vassalLoyalty -= 15
+						return f.name+"征调二十人入伍"
+				return _error("军团编制或忠诚不足")
+			"integrate":
+				if f.vassalLoyalty<80: return _error("忠诚须达到80")
+				if not _pay(s,{"gold":200}): return _error("资源不足")
+				for h in s.hexes:
+					if h.ownerId==f.id:
+						h.ownerId = "player"
+						H.reveal(s.hexes,h)
+				F.check_territories(s)
+				return "整合"+f.name
+		return _error("无效臣属指令")
+	var kind = a.get("kind")
+	if f.isVassalOfPlayer and kind not in ["improve","trade"]: return _error("请使用臣属管理")
+	if f.atWarWithPlayer and kind!="make_peace": return _error("交战中须先议和")
+	match kind:
+		"improve":
+			if f.opinion>=100: return _error("好感已满")
+			if not _pay(s,{"gold":30}): return _error("资源不足")
+			var skill = 0
+			for c in s.roster:
+				if not c.injuredMonthsLeft: skill = maxi(skill,c.diplomacy)
+			f.opinion += 15+skill
+			return "向"+f.name+"赠礼"
+		"trade":
+			if f.hasTradePact or f.opinion<20: return _error("已有贸易协定或好感低于20")
+			f.hasTradePact = true
+			s.reputation += 3
+			return "与"+f.name+"通商"
+		"alliance":
+			if f.hasAlliance or f.opinion<60: return _error("已有同盟或好感低于60")
+			f.hasAlliance = true
+			s.reputation += 6
+			return "与"+f.name+"结盟"
+		"demand_vassal":
+			if not s.empire.established or (f.opinion<60 and M.get_total_army_size(s)<2*f.powerRating):
+				return _error("须建立帝国且好感达到60或兵力达对方两倍")
+			f.hasAlliance = false
+			f.isVassalOfPlayer = true
+			f.vassalLoyalty = 60
+			f.tributeGold = 25
+			return f.name+"宣誓臣服"
+		"declare_war":
+			f.hasTradePact = false
+			f.hasAlliance = false
+			f.atWarWithPlayer = true
+			f.opinion = -80
+			s.reputation -= 5
+			return "向"+f.name+"宣战"
+		"make_peace":
+			if not f.atWarWithPlayer: return _error("双方未交战")
+			if not _pay(s,{"gold":50}): return _error("资源不足")
+			f.atWarWithPlayer = false
+			f.opinion = -15
+			return "与"+f.name+"议和"
+	return _error("无效外交指令")
+
+static func _act(s,a):
+	var stage = C.STAGE_DEFS[s.stage]
+	var imperial = s.empire.established
+	var d = C.lookup(s.districts,a.get("districtId"))
+	var h = C.lookup(s.hexes,a.get("hexId"))
+	var id = a.get("characterId")
+	match a.get("type"):
+		"BUILD_BUILDING": return _build(s,d,a.get("buildingType"))
+		"BUILD_PRIVY_COUNCIL":
+			var available = s.districts.filter(func(x): return x.buildings.size()<6)
+			if not available: return _error("无空余槽位")
+			for district in available:
+				if C.lookup(district.buildings,"royal_palace","type"): return _build(s,district,"imperial_senate")
+			return _build(s,available[0],"imperial_senate")
+		"UPGRADE_BUILDING","DEMOLISH_BUILDING": return _alter(s,a,d)
+		"EXPAND_DISTRICT":
+			if not h or h.ownerId!="player" or h.districtId or h.terrain=="ocean" or not C.NODE_YIELDS[h.nodeType].canExpandDistrict:
+				return _error("须选择已控制且未建区的陆地")
+			if s.districts.size()>=stage.maxDistricts: return _error("区块已达爵位上限")
+			if not _pay(s,{"gold":40,"wood":15,"stone":10}): return _error("资源不足")
+			h.districtId = "district-"+h.id
+			var kind = h.nodeType if h.nodeType in ["fortress","village"] else "town"
+			s.districts.append(_district(h.districtId,_name(a.get("name",""),h.name),h.id,kind,[]))
+			return "开辟新区块："+h.name
+		"CREATE_LEGION":
+			if not h or h.ownerId!="player": return _error("须在己方领地组建军团")
+			if a.get("isImperial") and not imperial: return _error("尚未建立帝国")
+			if _armies(s).size()>=stage.maxLegions+s.empire.imperialLegionCapBonus: return _error("军团数量已满")
+			var label = _name(a.get("name",""),"新军")
+			s.legions.append(M.new_legion(_next_id("legion-",s.legions),label,"player",h.id,{},a.get("isImperial",false)))
+			return "组建"+label
+		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION": return _army_action(s,a)
+		"HIRE_CHARACTER":
+			var c = C.lookup(s.tavernCandidates,id)
+			if not c or not E.has_building(s,"tavern"): return _error("须先建酒馆并选择在场人物")
+			if not _pay(s,{"gold":c.hireCostGold}): return _error("资源不足")
+			s.roster.append(c)
+			s.tavernCandidates.erase(c)
+			return "聘用"+c.name
+		"REGISTER_HEIR":
+			var label = a.get("name","").strip_edges()
+			if not label: return _error("继承人姓名不能为空")
+			s.heir = {"registered":true,"name":label,"title":_name(a.get("title",""),"法定继承人")}
+			return "指定继承人"+label
+		"ADVANCE_STAGE": return _advance(s,a)
+		"SET_IMPERIAL_DECREE":
+			var decree = a.get("decree")
+			if not imperial or (decree!=null and not C.IMPERIAL_DECREES.has(decree)): return _error("帝国法令不可用")
+			s.empire.activeDecree = decree
+			return "颁布"+C.IMPERIAL_DECREES[decree].name if decree else "废止法令"
+		"ASSIGN_GOVERNOR":
+			if not imperial or not d: return _error("帝国尚未建立或区块不存在")
+			s.empire.governors = s.empire.governors.filter(func(g): return g.districtId!=d.id)
+			d.governorId = id
+			if id:
+				var error = _officer_error(s,id)
+				if error: return _error(error)
+				var policy = a.get("policy","balanced")
+				s.empire.governors.append({"id":"gov-"+d.id,"districtId":d.id,"characterId":id,
+					"policy":policy,"autonomy":70 if policy=="growth_focus" else 40})
+			return d.name+"调整总督任命"
+		"MARKET_TRADE":
+			var price = C.RESOURCE_MARKET_PRICES.get(a.get("resource"),0)
+			if price<=1 or not _count(a.get("amount")) or not a.amount or not _count(price*a.amount):
+				return _error("交易数量或品类无效")
+			var n = int(a.amount)
+			if a.get("mode")=="buy":
+				if not _pay(s,{"gold":price*n}): return _error("资源不足")
+				s.resources[a.resource] += n
+			elif a.get("mode")=="sell":
+				if not _pay(s,{a.resource:n}): return _error("资源不足")
+				s.resources.gold += floori(price*0.75*n)
+			else: return _error("交易方式无效")
+			return "市场交易完成"
+		"DIPLOMACY_ACTION","VASSAL_ACTION": return _diplomacy(s,a)
+		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
+	return _error("未知指令")
+
+static func _finish(s,kind):
+	var text = _content(HISTORY,"build_ending_epilogue",[s,kind],{"title":"终局","epilogue":s.manorName+"的篇章至此落幕。"})
+	s.ending = {"type":kind,"turn":s.turn,"year":s.year,"month":s.month,"title":text.title,"epilogue":text.epilogue}
+
+static func _apply_delta(s,delta):
+	E.add_resources(s.resources,delta)
+	for k in C.RESOURCE_KEYS: s.resources[k] = maxi(0,s.resources[k])
+
+static func _resolve(s,id):
+	var event = s.pendingEvent
+	var choice = C.lookup(event.choices,id) if event else {}
+	if not choice or M.get_total_army_size(s)<choice.get("requiresMinArmySize",0): return _error("选项无效或军力不足")
+	if not _pay(s,choice.get("cost",{})): return _error("资源不足")
+	var o = choice.outcome
+	_apply_delta(s,o.get("resourceDelta",{}))
+	s.population.civilians += o.get("civiliansDelta",0)
+	s.population.order += o.get("orderDelta",0)
+	s.reputation += o.get("reputationDelta",0)
+	for l in _armies(s): l.morale = clampi(l.morale+o.get("moraleDelta",0),0,100)
+	var f = C.lookup(s.factions,o.get("factionId"))
+	if f: f.opinion += o.get("opinionDelta",0)
+	if o.get("grantCharacter") and not C.lookup(s.roster,o.grantCharacter.id):
+		s.roster.append(o.grantCharacter.duplicate(true))
+		s.tavernCandidates = s.tavernCandidates.filter(func(c): return c.id!=o.grantCharacter.id)
+	s.pendingEvent = null
+	if event.id not in s.seenEventIds: s.seenEventIds.append(event.id)
+	var message = "事件："+event.title+"，"+o.summaryText
+	var risk = o.get("assassinationRisk",0)*(0.8 if s.empire.activeDecree=="arcane_inquisition" else 1.0)
+	if risk and C.roll(s)<risk:
+		if not s.heir.registered: _finish(s,"halt_defeat")
+		else:
+			s.lordName = s.heir.name
+			s.heir = {"name":"","title":"","registered":false}
+			message += "，领主遇刺，"+s.lordName+"继位"
+	return message
+
+static func _eligible(s):
+	if not s.pendingEvent: return true
+	for c in s.pendingEvent.choices:
+		if M.get_total_army_size(s)>=c.get("requiresMinArmySize",0) and E.has_resources(s.resources,c.get("cost",{})): return true
+	return false
+
+static func _lost(s):
+	return not M.get_total_army_size(s) and not C.lookup(s.hexes,"player","ownerId")
+
+static func _ending(s):
+	var alive = s.factions.filter(func(f): return f.alive)
+	var crowns = alive.filter(func(f): return f.tier in ["kingdom","empire"])
+	if _lost(s): _finish(s,"nameless_defeat")
+	elif s.empire.established and alive.all(func(f): return f.isVassalOfPlayer): _finish(s,"world_hegemony_victory")
+	elif _at_least(s,"king") and crowns and crowns.all(func(f): return f.hasAlliance) and alive.all(func(f): return not f.atWarWithPlayer):
+		_finish(s,"co_governance_victory")
+
+static func _month(s):
+	var bonuses = E.calculate_district_bonuses(s)
+	var ledger = E.ledger(s,bonuses)
+	var p = s.population
+	var deficit = s.resources.gold+ledger.net.gold<0
+	var short_magic = s.resources.magicMaterials+ledger.net.magicMaterials<0
+	var labs = bonuses.alchemy
+	_apply_delta(s,ledger.net)
+	p.civilians = ledger.populationEnd
+	p.lastGrowth = ledger.populationGrowth
+	p.order = clampi(p.order+ledger.orderDelta,0,100)
+	p.consecutiveShortageMonths = p.consecutiveShortageMonths+1 if ledger.foodShortage else 0
+	p.consecutiveDeficitMonths = p.consecutiveDeficitMonths+1 if deficit else 0
+	for c in s.roster: c.injuredMonthsLeft = maxi(0,c.injuredMonthsLeft-1-int(labs>0))
+	for l in _armies(s):
+		var penalty = (10 if deficit else 0)+(12 if ledger.foodShortage else 0)
+		if short_magic and (l.units.mage or l.units.special): penalty += 15
+		l.morale = clampi(l.morale+mini(10,labs*4)-penalty,0,100)
+	s.lastWorldMoves = F.step_factions_month(s,C.roll.bind(s))
+	ledger.worldChanges = s.lastWorldMoves.duplicate()
+	for d in s.districts:
+		if C.lookup(s.hexes,d.hexId).get("ownerId")!="player": continue
+		for b in d.buildings:
+			if not b.monthsLeft: continue
+			b.monthsLeft = maxi(0,b.monthsLeft-1-C.SEASON_EFFECTS[s.season].buildSpeedBonus)
+			if not b.monthsLeft:
+				b.activeLevel = b.level
+				ledger.actionsTaken.append(d.name+"的"+C.BUILDING_DEFS[b.type].name+"竣工")
+	_refresh(s)
+	var text = _content(HISTORY,"build_deterministic_chronicle",[s,ledger],
+		{"headline":"%d年%d月纪事" % [s.year,s.month],"body":s.manorName+"本月人口%d，边境传来军报。"%p.civilians+"；".join(s.lastWorldMoves)})
+	s.chronicles.push_front({"id":"month-"+str(s.turn),"turn":s.turn,"year":s.year,"month":s.month,"season":s.season,
+		"source":"deterministic","ledger":ledger,"headline":text.headline,"body":text.body})
+	_ending(s)
+	if s.ending: return
+	s.turn += 1
+	s.turnActions = []
+	s.month += 1
+	if s.month>12:
+		s.month = 1
+		s.year += 1
+	s.season = C.get_season_by_month(s.month)
+	_tavern(s)
+	_refresh(s,true)
+	s.pendingEvent = _content(EVENTS,"pick_month_event",[s,C.roll.bind(s)],null)
+	if not _eligible(s): s.pendingEvent = null
+
+static func _reject(state,error):
+	return {"ok":false,"state":state,"error":error,"notice":""}
+
+static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary:
+	if state.ending: return _reject(state,"本局已结束")
+	var s = state.duplicate(true)
+	var notice
+	if action.get("type")=="END_MONTH":
+		if s.pendingEvent: return _reject(state,"请先决断月度事件")
+		_month(s)
+		notice = s.chronicles[0].headline
+	else:
+		notice = _act(s,action)
+		if notice is Dictionary: return _reject(state,notice.error)
+		if not _eligible(s): return _reject(state,"请保留至少一个可用的事件选项")
+		s.turnActions.append(notice)
+		_refresh(s)
+		if not s.ending and _lost(s): _finish(s,"nameless_defeat")
+	return {"ok":true,"state":s,"error":"","notice":s.ending.title if s.ending else notice}
+
+static func serialize_game_state(state: Dictionary) -> String:
+	return JSON.stringify(state,"",false,true)
+
+static func _normalize(value):
+	if value is float and is_finite(value) and absf(value)<=9007199254740991 and value==int(value):
+		return int(value)
+	if value is Array:
+		for i in value.size(): value[i] = _normalize(value[i])
+	elif value is Dictionary:
+		for k in value: value[k] = _normalize(value[k])
+	return value
+
+static func _counts(obj,keys):
+	if not obj is Dictionary: return false
+	for k in keys:
+		if not _count(obj.get(k)): return false
+	return true
+
+static func deserialize_game_state(raw_json: String) -> Variant:
+	var parser = JSON.new()
+	if parser.parse(raw_json)!=OK: return null
+	var parsed = parser.data
+	if not parsed is Dictionary: return null
+	var s = _normalize(parsed.get("state",parsed))
+	if not s is Dictionary or s.get("version")!=2: return null
+	if not s.has_all(["manorName","lordName","reputation","pendingEvent","ending"]): return null
+	if not C.RACE_MODIFIERS.has(s.get("race")) or not C.STAGE_DEFS.has(s.get("stage")): return null
+	if not _counts(s,["seed","turn","year","rngState","month"]) or not s.turn or s.rngState>0xFFFFFFFF: return null
+	if s.month<1 or s.month>12 or s.get("season")!=C.get_season_by_month(s.month): return null
+	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return null
+	for key in ["empire","population","heir","previewLedger"]:
+		if not s.get(key) is Dictionary or s[key].is_empty(): return null
+	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds"]:
+		if not s.get(key) is Array: return null
+	if not s.empire.get("governors") is Array or not s.hexes: return null
+	if not s.empire.has_all(["established","activeDecree","imperialLegionCapBonus","hasPrivyCouncil"]): return null
+	if not s.heir.has_all(["registered","name","title"]): return null
+	if not _counts(s.population,["civilians","military","capacity","order","consecutiveShortageMonths","consecutiveDeficitMonths"]): return null
+	if not _counts(s.previewLedger.get("consumption"),C.RESOURCE_KEYS): return null
+	if not _counts(s.previewLedger.get("income"),C.RESOURCE_KEYS): return null
+	if not s.previewLedger.get("net") is Dictionary or not s.previewLedger.net.has_all(C.RESOURCE_KEYS): return null
+	for f in s.factions:
+		if not f is Dictionary or not f.has_all(["id","name","shortName","race","tier","personality","capitalHexId",
+			"alive","opinion","atWarWithPlayer","hasTradePact","hasAlliance","isVassalOfPlayer","vassalLoyalty",
+			"tributeGold","treasury","powerRating"]): return null
+	for c in s.roster+s.tavernCandidates:
+		if not c is Dictionary or not c.has_all(["id","name","injuredMonthsLeft","command","stewardship","diplomacy","upkeepGold","hireCostGold"]): return null
+	for g in s.empire.governors:
+		if not g is Dictionary or not g.has_all(["districtId","characterId","policy","autonomy"]): return null
+	if s.pendingEvent!=null and (not s.pendingEvent is Dictionary or not s.pendingEvent.get("choices") is Array): return null
+	if s.ending!=null and not s.ending is Dictionary: return null
+	var tiles = {}
+	for h in s.hexes:
+		if not h is Dictionary or not h.get("q") is int or not h.get("r") is int: return null
+		if h.get("id")!=H.hex_id(h.q,h.r) or not C.NODE_YIELDS.has(h.get("nodeType")): return null
+		if not h.has_all(["terrain","ownerId","districtId","name","garrisonPower"]): return null
+		tiles[h.id] = h
+	for d in s.districts:
+		if not d is Dictionary or d.get("maxBuildings")!=6 or not d.get("buildings") is Array or d.buildings.size()>6: return null
+		var h = tiles.get(d.get("hexId"))
+		if not h or h.ownerId!="player" or h.districtId!=d.get("id"): return null
+		for b in d.buildings:
+			if not _counts(b,["monthsLeft","activeLevel","level"]) or not C.BUILDING_DEFS.has(b.get("type")): return null
+			if b.level<1 or b.level>3 or b.activeLevel>b.level: return null
+	for l in s.legions:
+		if not l is Dictionary or not _counts(l.get("units"),C.UNIT_TYPES): return null
+		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale"]): return null
+		var h = tiles.get(l.get("hexId"))
+		if not h or h.terrain=="ocean": return null
+	return s

@@ -1,0 +1,184 @@
+class_name GameConstants
+extends RefCounted
+
+const RESOURCE_KEYS: Array = [
+	"gold",
+	"food",
+	"wood",
+	"stone",
+	"metal",
+	"gems",
+	"magicMaterials",
+	"herbs",
+	"tools",
+	"weapons",
+	"relics"
+]
+
+const UNIT_TYPES: Array = [
+	"light_infantry",
+	"heavy_infantry",
+	"spearman",
+	"cavalry",
+	"archer",
+	"heavy_armor",
+	"mage",
+	"special"
+]
+
+const STAGE_ORDER: Array = [
+	"manor_lord",
+	"regional_lord",
+	"duke",
+	"king",
+	"emperor"
+]
+
+const SEASON_EFFECTS: Dictionary = {
+	"spring": {"name":"春","foodMult":1.15,"buildSpeedBonus":0,"tradeMult":1,"mobilityPenalty":0,"supplyCostMult":1,"summary":"耕种兴作，粮食增加15%"},
+	"summer": {"name":"夏","foodMult":1.1,"buildSpeedBonus":0,"tradeMult":1.05,"mobilityPenalty":0,"supplyCostMult":1,"summary":"盛夏畅行，贸易增加5%"},
+	"autumn": {"name":"秋","foodMult":1.35,"buildSpeedBonus":0,"tradeMult":1.15,"mobilityPenalty":0,"supplyCostMult":1,"summary":"秋收丰稔，粮食增加35%，贸易增加15%"},
+	"winter": {"name":"冬","foodMult":0.65,"buildSpeedBonus":0,"tradeMult":1,"mobilityPenalty":1,"supplyCostMult":1.35,"summary":"严冬难战，机动减少1，补给增加35%"}
+}
+
+const EMPTY_RESOURCES: Dictionary = {
+	"gold": 0,
+	"food": 0,
+	"wood": 0,
+	"stone": 0,
+	"metal": 0,
+	"gems": 0,
+	"magicMaterials": 0,
+	"herbs": 0,
+	"tools": 0,
+	"weapons": 0,
+	"relics": 0
+}
+
+const RESOURCE_MARKET_PRICES: Dictionary = {
+	"gold": 1,
+	"food": 2,
+	"wood": 3,
+	"stone": 3,
+	"metal": 5,
+	"gems": 12,
+	"magicMaterials": 10,
+	"herbs": 4,
+	"tools": 9,
+	"weapons": 10,
+	"relics": 0
+}
+
+const RACE_MODIFIERS: Dictionary = {
+	"human": {"trade":1.2,"forest":1,"mining":1,"attack":1,"defense":1,"archery":1,"magic":1,"food":1,"pay":1},
+	"elf": {"trade":1,"forest":1.3,"mining":1,"attack":1,"defense":1,"archery":1.3,"magic":1.25,"food":1,"pay":1},
+	"giant": {"trade":1,"forest":1,"mining":1.4,"attack":1.45,"defense":1.45,"archery":1,"magic":1,"food":1.4,"pay":1},
+	"undead": {"trade":1,"forest":1,"mining":1,"attack":1,"defense":1,"archery":1,"magic":1,"food":0,"pay":0.6}
+}
+
+const HOUSING_LEVELS: Array = [
+	{"cap":0,"growth":0},
+	{"cap":40,"growth":5},
+	{"cap":75,"growth":9},
+	{"cap":120,"growth":14}
+]
+
+const BUILDING_DEFS: Dictionary = {
+	"farm": {"type":"farm","category":"economy","name":"农场","cost":{"gold":20,"wood":10,"stone":4},"produces":{"food":40},"shortEffect":"受季节影响产粮","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"lumber_camp": {"type":"lumber_camp","category":"economy","name":"伐木场","cost":{"gold":20,"wood":6},"produces":{"wood":18,"herbs":2},"shortEffect":"采木与草药","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"quarry": {"type":"quarry","category":"economy","name":"采石场","cost":{"gold":24,"wood":12},"produces":{"stone":16},"shortEffect":"开采石料","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"iron_mine": {"type":"iron_mine","category":"economy","name":"矿场","cost":{"gold":35,"wood":14,"stone":10},"produces":{"metal":10,"stone":3},"shortEffect":"冶炼金属","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"forge": {"type":"forge","category":"industry","name":"锻造厂","cost":{"gold":40,"wood":12,"stone":16,"metal":6},"produces":{"weapons":6},"shortEffect":"金属锻造武器","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"metal":5}},
+	"workshop": {"type":"workshop","category":"industry","name":"工坊","cost":{"gold":32,"wood":14,"stone":6,"metal":4},"produces":{"tools":5},"shortEffect":"木材与金属制工具","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"wood":5,"metal":3}},
+	"alchemy_lab": {"type":"alchemy_lab","category":"industry","name":"炼金室","cost":{"gold":50,"wood":10,"stone":10,"magicMaterials":4,"herbs":6},"produces":{"gold":28},"shortEffect":"炼药获金，恢复士气、增强魔能","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"herbs":4,"magicMaterials":2}},
+	"housing": {"type":"housing","category":"civic","name":"民居","cost":{"gold":16,"wood":10,"stone":6},"produces":{},"shortEffect":"每月增员5/9/14，扩容40/75/120","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":1,"popCapBonus":40,"popGrowthPerMonth":5,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"tavern": {"type":"tavern","category":"civic","name":"酒馆","cost":{"gold":28,"wood":14,"stone":6},"produces":{"gold":10},"shortEffect":"延揽人才","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
+	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"出售宝石商品","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
+	"barracks": {"type":"barracks","category":"military","name":"兵营","cost":{"gold":30,"wood":16,"stone":8},"produces":{},"shortEffect":"训练步兵、枪兵与重装兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":8,"requiredStage":"manor_lord","uniquePerDistrict":true},
+	"archery_range": {"type":"archery_range","category":"military","name":"靶场与马厩","cost":{"gold":36,"wood":18,"stone":6},"produces":{},"shortEffect":"训练弓弩兵、骑兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
+	"city_wall": {"type":"city_wall","category":"military","name":"城墙","cost":{"gold":50,"wood":12,"stone":35},"produces":{},"shortEffect":"加强防御和治安","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":85,"requiredStage":"manor_lord","uniquePerDistrict":true},
+	"arcane_spire": {"type":"arcane_spire","category":"military","name":"法师塔","cost":{"gold":80,"stone":28,"magicMaterials":10},"produces":{},"shortEffect":"训练魔法兵与种族特兵","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":25,"requiredStage":"regional_lord","uniquePerDistrict":true},
+	"manor_hall": {"type":"manor_hall","category":"politics","name":"领主府邸","cost":{"gold":65,"wood":30,"stone":24},"produces":{"gold":25},"shortEffect":"征税、招募轻步兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":100,"popGrowthPerMonth":0,"defenseBonus":25,"requiredStage":"manor_lord","uniquePerDistrict":true},
+	"council_hall": {"type":"council_hall","category":"politics","name":"议事厅","cost":{"gold":100,"wood":35,"stone":35},"produces":{"gold":22},"shortEffect":"建立公国行政体系","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","uniquePerDistrict":true},
+	"royal_palace": {"type":"royal_palace","category":"politics","name":"王宫","cost":{"gold":200,"wood":50,"stone":70,"metal":20},"produces":{"gold":50},"shortEffect":"确立王都","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","requiredBuilding":"council_hall","uniquePerDistrict":true},
+	"imperial_senate": {"type":"imperial_senate","category":"politics","name":"帝国枢密院","cost":{"gold":300,"wood":60,"stone":80,"metal":30},"produces":{"gold":60},"shortEffect":"减免辽阔疆域的行政开支","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"emperor","requiresEmpire":true,"uniquePerDistrict":true}
+}
+
+const NODE_YIELDS: Dictionary = {
+	"none": {"name":"荒野","yields":{},"baseGarrison":0,"canExpandDistrict":false},
+	"manor_seat": {"name":"庄园","yields":{"gold":14,"wood":6,"stone":5},"baseGarrison":0,"canExpandDistrict":true},
+	"village": {"name":"村庄","yields":{"food":24,"gold":6},"baseGarrison":12,"canExpandDistrict":true},
+	"farmland": {"name":"良田","yields":{"food":48},"baseGarrison":0,"canExpandDistrict":true},
+	"forest_grove": {"name":"密林","yields":{"wood":24,"herbs":6},"baseGarrison":0,"canExpandDistrict":true},
+	"iron_mine": {"name":"铁矿场","yields":{"metal":16,"stone":6},"baseGarrison":25,"canExpandDistrict":true},
+	"stone_quarry": {"name":"采石场","yields":{"stone":24},"baseGarrison":0,"canExpandDistrict":true},
+	"gold_mine": {"name":"金矿场","yields":{"gold":42},"baseGarrison":40,"canExpandDistrict":true},
+	"silver_mine": {"name":"银矿场","yields":{"gold":18,"metal":5},"baseGarrison":18,"canExpandDistrict":true},
+	"mana_crystal": {"name":"魔晶矿","yields":{"magicMaterials":10},"baseGarrison":32,"canExpandDistrict":true},
+	"spice_estate": {"name":"香料庄园","yields":{"gems":5,"gold":10},"baseGarrison":15,"canExpandDistrict":true},
+	"ancient_ruin": {"name":"古代遗迹","yields":{},"baseGarrison":30,"canExpandDistrict":true},
+	"fortress": {"name":"军事要塞","yields":{},"baseGarrison":110,"canExpandDistrict":true},
+	"port": {"name":"港口","yields":{"gold":26,"gems":4},"baseGarrison":40,"canExpandDistrict":true},
+	"city": {"name":"王都","yields":{"gold":38,"food":22,"gems":2},"baseGarrison":80,"canExpandDistrict":true}
+}
+
+const UNIT_DEFS: Dictionary = {
+	"light_infantry": {"type":"light_infantry","name":"轻步兵","attack":3,"defense":3,"mobility":3,"upkeepGold":0.2,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":2,"food":1},"counters":[],"counteredBy":["heavy_infantry","archer"],"requiredBuilding":"manor_hall","requiredStage":"manor_lord"},
+	"heavy_infantry": {"type":"heavy_infantry","name":"重步兵","attack":5,"defense":6,"mobility":2,"upkeepGold":0.35,"upkeepFood":0.25,"upkeepMagic":0,"recruitCost":{"gold":4,"weapons":1},"counters":["light_infantry","archer"],"counteredBy":["heavy_armor","special"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
+	"spearman": {"type":"spearman","name":"枪兵","attack":3,"defense":5,"mobility":2,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["cavalry"],"counteredBy":["archer","heavy_armor"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
+	"cavalry": {"type":"cavalry","name":"骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"recruitCost":{"gold":6,"weapons":1},"counters":["archer","mage"],"counteredBy":["spearman"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
+	"archer": {"type":"archer","name":"弓弩兵","attack":5,"defense":2,"mobility":3,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["light_infantry","spearman"],"counteredBy":["heavy_infantry","cavalry"],"requiredBuilding":"archery_range","requiredStage":"manor_lord"},
+	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","spearman"],"counteredBy":["mage"],"requiredBuilding":"barracks","requiredStage":"duke"},
+	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
+	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["mage","heavy_infantry"],"counteredBy":[],"requiredBuilding":"arcane_spire","requiredStage":"duke"}
+}
+
+const STAGE_DEFS: Dictionary = {
+	"manor_lord": {"id":"manor_lord","title":"庄园领主","order":1,"maxLegions":2,"maxDistricts":3,"nextRequirements":{"minHexes":4,"minDistricts":3,"minGoldIncome":0,"minArmySize":60}},
+	"regional_lord": {"id":"regional_lord","title":"地方领主","order":2,"maxLegions":4,"maxDistricts":5,"nextRequirements":{"minHexes":8,"minDistricts":4,"minGoldIncome":0,"minArmySize":160,"requiredBuilding":"council_hall"}},
+	"duke": {"id":"duke","title":"大公","order":3,"maxLegions":6,"maxDistricts":7,"nextRequirements":{"minHexes":14,"minDistricts":6,"minGoldIncome":0,"minArmySize":320,"requiredBuilding":"royal_palace","minReputation":10}},
+	"king": {"id":"king","title":"国王","order":4,"maxLegions":9,"maxDistricts":10,"nextRequirements":{"minHexes":22,"minDistricts":8,"minGoldIncome":180,"minArmySize":550,"requiredBuilding":"royal_palace","minReputation":30,"minAlliesOrVassals":1}},
+	"emperor": {"id":"emperor","title":"皇帝","order":5,"maxLegions":12,"maxDistricts":100}
+}
+
+const IMPERIAL_DECREES: Dictionary = {
+	"pax_cultivation": {"id":"pax_cultivation","name":"垦殖安民令","summary":"粮食+20%，增长+25%，治安+2/月"},
+	"iron_mobilization": {"id":"iron_mobilization","name":"黑铁总动员","summary":"武器+25%，军团攻击+12%，军饷-10%"},
+	"mercantile_charter": {"id":"mercantile_charter","name":"帝国通商敕令","summary":"金币与宝石+25%，外交好感+1/月"},
+	"arcane_inquisition": {"id":"arcane_inquisition","name":"抑魔肃清令","summary":"魔材+20%，抵御危机与魔法兵防御+20%"},
+	"vassal_levy": {"id":"vassal_levy","name":"诸侯纳贡令","summary":"贡赋+40%，臣属忠诚-2/月"}
+}
+
+const SEATS: Array = [
+	["green","圣格里恩","圣格","#d2a33a","human","kingdom","奥德里克","zealot",9,1],
+	["kyria","凯里亚","凯里","#3876ae","human","duchy","莉迪娅","mercantile",1,1],
+	["sylvan","精灵之森","林庭","#369568","elf","kingdom","艾岚","defensive",8,4],
+	["fritz","弗利茨","弗利","#975336","human","lord","弗雷德","expansionist",3,0],
+	["death","死神联盟","死盟","#84649c","undead","duchy","莫洛","expansionist",6,7],
+	["highland","南境高地","高地","#ad7847","giant","kingdom","岩心","defensive",7,14],
+	["night","夜之国","夜国","#963c64","vampire","kingdom","维拉","diplomatic",11,10],
+	["isles","安纳拉海商","海商","#298e96","goblin","tribe","金帆","mercantile",11,5]
+]
+
+static func get_season_by_month(month: int) -> String:
+	if month < 1 or month > 12: return ""
+	if month < 3 or month == 12: return "winter"
+	if month < 6: return "spring"
+	return "summer" if month < 9 else "autumn"
+
+static func empty_resources() -> Dictionary:
+	return EMPTY_RESOURCES.duplicate()
+
+static func empty_units() -> Dictionary:
+	var units = {}
+	for k in UNIT_TYPES: units[k] = 0
+	return units
+
+static func roll(state: Dictionary) -> float:
+	state.rngState = (1664525 * int(state.rngState) + 1013904223) & 0xFFFFFFFF
+	return state.rngState / 4294967296.0
+
+static func lookup(items: Array, value, key = "id") -> Dictionary:
+	for item in items:
+		if item[key] == value: return item
+	return {}

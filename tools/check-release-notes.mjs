@@ -14,21 +14,27 @@ function fail(errors) {
   process.exit(1);
 }
 
-const pkgPath = path.join(ROOT_DIR, 'package.json');
+const projectGodotPath = path.join(ROOT_DIR, 'godot', 'project.godot');
 const readmePath = path.join(ROOT_DIR, 'README.md');
 const changelogPath = path.join(ROOT_DIR, 'CHANGELOG.md');
 
-const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-const targetVersion = (process.argv[2] || pkg.version || '').trim();
+if (!fs.existsSync(projectGodotPath)) {
+  fail(['缺少 godot/project.godot']);
+}
+
+const projectGodot = fs.readFileSync(projectGodotPath, 'utf-8');
+const versionMatch = projectGodot.match(/^config\/version="([^"]+)"/m);
+const projectVersion = versionMatch ? versionMatch[1].trim() : '';
+const targetVersion = (process.argv[2] || projectVersion || '').trim();
 
 if (!/^\d+\.\d+\.\d+$/.test(targetVersion)) {
-  fail([`无效版本号 "${targetVersion}"，期望格式为 x.y.z（例如 0.2.0）`]);
+  fail([`无效版本号 "${targetVersion}"，期望格式为 x.y.z（例如 0.3.0）`]);
 }
 
 const errors = [];
 
-if (pkg.version !== targetVersion) {
-  errors.push(`package.json 的 version（${pkg.version}）与目标版本（${targetVersion}）不一致`);
+if (projectVersion !== targetVersion) {
+  errors.push(`godot/project.godot 的 config/version（${projectVersion}）与目标版本（${targetVersion}）不一致`);
 }
 
 if (fs.existsSync(readmePath)) {

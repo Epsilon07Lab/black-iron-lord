@@ -1,0 +1,624 @@
+class_name GameModals
+extends Control
+
+# ============================================================================
+# 《黑铁领主》V0.3.0 全局弹窗控制器
+# - EventModal：月度事件决断弹窗（含资源花费与兵力前置校验）
+# - SettingsModal：5 槽存档保存/读档/删除 + AI 史官配置与联通测试
+# - EndingModal：4 结局碑文、核心战绩与重新开局/返回标题
+# ============================================================================
+
+signal event_choice_selected(choice_id: String)
+signal save_to_slot_requested(slot_id: String)
+signal load_from_slot_requested(slot_id: String)
+signal delete_slot_requested(slot_id: String)
+signal return_to_title_requested()
+signal start_fresh_campaign_requested()
+signal ai_config_saved(config: Dictionary)
+signal ai_connection_test_requested(config: Dictionary)
+signal settings_closed()
+
+const EVENT_CATEGORY_META: Dictionary = {
+	"economy": { "label": "经济与商贸", "variant": "bronze" },
+	"military": { "label": "军务战报", "variant": "steel" },
+	"politics": { "label": "政局暗流", "variant": "amber" },
+	"diplomacy": { "label": "列强外交", "variant": "moss" },
+	"empire": { "label": "帝国政务", "variant": "arcane" },
+	"world": { "label": "世界浪潮", "variant": "rust" },
+}
+
+const ENDING_LABELS: Dictionary = {
+	"world_hegemony_victory": "世界霸权统御胜利",
+	"co_governance_victory": "列强共治秩序胜利",
+	"nameless_defeat": "无名倾覆终局",
+	"halt_defeat": "断嗣停止终局",
+}
+
+var _scrim: ColorRect
+var _center: CenterContainer
+var _host_box: PanelContainer
+
+var _active_event: Variant = null
+var _event_state: Dictionary = {}
+var _ending_state: Variant = null
+var _settings_open: bool = false
+var _settings_tab: String = "saves"
+var _settings_game: Variant = null
+var _saves: Array = []
+var _ai_draft: Dictionary = {}
+var _show_api_key: bool = false
+var _ai_testing: bool = false
+var _ai_test_result: Variant = null
+
+
+func _init() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	visible = false
+	mouse_filter = Control.MOUSE_FILTER_STOP
+
+
+func _ready() -> void:
+	_scrim = ColorRect.new()
+	_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_scrim.color = IronTheme.BG_SCRIM
+	_scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_scrim)
+
+	_center = CenterContainer.new()
+	_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_center)
+
+	_host_box = PanelContainer.new()
+	_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+	_center.add_child(_host_box)
+
+
+func has_active_modal() -> bool:
+	return _settings_open or _ending_state != null or _active_event != null
+
+
+func show_event(event_data: Dictionary, state: Dictionary) -> void:
+	_active_event = event_data
+	_event_state = state
+	_render_active()
+
+
+func hide_event() -> void:
+	_active_event = null
+	_event_state = {}
+	_render_active()
+
+
+func show_ending(state: Dictionary) -> void:
+	_ending_state = state
+	_render_active()
+
+
+func hide_ending() -> void:
+	_ending_state = null
+	_render_active()
+
+
+func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary) -> void:
+	_settings_open = true
+	_settings_tab = initial_tab if (initial_tab == "saves" or initial_tab == "ai") else "saves"
+	_settings_game = current_game
+	_saves = saves
+	_ai_draft = ai_config.duplicate(true)
+	_ai_testing = false
+	_ai_test_result = null
+	_render_active()
+
+
+func refresh_saves(saves: Array) -> void:
+	_saves = saves
+	if _settings_open and _settings_tab == "saves":
+		_render_active()
+
+
+func set_ai_test_result(ok: bool, message: String) -> void:
+	_ai_testing = false
+	_ai_test_result = { "ok": ok, "message": message }
+	if _settings_open and _settings_tab == "ai":
+		_render_active()
+
+
+func hide_settings() -> void:
+	_settings_open = false
+	_ai_testing = false
+	_render_active()
+
+
+func _render_active() -> void:
+	if _host_box == null:
+		return
+	IronTheme.clear_children(_host_box)
+
+	if _settings_open:
+		visible = true
+		_host_box.custom_minimum_size = Vector2(720, 520)
+		_build_settings_modal()
+	elif _ending_state != null:
+		visible = true
+		_host_box.custom_minimum_size = Vector2(720, 480)
+		_build_ending_modal(_ending_state as Dictionary)
+	elif _active_event != null:
+		visible = true
+		_host_box.custom_minimum_size = Vector2(640, 380)
+		_build_event_modal(_active_event as Dictionary, _event_state)
+	else:
+		visible = false
+
+
+# ── EventModal ───────────────────────────────────────────────────────────────
+func _build_event_modal(ev: Dictionary, state: Dictionary) -> void:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	_host_box.add_child(root)
+
+	var cat := str(ev.get("category", "world"))
+	var meta: Dictionary = EVENT_CATEGORY_META.get(cat, { "label": "领地事件", "variant": "bronze" })
+
+	var tag_row := HBoxContainer.new()
+	tag_row.add_theme_constant_override("separation", 6)
+	tag_row.add_child(IronTheme.make_badge(str(meta["label"]), str(meta["variant"])))
+	tag_row.add_child(IronTheme.make_badge(str(ev.get("seasonTag", ""))))
+	root.add_child(tag_row)
+
+	root.add_child(IronTheme.make_label(str(ev.get("title", "月度事件")), 18, IronTheme.BRONZE_BRIGHT, true, true))
+	root.add_child(HSeparator.new())
+
+	var desc_panel := PanelContainer.new()
+	desc_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PARCHMENT, IronTheme.BORDER, 5, 1, 12, 10))
+	desc_panel.add_child(IronTheme.make_label(str(ev.get("description", "")), 13, IronTheme.INK_BODY, false, true))
+	root.add_child(desc_panel)
+
+	var army_size := MilitaryEngine.get_total_army_size(state, "player")
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 220)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+
+	var choices_v := VBoxContainer.new()
+	choices_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	choices_v.add_theme_constant_override("separation", 8)
+	scroll.add_child(choices_v)
+
+	for c_var in ev.get("choices", []):
+		var ch: Dictionary = c_var
+		var cid := str(ch.get("id", ""))
+		var cost: Dictionary = ch.get("cost", {}) if (ch.has("cost") and typeof(ch["cost"]) == TYPE_DICTIONARY) else {}
+		var req_army := int(ch.get("requiresMinArmySize", 0))
+		var block_reason := _get_choice_block_reason(cost, req_army, state, army_size)
+		var disabled := not block_reason.is_empty()
+
+		var c_panel := PanelContainer.new()
+		c_panel.add_theme_stylebox_override("panel", IronTheme.make_box(
+			IronTheme.BG_VOID if disabled else IronTheme.BG_INSET,
+			IronTheme.BORDER_SUBTLE if disabled else IronTheme.BORDER_STRONG,
+			5,
+			1,
+			10,
+			8
+		))
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 5)
+		c_panel.add_child(cv)
+
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 6)
+		var lbl := IronTheme.make_label(str(ch.get("label", "")), 13, IronTheme.INK_MUTED if disabled else IronTheme.INK_PRIMARY, true, true)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(lbl)
+
+		var btn := Button.new()
+		btn.text = "决断"
+		btn.disabled = disabled
+		IronTheme.style_button(btn, "primary", true)
+		btn.pressed.connect(func() -> void: event_choice_selected.emit(cid))
+		top.add_child(btn)
+		cv.add_child(top)
+
+		var req_flow := HFlowContainer.new()
+		req_flow.add_theme_constant_override("h_separation", 5)
+		for rk in cost.keys():
+			var need := float(cost[rk])
+			if need > 0.0:
+				req_flow.add_child(IronTheme.make_badge("耗 %d %s" % [int(ceil(need)), IronTheme.res_short(str(rk))], "bronze"))
+		if req_army > 0:
+			req_flow.add_child(IronTheme.make_badge("需军力 ≥ %d" % req_army, "steel"))
+		if disabled:
+			req_flow.add_child(IronTheme.make_badge(block_reason, "rust"))
+		if req_flow.get_child_count() > 0:
+			cv.add_child(req_flow)
+
+		cv.add_child(IronTheme.make_label(str(ch.get("hint", "")), 11, IronTheme.INK_SECONDARY, false, true))
+		choices_v.add_child(c_panel)
+
+
+func _get_choice_block_reason(cost: Dictionary, req_army: int, state: Dictionary, army_size: int) -> String:
+	var resources: Dictionary = state.get("resources", {})
+	for rk in cost.keys():
+		var need := float(cost[rk])
+		if need > 0.0 and float(resources.get(rk, 0.0)) < need:
+			return "%s不足（需 %d）" % [IronTheme.res_short(str(rk)), int(ceil(need))]
+	if req_army > 0 and army_size < req_army:
+		return "兵力不足（需 %d 人，当前 %d 人）" % [req_army, army_size]
+	return ""
+
+
+# ── SettingsModal ────────────────────────────────────────────────────────────
+func _build_settings_modal() -> void:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	_host_box.add_child(root)
+
+	# 标题栏
+	var head := HBoxContainer.new()
+	var title := IronTheme.make_label("档案室与外部 AI 史官配置", 17, IronTheme.BRONZE_BRIGHT, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var btn_x := Button.new()
+	btn_x.text = "关闭 ✕"
+	IronTheme.style_button(btn_x, "ghost", true)
+	btn_x.pressed.connect(func() -> void:
+		hide_settings()
+		settings_closed.emit()
+	)
+	head.add_child(btn_x)
+	root.add_child(head)
+
+	# 页签切换
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	var b_saves := Button.new()
+	b_saves.text = "本地存档管理（5 槽）"
+	IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
+	b_saves.pressed.connect(func() -> void:
+		_settings_tab = "saves"
+		_render_active()
+	)
+	tabs.add_child(b_saves)
+
+	var b_ai := Button.new()
+	b_ai.text = "外部 AI 史官接口"
+	IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
+	b_ai.pressed.connect(func() -> void:
+		_settings_tab = "ai"
+		_render_active()
+	)
+	tabs.add_child(b_ai)
+	root.add_child(tabs)
+	root.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 8)
+	scroll.add_child(body)
+
+	if _settings_tab == "saves":
+		_build_saves_tab(body)
+	else:
+		_build_ai_tab(body)
+
+
+func _build_saves_tab(body: VBoxContainer) -> void:
+	var summary_by_slot: Dictionary = {}
+	for s_var in _saves:
+		var s: Dictionary = s_var
+		summary_by_slot[str(s.get("slotId", ""))] = s
+
+	var in_game := _settings_game != null
+	for slot_id in SaveManager.SLOT_IDS:
+		var has_summary := summary_by_slot.has(slot_id)
+		var summary: Dictionary = summary_by_slot.get(slot_id, {})
+		var is_auto := slot_id == "autosave"
+
+		var row := PanelContainer.new()
+		row.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER_STRONG, 5, 1, 10, 8))
+		var rh := HBoxContainer.new()
+		rh.add_theme_constant_override("separation", 8)
+		row.add_child(rh)
+
+		var meta := VBoxContainer.new()
+		meta.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		meta.add_theme_constant_override("separation", 3)
+
+		var tline := HFlowContainer.new()
+		tline.add_theme_constant_override("h_separation", 5)
+		tline.add_child(IronTheme.make_label(IronTheme.slot_display_name(slot_id, true), 12, IronTheme.INK_PRIMARY, true))
+		if has_summary:
+			tline.add_child(IronTheme.make_badge(str(summary.get("manorName", "")), "bronze"))
+			var st_k := str(summary.get("stage", "manor_lord"))
+			tline.add_child(IronTheme.make_badge(str((WorldLore.STAGE_LORE.get(st_k, {}) as Dictionary).get("title", st_k)), "steel"))
+		else:
+			tline.add_child(IronTheme.make_badge("空槽位"))
+		meta.add_child(tline)
+
+		if has_summary:
+			var m_num := int(summary.get("month", 3))
+			var season_k := GameConstants.get_season_by_month(clampi(m_num, 1, 12))
+			var r_k := str(summary.get("race", "human"))
+			meta.add_child(IronTheme.make_label(
+				"%s · %s · 第四纪元 %d年%d月（%s · 第 %d 月） · 保存于 %s" % [
+					str((WorldLore.RACE_LORE.get(r_k, {}) as Dictionary).get("name", r_k)),
+					str(summary.get("lordName", "")),
+					int(summary.get("year", 1952)),
+					m_num,
+					str(WorldLore.SEASON_LABELS.get(season_k, season_k)),
+					int(summary.get("turn", 1)),
+					IronTheme.format_timestamp_ms(int(summary.get("updatedAt", 0))),
+				],
+				11,
+				IronTheme.INK_SECONDARY,
+				false,
+				true
+			))
+		else:
+			meta.add_child(IronTheme.make_label("此槽位尚未写入领地档案。", 11, IronTheme.INK_MUTED))
+		rh.add_child(meta)
+
+		var acts := HBoxContainer.new()
+		acts.add_theme_constant_override("separation", 5)
+		if in_game and not is_auto:
+			var btn_save := Button.new()
+			btn_save.text = "覆盖保存" if has_summary else "保存至此"
+			IronTheme.style_button(btn_save, "primary", true)
+			btn_save.pressed.connect(func() -> void: save_to_slot_requested.emit(slot_id))
+			acts.add_child(btn_save)
+		if has_summary:
+			var btn_load := Button.new()
+			btn_load.text = "读取"
+			IronTheme.style_button(btn_load, "default", true)
+			btn_load.pressed.connect(func() -> void: load_from_slot_requested.emit(slot_id))
+			acts.add_child(btn_load)
+
+			var btn_del := Button.new()
+			btn_del.text = "删除"
+			IronTheme.style_button(btn_del, "danger", true)
+			btn_del.pressed.connect(func() -> void: delete_slot_requested.emit(slot_id))
+			acts.add_child(btn_del)
+		rh.add_child(acts)
+		body.add_child(row)
+
+	if in_game:
+		body.add_child(HSeparator.new())
+		var foot := HBoxContainer.new()
+		var note := IronTheme.make_label("每月结算、事件决断与爵位晋升均会自动更新至「自动档案」。", 11, IronTheme.INK_MUTED, false, true)
+		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		foot.add_child(note)
+		var btn_title := Button.new()
+		btn_title.text = "返回标题页"
+		IronTheme.style_button(btn_title, "danger", true)
+		btn_title.pressed.connect(func() -> void: return_to_title_requested.emit())
+		foot.add_child(btn_title)
+		body.add_child(foot)
+
+
+func _build_ai_tab(body: VBoxContainer) -> void:
+	var chk := CheckBox.new()
+	chk.text = "启用外部 OpenAI 兼容 AI 史官（月末异步润色，失败自动回退离线史官）"
+	chk.button_pressed = bool(_ai_draft.get("enabled", false))
+	chk.toggled.connect(func(p: bool) -> void: _ai_draft["enabled"] = p)
+	body.add_child(chk)
+
+	body.add_child(IronTheme.make_label("API Base URL（仅允许 http:// 或 https://）", 12, IronTheme.INK_SECONDARY))
+	var url_in := LineEdit.new()
+	url_in.text = str(_ai_draft.get("baseUrl", "https://api.deepseek.com/v1"))
+	url_in.placeholder_text = "https://api.deepseek.com/v1"
+	url_in.text_changed.connect(func(t: String) -> void: _ai_draft["baseUrl"] = t)
+	body.add_child(url_in)
+
+	var mid_grid := GridContainer.new()
+	mid_grid.columns = 2
+	mid_grid.add_theme_constant_override("h_separation", 10)
+	body.add_child(mid_grid)
+
+	var key_col := VBoxContainer.new()
+	key_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	key_col.add_child(IronTheme.make_label("API Key", 12, IronTheme.INK_SECONDARY))
+	var key_row := HBoxContainer.new()
+	key_row.add_theme_constant_override("separation", 4)
+	var key_in := LineEdit.new()
+	key_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	key_in.secret = not _show_api_key
+	key_in.text = str(_ai_draft.get("apiKey", ""))
+	key_in.placeholder_text = "sk-..."
+	key_in.text_changed.connect(func(t: String) -> void: _ai_draft["apiKey"] = t)
+	key_row.add_child(key_in)
+	var btn_eye := Button.new()
+	btn_eye.text = "隐藏" if _show_api_key else "显示"
+	IronTheme.style_button(btn_eye, "default", true)
+	btn_eye.pressed.connect(func() -> void:
+		_show_api_key = not _show_api_key
+		_render_active()
+	)
+	key_row.add_child(btn_eye)
+	key_col.add_child(key_row)
+	mid_grid.add_child(key_col)
+
+	var mod_col := VBoxContainer.new()
+	mod_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mod_col.add_child(IronTheme.make_label("模型名称（Model）", 12, IronTheme.INK_SECONDARY))
+	var mod_in := LineEdit.new()
+	mod_in.text = str(_ai_draft.get("model", "deepseek-chat"))
+	mod_in.placeholder_text = "deepseek-chat"
+	mod_in.text_changed.connect(func(t: String) -> void: _ai_draft["model"] = t)
+	mod_col.add_child(mod_in)
+	mid_grid.add_child(mod_col)
+
+	body.add_child(IronTheme.make_label("史官文风备注", 12, IronTheme.INK_SECONDARY))
+	var style_in := TextEdit.new()
+	style_in.custom_minimum_size = Vector2(0, 74)
+	style_in.text = str(_ai_draft.get("styleNote", ""))
+	style_in.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	style_in.text_changed.connect(func() -> void: _ai_draft["styleNote"] = style_in.text)
+	body.add_child(style_in)
+
+	if _ai_test_result != null:
+		var tr: Dictionary = _ai_test_result
+		var ok := bool(tr.get("ok", false))
+		var res_box := PanelContainer.new()
+		res_box.add_theme_stylebox_override("panel", IronTheme.make_box(
+			IronTheme.MOSS_SUBTLE if ok else IronTheme.RUST_SUBTLE,
+			IronTheme.MOSS_BORDER if ok else IronTheme.RUST_BORDER,
+			4,
+			1,
+			10,
+			7
+		))
+		res_box.add_child(IronTheme.make_label(str(tr.get("message", "")), 12, IronTheme.MOSS_BRIGHT if ok else IronTheme.RUST_BRIGHT, false, true))
+		body.add_child(res_box)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
+	var btn_test := Button.new()
+	btn_test.text = "测试连通中..." if _ai_testing else "测试连接"
+	btn_test.disabled = _ai_testing
+	IronTheme.style_button(btn_test, "default", false)
+	btn_test.pressed.connect(func() -> void:
+		_ai_testing = true
+		_ai_test_result = null
+		_render_active()
+		ai_connection_test_requested.emit(_ai_draft.duplicate(true))
+	)
+	btn_row.add_child(btn_test)
+
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_row.add_child(sp)
+
+	var btn_save_ai := Button.new()
+	btn_save_ai.text = "保存配置"
+	IronTheme.style_button(btn_save_ai, "primary", false)
+	btn_save_ai.pressed.connect(func() -> void:
+		ai_config_saved.emit(_ai_draft.duplicate(true))
+	)
+	btn_row.add_child(btn_save_ai)
+	body.add_child(btn_row)
+
+
+# ── EndingModal ──────────────────────────────────────────────────────────────
+func _build_ending_modal(state: Dictionary) -> void:
+	var ending_var: Variant = state.get("ending", null)
+	if typeof(ending_var) != TYPE_DICTIONARY:
+		return
+	var ending: Dictionary = ending_var
+	var etype := str(ending.get("type", "nameless_defeat"))
+	var is_victory := etype == "world_hegemony_victory" or etype == "co_governance_victory"
+	var emonth := int(ending.get("month", state.get("month", 3)))
+	var season_k := GameConstants.get_season_by_month(clampi(emonth, 1, 12))
+	var empire: Dictionary = state.get("empire", {})
+	var realm_title := str(empire.get("empireName", "")) if (bool(empire.get("established", false)) and not str(empire.get("empireName", "")).is_empty()) else str(state.get("manorName", ""))
+	var race_k := str(state.get("race", "human"))
+	var stage_k := str(state.get("stage", "manor_lord"))
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	_host_box.add_child(root)
+
+	var banner := PanelContainer.new()
+	banner.add_theme_stylebox_override("panel", IronTheme.make_box(
+		IronTheme.BRONZE_SUBTLE if is_victory else IronTheme.RUST_SUBTLE,
+		IronTheme.BRONZE_BORDER if is_victory else IronTheme.RUST_BORDER,
+		5,
+		1,
+		12,
+		10
+	))
+	var bv := VBoxContainer.new()
+	bv.add_theme_constant_override("separation", 5)
+	var btags := HFlowContainer.new()
+	btags.add_theme_constant_override("h_separation", 6)
+	btags.add_child(IronTheme.make_badge(str(ENDING_LABELS.get(etype, etype)), "bronze" if is_victory else "rust"))
+	btags.add_child(IronTheme.make_badge("第四纪元 %d年%d月（%s）· 历经 %d 月" % [
+		int(ending.get("year", 1952)),
+		emonth,
+		str(WorldLore.SEASON_LABELS.get(season_k, season_k)),
+		int(ending.get("turn", 1)),
+	]))
+	bv.add_child(btags)
+	bv.add_child(IronTheme.make_label(str(ending.get("title", "纪元终章")), 20, IronTheme.BRONZE_BRIGHT if is_victory else IronTheme.RUST_BRIGHT, true, true))
+	bv.add_child(IronTheme.make_label("%s · %s · %s（%s）" % [
+		realm_title,
+		str((WorldLore.RACE_LORE.get(race_k, {}) as Dictionary).get("name", race_k)),
+		str(state.get("lordName", "")),
+		str((WorldLore.STAGE_LORE.get(stage_k, {}) as Dictionary).get("title", stage_k)),
+	], 12, IronTheme.INK_SECONDARY))
+	banner.add_child(bv)
+	root.add_child(banner)
+
+	# 四格终局战绩
+	var owned_hexes := 0
+	for h_var in state.get("hexes", []):
+		if str((h_var as Dictionary).get("ownerId", "")) == "player":
+			owned_hexes += 1
+	var pop: Dictionary = state.get("population", {})
+	var total_pop := int(pop.get("civilians", 0)) + int(pop.get("military", 0))
+
+	var sgrid := GridContainer.new()
+	sgrid.columns = 4
+	sgrid.add_theme_constant_override("h_separation", 8)
+	sgrid.add_child(_make_end_stat("统御月数", "%d 月" % int(ending.get("turn", 1))))
+	sgrid.add_child(_make_end_stat("掌控领土", "%d 格 / %d 区" % [owned_hexes, (state.get("districts", []) as Array).size()]))
+	sgrid.add_child(_make_end_stat("终局人口", "%d" % total_pop))
+	sgrid.add_child(_make_end_stat("霸权 / 信誉", "%d%% · %s" % [int(empire.get("hegemonyScore", 0)), IronTheme.fmt_signed(float(state.get("reputation", 0)))]))
+	root.add_child(sgrid)
+
+	# 碑文正文
+	var ep_scroll := ScrollContainer.new()
+	ep_scroll.custom_minimum_size = Vector2(0, 170)
+	ep_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ep_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(ep_scroll)
+
+	var ep_panel := PanelContainer.new()
+	ep_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ep_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PARCHMENT, IronTheme.BORDER, 5, 1, 14, 12))
+	ep_scroll.add_child(ep_panel)
+
+	var ep_v := VBoxContainer.new()
+	ep_v.add_theme_constant_override("separation", 8)
+	ep_panel.add_child(ep_v)
+	var ep_raw := str(ending.get("epilogue", ""))
+	for para in ep_raw.split("\n\n", false):
+		var trimmed := para.strip_edges()
+		if not trimmed.is_empty():
+			ep_v.add_child(IronTheme.make_label(trimmed, 13, IronTheme.INK_BODY, false, true))
+
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 10)
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(sp)
+
+	var btn_title := Button.new()
+	btn_title.text = "返回标题与存档"
+	IronTheme.style_button(btn_title, "default", false)
+	btn_title.pressed.connect(func() -> void: return_to_title_requested.emit())
+	foot.add_child(btn_title)
+
+	var btn_new := Button.new()
+	btn_new.text = "开启新局"
+	IronTheme.style_button(btn_new, "primary", false)
+	btn_new.pressed.connect(func() -> void: start_fresh_campaign_requested.emit())
+	foot.add_child(btn_new)
+	root.add_child(foot)
+
+
+func _make_end_stat(title: String, val: String) -> PanelContainer:
+	var pc := PanelContainer.new()
+	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+	var vb := VBoxContainer.new()
+	vb.add_child(IronTheme.make_label(title, 10, IronTheme.INK_MUTED))
+	vb.add_child(IronTheme.make_label(val, 14, IronTheme.INK_PRIMARY, true))
+	pc.add_child(vb)
+	return pc

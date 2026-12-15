@@ -6,6 +6,8 @@ dist/
 dist-electron/
 release/
 .esbuild-tmp/
+godot/.godot/
+godot/exports/
 
 # Local runtime data & saves
 saves/

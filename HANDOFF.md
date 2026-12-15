@@ -27,7 +27,8 @@ pnpm install
 
 | 模式 | 启动命令 | 适用场景 | 存档位置 | AI 接口调用方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Node 无框桌面窗口（推荐）** | `pnpm run dev:desktop`（或双击 `启动黑铁领主.bat` → `desktop/launch-silent.vbs`） | Windows 日常游玩与桌面端联调（调用本机 Edge / Chrome `--app=` 窗口） | 项目根目录 `saves/<slotId>.json` | 本地 Node HTTP 代理（无 CORS 限制） |
+| **Godot 4.7.2 标准版原生桌面端（推荐）** | 双击 `启动黑铁领主_Godot版.bat` 或在 Godot 4.7.2 编辑器打开 `godot/project.godot` | 独立原生桌面游玩、2D 六边形沙盘演进与全平台导出 | `user://saves/<slotId>.json` | Godot 原生 `HTTPRequest`（无 CORS 限制，35s 超时） |
+| **Node 无框桌面窗口（V0.2 兼容基线）** | `pnpm run dev:desktop`（或双击 `启动黑铁领主.bat` → `desktop/launch-silent.vbs`） | Windows 日常游玩与桌面端联调（调用本机 Edge / Chrome `--app=` 窗口） | 项目根目录 `saves/<slotId>.json` | 本地 Node HTTP 代理（无 CORS 限制） |
 | **Electron 桌面端** | `pnpm run start` / `pnpm run pack:win` | 独立桌面打包发布 | 系统 `app.getPath('userData')/saves/<slotId>.json` | Electron 主进程 `ipcMain` 代理（无 CORS 限制） |
 | **浏览器开发预览** | `pnpm run dev:vite` | 快速开发 UI（`http://localhost:5173`） | 浏览器 `localStorage`（`black_iron_lord_v2_save_*`） | 浏览器直接 `fetch`（受目标 API 的 CORS 策略限制） |
 
@@ -111,6 +112,11 @@ black-iron-lord/
 修改代码后按顺序执行以下检查（不要在文档中硬编码具体用例数量，以命令实际输出为准）：
 
 ```bash
+# 0. Godot 4.7.2-stable headless 导入、场景加载与核心引擎回归测试
+Godot_v4.7.2-stable_win64_console.exe --headless --import --path godot
+Godot_v4.7.2-stable_win64_console.exe --headless --path godot --script res://tests/run_engine_tests.gd
+Godot_v4.7.2-stable_win64_console.exe --headless --path godot --quit
+
 # 1. 全仓严格 TypeScript 类型校验（覆盖前端 + 测试 + Electron）
 pnpm run typecheck
 
@@ -138,7 +144,12 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.2.0）
+## 7. 本版技术记录（0.3.0）
 
-- **V0.2 基线**：完成 React 19 + TypeScript + Vite 前端、14×16 双大陆蜂窝六边形地图、11 项细分资源与 18 种建筑、8 兵种六维军团与 8 大 NPC 势力月度演化、五阶段帝国治理体系，以及 Node/Electron 双桌面宿主。
-- **工程规范化基线**：建立 `AGENTS.md` / `CLAUDE.md` / `HANDOFF.md` / `docs/ROADMAP.md` / `CHANGELOG.md` / `PRIVACY.md` / `SECURITY.md` 文档体系，补充 `tools/check-release-notes.mjs` 校验脚本、GitHub Issue 模板与 CI 常规检查流水线。
+- **Godot 4.7.2-stable 标准版并行迁移（`godot/`）**：团队统一锁定 `Godot 4.7.2-stable` 标准版（GDScript + `GL Compatibility` 渲染后端），在特性分支 `feat/godot4-migration` 下以零冲突纯代码架构完成完整移植，保留现有 TypeScript/React 基线同步可运行以保障 CI 绿灯。
+- **跨模型分工与确定性对拍**：
+  - `godot/CONTRACT.md` 定义统一 `class_name`、方法签名与 `version: 2` camelCase JSON 存档契约，实现与 V0.2 存档格式互通；
+  - `godot/scripts/engine/`（Codex 移植）实现 1:1 确定性规则引擎与 headless 回归测试，并完成与 TypeScript 引擎的 120 个月累计状态 SHA-256 对拍一致；
+  - `godot/scripts/content/`（DeepSeek 移植）完整移植世界观地理志、酒馆人物池、月度/帝国事件库与离线皇家史官模板；
+  - `godot/scripts/map/`、`godot/scripts/ui/`、`godot/scripts/services/` 与 `godot/scripts/main.gd`（Gemini 实现）完成原生 2D 蜂窝六边形交互地图、`SystemFont` 中文字体铸铁青铜主题、四页签战略案台、原子落盘存档与带会话防串档校验的异步 `HTTPRequest` AI 史官。
+- **启动器与协作规范对齐**：新增 `启动黑铁领主_Godot版.bat`，同步 `.gitignore` 忽略 `godot/.godot/` 与 `godot/exports/`，并通过全量 Godot headless 校验、实机窗口冒烟测试及既有 TS/Vitest/Build/Node 自检与 `check-release-notes` 校验。

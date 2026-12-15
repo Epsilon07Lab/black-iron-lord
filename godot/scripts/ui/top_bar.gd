@@ -138,6 +138,10 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 			str((WorldLore.RESOURCE_LORE.get(res_key, {}) as Dictionary).get("desc", "")),
 			IronTheme.fmt_signed(net),
 		]
+		if res_key == "gold":
+			var gb_tip := IronTheme.format_gold_breakdown_tooltip(ledger)
+			if not gb_tip.is_empty():
+				tip += "\n\n" + gb_tip
 		_metrics_box.add_child(_make_metric_chip(IronTheme.res_short(res_key), str(val), IronTheme.fmt_signed(net), IronTheme.delta_color(net), tip))
 
 	var total_pop := int(pop.get("civilians", 0)) + int(pop.get("military", 0))
@@ -154,12 +158,16 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 
 	var order_val := int(round(float(pop.get("order", 0))))
 	var order_delta := float(ledger.get("orderDelta", 0))
+	var att := EconomyEngine.get_subject_attitude(order_val)
+	var tax_pol: Dictionary = state.get("taxPolicy", GameConstants.default_tax_policy()) if state.get("taxPolicy", {}) is Dictionary else GameConstants.default_tax_policy()
+	var tax_def: Dictionary = GameConstants.TAX_LEVELS.get(str(tax_pol.get("level", "normal")), GameConstants.TAX_LEVELS.normal)
+	var war_tax_str := " · 战争税征稽中" if bool(tax_pol.get("warTax", false)) else ""
 	_metrics_box.add_child(_make_metric_chip(
 		"治安",
 		str(order_val),
 		IronTheme.fmt_signed(order_delta) if int(round(order_delta)) != 0 else "",
 		IronTheme.delta_color(order_delta),
-		"领地治安 %d/100（下月预计 %s）" % [order_val, IronTheme.fmt_signed(order_delta)],
+		"领地治安 %d/100（下月预计 %s）\n臣民态度：%s（%s）\n当前税政：%s%s" % [order_val, IronTheme.fmt_signed(order_delta), str(att.label), str(att.desc), str(tax_def.name), war_tax_str],
 		IronTheme.RUST_BRIGHT if order_val < 40 else IronTheme.INK_PRIMARY
 	))
 

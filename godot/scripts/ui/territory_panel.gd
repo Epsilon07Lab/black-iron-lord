@@ -38,7 +38,7 @@ const TRADABLE_RESOURCES: Array[String] = [
 const BUILDING_ORDER: Array[String] = [
 	"farm", "lumber_camp", "quarry", "iron_mine",
 	"forge", "workshop", "alchemy_lab",
-	"housing", "tavern", "market",
+	"housing", "tavern", "market", "stock_exchange",
 	"barracks", "archery_range", "city_wall", "arcane_spire",
 	"manor_hall", "council_hall", "royal_palace", "imperial_senate",
 ]
@@ -149,6 +149,91 @@ func _rebuild() -> void:
 	kpi_grid.add_child(_make_kpi("领地治安与粮情", "%d / 100" % int(round(float(pop.get("order", 0)))), "口粮告急，请建农田或市场购粮" if shortage else "粮草供应平稳", IronTheme.RUST_BRIGHT if shortage else IronTheme.INK_PRIMARY))
 	_content.add_child(kpi_grid)
 
+	# 2.5 国库月度收支明细
+	var gb: Dictionary = ledger.get("goldBreakdown", {})
+	if not gb.is_empty():
+		var gb_inc: Dictionary = gb.get("income", {})
+		var gb_exp: Dictionary = gb.get("expenses", {})
+		var net_g := int((ledger.get("net", {}) as Dictionary).get("gold", 0))
+		var gb_sec := IronTheme.make_section("国库月度收支明细", IronTheme.make_badge("月净 %s金" % IronTheme.fmt_signed(float(net_g)), "moss" if net_g >= 0 else "rust"))
+		var gb_body: VBoxContainer = gb_sec["body"]
+		var gb_cols := HBoxContainer.new()
+		gb_cols.add_theme_constant_override("separation", 12)
+		var inc_box := VBoxContainer.new()
+		inc_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		inc_box.add_theme_constant_override("separation", 2)
+		var inc_parts: Array[String] = []
+		if int(gb_inc.get("territory", 0)) > 0: inc_parts.append("地块产出 +%d" % int(gb_inc.get("territory", 0)))
+		if int(gb_inc.get("buildings", 0)) > 0: inc_parts.append("建筑税收 +%d" % int(gb_inc.get("buildings", 0)))
+		if int(gb_inc.get("industry", 0)) > 0: inc_parts.append("商栈炼金 +%d" % int(gb_inc.get("industry", 0)))
+		if int(gb_inc.get("tradePacts", 0)) > 0: inc_parts.append("通商协定 +%d（%d份）" % [int(gb_inc.get("tradePacts", 0)), int(gb.get("tradePactCount", 0))])
+		if int(gb_inc.get("tribute", 0)) > 0: inc_parts.append("臣属岁贡 +%d" % int(gb_inc.get("tribute", 0)))
+		if int(gb_inc.get("warTax", 0)) > 0: inc_parts.append("战争税 +%d" % int(gb_inc.get("warTax", 0)))
+		if int(gb_inc.get("dividends", 0)) > 0: inc_parts.append("股市分红 +%d" % int(gb_inc.get("dividends", 0)))
+		inc_box.add_child(IronTheme.make_label("月收入：%s" % (" · ".join(inc_parts) if not inc_parts.is_empty() else "0"), 11, IronTheme.MOSS_BRIGHT, false, true))
+		var tp_items: Array = gb.get("tradePactItems", [])
+		if not tp_items.is_empty():
+			var tp_strs: Array[String] = []
+			for tp_var in tp_items:
+				if tp_var is Dictionary:
+					var tp: Dictionary = tp_var
+					tp_strs.append("%s +%d(%d%%)" % [str(tp.get("name", "")), int(tp.get("gold", 0)), int(tp.get("efficiencyPct", 100))])
+			inc_box.add_child(IronTheme.make_label("通商明细：%s" % "、".join(tp_strs), 10, IronTheme.INK_MUTED, false, true))
+		gb_cols.add_child(inc_box)
+		var exp_box := VBoxContainer.new()
+		exp_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		exp_box.add_theme_constant_override("separation", 2)
+		var exp_parts: Array[String] = []
+		if int(gb_exp.get("buildings", 0)) > 0: exp_parts.append("建筑维护 -%d" % int(gb_exp.get("buildings", 0)))
+		if int(gb_exp.get("officers", 0)) > 0: exp_parts.append("官僚俸禄 -%d" % int(gb_exp.get("officers", 0)))
+		if int(gb_exp.get("army", 0)) > 0:
+			var fl_pct := int(gb.get("forceLimitMultPct", 100))
+			exp_parts.append("军团军饷 -%d%s" % [int(gb_exp.get("army", 0)), ("(超编×%.2f)" % (float(fl_pct) / 100.0)) if fl_pct > 100 else ""])
+		if int(gb_exp.get("admin", 0)) > 0: exp_parts.append("疆域行政 -%d" % int(gb_exp.get("admin", 0)))
+		exp_box.add_child(IronTheme.make_label("月支出：%s" % (" · ".join(exp_parts) if not exp_parts.is_empty() else "0"), 11, IronTheme.RUST_BRIGHT, false, true))
+		gb_cols.add_child(exp_box)
+		gb_body.add_child(gb_cols)
+		_content.add_child(gb_sec["panel"])
+
+	# 2.6 领地税政与战争税
+	var order_now := int(round(float(pop.get("order", 75))))
+	var att_info := EconomyEngine.get_subject_attitude(order_now)
+	var tax_pol: Dictionary = _state.get("taxPolicy", GameConstants.default_tax_policy()) if _state.get("taxPolicy", {}) is Dictionary else GameConstants.default_tax_policy()
+	var cur_tax_lv := str(tax_pol.get("level", "normal"))
+	var cur_war_tax := bool(tax_pol.get("warTax", false))
+	var has_war := false
+	for f_var in _state.get("factions", []):
+		if f_var is Dictionary and bool((f_var as Dictionary).get("alive", false)) and bool((f_var as Dictionary).get("atWarWithPlayer", false)):
+			has_war = true
+			break
+	var tax_sec := IronTheme.make_section(
+		"领地税政与战争税",
+		IronTheme.make_badge("臣民态度：%s（治安 %d）" % [str(att_info.label), order_now], str(att_info.variant))
+	)
+	var tax_body: VBoxContainer = tax_sec["body"]
+	tax_body.add_child(IronTheme.make_label(str(att_info.desc), 11, IronTheme.INK_SECONDARY, false, true))
+	var tax_row := HFlowContainer.new()
+	tax_row.add_theme_constant_override("h_separation", 6)
+	tax_row.add_theme_constant_override("v_separation", 6)
+	for lv_var in GameConstants.TAX_LEVEL_ORDER:
+		var lv_key := str(lv_var)
+		var tdef: Dictionary = GameConstants.TAX_LEVELS[lv_key]
+		var tbtn := Button.new()
+		tbtn.text = str(tdef.name)
+		tbtn.tooltip_text = str(tdef.summary)
+		IronTheme.style_button(tbtn, "primary" if cur_tax_lv == lv_key else "default", true)
+		tbtn.pressed.connect(func() -> void: action_requested.emit({"type": "SET_TAX_POLICY", "level": lv_key, "warTax": cur_war_tax}))
+		tax_row.add_child(tbtn)
+	var wbtn := Button.new()
+	wbtn.text = "停征战争税" if cur_war_tax else "征收战争税"
+	wbtn.disabled = (not has_war) and (not cur_war_tax)
+	wbtn.tooltip_text = "战时额外加征战争税并减免 15% 军饷，每月治安 -4、人口增长 -15%（停战后自动停征）" if has_war else "须至少与 1 个势力交战方可征收战争税"
+	IronTheme.style_button(wbtn, "danger" if cur_war_tax else "amber", true)
+	wbtn.pressed.connect(func() -> void: action_requested.emit({"type": "SET_TAX_POLICY", "level": cur_tax_lv, "warTax": not cur_war_tax}))
+	tax_row.add_child(wbtn)
+	tax_body.add_child(tax_row)
+	_content.add_child(tax_sec["panel"])
+
 	# 3. 多区块切换栏
 	var dist_tabs := HFlowContainer.new()
 	dist_tabs.add_theme_constant_override("h_separation", 6)
@@ -252,7 +337,7 @@ func _rebuild() -> void:
 			filter_row.add_theme_constant_override("v_separation", 4)
 			for cat in CATEGORY_ORDER:
 				var fbtn := Button.new()
-				fbtn.text = "全部 18 种建筑" if cat == "all" else str(WorldLore.BUILDING_CATEGORY_LABELS.get(cat, cat))
+				fbtn.text = "全部 %d 种建筑" % BUILDING_ORDER.size() if cat == "all" else str(WorldLore.BUILDING_CATEGORY_LABELS.get(cat, cat))
 				IronTheme.style_button(fbtn, "primary" if _category_filter == cat else "default", true)
 				fbtn.pressed.connect(func() -> void:
 					_category_filter = cat
@@ -279,7 +364,9 @@ func _rebuild() -> void:
 
 	# 6. 领地市场买卖行
 	var gold_badge := IronTheme.make_badge("国库金币：%d" % int(floor(float(resources.get("gold", 0.0)))), "bronze")
-	var mkt_sec := IronTheme.make_section("领地商栈与物资买卖行", gold_badge)
+	var depth_pct := roundi((1.0 - EconomyEngine.get_market_depth_factor(_state)) * 100.0)
+	var mkt_title := "领地商栈与动态物资买卖行（买涨卖跌 · 月度回归均衡%s）" % ((" · 通商稳价 -%d%%波动" % depth_pct) if depth_pct > 0 else "")
+	var mkt_sec := IronTheme.make_section(mkt_title, gold_badge)
 	var mkt_body: VBoxContainer = mkt_sec["body"]
 	var mkt_grid := GridContainer.new()
 	mkt_grid.columns = 3
@@ -288,11 +375,17 @@ func _rebuild() -> void:
 	mkt_body.add_child(mkt_grid)
 
 	var gold_stock := float(resources.get("gold", 0.0))
+	var market_map: Dictionary = _state.get("market", {}) if _state.get("market", {}) is Dictionary else {}
 	for res_key in TRADABLE_RESOURCES:
-		var buy_unit := IronTheme.get_market_buy_price(res_key)
-		var buy10 := int(round(buy_unit * 10.0))
-		var buy50 := int(round(buy_unit * 50.0))
-		var sell10 := int(floor(buy_unit * 0.75 * 10.0))
+		var q_b10 := EconomyEngine.quote_market_trade(_state, res_key, "buy", 10)
+		var q_b50 := EconomyEngine.quote_market_trade(_state, res_key, "buy", 50)
+		var q_s10 := EconomyEngine.quote_market_trade(_state, res_key, "sell", 10)
+		var q_s50 := EconomyEngine.quote_market_trade(_state, res_key, "sell", 50)
+		var buy10 := int(q_b10.get("totalGold", 10))
+		var buy50 := int(q_b50.get("totalGold", 50))
+		var sell10 := int(q_s10.get("totalGold", 5))
+		var sell50 := int(q_s50.get("totalGold", 25))
+		var m_idx := int(market_map.get(res_key, 100))
 		var stock := int(floor(float(resources.get(res_key, 0.0))))
 
 		var card := PanelContainer.new()
@@ -303,19 +396,24 @@ func _rebuild() -> void:
 		card.add_child(cv)
 
 		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 4)
 		var nlbl := IronTheme.make_label(IronTheme.res_name(res_key), 13, IronTheme.INK_PRIMARY, true)
 		nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(nlbl)
+		var idx_var := "moss" if m_idx >= 112 else ("rust" if m_idx <= 88 else "default")
+		var idx_txt := ("↑%d%% 紧俏" % m_idx) if m_idx >= 112 else (("↓%d%% 滞销" % m_idx) if m_idx <= 88 else "%d%% 平稳" % m_idx)
+		top.add_child(IronTheme.make_badge(idx_txt, idx_var))
 		top.add_child(IronTheme.make_badge("存 %d" % stock))
 		cv.add_child(top)
 
-		cv.add_child(IronTheme.make_label("买10耗 %d金 · 卖10得 %d金" % [buy10, sell10], 11, IronTheme.INK_MUTED))
+		cv.add_child(IronTheme.make_label("买10耗 %d金 · 卖10得 %d金（买涨卖跌）" % [buy10, sell10], 11, IronTheme.INK_MUTED))
 
 		var act_row := HBoxContainer.new()
 		act_row.add_theme_constant_override("separation", 4)
 		var b_buy10 := Button.new()
 		b_buy10.text = "买10"
 		b_buy10.disabled = gold_stock < float(buy10)
+		b_buy10.tooltip_text = "购入 10 耗 %d 金，行情 %d%% → %d%%" % [buy10, int(q_b10.get("startIndex", m_idx)), int(q_b10.get("endIndex", m_idx))]
 		IronTheme.style_button(b_buy10, "moss", true)
 		b_buy10.pressed.connect(func() -> void: action_requested.emit({ "type": "MARKET_TRADE", "resource": res_key, "mode": "buy", "amount": 10 }))
 		act_row.add_child(b_buy10)
@@ -323,6 +421,7 @@ func _rebuild() -> void:
 		var b_buy50 := Button.new()
 		b_buy50.text = "买50"
 		b_buy50.disabled = gold_stock < float(buy50)
+		b_buy50.tooltip_text = "购入 50 耗 %d 金，行情 %d%% → %d%%" % [buy50, int(q_b50.get("startIndex", m_idx)), int(q_b50.get("endIndex", m_idx))]
 		IronTheme.style_button(b_buy50, "moss", true)
 		b_buy50.pressed.connect(func() -> void: action_requested.emit({ "type": "MARKET_TRADE", "resource": res_key, "mode": "buy", "amount": 50 }))
 		act_row.add_child(b_buy50)
@@ -334,6 +433,7 @@ func _rebuild() -> void:
 		var b_sell10 := Button.new()
 		b_sell10.text = "卖10"
 		b_sell10.disabled = stock < 10
+		b_sell10.tooltip_text = "售出 10 得 %d 金，行情 %d%% → %d%%" % [sell10, int(q_s10.get("startIndex", m_idx)), int(q_s10.get("endIndex", m_idx))]
 		IronTheme.style_button(b_sell10, "default", true)
 		b_sell10.pressed.connect(func() -> void: action_requested.emit({ "type": "MARKET_TRADE", "resource": res_key, "mode": "sell", "amount": 10 }))
 		act_row.add_child(b_sell10)
@@ -341,6 +441,7 @@ func _rebuild() -> void:
 		var b_sell50 := Button.new()
 		b_sell50.text = "卖50"
 		b_sell50.disabled = stock < 50
+		b_sell50.tooltip_text = "售出 50 得 %d 金，行情 %d%% → %d%%" % [sell50, int(q_s50.get("startIndex", m_idx)), int(q_s50.get("endIndex", m_idx))]
 		IronTheme.style_button(b_sell50, "default", true)
 		b_sell50.pressed.connect(func() -> void: action_requested.emit({ "type": "MARKET_TRADE", "resource": res_key, "mode": "sell", "amount": 50 }))
 		act_row.add_child(b_sell50)
@@ -349,6 +450,103 @@ func _rebuild() -> void:
 		mkt_grid.add_child(card)
 
 	_content.add_child(mkt_sec["panel"])
+
+	# 7. 黑铁证券交易所（方案 B：波段差价 + 季末景气分红）
+	var ex_lv := EconomyEngine.get_stock_exchange_level(_state)
+	var fee_pct := roundi(EconomyEngine.get_stock_fee_rate(_state) * 100.0)
+	var ex_badge := IronTheme.make_badge(("Lv.%d 已营业 · 卖出印花税 %d%%" % [ex_lv, fee_pct]) if ex_lv > 0 else "未建成 · 需地方领主+市场+黑铁交易所", "bronze" if ex_lv > 0 else "rust")
+	var ex_sec := IronTheme.make_section("黑铁证券交易所 · 「老实赚钱，很枯燥吧。」", ex_badge)
+	var ex_body: VBoxContainer = ex_sec["body"]
+	var div_info := EconomyEngine.compute_quarterly_dividends(_state)
+	var cur_month := int(_state.get("month", 3))
+	var q_note := "本月为季末结算月（%d月），持仓景气股将在推进下月时自动派发股息。" % cur_month if bool(div_info.isQuarterEnd) else "每逢 3/6/9/12 月底按持仓景气度派发约 2.5% 季末分红（当前持仓预计分红 %d 金）。" % int(div_info.total)
+	ex_body.add_child(IronTheme.make_label("股价随战事、税政、建设与商路动态涨跌；单股上限 %d 股。%s" % [GameConstants.STOCK_MAX_SHARES, q_note], 11, IronTheme.INK_SECONDARY, false, true))
+
+	var ex_grid := GridContainer.new()
+	ex_grid.columns = 2
+	ex_grid.add_theme_constant_override("h_separation", 8)
+	ex_grid.add_theme_constant_override("v_separation", 8)
+	ex_body.add_child(ex_grid)
+
+	var stocks_map: Dictionary = _state.get("stocks", {}) if _state.get("stocks", {}) is Dictionary else {}
+	for sid_var in GameConstants.STOCK_ORDER:
+		var sid := str(sid_var)
+		var sdef: Dictionary = GameConstants.STOCK_DEFS[sid]
+		var st: Dictionary = stocks_map.get(sid, {}) if stocks_map.get(sid, {}) is Dictionary else {}
+		var price := int(st.get("price", sdef.basePrice))
+		var chg := int(st.get("changePct", 0))
+		var shares := int(st.get("shares", 0))
+		var avg_cost := int(st.get("avgCost", 0))
+		var eligible := bool(st.get("dividendEligible", true)) and price >= int(sdef.basePrice)
+		var note := str(st.get("note", "初登牌价，交投平稳"))
+
+		var scard := PanelContainer.new()
+		scard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scard.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 9, 7))
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 4)
+		scard.add_child(sv)
+
+		var stop := HBoxContainer.new()
+		stop.add_theme_constant_override("separation", 4)
+		var snlbl := IronTheme.make_label("%s（%s）" % [str(sdef.name), str(sdef.sector)], 12, IronTheme.INK_PRIMARY, true)
+		snlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		stop.add_child(snlbl)
+		var chg_var := "moss" if chg > 0 else ("rust" if chg < 0 else "default")
+		stop.add_child(IronTheme.make_badge("%d金 (%s%%)" % [price, IronTheme.fmt_signed(float(chg))], chg_var))
+		stop.add_child(IronTheme.make_badge("景气分红" if eligible else "停发分红", "moss" if eligible else "default"))
+		sv.add_child(stop)
+
+		var hold_str := "持 %d 股 · 均价 %d 金（浮盈 %s 金）" % [shares, avg_cost, IronTheme.fmt_signed(float((price - avg_cost) * shares))] if shares > 0 else "未持仓（基准价 %d 金）" % int(sdef.basePrice)
+		sv.add_child(IronTheme.make_label("%s ｜ 动因：%s" % [hold_str, note], 10, IronTheme.INK_SECONDARY, false, true))
+
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 4)
+		var q_b5 := EconomyEngine.quote_stock_trade(_state, sid, "buy", 5)
+		var q_b20 := EconomyEngine.quote_stock_trade(_state, sid, "buy", 20)
+		var q_s5 := EconomyEngine.quote_stock_trade(_state, sid, "sell", 5)
+		var q_sall := EconomyEngine.quote_stock_trade(_state, sid, "sell", maxi(1, shares))
+
+		var bs5 := Button.new()
+		bs5.text = "买5"
+		bs5.disabled = ex_lv <= 0 or shares + 5 > GameConstants.STOCK_MAX_SHARES or gold_stock < float(int(q_b5.get("netGold", 999999)))
+		bs5.tooltip_text = "买入 5 股耗 %d 金（股价 %d→%d）" % [int(q_b5.get("netGold", 0)), int(q_b5.get("startPrice", price)), int(q_b5.get("endPrice", price))]
+		IronTheme.style_button(bs5, "moss", true)
+		bs5.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "buy", "shares": 5}))
+		srow.add_child(bs5)
+
+		var bs20 := Button.new()
+		bs20.text = "买20"
+		bs20.disabled = ex_lv <= 0 or shares + 20 > GameConstants.STOCK_MAX_SHARES or gold_stock < float(int(q_b20.get("netGold", 999999)))
+		bs20.tooltip_text = "买入 20 股耗 %d 金（股价 %d→%d）" % [int(q_b20.get("netGold", 0)), int(q_b20.get("startPrice", price)), int(q_b20.get("endPrice", price))]
+		IronTheme.style_button(bs20, "moss", true)
+		bs20.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "buy", "shares": 20}))
+		srow.add_child(bs20)
+
+		var ssp := Control.new()
+		ssp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		srow.add_child(ssp)
+
+		var ss5 := Button.new()
+		ss5.text = "卖5"
+		ss5.disabled = ex_lv <= 0 or shares < 5
+		ss5.tooltip_text = "卖出 5 股实得 %d 金（含印花税 %d 金）" % [int(q_s5.get("netGold", 0)), int(q_s5.get("feeGold", 0))]
+		IronTheme.style_button(ss5, "default", true)
+		ss5.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": 5}))
+		srow.add_child(ss5)
+
+		var ssall := Button.new()
+		ssall.text = "全卖"
+		ssall.disabled = ex_lv <= 0 or shares <= 0
+		ssall.tooltip_text = "清仓 %d 股实得 %d 金（含印花税 %d 金）" % [shares, int(q_sall.get("netGold", 0)), int(q_sall.get("feeGold", 0))]
+		IronTheme.style_button(ssall, "default", true)
+		ssall.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": shares}))
+		srow.add_child(ssall)
+
+		sv.add_child(srow)
+		ex_grid.add_child(scard)
+
+	_content.add_child(ex_sec["panel"])
 
 
 func _make_kpi(title: String, val: String, note: String, val_col: Color = IronTheme.INK_PRIMARY) -> PanelContainer:

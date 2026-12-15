@@ -152,13 +152,20 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.5.0）
+## 7. 本版技术记录（0.5.1）
+
+- **兵种互克闭环、地形克制与混编协同**：`GameConstants.UNIT_DEFS` 补全 8 兵种严格对称互克，新增 `TERRAIN_UNIT_MODIFIERS` 与 `TERRAIN_PURSUIT_MULT`；`MilitaryEngine._advantage` 升级为双向克制（`0.70 ~ 1.50`），新增 `terrain_unit_summary`、`get_unit_terrain_profile` 与 `combined_arms_summary`（`>=10%` 占比兵种达 2/3+ 种获 `+5%/+10%` 协同），骑兵仅在平原占优且山地/沼泽追击归零，同步接入 `FactionsEngine` 战报、`BattleReportLore`、`ActionPreview`、`HexMapView` 与 `MilitaryPanel`。
+- **四大种族长短板与组织度急行军**：`RACE_MODIFIERS` 与 `RACE_TERRAIN_MODIFIERS` 补全人类/精灵/巨人/亡灵差异化短板与地形适应；军团新增 `organization`（`0~100`）与 `forcedMarch`，`TurnEngine` 新增 `FORCED_MARCH` 指令（本月机动 `+2`，扣除种族对应组织度，当月迷雾遇伏惩罚升至 `-30%`、遭袭野战防御 `-20%`，未急行军时月末按种族/季节/区块休整恢复）。
+- **动态物价、通商递减与金币明细**：`GameState.market` 记录 9 种可交易物资动态指数（`40~200`），`EconomyEngine.quote_market_trade` 按区间均价买涨卖跌、`step_market_month` 月度向季节/战时均衡价回归，`get_market_depth_factor` 按通商协定数减缓波动（最多 `-40%`）；`compute_trade_pact_details` 实装通商收益递减（1–2 份 100%、3–4 份 75%、5 份+ 50%），`TurnLedger.goldBreakdown` 提供全整数分项收支对账并展示于 `TopBar`、`ChroniclePanel`、`TerritoryPanel` 与 `EmpirePanel`。
+- **黑铁交易所股市与税政/战争税**：`BUILDING_DEFS` 新增第 19 种建筑 `stock_exchange`（地方领主 + 市场解锁），`GameState.stocks` 维护 5 只行为驱动股票（波段买卖含滑点与 `2%~5%` 卖出印花税 + 季末景气分红）；`GameState.taxPolicy` 支持 4 档税率与战时 `warTax`，联动 `get_subject_attitude` 5 档臣民态度（影响税收效率、军团士气、苛税降臣属忠诚与低治安民变袭警）；`TurnEngine` 扩展至 23 种指令并保持 `GameState.version == 2` 旧档全字段兼容。
+
+## 8. 历史技术记录（0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.5.0
 
 - **地形与战争迷雾美术升级**：在 `godot/assets/textures/` 引入 CC0 1.0 蓝噪点 `terrain_grain.png` 及脚本生成的无缝 `parchment_grain.png`、`fog_cloud.png`、`ocean_waves.png`；`HexCanvas` 按世界坐标 UV 平铺纹理，绘制 8 种地形古海图细节、陆海邻接海岸线、资源点微徽记及三态战争迷雾层次，保持零额外随机源消耗。
 - **四通道音频系统**：新增 `godot/scripts/services/audio_manager.gd`（`AudioManager`），动态创建 `Master -> BGM / Ambient / SFX` 总线，支持标题/战役主题曲与四季环境音双通道交叉淡化无缝循环、全局按钮防抖点击音与 20 种操作/战事音效，并优先加载 `user://audio/` 同名外部替换文件。
 - **显示、缩放、字号与音量设置**：新增 `godot/scripts/services/user_settings.gd`（`UserSettings`），原子持久化至 `user://user_settings.json`；`IronTheme` 新增 `_font_size_delta` 与 `apply_font_size_recursive` 实时刷新字号及 `HSlider` 样式；`GameModals` 新增「显示与视听」页签，支持实时音量预览、关闭回滚与窗口/缩放/字号即时生效。
-
-## 8. 历史技术记录（0.4.1 / 0.4.0）
 
 ### 0.4.1
 

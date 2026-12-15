@@ -32,6 +32,8 @@ static func _refresh(s,reset=false):
 	s.empire.governors = s.empire.governors.filter(func(g): return not C.lookup(s.districts,g.districtId).is_empty())
 	s.empire.hasPrivyCouncil = E.has_building(s,"imperial_senate")
 	var bonuses = E.calculate_district_bonuses(s)
+	if reset:
+		for l in s.legions: l["forcedMarch"] = false
 	s.legions = s.legions.map(func(l): return M.stats(l,s,bonuses.alchemy>0))
 	if reset:
 		for l in s.legions: l.movesLeft = l.mobility
@@ -63,6 +65,9 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 			"activeDecree":null,"governors":[],"hegemonyScore":0},
 		"resources":{"gold":260,"food":180,"wood":100,"stone":80,"metal":32,"gems":6,
 			"magicMaterials":16,"herbs":20,"tools":4,"weapons":20,"relics":0},
+		"market":C.default_market(),
+		"stocks":C.default_stocks(),
+		"taxPolicy":C.default_tax_policy(),
 		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
@@ -238,6 +243,16 @@ static func _army_action(s,a):
 		l.commanderId = id
 		return l.name+"调整指挥官"
 	if a.type=="MOVE_OR_ATTACK_LEGION": return _move(s,l,a.get("targetHexId"))
+	if a.type=="FORCED_MARCH":
+		if not l.size: return _error("军团尚无兵员")
+		if bool(l.get("forcedMarch", false)): return _error("该军团本月已执行过急行军")
+		if int(l.get("organization", 100)) < C.FORCED_MARCH_MIN_ORG:
+			return _error("军团组织度过低（需至少 %d%%），请先休整" % C.FORCED_MARCH_MIN_ORG)
+		var org_cost := M.get_forced_march_org_cost(str(s.race))
+		l["forcedMarch"] = true
+		l["organization"] = maxi(0, int(l.get("organization", 100)) - org_cost)
+		l["movesLeft"] = int(l.get("movesLeft", 0)) + C.FORCED_MARCH_BONUS_MOVES
+		return "%s急行军：本月机动+%d，组织度-%d%%（遇伏/遇袭将陷劣势）" % [l.name, C.FORCED_MARCH_BONUS_MOVES, org_cost]
 	var u = C.UNIT_DEFS.get(a.get("unitType"))
 	if not u or not _count(a.get("count")) or not a.count: return _error("人数必须是正整数")
 	var n = int(a.count)
@@ -362,7 +377,7 @@ static func _act(s,a):
 			var label = _name(a.get("name",""),"新军")
 			s.legions.append(M.new_legion(_next_id("legion-",s.legions),label,"player",h.id,{},a.get("isImperial",false)))
 			return "组建"+label
-		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION": return _army_action(s,a)
+		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH": return _army_action(s,a)
 		"HIRE_CHARACTER":
 			var c = C.lookup(s.tavernCandidates,id)
 			if not c or not E.has_building(s,"tavern"): return _error("须先建酒馆并选择在场人物")
@@ -393,19 +408,88 @@ static func _act(s,a):
 					"policy":policy,"autonomy":70 if policy=="growth_focus" else 40})
 			return d.name+"调整总督任命"
 		"MARKET_TRADE":
-			var price = C.RESOURCE_MARKET_PRICES.get(a.get("resource"),0)
+			var res_key := str(a.get("resource", ""))
+			var price = C.RESOURCE_MARKET_PRICES.get(res_key,0)
 			if price<=1 or not _count(a.get("amount")) or not a.amount or not _count(price*a.amount):
 				return _error("交易数量或品类无效")
 			var n = int(a.amount)
-			if a.get("mode")=="buy":
-				if not _pay(s,{"gold":price*n}): return _error("资源不足")
-				s.resources[a.resource] += n
-			elif a.get("mode")=="sell":
-				if not _pay(s,{a.resource:n}): return _error("资源不足")
-				s.resources.gold += floori(price*0.75*n)
+			var mode := str(a.get("mode", ""))
+			if not (s.get("market") is Dictionary):
+				s["market"] = C.default_market()
+			var q := E.quote_market_trade(s, res_key, mode, n)
+			if not bool(q.get("ok", false)):
+				return _error("交易方式无效")
+			if mode=="buy":
+				if not _pay(s,{"gold":int(q.totalGold)}): return _error("资源不足")
+				s.resources[res_key] += n
+			elif mode=="sell":
+				if not _pay(s,{res_key:n}): return _error("资源不足")
+				s.resources.gold += int(q.totalGold)
 			else: return _error("交易方式无效")
-			return "市场交易完成"
+			s.market[res_key] = int(q.endIndex)
+			return "%s %d 单位（%s %d 金，行情 %d%%→%d%%）" % [
+				"购入" if mode == "buy" else "售出",
+				n,
+				"耗" if mode == "buy" else "得",
+				int(q.totalGold),
+				int(q.startIndex),
+				int(q.endIndex),
+			]
 		"DIPLOMACY_ACTION","VASSAL_ACTION": return _diplomacy(s,a)
+		"TRADE_STOCK":
+			if E.get_stock_exchange_level(s) <= 0:
+				return _error("须先建成并投产「黑铁交易所」")
+			var sid := str(a.get("stockId", ""))
+			var mode := str(a.get("mode", ""))
+			if not C.STOCK_DEFS.has(sid) or not _count(a.get("shares")) or int(a.shares) <= 0:
+				return _error("股票或股数无效")
+			var sh := int(a.shares)
+			if not (s.get("stocks") is Dictionary):
+				s["stocks"] = C.default_stocks()
+			var st: Dictionary = s.stocks.get(sid, C.default_stocks()[sid])
+			var cur_sh := int(st.get("shares", 0))
+			if mode == "buy":
+				if cur_sh + sh > C.STOCK_MAX_SHARES:
+					return _error("单只股票最多持有 %d 股" % C.STOCK_MAX_SHARES)
+			elif mode == "sell":
+				if cur_sh < sh:
+					return _error("持有股数不足")
+			else:
+				return _error("交易方式无效")
+			var q := E.quote_stock_trade(s, sid, mode, sh)
+			if not bool(q.get("ok", false)):
+				return _error("交易报价失败")
+			var sdef: Dictionary = C.STOCK_DEFS[sid]
+			if mode == "buy":
+				if not _pay(s, {"gold": int(q.netGold)}):
+					return _error("国库金币不足")
+				var total_cost := cur_sh * int(st.get("avgCost", 0)) + int(q.netGold)
+				var next_sh := cur_sh + sh
+				st["shares"] = next_sh
+				st["avgCost"] = roundi(float(total_cost) / float(maxi(1, next_sh)))
+				st["price"] = int(q.endPrice)
+				s.stocks[sid] = st
+				return "买入 %s %d 股（耗 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.startPrice), int(q.endPrice)]
+			var next_sh := cur_sh - sh
+			s.resources.gold += int(q.netGold)
+			st["shares"] = next_sh
+			if next_sh <= 0:
+				st["avgCost"] = 0
+			st["price"] = int(q.endPrice)
+			s.stocks[sid] = st
+			return "卖出 %s %d 股（实得 %d 金，扣印花税 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.feeGold), int(q.startPrice), int(q.endPrice)]
+		"SET_TAX_POLICY":
+			var lv := str(a.get("level", ""))
+			if not C.TAX_LEVELS.has(lv):
+				return _error("无效税率档位")
+			var war_tax := bool(a.get("warTax", false))
+			if war_tax:
+				var at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
+				if not at_war:
+					return _error("须处于交战状态方可征收战争税")
+			s["taxPolicy"] = {"level": lv, "warTax": war_tax}
+			var tdef: Dictionary = C.TAX_LEVELS[lv]
+			return "调整税政为「%s」%s" % [str(tdef.name), "并加征战争税" if war_tax else ""]
 		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
 	return _error("未知指令")
 
@@ -493,11 +577,30 @@ static func _month(s):
 	p.consecutiveDeficitMonths = p.consecutiveDeficitMonths+1 if deficit else 0
 	for c in s.roster: c.injuredMonthsLeft = maxi(0,c.injuredMonthsLeft-1-int(labs>0))
 	var apxia_morale = 3 if _has_active_officer(s, "egg_char_apxia") else 0
+	var att_morale := int(E.get_subject_attitude(int(round(float(p.order)))).moraleDelta)
 	for l in _armies(s):
 		var penalty = (10 if deficit else 0)+(12 if ledger.foodShortage else 0)
 		if short_magic and (l.units.mage or l.units.special): penalty += 15
-		l.morale = clampi(l.morale+mini(10,labs*4)+apxia_morale-penalty,0,100)
+		l.morale = clampi(l.morale+mini(10,labs*4)+apxia_morale+att_morale-penalty,0,100)
 	s.lastWorldMoves = F.step_factions_month(s,C.roll.bind(s))
+	E.step_stocks_month(s, ledger)
+	if s.get("taxPolicy") is Dictionary and bool(s.taxPolicy.get("warTax", false)):
+		var still_at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
+		if not still_at_war:
+			s.taxPolicy["warTax"] = false
+	for l in s.legions:
+		if bool(l.get("forcedMarch", false)):
+			continue
+		var owner_id := str(l.get("ownerId", ""))
+		var l_race := str(s.race) if owner_id == "player" else str(C.lookup(s.factions, owner_id).get("race", "human"))
+		var rec := int((C.RACE_MODIFIERS.get(l_race, C.RACE_MODIFIERS.human) as Dictionary).get("orgRecovery", 25))
+		if s.season == "winter" and l_race != "giant":
+			rec = roundi(float(rec) * 0.6)
+		if owner_id == "player":
+			var lh := C.lookup(s.hexes, str(l.get("hexId", "")))
+			if not lh.is_empty() and str(lh.get("ownerId", "")) == "player" and lh.get("districtId", null) != null:
+				rec += 5
+		l["organization"] = clampi(int(l.get("organization", 100)) + rec, 0, 100)
 	ledger.worldChanges = s.lastWorldMoves.duplicate()
 	var yusang_speed = 1 if _has_active_officer(s, "egg_char_yusang") else 0
 	for d in s.districts:
@@ -521,6 +624,7 @@ static func _month(s):
 		s.month = 1
 		s.year += 1
 	s.season = C.get_season_by_month(s.month)
+	E.step_market_month(s)
 	_tavern(s)
 	_refresh(s,true)
 	s.pendingEvent = Events.pick_month_event(s,C.roll.bind(s))
@@ -579,6 +683,43 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	var s = _normalize(state)
 	if not s.has("battleReports"): s["battleReports"] = []
 	if not s.has("raidWarnings"): s["raidWarnings"] = []
+	if not (s.get("market") is Dictionary):
+		s["market"] = C.default_market()
+	else:
+		for k in C.TRADABLE_RESOURCES:
+			if not s.market.has(k):
+				s.market[k] = 100
+			else:
+				s.market[k] = clampi(int(s.market[k]), C.MARKET_MIN_INDEX, C.MARKET_MAX_INDEX)
+	if not (s.get("stocks") is Dictionary):
+		s["stocks"] = C.default_stocks()
+	else:
+		var def_stocks := C.default_stocks()
+		for sid in C.STOCK_ORDER:
+			if not (s.stocks.get(sid) is Dictionary):
+				s.stocks[sid] = def_stocks[sid]
+			else:
+				var st: Dictionary = s.stocks[sid]
+				var sdef: Dictionary = C.STOCK_DEFS[sid]
+				st["price"] = clampi(int(st.get("price", sdef.basePrice)), int(sdef.minPrice), int(sdef.maxPrice))
+				st["prevPrice"] = clampi(int(st.get("prevPrice", st["price"])), int(sdef.minPrice), int(sdef.maxPrice))
+				st["shares"] = clampi(int(st.get("shares", 0)), 0, C.STOCK_MAX_SHARES)
+				st["avgCost"] = maxi(0, int(st.get("avgCost", 0)))
+				st["changePct"] = int(st.get("changePct", 0))
+				st["note"] = str(st.get("note", "初登牌价，交投平稳"))
+				st["dividendEligible"] = bool(st.get("dividendEligible", true))
+	if not (s.get("taxPolicy") is Dictionary):
+		s["taxPolicy"] = C.default_tax_policy()
+	else:
+		var tlv := str(s.taxPolicy.get("level", "normal"))
+		if not C.TAX_LEVELS.has(tlv): tlv = "normal"
+		s.taxPolicy["level"] = tlv
+		s.taxPolicy["warTax"] = bool(s.taxPolicy.get("warTax", false))
+	if s.get("legions") is Array:
+		for l in s.legions:
+			if l is Dictionary:
+				if not l.has("organization"): l["organization"] = 100
+				if not l.has("forcedMarch"): l["forcedMarch"] = false
 	if not _valid_state(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 
@@ -590,6 +731,9 @@ static func _valid_state(s) -> bool:
 	if not _counts(s,["seed","turn","year","rngState","month"]) or not s.turn or s.rngState>0xFFFFFFFF: return false
 	if s.month<1 or s.month>12 or s.get("season")!=C.get_season_by_month(s.month): return false
 	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return false
+	if not s.get("market") is Dictionary: return false
+	if not s.get("stocks") is Dictionary: return false
+	if not s.get("taxPolicy") is Dictionary: return false
 	for key in ["empire","population","heir","previewLedger"]:
 		if not s.get(key) is Dictionary or s[key].is_empty(): return false
 	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds","battleReports","raidWarnings"]:

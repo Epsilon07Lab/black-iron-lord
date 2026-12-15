@@ -545,7 +545,14 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	if at_war:
 		top.add_child(IronTheme.make_badge("交战中", "rust"))
 	if bool(fac.get("hasTradePact", false)):
-		top.add_child(IronTheme.make_badge("通商协定", "bronze"))
+		var tp_gold := 0
+		var gb: Dictionary = (_state.get("previewLedger", {}) as Dictionary).get("goldBreakdown", {})
+		for tp_var in gb.get("tradePactItems", []):
+			if tp_var is Dictionary and str((tp_var as Dictionary).get("factionId", "")) == fid:
+				tp_gold = int((tp_var as Dictionary).get("gold", 0))
+				break
+		var tp_txt := ("通商协定 (+%d金/月)" % tp_gold) if tp_gold > 0 else "通商协定"
+		top.add_child(IronTheme.make_badge(tp_txt, "bronze"))
 	if bool(fac.get("hasAlliance", false)):
 		top.add_child(IronTheme.make_badge("同盟", "moss"))
 	if is_vassal:
@@ -583,6 +590,7 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 		if not bool(fac.get("hasTradePact", false)):
 			var b_tr := Button.new()
 			b_tr.text = "贸易协定"
+			b_tr.tooltip_text = "签订通商协定：按月获得金币收益（第1-2份100%、3-4份75%、5份及以上50%）并减缓市场物价波动 10%"
 			IronTheme.style_button(b_tr, "steel", true)
 			b_tr.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "trade" }))
 			acts.add_child(b_tr)

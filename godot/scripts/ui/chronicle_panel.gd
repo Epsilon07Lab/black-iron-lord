@@ -85,12 +85,24 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 	pgrid.add_theme_constant_override("v_separation", 2)
 	for key in PREVIEW_KEYS:
 		var net := float(net_map.get(key, 0.0))
-		pgrid.add_child(_make_kv("%s净额" % IronTheme.res_short(key), IronTheme.fmt_signed(net), IronTheme.delta_color(net)))
+		var kv := _make_kv("%s净额" % IronTheme.res_short(key), IronTheme.fmt_signed(net), IronTheme.delta_color(net))
+		if key == "gold":
+			var gb_tip := IronTheme.format_gold_breakdown_tooltip(ledger)
+			if not gb_tip.is_empty():
+				kv.mouse_filter = Control.MOUSE_FILTER_PASS
+				kv.tooltip_text = gb_tip
+		pgrid.add_child(kv)
 	var pg := float(ledger.get("populationGrowth", 0))
 	pgrid.add_child(_make_kv("人口净增", "%s/月" % IronTheme.fmt_signed(pg), IronTheme.delta_color(pg)))
 	var od := float(ledger.get("orderDelta", 0))
 	pgrid.add_child(_make_kv("治安变动", IronTheme.fmt_signed(od), IronTheme.delta_color(od)))
 	_preview_box.add_child(pgrid)
+	var gb_compact := IronTheme.format_gold_breakdown_compact(ledger)
+	if not gb_compact.is_empty():
+		var gbl := IronTheme.make_label(gb_compact, 10, IronTheme.INK_MUTED, false, true)
+		gbl.mouse_filter = Control.MOUSE_FILTER_PASS
+		gbl.tooltip_text = IronTheme.format_gold_breakdown_tooltip(ledger)
+		_preview_box.add_child(gbl)
 
 	var alerts: Array = ledger.get("alerts", [])
 	if alerts.size() > 0:

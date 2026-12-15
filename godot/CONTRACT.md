@@ -13,7 +13,7 @@
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
 3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
    - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
-   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
+   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `market`（9 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `stocks`（5 只行业股票行情与持仓，旧档缺失自动补初始值）, `taxPolicy`（`level` + `warTax`，旧档缺失自动补常规税率）, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
 6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
@@ -63,9 +63,14 @@
 - `const UNIT_TYPES: Array` — 8 兵种键顺序数组
 - `const STAGE_ORDER: Array` — `["manor_lord", "regional_lord", "duke", "king", "emperor"]`
 - `const SEASON_EFFECTS: Dictionary` — 含 `name`, `foodMult`, `buildSpeedBonus`, `tradeMult`, `mobilityPenalty`, `supplyCostMult`, `summary`
-- `const RESOURCE_MARKET_PRICES: Dictionary`
+- `const RESOURCE_MARKET_PRICES: Dictionary`、`const TRADABLE_RESOURCES: Array`、`const MARKET_MIN_INDEX: int = 40`、`const MARKET_MAX_INDEX: int = 200`、`const MARKET_IMPACT_PER_10: Dictionary`
 - `const RACE_MODIFIERS: Dictionary`
-- `const BUILDING_DEFS: Dictionary` — 18 种建筑完整定义
+- `const RACE_TERRAIN_MODIFIERS: Dictionary` — 四大种族在各地形上的攻防适应倍率
+- `const TERRAIN_UNIT_MODIFIERS: Dictionary` — 7 种陆地地形的兵种克制倍率
+- `const TERRAIN_PURSUIT_MULT: Dictionary` — 各地形对骑兵追击伤亡加成的系数
+- `const FORCED_MARCH_BONUS_MOVES: int = 2`、`const FORCED_MARCH_DEFAULT_ORG_COST: int = 35`、`const FORCED_MARCH_MIN_ORG: int = 20`、`const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30`、`const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20`
+- `const BUILDING_DEFS: Dictionary` — 19 种建筑完整定义（含 `stock_exchange` 黑铁交易所）
+- `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_DEFS: Dictionary`、`const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`
 - `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
 - `const NODE_YIELDS: Dictionary` — 资源点产出定义
 - `const STAGE_DEFS: Dictionary` — 5 阶段定义（`maxLegions`, `maxDistricts`, `nextRequirements` 等）
@@ -73,6 +78,7 @@
 - `static func get_season_by_month(month: int) -> String`
 - `static func empty_resources() -> Dictionary`
 - `static func empty_units() -> Dictionary`
+- `static func default_market() -> Dictionary`、`static func default_stocks() -> Dictionary`、`static func default_tax_policy() -> Dictionary`
 
 ### 3.2 `res://scripts/engine/hex_map.gd` -> `class_name HexMapEngine extends RefCounted`
 - `const MAP_COLS: int = 16`
@@ -87,13 +93,17 @@
 - `static func has_resources(current: Dictionary, cost: Dictionary) -> bool`
 - `static func spend_resources(current: Dictionary, cost: Dictionary) -> Dictionary`
 - `static func add_resources(current: Dictionary, delta: Dictionary) -> Dictionary`
-- `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、11 项资源收支与工业加工、季节系数、总督与帝国法令加成）
+- `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、11 项资源收支与工业加工、季节系数、总督与帝国法令加成、通商协定递减收益与 `goldBreakdown` 收支明细）
+- `static func get_market_depth_factor(state: Dictionary) -> float`、`static func get_market_equilibrium(state: Dictionary, res_key: String) -> int`、`static func quote_market_trade(state: Dictionary, res_key: String, mode: String, amount: int) -> Dictionary`、`static func step_market_month(state: Dictionary) -> void`、`static func compute_trade_pact_details(state: Dictionary) -> Dictionary`
+- `static func get_subject_attitude(order_val: int) -> Dictionary`、`static func get_stock_exchange_level(state: Dictionary) -> int`、`static func get_stock_fee_rate(state: Dictionary) -> float`、`static func quote_stock_trade(state: Dictionary, stock_id: String, mode: String, shares: int) -> Dictionary`、`static func compute_quarterly_dividends(state: Dictionary) -> Dictionary`、`static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> void`
 
 ### 3.4 `res://scripts/engine/military.gd` -> `class_name MilitaryEngine extends RefCounted`
 - `static func get_legion_capacity(legion: Dictionary, state: Dictionary) -> int` — 单军团动态编制（常规 140 / 帝国 240 + 指挥官统率×15）
 - `static func get_force_limit(state: Dictionary) -> Dictionary` — 全军软上限与 125% 硬上限、超编维护倍率与治安惩罚
-- `static func recalculate_legion(legion: Dictionary, state: Dictionary) -> Dictionary` — 重算六维属性（`size`, `attack`, `defense`, `mobility`, `morale`, `upkeepGold`, `upkeepFood`, `upkeepMagic`）
+- `static func recalculate_legion(legion: Dictionary, state: Dictionary) -> Dictionary` — 重算六维属性（`size`, `attack`, `defense`, `mobility`, `morale`, `organization`, `forcedMarch`, `upkeepGold`, `upkeepFood`, `upkeepMagic`）
 - `static func get_total_army_size(state: Dictionary, owner_id: String = "player") -> int`
+- `static func terrain_unit_summary(units: Dictionary, terrain: String) -> Dictionary`、`static func get_unit_terrain_profile(unit_type: String) -> Dictionary`、`static func combined_arms_summary(units: Dictionary) -> Dictionary`
+- `static func org_combat_mult(org: int) -> float`、`static func race_terrain_mult(race: String, terrain: String) -> float`、`static func get_forced_march_org_cost(race: String) -> int`
 - `static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: String, defender_bonus: float, roll_fn: Callable) -> Dictionary`
 
 ### 3.5 `res://scripts/engine/factions.gd` -> `class_name FactionsEngine extends RefCounted`
@@ -101,14 +111,14 @@
 - `static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array`
 - `static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array` — 返回本月世界势力动态字符串数组 `worldChanges`，并原地更新传入的（已克隆）`state`
 - `static func invade(s, army, target, roll)` — 玩家进攻与 NPC 月度行动的唯一交战汇合点；涉及玩家的交战/占领在此向 `state.battleReports` 追加一条快照（纯 NPC 互打不记录，不额外消耗随机数）
-- `GameState.battleReports` 每条记录字段：`id`, `turn`, `year`, `month`, `hexId`, `hexName`, `terrain`, `kind` (`"battle"` | `"occupation"`), `playerInvolved`, `attacker` (`ownerId`, `ownerName`, `legionId`, `legionName`, `isPlayer`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `survived`), `defenders`（元素含 `type` (`"legion"` | `"garrison"`), `ownerId`, `ownerName`, `isPlayer`, `legionId`, `legionName`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `destroyed`, `retreated`, `defeated`）, `attackerWon`, `occupied`, `ownerBefore`, `ownerBeforeName`, `ownerAfter`, `ownerAfterName`, `engagements`（元素含 `defenderType`, `defenderLegionId`, `defenderName`, `won`, `attackPower`, `defensePower`, `modifiers`——除地形/要塞/本地防御/守备/法抗外，野战交锋另含整数百分比 `attackerCounter`, `defenderCounter`, `attackerPursuit`, `defenderPursuit`）
+- `GameState.battleReports` 每条记录字段：`id`, `turn`, `year`, `month`, `hexId`, `hexName`, `terrain`, `kind` (`"battle"` | `"occupation"`), `playerInvolved`, `attacker` (`ownerId`, `ownerName`, `legionId`, `legionName`, `isPlayer`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `survived`), `defenders`（元素含 `type` (`"legion"` | `"garrison"`), `ownerId`, `ownerName`, `isPlayer`, `legionId`, `legionName`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `destroyed`, `retreated`, `defeated`）, `attackerWon`, `occupied`, `ownerBefore`, `ownerBeforeName`, `ownerAfter`, `ownerAfterName`, `engagements`（元素含 `defenderType`, `defenderLegionId`, `defenderName`, `won`, `attackPower`, `defensePower`, `modifiers`——含地形/要塞/本地防御/守备/法抗/伏击、`attackerCounter`/`defenderCounter`（支持正负双向克制）、`attackerTerrain`/`defenderTerrain`、`attackerRaceTerrain`/`defenderRaceTerrain`、`attackerSynergy`/`defenderSynergy`、`attackerOrg`/`defenderOrg`、`defenderForcedMarch` 及 `attackerPursuit`/`defenderPursuit`）
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 20 种 `PlayerAction`（`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 23 种 `PlayerAction`（含 `FORCED_MARCH`、`TRADE_STOCK`、`SET_TAX_POLICY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
-- `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全），非法返回 `null`
+- `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全；旧档军团缺失 `organization` / `forcedMarch` 时自动补默认值 `100` / `false`），非法返回 `null`
 
 ### 3.7 `res://scripts/engine/action_preview.gd` -> `class_name ActionPreview extends RefCounted`
 - 纯确定性操作前预估与月结提醒（零 SceneTree/Node/随机源依赖，不修改传入 `state`）：

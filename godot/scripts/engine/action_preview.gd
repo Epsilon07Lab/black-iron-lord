@@ -205,6 +205,7 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 	var bonuses: Dictionary = E.calculate_district_bonuses(state)
 	var alchemy := int(bonuses.get("alchemy", 0)) > 0
 	var sim_army: Dictionary = M.stats(legion, state, alchemy)
+	sim_army["race"] = str(state.get("race", "human"))
 	var start_size := int(sim_army.get("size", 0))
 	var local := int(bonuses.defenseByHex.get(target_hex.id, 0)) if str(target_hex.get("ownerId", "")) == "player" else 0
 	var bonus := local + (60 if str(target_hex.get("nodeType", "")) == "fortress" else 0)
@@ -221,6 +222,8 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 			defense = enemy.duplicate(true)
 			defense["leadership"] = M.leadership(enemy, state)
 			defense["season"] = state.get("season", "spring")
+			var def_fac := C.lookup(state.get("factions", []), str(enemy.get("ownerId", "")))
+			defense["race"] = str(def_fac.get("race", "")) if not def_fac.is_empty() else ""
 			if str(enemy.get("ownerId", "")) == "player" and int(sim_army.units.get("mage", 0)) > 0 and state.get("empire", {}).get("activeDecree") == "arcane_inquisition":
 				defense["ward"] = 1.2
 		var toggle := {"idx": 0}
@@ -299,7 +302,10 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 		risks.append("当前军团士气偏低（%d%%），将削弱有效攻击" % int(legion.get("morale", 80)))
 
 	if fog_obscured:
-		risks.append("目标处于战争迷雾或隐蔽地形，敌军兵力不明，直接进攻将遭遇伏击（攻方攻击 -15%）；可先派骑兵斥候或靠近破雾")
+		if bool(legion.get("forcedMarch", false)):
+			risks.append("正处于急行军状态，踏入迷雾将遭遇重创伏击（攻方有效战力 -30%）")
+		else:
+			risks.append("目标处于战争迷雾或隐蔽地形，敌军兵力不明，直接进攻将遭遇伏击（攻方攻击 -15%）；可先派骑兵斥候或靠近破雾")
 		return {
 			"kind": "fog",
 			"visibility": vis_state,
@@ -336,18 +342,62 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 	var att_counter_pct := 0
 	var def_counter_pct := 0
 	var counter_notes: Array[String] = []
+	var terrain_label := _terrain_label(terrain)
+	var att_units: Dictionary = legion.get("units", {})
+	var att_t := M.terrain_unit_summary(att_units, terrain)
+	var att_t_pct := int(att_t.get("pct", 0))
+	if att_t_pct > 0:
+		var t_units := _format_terrain_units(state, att_t.get("bonuses", []))
+		counter_notes.append("我方地形优势 +%d%%%s" % [att_t_pct, ("（%s）" % t_units) if not t_units.is_empty() else ""])
+	elif att_t_pct < 0:
+		var t_units := _format_terrain_units(state, att_t.get("penalties", []))
+		counter_notes.append("地形不利 %d%%%s" % [att_t_pct, ("（%s）" % t_units) if not t_units.is_empty() else ""])
+		risks.append("当前编成在%s地形受阻（%d%%），建议换兵或避战" % [terrain_label, att_t_pct])
+	var att_rt_pct := roundi((M.race_terrain_mult(str(state.get("race", "human")), terrain) - 1.0) * 100.0)
+	if att_rt_pct > 0:
+		counter_notes.append("我方种族地形 +%d%%" % att_rt_pct)
+	elif att_rt_pct < 0:
+		counter_notes.append("种族地形不利 %d%%" % att_rt_pct)
+	var att_syn := M.combined_arms_summary(att_units)
+	if int(att_syn.get("pct", 0)) > 0:
+		mod_notes.append("多兵种协同 +%d%%（%d 兵种）" % [int(att_syn.get("pct", 0)), int(att_syn.get("activeTypes", 0))])
+	var att_org := int(legion.get("organization", 100))
+	var att_org_pct := roundi((M.org_combat_mult(att_org) - 1.0) * 100.0)
+	if att_org_pct < 0:
+		mod_notes.append("组织度 %d%%（战力 %d%%）" % [att_org, att_org_pct])
+		risks.append("军团组织度偏低（%d%%），有效战力折损 %d%%" % [att_org, absi(att_org_pct)])
 	if not defenders.is_empty() and defenders[0] != null:
 		var lead_def: Dictionary = defenders[0]
-		var cs := M.counter_summary(legion.get("units", {}), lead_def.get("units", {}))
+		var cs := M.counter_summary(att_units, lead_def.get("units", {}))
 		att_counter_pct = roundi((float(cs.get("attackerMult", 1.0)) - 1.0) * 100.0)
 		def_counter_pct = roundi((float(cs.get("defenderMult", 1.0)) - 1.0) * 100.0)
 		if att_counter_pct >= 1:
 			var pairs_txt := _format_pairs(state, cs.attackerPairs)
 			counter_notes.append("我方克制 +%d%%%s" % [att_counter_pct, ("（%s）" % pairs_txt) if not pairs_txt.is_empty() else ""])
+		elif att_counter_pct <= -1:
+			var pairs_txt := _format_pairs(state, cs.defenderPairs)
+			counter_notes.append("我方被克 %d%%%s" % [att_counter_pct, ("（%s）" % pairs_txt) if not pairs_txt.is_empty() else ""])
+			risks.append("我方兵种被敌方压制（%d%%）" % att_counter_pct)
 		if def_counter_pct >= 1:
 			var pairs_txt := _format_pairs(state, cs.defenderPairs)
 			counter_notes.append("敌方克制 +%d%%%s" % [def_counter_pct, ("（%s）" % pairs_txt) if not pairs_txt.is_empty() else ""])
-			risks.append("敌方兵种对我方存在克制（+%d%%）" % def_counter_pct)
+			if att_counter_pct > -1:
+				risks.append("敌方兵种对我方存在克制（+%d%%）" % def_counter_pct)
+		var def_t := M.terrain_unit_summary(lead_def.get("units", {}), terrain)
+		var def_t_pct := int(def_t.get("pct", 0))
+		if def_t_pct > 0:
+			counter_notes.append("敌方地形优势 +%d%%" % def_t_pct)
+			risks.append("敌军在%s地形享有兵种优势（+%d%%）" % [terrain_label, def_t_pct])
+		elif def_t_pct < 0:
+			counter_notes.append("敌方地形受阻 %d%%" % def_t_pct)
+		var def_fac := C.lookup(state.get("factions", []), str(lead_def.get("ownerId", "")))
+		var def_rt_pct := roundi((M.race_terrain_mult(str(def_fac.get("race", "")), terrain) - 1.0) * 100.0)
+		if def_rt_pct > 0:
+			counter_notes.append("敌方种族地形 +%d%%" % def_rt_pct)
+		elif def_rt_pct < 0:
+			counter_notes.append("敌方种族地形不利 %d%%" % def_rt_pct)
+		if bool(lead_def.get("forcedMarch", false)):
+			counter_notes.append("敌方急行军 -20%")
 		if defenders.size() > 1:
 			risks.append("目标格驻有 %d 支敌军，将连续交锋" % defenders.size())
 
@@ -571,6 +621,30 @@ static func _resource_short(key: String) -> String:
 		"weapons": return "武器"
 		"relics": return "遗物"
 		_: return key
+
+static func _terrain_label(terrain: String) -> String:
+	match terrain:
+		"plains": return "平原"
+		"forest": return "森林"
+		"hills": return "丘陵"
+		"mountain": return "山脉"
+		"swamp": return "沼泽"
+		"desert": return "荒漠"
+		"tundra": return "冻原"
+		"ocean": return "海洋"
+		_: return terrain
+
+static func _format_terrain_units(state: Dictionary, items: Array) -> String:
+	var parts: Array[String] = []
+	for item_var in items:
+		if not (item_var is Dictionary):
+			continue
+		var item: Dictionary = item_var
+		var u := str(item.get("unit", ""))
+		var pct := int(item.get("pct", 0))
+		if not u.is_empty() and pct != 0:
+			parts.append("%s %+d%%" % [_unit_display_name(state, u), pct])
+	return "、".join(parts)
 
 static func _format_pairs(state: Dictionary, pairs: Array) -> String:
 	var parts: Array[String] = []

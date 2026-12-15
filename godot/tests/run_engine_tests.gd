@@ -45,9 +45,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (0.4.1 force limit + fog + NPC upgrades + raiders baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (0.5.1 combat balance + dynamic market + stocks + tax policy baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "c3b2207ce1c1bcf6a55bb00e2a7349d664975e6f5f98cf78c18e82ecaaa19ee0"
+	var expected = "96b67e0863b748d83bce512c9e8dc79f9b7cbd297485d8e4e29d3af3b7e83bac"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -168,6 +168,78 @@ func _economy():
 	_check(s.resources.gold==245 and s.resources.metal==35,"buy")
 	s = _run(s,buy.merged({"mode":"sell"},true))
 	for n in [-2,0,1.2,INF,99999]: _fail(s,buy.merged({"amount":n},true))
+	# 动态物价：连续抛售贬值、买涨卖跌无套利、月度回归均衡、金币收支明细与通商递减
+	var mkt_s = _rich()
+	mkt_s.resources.food = 1000
+	var sell1_prev = mkt_s.resources.gold
+	mkt_s = _run(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
+	var sell1_gain = mkt_s.resources.gold - sell1_prev
+	var idx_after_sell1 = int(mkt_s.market.food)
+	var sell2_prev = mkt_s.resources.gold
+	mkt_s = _run(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
+	var sell2_gain = mkt_s.resources.gold - sell2_prev
+	_check(idx_after_sell1 < 100 and int(mkt_s.market.food) < idx_after_sell1 and sell2_gain < sell1_gain,"repeated selling depresses price")
+	for _i in 6: mkt_s = _run(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
+	_check(int(mkt_s.market.food) >= C.MARKET_MIN_INDEX,"market index floor")
+	var arb_s = _rich()
+	var arb_gold0 = arb_s.resources.gold
+	arb_s = _run(arb_s,{"type":"MARKET_TRADE","resource":"wood","mode":"buy","amount":50})
+	arb_s = _run(arb_s,{"type":"MARKET_TRADE","resource":"wood","mode":"sell","amount":50})
+	_check(arb_s.resources.gold < arb_gold0,"no buy-sell arbitrage")
+	var before_rev = int(mkt_s.market.food)
+	mkt_s.pendingEvent = null
+	mkt_s = _month(mkt_s)
+	_check(int(mkt_s.market.food) > before_rev,"market reverts toward equilibrium monthly")
+	_check(E.get_market_equilibrium(mkt_s.merged({"season":"winter"},true),"food") > E.get_market_equilibrium(mkt_s.merged({"season":"autumn"},true),"food"),"winter food eq > autumn")
+	var gb = mkt_s.previewLedger.goldBreakdown
+	var gb_inc_sum = int(gb.income.territory) + int(gb.income.buildings) + int(gb.income.industry) + int(gb.income.tradePacts) + int(gb.income.tribute)
+	var gb_exp_sum = int(gb.expenses.buildings) + int(gb.expenses.officers) + int(gb.expenses.army) + int(gb.expenses.admin)
+	_check(gb_inc_sum == int(mkt_s.previewLedger.income.gold) and gb_exp_sum == int(mkt_s.previewLedger.consumption.gold),"goldBreakdown sums match ledger")
+	var tp_s = _rich()
+	for i in 5:
+		tp_s.factions[i].hasTradePact = true
+	var tp_det = E.compute_trade_pact_details(tp_s)
+	_check(tp_det.count == 5 and int(tp_det.items[4].gold) < int(tp_det.items[0].gold) and is_equal_approx(E.get_market_depth_factor(tp_s), 0.60),"trade pact diminishing returns & depth")
+	# 黑铁交易所、行为驱动股市、季末分红与税政/战争税/臣民态度
+	var ex_s = _rich()
+	ex_s.stage = "regional_lord"
+	_fail(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"buy","shares":10})
+	_active(ex_s,"market")
+	_active(ex_s,"stock_exchange")
+	_check("老实赚钱，很枯燥吧。" in WorldLore.BUILDING_LORE.stock_exchange,"stock exchange lore text")
+	var ex_g0 = ex_s.resources.gold
+	ex_s = _run(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"buy","shares":20})
+	ex_s = _run(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"sell","shares":20})
+	_check(ex_s.resources.gold < ex_g0,"stock roundtrip fee prevents arbitrage")
+	ex_s = _run(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"buy","shares":20})
+	var arms_before = int(ex_s.stocks.iron_arms.price)
+	var trade_before = int(ex_s.stocks.maritime_trade.price)
+	ex_s = _run(ex_s,{"type":"DIPLOMACY_ACTION","kind":"declare_war","factionId":"fritz"})
+	ex_s.pendingEvent = null
+	ex_s = _month(ex_s)
+	_check(int(ex_s.stocks.iron_arms.price) > arms_before and int(ex_s.stocks.maritime_trade.price) < trade_before,"war boosts arms & hurts maritime stock")
+	ex_s.month = 6
+	ex_s.season = "summer"
+	ex_s.stocks.iron_arms.dividendEligible = true
+	var div_ledger = E.compute_preview_ledger(ex_s)
+	_check(int(div_ledger.goldBreakdown.income.dividends) > 0,"quarter-end dividend paid")
+	var div_gb = div_ledger.goldBreakdown
+	_check(int(div_gb.income.territory) + int(div_gb.income.buildings) + int(div_gb.income.industry) + int(div_gb.income.tradePacts) + int(div_gb.income.tribute) + int(div_gb.income.warTax) + int(div_gb.income.dividends) == int(div_ledger.income.gold),"goldBreakdown with warTax & dividends matches income")
+	var tax_s = _rich()
+	_fail(tax_s,{"type":"SET_TAX_POLICY","level":"normal","warTax":true})
+	var norm_l = E.compute_preview_ledger(tax_s)
+	tax_s = _run(tax_s,{"type":"SET_TAX_POLICY","level":"extortion","warTax":false})
+	_check(int(tax_s.previewLedger.income.gold) > int(norm_l.income.gold) and int(tax_s.previewLedger.orderDelta) < int(norm_l.orderDelta),"extortion tax raises gold & hurts order")
+	tax_s = _run(tax_s,{"type":"DIPLOMACY_ACTION","kind":"declare_war","factionId":"fritz"})
+	tax_s = _run(tax_s,{"type":"SET_TAX_POLICY","level":"normal","warTax":true})
+	_check(bool(tax_s.previewLedger.goldBreakdown.warTaxActive) and int(tax_s.previewLedger.goldBreakdown.income.warTax) > 0 and int(tax_s.previewLedger.goldBreakdown.expenses.army) < int(norm_l.goldBreakdown.expenses.army),"war tax adds revenue & cuts army gold upkeep")
+	tax_s = _run(tax_s,{"type":"DIPLOMACY_ACTION","kind":"make_peace","factionId":"fritz"})
+	tax_s.pendingEvent = null
+	tax_s = _month(tax_s)
+	_check(not bool(tax_s.taxPolicy.warTax),"war tax auto-clears after peace")
+	tax_s.population.order = 20
+	var reb_l = E.compute_preview_ledger(tax_s)
+	_check(str(reb_l.goldBreakdown.attitudeId) == "rebellious" and int(reb_l.goldBreakdown.taxEffPct) == 70,"low order triggers rebellious attitude & tax penalty")
 	return s.resources.metal==32 and s.resources.gold==256
 
 func _world():
@@ -233,9 +305,11 @@ func _military():
 	var id = s.legions.back().id
 	for k in C.UNIT_TYPES:
 		s = _run(s,{"type":"RECRUIT_UNITS","legionId":id,"unitType":k,"count":5})
+		_check(not C.UNIT_DEFS[k].counters.is_empty() and not C.UNIT_DEFS[k].counteredBy.is_empty(),k+" symmetric non-empty")
 		for target in C.UNIT_DEFS[k].counters: _check(k in C.UNIT_DEFS[target].counteredBy,k)
+		for foe in C.UNIT_DEFS[k].counteredBy: _check(k in C.UNIT_DEFS[foe].counters,k)
 	var army = s.legions.back()
-	_check(army.size==40 and army.mobility==1 and army.morale==80 and min(army.attack,army.defense,army.upkeepGold,army.upkeepFood,army.upkeepMagic)>0,"imperial")
+	_check(army.size==40 and army.mobility==1 and army.morale==80 and army.organization==100 and not army.forcedMarch and min(army.attack,army.defense,army.upkeepGold,army.upkeepFood,army.upkeepMagic)>0,"imperial")
 	_check(M.recalculate_legion(army,s.merged({"season":"winter"},true)).mobility==1,"winter speed")
 	var person = s.tavernCandidates[0].id
 	s = _run(s,{"type":"HIRE_CHARACTER","characterId":person})
@@ -248,6 +322,41 @@ func _military():
 	_check(win.won and win.attackerMoraleDelta>0 and M.size_of(win.attackerLosses)>0,"counter")
 	_check(not _fight(s,"spearman","light_infantry",200).won and not _fight(s,"spearman","cavalry",200,80).won,"wall")
 	_check(not _fight(s,"spearman","cavalry",200,0,5).won and _fight(s,"mage","heavy_armor",400).won,"morale")
+	# 兵种互克与地形克制
+	_check("spearman" in C.UNIT_DEFS.special.counteredBy and "archer" in C.UNIT_DEFS.special.counteredBy,"special has counters")
+	_check(M.terrain_unit_summary({"cavalry":50},"plains").pct == 25,"cavalry strong on plains")
+	for bad_t in ["forest","hills","mountain","swamp","desert","tundra"]:
+		_check(M.terrain_unit_summary({"cavalry":50},bad_t).pct < 0,"cavalry penalized on "+bad_t)
+	_check(M._pursuit({"cavalry":50},4,"plains") > 0.0 and M._pursuit({"cavalry":50},4,"mountain") == 0.0 and M._pursuit({"cavalry":50},4,"swamp") == 0.0,"terrain pursuit")
+	# 混编协同与防白嫖校验
+	_check(M.combined_arms_summary({"light_infantry":50}).pct == 0,"single unit no synergy")
+	_check(M.combined_arms_summary({"light_infantry":95,"archer":5}).pct == 0,"<10% filler no synergy")
+	_check(M.combined_arms_summary({"light_infantry":40,"archer":20}).pct == 5,"2-unit synergy")
+	_check(M.combined_arms_summary({"light_infantry":20,"archer":20,"spearman":20}).pct == 10,"3-unit synergy")
+	# 种族地形长短板
+	_check(M.race_terrain_mult("elf","forest") > 1.0 and M.race_terrain_mult("elf","plains") < 1.0,"elf terrain trait")
+	_check(M.race_terrain_mult("giant","mountain") > 1.0 and M.race_terrain_mult("giant","swamp") < 1.0,"giant terrain trait")
+	_check(M.race_terrain_mult("undead","swamp") > 1.0 and M.race_terrain_mult("undead","desert") < 1.0,"undead terrain trait")
+	# 急行军机制：+2 机动、按种族扣组织度、不可重复、低组织度拒绝、遇伏/遇袭惩罚与月末恢复
+	var fm_s = _game("human")
+	var fm_before_moves = int(fm_s.legions[0].movesLeft)
+	fm_s = _run(fm_s,{"type":"FORCED_MARCH","legionId":"private"})
+	_check(fm_s.legions[0].forcedMarch and fm_s.legions[0].movesLeft == fm_before_moves + 2 and fm_s.legions[0].organization == 75,"forced march stats")
+	_fail(fm_s,{"type":"FORCED_MARCH","legionId":"private"})
+	var fm_low = fm_s.duplicate(true)
+	fm_low.legions[0].organization = 10
+	fm_low.legions[0].forcedMarch = false
+	_fail(fm_low,{"type":"FORCED_MARCH","legionId":"private"})
+	var fm_amb = M.resolve_combat(fm_s.legions[0],{"units":{"light_infantry":30},"ambush":true},"forest",0.0,func(): return 0.5)
+	_check(int(fm_amb.ambushPenaltyPct) == 30,"forced march ambush penalty 30%")
+	var fm_def = M.resolve_combat(M.recalculate_legion(M.new_legion("att","att","green","3,3",{"light_infantry":40}),fm_s),fm_s.legions[0],"plains",0.0,func(): return 0.5)
+	_check(bool(fm_def.defenderForcedMarch),"forced march defender penalty flag")
+	fm_s.pendingEvent = null
+	fm_s = _month(fm_s)
+	_check(not fm_s.legions[0].forcedMarch and fm_s.legions[0].organization == 75,"forced march resets next month without same-month recovery")
+	fm_s.pendingEvent = null
+	fm_s = _month(fm_s)
+	_check(fm_s.legions[0].organization == 100,"organization recovers on rest month")
 	return M.size_of(_fight(s,"cavalry","archer",180).defenderLosses)>M.size_of(_fight(s,"heavy_infantry","archer",180).defenderLosses)
 
 func _dip(s,kind):
@@ -689,9 +798,10 @@ func _intel():
 	var rt_loaded = T.deserialize_game_state(rt_raw)
 	_check(rt_loaded==s2 and rt_loaded.battleReports==s2.battleReports and T.serialize_game_state(rt_loaded)==rt_raw,"save roundtrip history")
 
-	# 6. 兵种克制与骑兵追击写入战报快照（整数百分比，不消耗额外 rng，存读一致）
+	# 6. 兵种克制、地形适应与骑兵追击写入战报快照（整数百分比，不消耗额外 rng，存读一致）
 	var cs = _empire()
 	var ct = H.find_hex(cs.hexes,"4,2")
+	ct.terrain = "plains"
 	var c_green = C.lookup(cs.factions,"green")
 	c_green.atWarWithPlayer = true
 	ct.ownerId = c_green.id
@@ -708,12 +818,13 @@ func _intel():
 	var c_mods = c_rec.engagements[0].modifiers
 	var has_counter = c_mods.any(func(m): return m.key == "attackerCounter" and m.value is int and m.value >= 1)
 	var has_pursuit = c_mods.any(func(m): return m.key == "attackerPursuit" and m.value is int and m.value >= 1)
-	_check(has_counter and has_pursuit,"counter and pursuit recorded in battle report")
+	var has_terrain_fit = c_mods.any(func(m): return m.key == "attackerTerrain" and m.value is int and m.value == 25)
+	_check(has_counter and has_pursuit and has_terrain_fit,"counter, terrain fit and pursuit recorded in battle report")
 	var c_rs = c_rng_before
 	for i in 2: c_rs = (1664525*c_rs+1013904223)&0xFFFFFFFF
 	_check(int(cs2.rngState)==c_rs,"counter modifiers consume no extra rng")
 	var mod_text = "\n".join(L.modifier_lines(c_rec.engagements[0]))
-	_check("攻方兵种克制" in mod_text and "骑兵克弓弩兵" in mod_text and "攻方骑兵追击" in mod_text,"counter lore wording")
+	_check("攻方兵种克制" in mod_text and "骑兵克弓弩兵" in mod_text and "攻方骑兵追击" in mod_text and "攻方地形适应" in mod_text,"counter and terrain lore wording")
 	_check("结算有效战力：" in L.engagement_power_line(c_rec.engagements[0]),"engagement power wording")
 	var c_raw = T.serialize_game_state(cs2)
 	var c_loaded = T.deserialize_game_state(c_raw)
@@ -748,6 +859,20 @@ func _previews():
 	H.find_hex(war_s.hexes,"4,2").ownerId = "green"
 	var cp_war = P.preview_combat(war_s,"private","4,2")
 	_check(cp_war.needsWarDeclaration and cp_war.risks.any(func(r): return "宣战" in r),"preview war declaration risk")
+	var cav_mtn_s = _game()
+	cav_mtn_s.legions[0].units = C.empty_units().merged({"cavalry": 40}, true)
+	cav_mtn_s.legions[0] = M.recalculate_legion(cav_mtn_s.legions[0], cav_mtn_s)
+	H.find_hex(cav_mtn_s.hexes,"4,2").terrain = "mountain"
+	var cp_mtn = P.preview_combat(cav_mtn_s,"private","4,2")
+	_check(cp_mtn.risks.any(func(r): return "受阻" in r) and cp_mtn.counterNotes.any(func(n): return "地形不利" in n),"preview cavalry mountain penalty")
+	var fm_fog_s = _game()
+	fm_fog_s.legions[0].forcedMarch = true
+	fm_fog_s.legions[0].hexId = "4,2"
+	H.find_hex(fm_fog_s.hexes,"4,2").ownerId = "player"
+	H.find_hex(fm_fog_s.hexes,"5,2").ownerId = "green"
+	H.find_hex(fm_fog_s.hexes,"5,2").terrain = "forest"
+	var cp_fm_fog = P.preview_combat(fm_fog_s,"private","5,2")
+	_check(cp_fm_fog.fogObscured and cp_fm_fog.risks.any(func(r): return "急行军" in r and "-30%" in r),"preview forced march fog ambush risk")
 	return true
 
 func _limits_fog_raids():
@@ -844,4 +969,12 @@ func _saves():
 	_check(T.deserialize_game_state(JSON.stringify(loaded))==null,"invalid level")
 	for key in ["factions","legions","districts","roster","hexes","chronicles"]:
 		_check(T.deserialize_game_state(JSON.stringify(s.merged({key:[null]},true)))==null,key)
-	return actions.size()==20
+	var leg_old = JSON.parse_string(raw)
+	leg_old.legions[0].erase("organization")
+	leg_old.legions[0].erase("forcedMarch")
+	leg_old.erase("market")
+	leg_old.erase("stocks")
+	leg_old.erase("taxPolicy")
+	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
+	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
+	return actions.size()==23

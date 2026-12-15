@@ -25,7 +25,8 @@ const BUILDING_FORCE_BONUS: Dictionary = {
 static func new_legion(id,label,owner,tile,units,imperial=false):
 	return {"id":id,"name":label,"ownerId":owner,"hexId":tile,"isImperial":imperial,
 		"units":C.empty_units().merged(units,true),"commanderId":null,"size":0,"attack":0,
-		"defense":0,"mobility":0,"movesLeft":0,"morale":80,"upkeepGold":0,"upkeepFood":0,"upkeepMagic":0}
+		"defense":0,"mobility":0,"movesLeft":0,"morale":80,"organization":100,"forcedMarch":false,
+		"upkeepGold":0,"upkeepFood":0,"upkeepMagic":0}
 
 static func get_legion_capacity(legion: Dictionary, state: Dictionary) -> int:
 	var base := 240 if bool(legion.get("isImperial", false)) else 140
@@ -137,17 +138,102 @@ static func stats(army,state,alchemy):
 	result.defense = roundi(defense*bonus*mods.defense)
 	var mob_pen = 0 if sue_cmd else season.mobilityPenalty
 	result.mobility = (maxi(1,speed-mob_pen) + (1 if sue_cmd else 0)) if result.size else 0
-	result.movesLeft = mini(army.movesLeft,result.mobility)
+	result["organization"] = clampi(int(army.get("organization", 100)), 0, 100)
+	result["forcedMarch"] = bool(army.get("forcedMarch", false))
+	var max_moves: int = result.mobility + (C.FORCED_MARCH_BONUS_MOVES if result["forcedMarch"] else 0)
+	result.movesLeft = mini(int(army.get("movesLeft", 0)), max_moves)
 	result.upkeepGold = ceili(gold*mods.pay*(0.9 if mobilized else 1.0)*season.supplyCostMult-1e-9)
 	result.upkeepFood = ceili(food*mods.food*season.supplyCostMult-1e-9)
 	result.upkeepMagic = ceili(magic*(0.70 if aleketr_cmd else 1.0)*season.supplyCostMult-1e-9)
 	return result
 
+static func org_combat_mult(org: int) -> float:
+	return 0.65 + 0.35 * (float(clampi(org, 0, 100)) / 100.0)
+
+static func race_terrain_mult(race: String, terrain: String) -> float:
+	return float((C.RACE_TERRAIN_MODIFIERS.get(race, {}) as Dictionary).get(terrain, 1.0))
+
+static func get_forced_march_org_cost(race: String) -> int:
+	return int((C.RACE_MODIFIERS.get(race, C.RACE_MODIFIERS.human) as Dictionary).get("forcedMarchCost", C.FORCED_MARCH_DEFAULT_ORG_COST))
+
 static func _advantage(a,b):
-	var pairs = 0
+	var size_a: int = size_of(a)
+	var size_b: int = size_of(b)
+	if size_a <= 0 or size_b <= 0:
+		return 1.0
+	var bonus_pairs := 0
+	var penalty_pairs := 0
 	for k in C.UNIT_TYPES:
-		for target in C.UNIT_DEFS[k].counters: pairs += a.get(k,0)*b.get(target,0)
-	return 1.0 + 0.65*pairs/maxi(1,size_of(a)*size_of(b))
+		var a_cnt := int(a.get(k, 0))
+		if a_cnt <= 0:
+			continue
+		var udef: Dictionary = C.UNIT_DEFS[k]
+		for target in udef.counters:
+			bonus_pairs += a_cnt * int(b.get(target, 0))
+		for foe in udef.counteredBy:
+			penalty_pairs += a_cnt * int(b.get(foe, 0))
+	var denom := float(maxi(1, size_a * size_b))
+	return clampf(1.0 + 0.45 * (float(bonus_pairs) / denom) - 0.25 * (float(penalty_pairs) / denom), 0.70, 1.50)
+
+static func terrain_unit_summary(units: Dictionary, terrain: String) -> Dictionary:
+	var total: int = size_of(units)
+	if total <= 0:
+		return {"mult": 1.0, "pct": 0, "bonuses": [], "penalties": []}
+	var mods: Dictionary = C.TERRAIN_UNIT_MODIFIERS.get(terrain, {})
+	var weighted := 0.0
+	var bonuses: Array = []
+	var penalties: Array = []
+	for k in C.UNIT_TYPES:
+		var cnt := int(units.get(k, 0))
+		if cnt <= 0:
+			continue
+		var m := float(mods.get(k, 1.0))
+		weighted += float(cnt) * m
+		var u_pct := roundi((m - 1.0) * 100.0)
+		if u_pct > 0:
+			bonuses.append({"unit": k, "pct": u_pct})
+		elif u_pct < 0:
+			penalties.append({"unit": k, "pct": u_pct})
+	var mult := clampf(weighted / float(total), 0.55, 1.35)
+	return {
+		"mult": mult,
+		"pct": roundi((mult - 1.0) * 100.0),
+		"bonuses": bonuses,
+		"penalties": penalties,
+	}
+
+static func get_unit_terrain_profile(unit_type: String) -> Dictionary:
+	var strong: Array = []
+	var weak: Array = []
+	for t in ["plains", "forest", "hills", "mountain", "swamp", "desert", "tundra"]:
+		var mods: Dictionary = C.TERRAIN_UNIT_MODIFIERS.get(t, {})
+		if not mods.has(unit_type):
+			continue
+		var pct := roundi((float(mods[unit_type]) - 1.0) * 100.0)
+		if pct > 0:
+			strong.append({"terrain": t, "pct": pct})
+		elif pct < 0:
+			weak.append({"terrain": t, "pct": pct})
+	return {"strong": strong, "weak": weak}
+
+static func combined_arms_summary(units: Dictionary) -> Dictionary:
+	var total: int = size_of(units)
+	if total <= 0:
+		return {"activeTypes": 0, "mult": 1.0, "pct": 0}
+	var active_types := 0
+	for k in C.UNIT_TYPES:
+		var cnt := int(units.get(k, 0))
+		if cnt > 0 and cnt * 10 >= total:
+			active_types += 1
+	var mult := 1.0
+	var pct := 0
+	if active_types >= 3:
+		mult = 1.10
+		pct = 10
+	elif active_types == 2:
+		mult = 1.05
+		pct = 5
+	return {"activeTypes": active_types, "mult": mult, "pct": pct}
 
 static func counter_summary(attacker_units: Dictionary, defender_units: Dictionary) -> Dictionary:
 	var attacker_pairs = []
@@ -164,8 +250,8 @@ static func counter_summary(attacker_units: Dictionary, defender_units: Dictiona
 		"defenderMult":_advantage(defender_units,attacker_units),
 		"attackerPairs":attacker_pairs,"defenderPairs":defender_pairs}
 
-static func _pursuit(units,speed):
-	return float(units.get("cavalry",0))/maxi(1,size_of(units))*speed*0.07
+static func _pursuit(units,speed,terrain = "plains"):
+	return float(units.get("cavalry",0))/float(maxi(1,size_of(units)))*float(speed)*0.07*float(C.TERRAIN_PURSUIT_MULT.get(terrain,1.0))
 
 static func _losses(units,rate):
 	var losses = {}
@@ -186,11 +272,18 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var a = attacker.units
 	var b = defender.get("units",{})
 	var att_adv = _advantage(a,b)
+	var att_t = terrain_unit_summary(a, terrain)
+	var att_syn = combined_arms_summary(a)
+	var att_race_t = race_terrain_mult(str(attacker.get("race", "")), terrain)
+	var att_org := int(attacker.get("organization", 100))
+	var att_org_mult := org_combat_mult(att_org)
+	var att_forced := bool(attacker.get("forcedMarch", false))
 	var ambushed = bool(defender.get("ambush",false))
+	var ambush_penalty := (C.FORCED_MARCH_AMBUSH_PENALTY if att_forced else 0.15) if ambushed else 0.0
 	var attack = (0.7*attacker.attack+0.3*attacker.defense)*(0.5+attacker.morale/160.0)
-	attack *= att_adv
+	attack *= att_adv * float(att_t.mult) * att_race_t * float(att_syn.mult) * att_org_mult
 	if ambushed:
-		attack *= 0.85
+		attack *= (1.0 - ambush_penalty)
 	attack *= 0.92+0.16*roll_fn.call()
 	# Defender stats already include command. Remove it before applying the weighted counter bonus.
 	var command = defender.get("leadership",1.0)
@@ -205,17 +298,29 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 		speed = mini(speed,unit.mobility)
 	if not strength: strength = base
 	speed = maxi(1,speed-C.SEASON_EFFECTS[defender.get("season","spring")].mobilityPenalty)
-	var def_adv = _advantage(b,a)
-	var defense = (strength*command*def_adv+defender_bonus+TERRAIN.get(terrain,0))*(0.92+0.16*roll_fn.call())
+	var has_field_def: bool = size_of(b) > 0
+	var def_adv = _advantage(b,a) if has_field_def else 1.0
+	var def_t = terrain_unit_summary(b, terrain) if has_field_def else {"mult": 1.0, "pct": 0}
+	var def_syn = combined_arms_summary(b) if has_field_def else {"mult": 1.0, "pct": 0}
+	var def_race_t = race_terrain_mult(str(defender.get("race", "")), terrain) if has_field_def else 1.0
+	var def_org_mult = org_combat_mult(int(defender.get("organization", 100))) if has_field_def else 1.0
+	var def_forced = has_field_def and bool(defender.get("forcedMarch", false))
+	var def_forced_mult = (1.0 - C.FORCED_MARCH_DEFENSE_PENALTY) if def_forced else 1.0
+	var defense = (strength*command*def_adv*float(def_t.mult)*def_race_t*float(def_syn.mult)*def_org_mult*def_forced_mult+defender_bonus+TERRAIN.get(terrain,0))*(0.92+0.16*roll_fn.call())
 	var won = attacker.size > 0 and attack > defense
 	var share = attack/maxf(1,attack+defense)
-	var att_pursuit = _pursuit(a,attacker.mobility)
-	var def_pursuit = _pursuit(b,speed)
+	var att_pursuit = _pursuit(a,attacker.mobility,terrain)
+	var def_pursuit = _pursuit(b,speed,terrain)
 	var own = _losses(a,minf(1,(1-share)*(0.48 if won else 1.05)+(0 if won else def_pursuit)))
 	var enemy = _losses(b,minf(1,share*(1.05 if won else 0.48)+(att_pursuit if won else 0)))
 	var report = attacker.name+("获胜" if won else "败退")+"，我军损失"+str(size_of(own))
 	report += "，敌军损失"+str(size_of(enemy)) if defender.has("units") else ("，守军溃散" if won else "，守军坚守")
 	return {"won":won,"attackPower":attack,"defensePower":defense,"attackerLosses":own,"defenderLosses":enemy,
 		"attackerCounterMult":att_adv,"defenderCounterMult":def_adv,
+		"attackerTerrainMult":float(att_t.mult),"defenderTerrainMult":float(def_t.mult),
+		"attackerRaceTerrainMult":att_race_t,"defenderRaceTerrainMult":def_race_t,
+		"attackerSynergyMult":float(att_syn.mult),"defenderSynergyMult":float(def_syn.mult),
+		"attackerOrgMult":att_org_mult,"defenderOrgMult":def_org_mult,
+		"ambushPenaltyPct":roundi(ambush_penalty * 100.0),"defenderForcedMarch":def_forced,
 		"attackerPursuit":att_pursuit,"defenderPursuit":def_pursuit,"ambush":ambushed,
 		"attackerMoraleDelta":8 if won else -18,"defenderMoraleDelta":-18 if won else 8,"summary":report}

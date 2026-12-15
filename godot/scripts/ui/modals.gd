@@ -1227,7 +1227,9 @@ func _build_end_month_modal() -> void:
 		var top_r := HBoxContainer.new()
 		top_r.add_theme_constant_override("separation", 6)
 		top_r.add_child(IronTheme.make_badge(b_lbl, b_var))
-		top_r.add_child(IronTheme.make_label(str(item.get("title", "")), 13, IronTheme.INK_PRIMARY, true, true))
+		var title_lbl := IronTheme.make_label(str(item.get("title", "")), 13, IronTheme.INK_PRIMARY, true, true)
+		title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top_r.add_child(title_lbl)
 		cv.add_child(top_r)
 		cv.add_child(IronTheme.make_label(str(item.get("detail", "")), 11, IronTheme.INK_BODY, false, true))
 		ch.add_child(cv)
@@ -1274,5 +1276,5 @@ func _build_end_month_modal() -> void:
 		end_month_confirmed.emit(skip)
 	)
 	foot.add_child(btn_confirm)
-	btn_confirm.grab_focus()
 	root.add_child(foot)
+	btn_confirm.call_deferred("grab_focus")

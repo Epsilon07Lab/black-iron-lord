@@ -154,15 +154,20 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.6.0）
+## 7. 本版技术记录（0.6.1）
+
+- **月结待办弹窗**：`GameModals._build_end_month_modal` 中提醒标题 `Label` 设为 `SIZE_EXPAND_FILL`，修复开启自动换行后在 `HBoxContainer` 内宽度为 0、逐字竖排的问题；确认按钮改为加入场景树后 `call_deferred("grab_focus")`，消除 `!is_inside_tree()` 报错。
+- **版本与时间显示**：`TitleScreen` 页脚版本号读取 `application/config/version`；`IronTheme.format_timestamp_ms` 按 `Time.get_time_zone_from_system().bias` 将 UTC 存档时间戳换算为本地时间（仅界面层，引擎与存档格式不变）。
+
+## 8. 历史技术记录（0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.6.0
 
 - **交易所页签与股价历史**：新增 `ExchangePanel`（股市 + 我的公司 + 物资商栈）与 `StockChart`（迷你走势线 / 完整走势图）；`GameState.stocks.<id>.history` 记录近 `STOCK_HISTORY_MONTHS`（24）个月月末收盘价，旧档以 `prevPrice` 补齐；`STOCK_DEFS` 新增 `cycleMonths/cycleOffset/cycleAmp` 三角波行业景气周期及海商冬夏、矿业开春季节项，不消耗 `rngState`。
 - **玩家公司**：`GameState.companies` 每行业至多一家；`TurnEngine` 新增 `FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`（共 26 种指令）；`EconomyEngine.company_profit` = `(6 + 5 × 本行业建筑投产等级) × 同行业股价/基准价（0.6~1.6）`，`company_fair_price` 估值 = `创办成本 × 2 + 月利 × 36`，上市后月末股价向估值回归并跟随同行业股票涨跌；玩家所得计入 `goldBreakdown.income.companies` 与 `companyItems`。
 - **地图扩大与国界线**：`HexMapEngine.COAST` 扩为 24 行 × 20 列（陆地约 203 格），首都与固定资源点重新布置，玩家起点保持轴坐标 `3,3`；旧档沿用存档内地图。`HexCanvas._draw_borders` 仅在归属变化的边上绘制势力色粗线，我方领土加粗并绘制小旗，行动可达高亮内缩；地区视图半径缩为 2 并在玩家未手动平移前随画布尺寸重新取景。
 - **界面精简**：左栏「本月建议」复用 `ActionPreview.collect_end_month_reminders`；新增 `selected` 按钮变体区分状态与操作；领地/军团/外交/地图工具栏与右栏「本月动态」去重折叠；Toast 改为底部居中、最多 3 张、同文去重并淡出。
 - **测试**：120 个月回放校验值重定基线（剔除 `companies` 后与仅扩图版本一致），开局 LCG 固定值与事件种子随扩图更新，新增股价历史、景气周期与公司创办/上市/回购断言。
-
-## 8. 历史技术记录（0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.5.1
 

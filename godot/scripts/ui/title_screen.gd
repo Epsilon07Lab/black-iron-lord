@@ -283,7 +283,7 @@ func _build_ui() -> void:
 	IronTheme.style_button(leave,"ghost")
 	leave.pressed.connect(func(): get_tree().quit())
 	footer.add_child(leave)
-	var credit := IronTheme.make_label("V0.4.0 · Epsilon07Lab",13,IronTheme.INK_SECONDARY)
+	var credit := IronTheme.make_label("V%s · Epsilon07Lab" % str(ProjectSettings.get_setting("application/config/version", "")),13,IronTheme.INK_SECONDARY)
 	credit.size_flags_horizontal = SIZE_EXPAND_FILL
 	credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	footer.add_child(credit)

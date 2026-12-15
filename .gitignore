@@ -1,19 +1,12 @@
-# Dependencies
-node_modules/
-
-# Build outputs
-dist/
-dist-electron/
-release/
-.esbuild-tmp/
+# Godot local cache & exported binaries
 godot/.godot/
+exports/
 godot/exports/
 
 # Local runtime data & saves
 saves/
-.desktop-profile/
 
-# Local OS shortcuts & env
+# Local OS shortcuts, env & logs
 *.lnk
 .env
 .env.*

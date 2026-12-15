@@ -67,6 +67,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 			"magicMaterials":16,"herbs":20,"tools":4,"weapons":20,"relics":0},
 		"market":C.default_market(),
 		"stocks":C.default_stocks(),
+		"companies":[],
 		"taxPolicy":C.default_tax_policy(),
 		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
@@ -490,6 +491,68 @@ static func _act(s,a):
 			s["taxPolicy"] = {"level": lv, "warTax": war_tax}
 			var tdef: Dictionary = C.TAX_LEVELS[lv]
 			return "调整税政为「%s」%s" % [str(tdef.name), "并加征战争税" if war_tax else ""]
+		"FOUND_COMPANY":
+			if E.get_stock_exchange_level(s) <= 0:
+				return _error("须先建成并投产「黑铁交易所」")
+			var sector := str(a.get("sector", ""))
+			if not C.COMPANY_SECTORS.has(sector):
+				return _error("行业无效")
+			if s.companies.any(func(c): return str(c.sector) == sector):
+				return _error("该行业已有我方公司")
+			if not _pay(s, {"gold": C.COMPANY_FOUND_COST}):
+				return _error("国库金币不足")
+			var sec: Dictionary = C.COMPANY_SECTORS[sector]
+			var cname: String = _name(str(a.get("name", "")), "%s%s公司" % [str(s.manorName), str(sec.name)])
+			var co := {"id":"co-" + sector,"sector":sector,"name":cname,"foundedTurn":int(s.turn),"listed":false,
+				"publicPct":0,"price":1,"prevPrice":1,"changePct":0,"history":[],"profit":0}
+			co.price = E.company_fair_price(s, co)
+			co.prevPrice = co.price
+			co.profit = E.company_profit(s, co)
+			s.companies.append(co)
+			return "创办%s（%s行业，耗 %d 金）" % [cname, str(sec.name), C.COMPANY_FOUND_COST]
+		"IPO_COMPANY":
+			var co = C.lookup(s.companies, str(a.get("companyId", "")))
+			if co.is_empty():
+				return _error("公司不存在")
+			if bool(co.listed):
+				return _error("该公司已上市")
+			if not _count(a.get("pct")) or not (int(a.pct) in C.COMPANY_IPO_PCTS):
+				return _error("上市出售比例无效")
+			var pct := int(a.pct)
+			var raise := roundi(float(pct * int(co.price)) * float(100 - C.COMPANY_FEE_PCT) / 10000.0)
+			s.resources.gold += raise
+			co.listed = true
+			co.publicPct = pct
+			return "%s挂牌上市，出售 %d%% 股份募得 %d 金" % [str(co.name), pct, raise]
+		"TRADE_COMPANY":
+			var co = C.lookup(s.companies, str(a.get("companyId", "")))
+			if co.is_empty() or not bool(co.listed):
+				return _error("公司未上市")
+			if not _count(a.get("pct")) or int(a.pct) <= 0:
+				return _error("股份比例无效")
+			var pct := int(a.pct)
+			var mode := str(a.get("mode", ""))
+			if mode == "buyback":
+				if pct > int(co.publicPct):
+					return _error("公众持股不足")
+				var cost := roundi(float(pct * int(co.price)) * float(100 + C.COMPANY_FEE_PCT) / 10000.0)
+				if not _pay(s, {"gold": cost}):
+					return _error("国库金币不足")
+				co.publicPct = int(co.publicPct) - pct
+				co.price = maxi(1, roundi(float(co.price) * (1.0 + 0.01 * pct)))
+				if int(co.publicPct) == 0:
+					co.listed = false
+					return "全数回购%s股份（耗 %d 金），公司退市转为私营" % [str(co.name), cost]
+				return "回购%s %d%% 股份（耗 %d 金）" % [str(co.name), pct, cost]
+			if mode == "sell":
+				if int(co.publicPct) + pct > C.COMPANY_MAX_PUBLIC_PCT:
+					return _error("公众持股最多 %d%%，须保持控股" % C.COMPANY_MAX_PUBLIC_PCT)
+				var gain := roundi(float(pct * int(co.price)) * float(100 - C.COMPANY_FEE_PCT) / 10000.0)
+				s.resources.gold += gain
+				co.publicPct = int(co.publicPct) + pct
+				co.price = maxi(1, roundi(float(co.price) * (1.0 - 0.01 * pct)))
+				return "增发%s %d%% 股份（得 %d 金）" % [str(co.name), pct, gain]
+			return _error("交易方式无效")
 		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
 	return _error("未知指令")
 
@@ -584,6 +647,7 @@ static func _month(s):
 		l.morale = clampi(l.morale+mini(10,labs*4)+apxia_morale+att_morale-penalty,0,100)
 	s.lastWorldMoves = F.step_factions_month(s,C.roll.bind(s))
 	E.step_stocks_month(s, ledger)
+	E.step_companies_month(s)
 	if s.get("taxPolicy") is Dictionary and bool(s.taxPolicy.get("warTax", false)):
 		var still_at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
 		if not still_at_war:
@@ -716,6 +780,30 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 				else:
 					hist.append(st["prevPrice"])
 				st["history"] = hist
+	if not (s.get("companies") is Array):
+		s["companies"] = []
+	else:
+		var cos: Array = []
+		var seen_sec := {}
+		for c_var in s.companies:
+			if not (c_var is Dictionary) or not C.COMPANY_SECTORS.has(str((c_var as Dictionary).get("sector", ""))):
+				continue
+			var c: Dictionary = c_var
+			var sec_id := str(c.sector)
+			if seen_sec.has(sec_id):
+				continue
+			seen_sec[sec_id] = true
+			var pub := clampi(int(c.get("publicPct", 0)), 0, C.COMPANY_MAX_PUBLIC_PCT)
+			var hist: Array = []
+			if c.get("history") is Array:
+				for v in (c.history as Array).slice(-C.STOCK_HISTORY_MONTHS):
+					if v is float or v is int:
+						hist.append(maxi(1, int(v)))
+			cos.append({"id":"co-" + sec_id,"sector":sec_id,"name":str(c.get("name", "")),"foundedTurn":int(c.get("foundedTurn", 1)),
+				"listed":bool(c.get("listed", false)) and pub > 0,"publicPct":pub if bool(c.get("listed", false)) else 0,
+				"price":maxi(1, int(c.get("price", 1))),"prevPrice":maxi(1, int(c.get("prevPrice", 1))),
+				"changePct":int(c.get("changePct", 0)),"history":hist,"profit":maxi(0, int(c.get("profit", 0)))})
+		s["companies"] = cos
 	if not (s.get("taxPolicy") is Dictionary):
 		s["taxPolicy"] = C.default_tax_policy()
 	else:
@@ -741,6 +829,7 @@ static func _valid_state(s) -> bool:
 	if not _counts(s.get("resources"),C.RESOURCE_KEYS): return false
 	if not s.get("market") is Dictionary: return false
 	if not s.get("stocks") is Dictionary: return false
+	if not s.get("companies") is Array: return false
 	if not s.get("taxPolicy") is Dictionary: return false
 	for key in ["empire","population","heir","previewLedger"]:
 		if not s.get(key) is Dictionary or s[key].is_empty(): return false

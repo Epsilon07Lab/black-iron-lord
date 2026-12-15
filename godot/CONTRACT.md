@@ -13,7 +13,7 @@
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
 3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
    - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
-   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `market`（9 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `stocks`（5 只行业股票行情与持仓，每只含 `history` 近 24 个月月末收盘价整数数组、由旧到新；旧档缺失自动补初始值，缺 `history` 时以 `prevPrice` 补齐）, `taxPolicy`（`level` + `warTax`，旧档缺失自动补常规税率）, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
+   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `market`（9 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `stocks`（5 只行业股票行情与持仓，每只含 `history` 近 24 个月月末收盘价整数数组、由旧到新；旧档缺失自动补初始值，缺 `history` 时以 `prevPrice` 补齐）, `companies`（玩家公司数组，每行业至多一家，元素含 `id`=`co-<sector>`、`sector`、`name`、`foundedTurn`、`listed`、`publicPct`（0~49）、`price`（公司估值，金；出售或回购 p% 股份按 `price × p / 100` 计价）、`prevPrice`、`changePct`、`history`、`profit`；旧档缺失视为空数组）, `taxPolicy`（`level` + `warTax`，旧档缺失自动补常规税率）, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
 6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
@@ -70,7 +70,7 @@
 - `const TERRAIN_PURSUIT_MULT: Dictionary` — 各地形对骑兵追击伤亡加成的系数
 - `const FORCED_MARCH_BONUS_MOVES: int = 2`、`const FORCED_MARCH_DEFAULT_ORG_COST: int = 35`、`const FORCED_MARCH_MIN_ORG: int = 20`、`const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30`、`const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20`
 - `const BUILDING_DEFS: Dictionary` — 19 种建筑完整定义（含 `stock_exchange` 黑铁交易所）
-- `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`（含 `cycleMonths` / `cycleOffset` / `cycleAmp` 行业景气周期参数）、`const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`
+- `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`（含 `cycleMonths` / `cycleOffset` / `cycleAmp` 行业景气周期参数）、`const COMPANY_SECTOR_ORDER: Array`、`const COMPANY_SECTORS: Dictionary`（行业 → 绑定建筑与同行业股票）、`const COMPANY_FOUND_COST: int = 150`、`const COMPANY_IPO_PCTS: Array = [25, 49]`、`const COMPANY_MAX_PUBLIC_PCT: int = 49`、`const COMPANY_TRADE_STEP_PCT: int = 5`、`const COMPANY_FEE_PCT: int = 5`、`const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`
 - `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
 - `const NODE_YIELDS: Dictionary` — 资源点产出定义
 - `const STAGE_DEFS: Dictionary` — 5 阶段定义（`maxLegions`, `maxDistricts`, `nextRequirements` 等）
@@ -86,7 +86,7 @@
 - `static func hex_id(q: int, r: int) -> String`
 - `static func hex_distance(a: Dictionary, b: Dictionary) -> int`
 - `static func get_neighbor_ids(q: int, r: int) -> Array`
-- `static func generate_world_hexes(race: String, manor_name: String) -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary }`（14x16 美洲式双大陆与群岛蜂窝六边形地图）
+- `static func generate_world_hexes(race: String, manor_name: String) -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary }`（`MAP_ROWS` 24 行 × `MAP_COLS` 20 列偏移格的双大陆与群岛蜂窝六边形地图；旧档沿用原地图）
 - `static func compute_player_vision(state: Dictionary) -> Dictionary`、`static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String`、`static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool` — 三态战争迷雾与隐蔽地形侦察判定
 
 ### 3.3 `res://scripts/engine/economy.gd` -> `class_name EconomyEngine extends RefCounted`
@@ -95,7 +95,7 @@
 - `static func add_resources(current: Dictionary, delta: Dictionary) -> Dictionary`
 - `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、11 项资源收支与工业加工、季节系数、总督与帝国法令加成、通商协定递减收益与 `goldBreakdown` 收支明细）
 - `static func get_market_depth_factor(state: Dictionary) -> float`、`static func get_market_equilibrium(state: Dictionary, res_key: String) -> int`、`static func quote_market_trade(state: Dictionary, res_key: String, mode: String, amount: int) -> Dictionary`、`static func step_market_month(state: Dictionary) -> void`、`static func compute_trade_pact_details(state: Dictionary) -> Dictionary`
-- `static func get_subject_attitude(order_val: int) -> Dictionary`、`static func get_stock_exchange_level(state: Dictionary) -> int`、`static func get_stock_fee_rate(state: Dictionary) -> float`、`static func quote_stock_trade(state: Dictionary, stock_id: String, mode: String, shares: int) -> Dictionary`、`static func compute_quarterly_dividends(state: Dictionary) -> Dictionary`、`static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> void`
+- `static func get_subject_attitude(order_val: int) -> Dictionary`、`static func get_stock_exchange_level(state: Dictionary) -> int`、`static func get_stock_fee_rate(state: Dictionary) -> float`、`static func quote_stock_trade(state: Dictionary, stock_id: String, mode: String, shares: int) -> Dictionary`、`static func compute_quarterly_dividends(state: Dictionary) -> Dictionary`、`static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> void`、`static func company_profit(state: Dictionary, company: Dictionary) -> int`、`static func company_fair_price(state: Dictionary, company: Dictionary) -> int`、`static func company_player_income(state: Dictionary) -> Dictionary`、`static func step_companies_month(state: Dictionary) -> void`
 
 ### 3.4 `res://scripts/engine/military.gd` -> `class_name MilitaryEngine extends RefCounted`
 - `static func get_legion_capacity(legion: Dictionary, state: Dictionary) -> int` — 单军团动态编制（常规 140 / 帝国 240 + 指挥官统率×15）
@@ -115,7 +115,7 @@
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 23 种 `PlayerAction`（含 `FORCED_MARCH`、`TRADE_STOCK`、`SET_TAX_POLICY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 26 种 `PlayerAction`（含 `FORCED_MARCH`、`TRADE_STOCK`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全；旧档军团缺失 `organization` / `forcedMarch` 时自动补默认值 `100` / `false`），非法返回 `null`
@@ -168,7 +168,7 @@
 - 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 设置 / 模组** 三大核心选项；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
   - 顶部 `TopBar`（年月季节、11 项资源与月净值、保存/设置按钮、「推进下月」按钮）
-  - 左侧 4 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国）+ 简报摘要
+  - 左侧 5 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
   - 中央工作区：`HexMapView`（支持地区↔世界切换、拖拽平移、滚轮缩放、古海图地形/海岸/资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
   - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化、有效战力对比与含兵种克制在内的实际生效修正）

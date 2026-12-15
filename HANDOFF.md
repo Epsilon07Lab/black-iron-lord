@@ -9,7 +9,7 @@
 
 《黑铁领主》（Black Iron Lord）是一款基于 **Godot 4.7.2-stable 标准版（GDScript）** 打造的**蜂窝六边形地图文字模拟经营与大战略桌面游戏**：
 
-- **核心玩法**：1 回合 = 1 个月、无 AP 行动点限制；围绕 14×16 双大陆蜂窝六边形地图、11 项细分资源、5 大类 18 种可拆改建筑、8 大兵种六维军团、8 大动态 NPC 势力，以及从「庄园领主」到「皇帝」的五阶段帝国治理体系展开。
+- **核心玩法**：1 回合 = 1 个月、无 AP 行动点限制；围绕 20×24 双大陆蜂窝六边形地图、11 项细分资源、5 大类 18 种可拆改建筑、8 大兵种六维军团、8 大动态 NPC 势力，以及从「庄园领主」到「皇帝」的五阶段帝国治理体系展开。
 - **离线确定性引擎**：核心规则全部在 `godot/scripts/engine/` 纯 GDScript 确定性引擎运行，零联网即可完整游玩。
 - **可选外部 AI 史官**：玩家可在设置中配置任意 OpenAI 兼容接口（`/chat/completions`），通过 Godot 原生 `HTTPRequest` 异步润色月度编年史战报；任何网络异常、超时或格式错误均无缝回退到离线模板。
 
@@ -57,7 +57,7 @@ black-iron-lord/
 │   │   ├── main.gd                    # 顶层场景控制器（标题页、五页签指挥台、弹窗、服务调度）
 │   │   ├── engine/                    # 纯确定性规则引擎（零 SceneTree/UI 依赖）
 │   │   │   ├── constants.gd           # GameConstants：季节、资源、建筑、兵种、阶段、法令、种族常量
-│   │   │   ├── hex_map.gd             # HexMapEngine：14×16 双大陆六边形拓扑与地图生成
+│   │   │   ├── hex_map.gd             # HexMapEngine：20×24 双大陆六边形拓扑与地图生成
 │   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
 │   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、8 兵种克制与战斗结算
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化

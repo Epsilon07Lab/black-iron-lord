@@ -78,6 +78,8 @@ class HexCanvas extends Control:
 	var _drag_last_pos: Vector2 = Vector2.ZERO
 	var _drag_moved: bool = false
 	var _needs_initial_fit: bool = true
+	# 玩家手动平移/缩放后不再随画布尺寸变化自动重新取景
+	var _user_moved: bool = false
 
 	func _init() -> void:
 		clip_contents = true
@@ -105,7 +107,7 @@ class HexCanvas extends Control:
 		return float(_hex_hash(q, r, salt) & 0xFFFF) / 65535.0
 
 	func _notification(what: int) -> void:
-		if what == NOTIFICATION_RESIZED and _needs_initial_fit and size.x > 10.0 and size.y > 10.0 and visible_hexes.size() > 0:
+		if what == NOTIFICATION_RESIZED and (_needs_initial_fit or not _user_moved) and size.x > 10.0 and size.y > 10.0 and visible_hexes.size() > 0:
 			fit_to_visible()
 
 	static func hex_to_world(q: int, r: int) -> Vector2:
@@ -141,7 +143,7 @@ class HexCanvas extends Control:
 			max_x = maxf(max_x, p.x)
 			min_y = minf(min_y, p.y)
 			max_y = maxf(max_y, p.y)
-		var pad := HEX_SIZE * 1.6
+		var pad := HEX_SIZE * (1.6 if map_mode == "world" else 1.1)
 		var span_x := maxf(100.0, (max_x - min_x) + pad * 2.0)
 		var span_y := maxf(100.0, (max_y - min_y) + pad * 2.0)
 		camera_center = Vector2((min_x + max_x) * 0.5, (min_y + max_y) * 0.5)
@@ -149,8 +151,9 @@ class HexCanvas extends Control:
 		if size.x > 20.0 and size.y > 20.0:
 			var zx := size.x / span_x
 			var zy := size.y / span_y
-			zoom_level = clampf(minf(zx, zy), 0.45, 1.85)
+			zoom_level = clampf(minf(zx, zy), 0.45, 2.3)
 			_needs_initial_fit = false
+			_user_moved = false
 		else:
 			zoom_level = 1.0
 		queue_redraw()
@@ -161,6 +164,7 @@ class HexCanvas extends Control:
 		zoom_level = clampf(zoom_level * factor, 0.45, 2.45)
 		var screen_after := world_to_screen(world_before)
 		pan_offset += (pivot - screen_after)
+		_user_moved = true
 		queue_redraw()
 
 	func center_on_hex(hex: Dictionary) -> void:
@@ -169,6 +173,7 @@ class HexCanvas extends Control:
 		var world_pt := hex_to_world(int(hex.get("q", 0)), int(hex.get("r", 0)))
 		camera_center = world_pt
 		pan_offset = Vector2.ZERO
+		_user_moved = true
 		queue_redraw()
 
 	func _pick_hex_at(screen_pos: Vector2) -> String:
@@ -232,6 +237,7 @@ class HexCanvas extends Control:
 				if _drag_button != MOUSE_BUTTON_LEFT or mm.position.distance_to(_drag_start_pos) > 6.0:
 					_drag_moved = true
 					pan_offset += delta
+					_user_moved = true
 					queue_redraw()
 				accept_event()
 				return
@@ -252,6 +258,7 @@ class HexCanvas extends Control:
 		var r_dist := (HEX_SIZE - 6.6) * zoom_level
 
 		var highlight_queue: Array = []
+		var border_queue: Array = []
 
 		for h_var in visible_hexes:
 			var hex: Dictionary = h_var
@@ -314,28 +321,27 @@ class HexCanvas extends Control:
 
 			if not is_ocean and is_player:
 				var tint_poly := build_hex_polygon(sc, r_tint)
-				draw_colored_polygon(tint_poly, Color(0.784, 0.608, 0.329, 0.24))
+				draw_colored_polygon(tint_poly, Color(0.784, 0.608, 0.329, 0.30))
+				border_queue.append({"sc": sc, "q": q, "r": r, "owner": "player", "color": IronTheme.BRONZE_BRIGHT})
 			elif not is_ocean and is_raider_camp and is_visible_now:
 				var tint_poly := build_hex_polygon(sc, r_tint)
 				draw_colored_polygon(tint_poly, Color(0.722, 0.290, 0.224, 0.28))
 			elif not is_ocean and not owner_fac.is_empty():
 				var fcol := Color(str(owner_fac.get("color", "#b84a39")))
-				fcol.a = 0.22 if is_visible_now else 0.11
+				fcol.a = 0.30 if is_visible_now else 0.24
 				var tint_poly := build_hex_polygon(sc, r_tint)
 				draw_colored_polygon(tint_poly, fcol)
+				var bcol := Color(str(owner_fac.get("color", "#b84a39"))).lightened(0.15)
+				if not is_visible_now:
+					bcol.a = 0.85
+				border_queue.append({"sc": sc, "q": q, "r": r, "owner": str(owner_id), "color": bcol})
 
 			# 基础边框
 			var stroke_col := Color("#1f3142") if is_ocean else Color("#2a2620")
 			var stroke_w := 1.0 if is_ocean else 1.3
-			if is_player:
-				stroke_col = IronTheme.BRONZE_BRIGHT
-				stroke_w = 2.1
-			elif is_raider_camp and is_visible_now:
+			if is_raider_camp and is_visible_now:
 				stroke_col = IronTheme.RUST_BRIGHT
 				stroke_w = 2.0
-			elif not owner_fac.is_empty():
-				stroke_col = Color(str(owner_fac.get("color", "#b84a39")))
-				stroke_w = 1.9
 
 			var loop_pts := poly.duplicate()
 			loop_pts.append(poly[0])
@@ -448,13 +454,17 @@ class HexCanvas extends Control:
 				])
 				draw_colored_polygon(diamond, warn_col)
 
+		_draw_borders(border_queue, r_outer)
+
 		for hl_var in highlight_queue:
 			var hl: Dictionary = hl_var
 			var lp: PackedVector2Array = hl["loop"]
-			if bool(hl["move"]):
-				draw_polyline(lp, Color("#7cb386"), 2.6, true)
-			elif bool(hl["attack"]):
-				draw_polyline(lp, Color("#d46250"), 2.8, true)
+			if bool(hl["move"]) or bool(hl["attack"]):
+				# 行动提示画在格子内侧，避免与国界线混淆
+				var c := (lp[0] + lp[3]) * 0.5
+				var inset := build_hex_polygon(c, maxf(4.0, lp[0].distance_to(c) - 6.0 * zoom_level))
+				inset.append(inset[0])
+				draw_polyline(inset, Color("#7cb386") if bool(hl["move"]) else Color("#d46250"), 2.0, true)
 			if bool(hl["hovered"]) and not bool(hl["selected"]):
 				draw_polyline(lp, Color(0.96, 0.90, 0.78, 0.55), 2.2, true)
 			if bool(hl["selected"]):
@@ -493,6 +503,43 @@ class HexCanvas extends Control:
 				if terrain == "plains":
 					return base.lerp(Color("#4c5732"), 0.15)
 		return base
+
+	# 国界线：只在与不同势力（或无主地、海洋）相邻的边上画粗线，内侧收进半个线宽，
+	# 两国接壤时双方各占一侧，颜色互不覆盖。
+	func _draw_borders(entries: Array, r_outer: float) -> void:
+		var base_w := clampf(3.2 * zoom_level, 2.4, 5.0)
+		for e_var in entries:
+			var e: Dictionary = e_var
+			var q := int(e.q)
+			var r := int(e.r)
+			var is_me := str(e.owner) == "player"
+			var w := base_w * (1.6 if is_me else 1.0)
+			var pts := build_hex_polygon(e.sc, r_outer - w * 0.5)
+			for off in HexMapEngine.OFFSETS:
+				var nb: Variant = hex_by_id.get(HexMapEngine.hex_id(q + int(off[0]), r + int(off[1])), null)
+				var nb_owner := ""
+				if nb is Dictionary and (nb as Dictionary).get("ownerId", null) != null:
+					nb_owner = str((nb as Dictionary).ownerId)
+				if nb_owner == str(e.owner):
+					continue
+				var d := hex_to_world(q + int(off[0]), r + int(off[1])) - hex_to_world(q, r)
+				var i := posmod(roundi(rad_to_deg(atan2(d.y, d.x)) / 60.0), 6)
+				if is_me:
+					draw_line(pts[i], pts[(i + 1) % 6], Color(0.05, 0.04, 0.02, 0.85), w + 2.0, true)
+				draw_line(pts[i], pts[(i + 1) % 6], e.color, w, true)
+			if is_me and zoom_level >= 0.6:
+				_draw_owner_flag(e.sc, r_outer)
+
+	# 我方领土角标：六边形左上角的小金旗
+	func _draw_owner_flag(sc: Vector2, r_outer: float) -> void:
+		var z := clampf(zoom_level, 0.6, 2.0)
+		var base := sc + Vector2(-r_outer * 0.50, -r_outer * 0.58)
+		var top := base + Vector2(0, -11.0 * z)
+		draw_line(base, top, Color("#2a2010"), 2.2 * z, true)
+		draw_line(base, top, IronTheme.BRONZE_BRIGHT, 1.2 * z, true)
+		var flag := PackedVector2Array([top, top + Vector2(8.0 * z, 2.6 * z), top + Vector2(0, 5.2 * z)])
+		draw_colored_polygon(flag, IronTheme.BRONZE_BRIGHT)
+		draw_polyline(PackedVector2Array([flag[0], flag[1], flag[2], flag[0]]), Color("#2a2010"), 1.0, true)
 
 	func _draw_unexplored_border_fade(hex: Dictionary, sc: Vector2, r_outer: float) -> void:
 		if hex_by_id.is_empty():
@@ -938,7 +985,7 @@ func _refresh_all(fit_camera: bool) -> void:
 					visible_hexes.append(hd)
 					continue
 				for a in anchors:
-					if HexMapEngine.hex_distance(a, hd) <= 3:
+					if HexMapEngine.hex_distance(a, hd) <= 2:
 						visible_hexes.append(hd)
 						break
 			if visible_hexes.is_empty():
@@ -1077,7 +1124,7 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 
 func _rebuild_legend(factions: Array) -> void:
 	IronTheme.clear_children(_legend_box)
-	_add_legend_dot(IronTheme.BRONZE, IronTheme.BRONZE_BRIGHT, "我方领土/军团")
+	_add_legend_dot(IronTheme.BRONZE, IronTheme.BRONZE_BRIGHT, "我方领土（金色粗边 + 小旗）")
 	_add_legend_dot(Color(0, 0, 0, 0), Color("#7cb386"), "可一步进驻")
 	_add_legend_dot(Color(0, 0, 0, 0), Color("#d46250"), "可发起攻占")
 	_add_legend_dot(Color("#0f141b"), Color("#3c4654"), "战争迷雾")

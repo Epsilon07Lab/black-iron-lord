@@ -61,6 +61,7 @@ func _rebuild() -> void:
 	_content.add_child(_build_portfolio_summary())
 
 	_content.add_child(_build_stock_section(ex_lv, gold))
+	_content.add_child(_build_company_section(ex_lv, gold))
 	_content.add_child(_build_market_section(gold))
 
 
@@ -272,6 +273,133 @@ func _build_stock_detail(sid: String, ex_lv: int, gold: int) -> VBoxContainer:
 	b_buy.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "buy", "shares": int(qty.value)}))
 	b_sell.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": int(qty.value)}))
 	return box
+
+
+func _build_company_section(ex_lv: int, gold: int) -> PanelContainer:
+	var companies: Array = _state.get("companies", []) if _state.get("companies", []) is Array else []
+	var sec := IronTheme.make_section("我的公司", IronTheme.make_badge("%d / %d 行业" % [companies.size(), GameConstants.COMPANY_SECTOR_ORDER.size()], "bronze"))
+	var body: VBoxContainer = sec["body"]
+	if ex_lv <= 0:
+		body.add_child(IronTheme.make_label("交易所开市后可创办公司：每个行业一家，利润随你该行业建筑的等级与同行业股价浮动。", 11, IronTheme.INK_MUTED, false, true))
+		return sec["panel"]
+
+	for c_var in companies:
+		if c_var is Dictionary:
+			body.add_child(_build_company_row(c_var as Dictionary, gold))
+
+	var open_secs: Array = []
+	var founded := {}
+	for c_var in companies:
+		if c_var is Dictionary:
+			founded[str((c_var as Dictionary).get("sector", ""))] = true
+	for sec_id in GameConstants.COMPANY_SECTOR_ORDER:
+		if not founded.has(str(sec_id)):
+			open_secs.append(str(sec_id))
+	if open_secs.is_empty():
+		return sec["panel"]
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.add_child(IronTheme.make_label("创办新公司", 12, IronTheme.INK_SECONDARY, true))
+	var pick := OptionButton.new()
+	for sec_id in open_secs:
+		var sdef: Dictionary = GameConstants.COMPANY_SECTORS[sec_id]
+		pick.add_item("%s行业" % str(sdef.name))
+		pick.set_item_metadata(pick.item_count - 1, sec_id)
+	row.add_child(pick)
+	var name_edit := LineEdit.new()
+	name_edit.placeholder_text = "公司名（可留空）"
+	name_edit.max_length = 12
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(name_edit)
+	var preview := IronTheme.make_label("", 11, IronTheme.INK_MUTED)
+	row.add_child(preview)
+	var b_found := Button.new()
+	b_found.text = "创办 · %d金" % GameConstants.COMPANY_FOUND_COST
+	b_found.disabled = gold < GameConstants.COMPANY_FOUND_COST
+	IronTheme.style_button(b_found, "moss", true)
+	row.add_child(b_found)
+	var on_pick := func(idx: int) -> void:
+		var sec_id := str(pick.get_item_metadata(idx))
+		var sdef: Dictionary = GameConstants.COMPANY_SECTORS[sec_id]
+		var est := EconomyEngine.company_profit(_state, {"sector": sec_id})
+		preview.text = "预计月利 %d 金" % est
+		var bnames: Array = []
+		for bt in sdef.buildings:
+			bnames.append(str((GameConstants.BUILDING_DEFS.get(bt, {}) as Dictionary).get("name", bt)))
+		pick.tooltip_text = "利润来源：%s 的投产等级；行情跟随「%s」股价" % ["、".join(bnames), str(GameConstants.STOCK_DEFS[str(sdef.stockId)].name)]
+	on_pick.call(0)
+	pick.item_selected.connect(on_pick)
+	b_found.pressed.connect(func() -> void:
+		action_requested.emit({"type": "FOUND_COMPANY", "sector": str(pick.get_item_metadata(pick.selected)), "name": name_edit.text.strip_edges()}))
+	body.add_child(row)
+	return sec["panel"]
+
+
+func _build_company_row(c: Dictionary, gold: int) -> HBoxContainer:
+	var cid := str(c.get("id", ""))
+	var sdef: Dictionary = GameConstants.COMPANY_SECTORS.get(str(c.get("sector", "")), {})
+	var listed := bool(c.get("listed", false))
+	var pub := int(c.get("publicPct", 0))
+	var price := int(c.get("price", 1))
+	var profit := EconomyEngine.company_profit(_state, c)
+	var mine := roundi(float(profit) * float(100 - pub) / 100.0)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var info := VBoxContainer.new()
+	info.add_theme_constant_override("separation", 1)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	top.add_child(IronTheme.make_label(str(c.get("name", "")), 13, IronTheme.INK_PRIMARY, true))
+	top.add_child(IronTheme.make_badge(str(sdef.get("name", "")), "steel"))
+	top.add_child(IronTheme.make_badge(("上市 · 公众 %d%%" % pub) if listed else "私营", "moss" if listed else "default"))
+	info.add_child(top)
+	var line := "月利 %d 金 · 归你 %d 金" % [profit, mine]
+	line += (" · 市值 %d 金（%s%%）" % [price, IronTheme.fmt_signed(float(int(c.get("changePct", 0))))]) if listed else " · 估值约 %d 金" % price
+	info.add_child(IronTheme.make_label(line, 11, IronTheme.INK_BODY))
+	row.add_child(info)
+
+	if listed:
+		var series: Array = (c.get("history", []) as Array).duplicate() if c.get("history", []) is Array else []
+		series.append(price)
+		var spark := StockChart.new()
+		spark.compact = true
+		spark.custom_minimum_size = Vector2(90, 30)
+		spark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		spark.set_data(series, 0, 0, int(_state.get("year", 1952)), int(_state.get("month", 3)))
+		row.add_child(spark)
+		var step := GameConstants.COMPANY_TRADE_STEP_PCT
+		var fee := GameConstants.COMPANY_FEE_PCT
+		var b_sell := Button.new()
+		var sell_gain := roundi(float(step * price) * float(100 - fee) / 10000.0)
+		b_sell.text = "增发%d%% · 得%d金" % [step, sell_gain]
+		b_sell.disabled = pub + step > GameConstants.COMPANY_MAX_PUBLIC_PCT
+		b_sell.tooltip_text = "再卖出 %d%% 股份；公众持股上限 %d%%，你始终控股" % [step, GameConstants.COMPANY_MAX_PUBLIC_PCT]
+		IronTheme.style_button(b_sell, "default", true)
+		b_sell.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_COMPANY", "companyId": cid, "mode": "sell", "pct": step}))
+		row.add_child(b_sell)
+		var bb := mini(step, pub)
+		var bb_cost := roundi(float(bb * price) * float(100 + fee) / 10000.0)
+		var b_buy := Button.new()
+		b_buy.text = "回购%d%% · %d金" % [bb, bb_cost]
+		b_buy.disabled = gold < bb_cost
+		b_buy.tooltip_text = "从公众手中买回股份；全数回购后公司退市转为私营"
+		IronTheme.style_button(b_buy, "ghost", true)
+		b_buy.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_COMPANY", "companyId": cid, "mode": "buyback", "pct": bb}))
+		row.add_child(b_buy)
+	else:
+		for pct_var in GameConstants.COMPANY_IPO_PCTS:
+			var pct := int(pct_var)
+			var raise := roundi(float(pct * price) * float(100 - GameConstants.COMPANY_FEE_PCT) / 10000.0)
+			var b_ipo := Button.new()
+			b_ipo.text = "上市卖%d%% · 得%d金" % [pct, raise]
+			b_ipo.tooltip_text = "出售 %d%% 股份一次募得 %d 金；此后公众分走 %d%% 月利，股价按利润与行业行情涨跌" % [pct, raise, pct]
+			IronTheme.style_button(b_ipo, "default", true)
+			b_ipo.pressed.connect(func() -> void: action_requested.emit({"type": "IPO_COMPANY", "companyId": cid, "pct": pct}))
+			row.add_child(b_ipo)
+	return row
 
 
 func _build_market_section(gold: int) -> PanelContainer:

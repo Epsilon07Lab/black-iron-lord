@@ -210,14 +210,14 @@ const IMPERIAL_DECREES: Dictionary = {
 }
 
 const SEATS: Array = [
-	["green","圣格里恩","圣格","#d2a33a","human","kingdom","奥德里克","zealot",9,1],
-	["kyria","凯里亚","凯里","#3876ae","human","duchy","莉迪娅","mercantile",1,1],
-	["sylvan","精灵之森","林庭","#369568","elf","kingdom","艾岚","defensive",8,4],
+	["green","圣格里恩","圣格","#d2a33a","human","kingdom","奥德里克","zealot",12,2],
+	["kyria","凯里亚","凯里","#3876ae","human","duchy","莉迪娅","mercantile",1,2],
+	["sylvan","精灵之森","林庭","#369568","elf","kingdom","艾岚","defensive",10,6],
 	["fritz","弗利茨","弗利","#975336","human","lord","弗雷德","expansionist",3,0],
-	["death","死神联盟","死盟","#84649c","undead","duchy","莫洛","expansionist",6,7],
-	["highland","南境高地","高地","#ad7847","giant","kingdom","岩心","defensive",7,14],
-	["night","夜之国","夜国","#963c64","vampire","kingdom","维拉","diplomatic",11,10],
-	["isles","安纳拉海商","海商","#298e96","goblin","tribe","金帆","mercantile",11,5]
+	["death","死神联盟","死盟","#84649c","undead","duchy","莫洛","expansionist",6,8],
+	["highland","南境高地","高地","#ad7847","giant","kingdom","岩心","defensive",10,19],
+	["night","夜之国","夜国","#963c64","vampire","kingdom","维拉","diplomatic",14,14],
+	["isles","安纳拉海商","海商","#298e96","goblin","tribe","金帆","mercantile",16,6]
 ]
 
 const STOCK_ORDER: Array = [
@@ -238,6 +238,23 @@ const STOCK_DEFS: Dictionary = {
 	"arcane_spire_co": {"id":"arcane_spire_co","name":"星辉魔导行会","sector":"魔导","basePrice":55,"minPrice":20,"maxPrice":165,"cycleMonths":13,"cycleOffset":7,"cycleAmp":6,"desc":"主营魔晶法器与秘术工坊，受抑魔肃清令与魔材短缺压制。"},
 	"iron_mining": {"id":"iron_mining","name":"寒铁矿业托拉斯","sector":"矿建","basePrice":30,"minPrice":11,"maxPrice":90,"cycleMonths":8,"cycleOffset":2,"cycleAmp":4,"desc":"专营采矿冶铁与大型土木基建，拓荒扩建潮中持续受益。"}
 }
+
+const COMPANY_SECTOR_ORDER: Array = ["arms", "grain", "trade", "arcane", "mining"]
+
+# 玩家公司：按行业绑定领地建筑与同行业股票（行情系数取该股票现价 / 基准价）
+const COMPANY_SECTORS: Dictionary = {
+	"arms": {"id":"arms","name":"军工","stockId":"iron_arms","buildings":["barracks","forge","archery_range","city_wall"]},
+	"grain": {"id":"grain","name":"农粮","stockId":"grain_guild","buildings":["farm"]},
+	"trade": {"id":"trade","name":"商贸","stockId":"maritime_trade","buildings":["market","tavern","stock_exchange"]},
+	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","arcane_spire"]},
+	"mining": {"id":"mining","name":"矿建","stockId":"iron_mining","buildings":["iron_mine","quarry","lumber_camp","workshop"]}
+}
+
+const COMPANY_FOUND_COST: int = 150
+const COMPANY_IPO_PCTS: Array = [25, 49]
+const COMPANY_MAX_PUBLIC_PCT: int = 49
+const COMPANY_TRADE_STEP_PCT: int = 5
+const COMPANY_FEE_PCT: int = 5
 
 const TAX_LEVEL_ORDER: Array = ["low", "normal", "high", "extortion"]
 

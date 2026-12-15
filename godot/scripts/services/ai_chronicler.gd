@@ -252,6 +252,15 @@ func _build_lore_notes(state: Dictionary) -> Array:
 	elif roster_ids.has("tavern_steward_elena"):
 		notes.append("隐秘贤者学者伊莲娜正随行整理古加兰矿脉与遗迹拓片")
 
+	if roster_ids.has("egg_char_apxia"):
+		notes.append("初火铸者 APXS 之女阿普希娅（白发红瞳）正留驻内庭，所至之处灯火安宁")
+	if roster_ids.has("egg_char_aleketr"):
+		notes.append("观龙奇客 Aleketr 在幕中兼领外交与军务，仍惦记着云端龙裔使节")
+	if roster_ids.has("egg_char_yusang"):
+		notes.append("御桑天陌上正驱策反重力、克劳德与法典机三尊自律使魔并行修缮工坊")
+	if roster_ids.has("egg_char_suethekitten"):
+		notes.append("雪尾寻狐客 suethekitten 带着几只蓬松白狐负责林野斥候与草木巡查")
+
 	var empire: Dictionary = state.get("empire", {})
 	if str(empire.get("activeDecree", "")) == "arcane_inquisition":
 		notes.append("现行抑魔肃清令沿用了圣加兰黄昏前夜的禁魔旧档")

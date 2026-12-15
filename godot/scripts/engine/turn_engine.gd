@@ -172,6 +172,10 @@ static func _alter(s,a,d):
 	for k in ["wood","stone","metal"]: s.resources[k] += floori(invested[k]/2.0)
 	return "拆除"+info.name+"，回收半数木材、石料和金属"
 
+static func _has_active_officer(s: Dictionary, char_id: String) -> bool:
+	var c = C.lookup(s.get("roster", []), char_id)
+	return not c.is_empty() and int(c.get("injuredMonthsLeft", 0)) == 0
+
 static func _officer_error(s,id):
 	var c = C.lookup(s.roster,id)
 	if not c or c.injuredMonthsLeft: return "人物不在任或仍在养伤"
@@ -192,7 +196,8 @@ static func _move(s,l,id):
 	var enemy = C.lookup(s.factions,h.ownerId)
 	if enemy and not enemy.atWarWithPlayer: return _error("请先向该势力宣战")
 	l.movesLeft -= 1
-	H.reveal(s.hexes,h)
+	var reveal_radius = 3 if l.get("commanderId") == "egg_char_suethekitten" and _has_active_officer(s, "egg_char_suethekitten") else 2
+	H.reveal(s.hexes,h,reveal_radius)
 	var report = "进驻"+h.name
 	if h.ownerId!="player":
 		var battle = F.invade(s,l,h,C.roll.bind(s))
@@ -273,7 +278,8 @@ static func _diplomacy(s,a):
 			var skill = 0
 			for c in s.roster:
 				if not c.injuredMonthsLeft: skill = maxi(skill,c.diplomacy)
-			f.opinion += 15+skill
+			var egg_bonus = 8 if _has_active_officer(s, "egg_char_aleketr") else 0
+			f.opinion += 15+skill+egg_bonus
 			return "向"+f.name+"赠礼"
 		"trade":
 			if f.hasTradePact or f.opinion<20: return _error("已有贸易协定或好感低于20")
@@ -469,17 +475,19 @@ static func _month(s):
 	p.consecutiveShortageMonths = p.consecutiveShortageMonths+1 if ledger.foodShortage else 0
 	p.consecutiveDeficitMonths = p.consecutiveDeficitMonths+1 if deficit else 0
 	for c in s.roster: c.injuredMonthsLeft = maxi(0,c.injuredMonthsLeft-1-int(labs>0))
+	var apxia_morale = 3 if _has_active_officer(s, "egg_char_apxia") else 0
 	for l in _armies(s):
 		var penalty = (10 if deficit else 0)+(12 if ledger.foodShortage else 0)
 		if short_magic and (l.units.mage or l.units.special): penalty += 15
-		l.morale = clampi(l.morale+mini(10,labs*4)-penalty,0,100)
+		l.morale = clampi(l.morale+mini(10,labs*4)+apxia_morale-penalty,0,100)
 	s.lastWorldMoves = F.step_factions_month(s,C.roll.bind(s))
 	ledger.worldChanges = s.lastWorldMoves.duplicate()
+	var yusang_speed = 1 if _has_active_officer(s, "egg_char_yusang") else 0
 	for d in s.districts:
 		if C.lookup(s.hexes,d.hexId).get("ownerId")!="player": continue
 		for b in d.buildings:
 			if not b.monthsLeft: continue
-			b.monthsLeft = maxi(0,b.monthsLeft-1-C.SEASON_EFFECTS[s.season].buildSpeedBonus)
+			b.monthsLeft = maxi(0,b.monthsLeft-1-C.SEASON_EFFECTS[s.season].buildSpeedBonus-yusang_speed)
 			if not b.monthsLeft:
 				b.activeLevel = b.level
 				ledger.actionsTaken.append(d.name+"的"+C.BUILDING_DEFS[b.type].name+"竣工")

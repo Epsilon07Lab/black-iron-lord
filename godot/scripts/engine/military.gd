@@ -33,6 +33,15 @@ static func stats(army,state,alchemy):
 	var mods = C.RACE_MODIFIERS.get(race,C.RACE_MODIFIERS.human)
 	var mobilized = player and state.empire.activeDecree == "iron_mobilization"
 	var season = C.SEASON_EFFECTS[state.season]
+	var cmd_id = army.get("commanderId")
+	var cmd = C.lookup(state.get("roster", []), cmd_id)
+	var cmd_active = player and not cmd.is_empty() and int(cmd.get("injuredMonthsLeft", 0)) == 0
+	var aleketr_cmd = cmd_active and cmd_id == "egg_char_aleketr"
+	var sue_cmd = cmd_active and cmd_id == "egg_char_suethekitten"
+	var dragon_seen = false
+	if aleketr_cmd:
+		var seen_ids: Array = state.get("seenEventIds", [])
+		dragon_seen = seen_ids.has("flag:chain_dragon_covenant") or seen_ids.has("flag:chain_dragon_iron") or seen_ids.has("flag:chain_dragon_truth")
 	var attack = 0.0
 	var defense = 0
 	var speed = 4
@@ -44,7 +53,10 @@ static func stats(army,state,alchemy):
 		if not count: continue
 		var u = C.UNIT_DEFS[k]
 		var factor = mods.archery if k == "archer" else 1.0
-		if k in ["mage","special"]: factor = mods.magic * (1.15 if player and alchemy else 1.0)
+		if k in ["mage","special"]:
+			factor = mods.magic * (1.15 if player and alchemy else 1.0)
+			if aleketr_cmd:
+				factor *= (1.30 if dragon_seen else 1.20)
 		attack += count*u.attack*factor
 		defense += count*u.defense
 		speed = mini(speed,u.mobility)
@@ -56,11 +68,12 @@ static func stats(army,state,alchemy):
 	result.size = size_of(army.units)
 	result.attack = roundi(attack*bonus*mods.attack*(1.12 if mobilized else 1.0))
 	result.defense = roundi(defense*bonus*mods.defense)
-	result.mobility = maxi(1,speed-season.mobilityPenalty) if result.size else 0
+	var mob_pen = 0 if sue_cmd else season.mobilityPenalty
+	result.mobility = (maxi(1,speed-mob_pen) + (1 if sue_cmd else 0)) if result.size else 0
 	result.movesLeft = mini(army.movesLeft,result.mobility)
 	result.upkeepGold = ceili(gold*mods.pay*(0.9 if mobilized else 1.0)*season.supplyCostMult-1e-9)
 	result.upkeepFood = ceili(food*mods.food*season.supplyCostMult-1e-9)
-	result.upkeepMagic = ceili(magic*season.supplyCostMult-1e-9)
+	result.upkeepMagic = ceili(magic*(0.70 if aleketr_cmd else 1.0)*season.supplyCostMult-1e-9)
 	return result
 
 static func _advantage(a,b):

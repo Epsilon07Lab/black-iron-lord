@@ -2798,6 +2798,362 @@ static func get_hidden_event_library() -> Array:
 	return HIDDEN_EVENT_LIBRARY.duplicate(true)
 
 
+const EASTER_EGG_EVENT_LIBRARY: Array = [
+  {
+    "event": {
+      "id": "egg_apxs_apxia_starlight",
+      "category": "world",
+      "title": "初火铸者与白发红瞳的少女",
+      "seasonTag": "秘客",
+      "description": "暮色中一辆悬着黑铁星徽的马车停在领主府阶前。沉静的初火铸世匠师 APXS 携爱女阿普希娅步下车阶——少女一头如初雪般垂落的大波浪白发随晚风轻扬，一双似焰般清亮的赤瞳好奇地打量着城垛与炉火。APXS 递上刻着最初历法的黑铁铜板，笑言世界炉火已燃，往后史册归你执笔，只望让女儿阿普希娅留在此处赏一赏人间烟火。",
+      "choices": [
+        {
+          "id": "welcome_apxia_feast",
+          "label": "设星火宾礼相迎，邀阿普希娅入幕",
+          "hint": "花 20 金设宴接风，得阿普希娅效忠（初火灯影：治安+2、人口增长+15%、全军月复士气+3）",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_apxia",
+              "name": "阿普希娅",
+              "title": "初火白发赤瞳少女",
+              "race": "human",
+              "role": "steward",
+              "command": 8,
+              "stewardship": 10,
+              "diplomacy": 10,
+              "upkeepGold": 8,
+              "hireCostGold": 110,
+              "injuredMonthsLeft": 0,
+              "bio": "初火铸世匠师 APXS 之女，有着如初雪般垂落的大波浪白发与红宝石般灵动的赤瞳，颈间常佩父亲赠予的黑铁星徽。她好奇而温柔地穿行于领地街巷与炉火之间，所至之处民心安泰。",
+              "trait": "初火灯影：在册时全领治安+2、人口增长+15%、全军月复士气+3"
+            },
+            "resourceDelta": {
+              "relics": 1
+            },
+            "moraleDelta": 4,
+            "storyFlag": "flag:egg_apxia",
+            "summaryText": "星火灯盏在主厅点亮，白发赤瞳的少女提着裙摆行了一礼，APXS 则留下一块初火历法铜板悄然远行。"
+          }
+        },
+        {
+          "id": "welcome_apxia_tea",
+          "label": "炉火茶叙挽留，请阿普希娅常驻内庭",
+          "hint": "不费金库，邀阿普希娅入幕效忠（初火灯影：治安+2、人口增长+15%、全军月复士气+3）",
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_apxia",
+              "name": "阿普希娅",
+              "title": "初火白发赤瞳少女",
+              "race": "human",
+              "role": "steward",
+              "command": 8,
+              "stewardship": 10,
+              "diplomacy": 10,
+              "upkeepGold": 8,
+              "hireCostGold": 110,
+              "injuredMonthsLeft": 0,
+              "bio": "初火铸世匠师 APXS 之女，有着如初雪般垂落的大波浪白发与红宝石般灵动的赤瞳，颈间常佩父亲赠予的黑铁星徽。她好奇而温柔地穿行于领地街巷与炉火之间，所至之处民心安泰。",
+              "trait": "初火灯影：在册时全领治安+2、人口增长+15%、全军月复士气+3"
+            },
+            "orderDelta": 2,
+            "storyFlag": "flag:egg_apxia",
+            "summaryText": "炉火边几盏清茶叙罢，APXS 微笑挥别，阿普希娅则兴致勃勃地接过了内庭的星徽钥匙。"
+          }
+        },
+        {
+          "id": "accept_apxs_tablet",
+          "label": "收下初火历法铜板，目送父女继续游历",
+          "hint": "婉拒留驻，获金币、遗物与声望",
+          "outcome": {
+            "resourceDelta": {
+              "gold": 35,
+              "relics": 1
+            },
+            "reputationDelta": 4,
+            "storyFlag": "flag:egg_apxs_met",
+            "summaryText": "黑铁星徽马车渐行渐远，阿普希娅从车窗探出大波浪白发朝城垛挥了挥手，案头留下温热的初火铜板。"
+          }
+        }
+      ]
+    },
+    "nameTriggers": ["apxs", "阿普希娅", "阿普"],
+    "naturalConditions": {
+      "minTurn": 7,
+      "anyConditionGroup": [
+        { "requiresAnyBuilding": ["tavern", "council_hall"] },
+        { "requiresMinOwnedHexes": 4 },
+        { "requiresMinRelics": 1 }
+      ]
+    }
+  },
+  {
+    "event": {
+      "id": "egg_aleketr_dragon_watcher",
+      "category": "diplomacy",
+      "title": "仰望云海的观龙客",
+      "seasonTag": "奇客",
+      "description": "酒馆屋顶坐着一名背单筒望远镜、怀抱三册《利维希德龙裔风物志》的奇客 Aleketr。他毕生心愿便是亲眼见一位「角弯如新月、尾带银鳞、最好还会用龙威训人的云端龙娘使节」；为攒观龙旅费，他倒在南北列国间练出了一身顶级的外交与统兵本事。",
+      "choices": [
+        {
+          "id": "recruit_aleketr_feast",
+          "label": "置办观龙席位，延请 Aleketr 入幕",
+          "hint": "花 20 金设席，招揽 Aleketr（外交赠礼+8、商约+25%金；统兵法/特兵攻+20%且魔耗-30%）",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_aleketr",
+              "name": "Aleketr",
+              "title": "云端龙裔鉴赏家",
+              "race": "human",
+              "role": "general",
+              "command": 9,
+              "stewardship": 6,
+              "diplomacy": 10,
+              "upkeepGold": 9,
+              "hireCostGold": 120,
+              "injuredMonthsLeft": 0,
+              "bio": "背着单筒望远镜与三册《利维希德龙裔风物志》游历北陆的怪才，毕生心愿是亲眼见一位角弯如新月、尾带银鳞的云端龙娘使节。为了攒观龙旅费，他练就了冠绝一时的高阶外交与法术军团指挥手腕。",
+              "trait": "云端龙威：在册外交赠礼+8好感、商约+25%金；统兵法/特兵攻+20%(见龙使+30%)且魔耗-30%"
+            },
+            "resourceDelta": {
+              "gems": 1
+            },
+            "reputationDelta": 4,
+            "storyFlag": "flag:egg_aleketr",
+            "summaryText": "Aleketr 激动地合上龙裔考据手册，当即应允效忠，只求将来云端使节降临时能站前排。"
+          }
+        },
+        {
+          "id": "recruit_aleketr_invite",
+          "label": "以诚相邀，约定他日共迎云端龙使",
+          "hint": "不费金库，招揽 Aleketr 入幕",
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_aleketr",
+              "name": "Aleketr",
+              "title": "云端龙裔鉴赏家",
+              "race": "human",
+              "role": "general",
+              "command": 9,
+              "stewardship": 6,
+              "diplomacy": 10,
+              "upkeepGold": 9,
+              "hireCostGold": 120,
+              "injuredMonthsLeft": 0,
+              "bio": "背着单筒望远镜与三册《利维希德龙裔风物志》游历北陆的怪才，毕生心愿是亲眼见一位角弯如新月、尾带银鳞的云端龙娘使节。为了攒观龙旅费，他练就了冠绝一时的高阶外交与法术军团指挥手腕。",
+              "trait": "云端龙威：在册外交赠礼+8好感、商约+25%金；统兵法/特兵攻+20%(见龙使+30%)且魔耗-30%"
+            },
+            "storyFlag": "flag:egg_aleketr",
+            "summaryText": "听到领地有朝一日或许能招来利维希德使节，Aleketr 眼睛一亮，拎着望远镜便随你回了营。"
+          }
+        },
+        {
+          "id": "toast_aleketr",
+          "label": "请饮一杯麦酒，听完三百页龙娘考据",
+          "hint": "礼送奇客，换声望与治安",
+          "outcome": {
+            "reputationDelta": 3,
+            "orderDelta": 1,
+            "storyFlag": "flag:egg_aleketr_met",
+            "summaryText": "Aleketr 眉飞色舞地讲完三百页龙角美学，心满意足地背起望远镜奔赴下一座高塔。"
+          }
+        }
+      ]
+    },
+    "nameTriggers": ["aleketr"],
+    "naturalConditions": {
+      "minTurn": 6,
+      "anyConditionGroup": [
+        { "requiresAnyBuilding": ["tavern", "arcane_spire"] },
+        { "requiresMinRelics": 1 },
+        { "requiresSeenAny": ["hid_livihid_envoy"] }
+      ]
+    }
+  },
+  {
+    "event": {
+      "id": "egg_yusang_three_agents",
+      "category": "economy",
+      "title": "三尊自律使魔的主人",
+      "seasonTag": "巧匠",
+      "description": "工坊角落里，端着冷麦酒、眼下挂着淡淡青影的怪才御桑天陌上从不亲手敲一颗铆钉，而是同时驱策三尊自律炼金使魔通宵干活——凌空统筹全局的黄铜球仪「反重力（Antigravity）」、伏案精修长卷公文的银羽笔偶「克劳德（Claude）」、连夜改写城防与锻炉底层铭文的齿轮铁匣「法典机（Codex）」。他本人则专职批审蓝图，顺便祈祷今晚魔能额度别见底。",
+      "choices": [
+        {
+          "id": "recruit_yusang_lab",
+          "label": "拨付工坊与魔晶配额，聘为多灵构装执政官",
+          "hint": "花 25 金添置器材，招揽御桑天陌上（工期-1月、工业产出+20%、建筑维护-20%）",
+          "cost": {
+            "gold": 25
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_yusang",
+              "name": "御桑天陌上",
+              "title": "多灵构装执政官",
+              "race": "human",
+              "role": "engineer",
+              "command": 6,
+              "stewardship": 10,
+              "diplomacy": 8,
+              "upkeepGold": 10,
+              "hireCostGold": 130,
+              "injuredMonthsLeft": 0,
+              "bio": "端着冷麦酒、眼下带着淡淡青影的工坊奇才，常年同时驱策「反重力（Antigravity）」「克劳德（Claude）」「法典机（Codex）」三尊自律炼金使魔并行赶工。他自己专职批审蓝图，只盼魔能额度撑到天亮。",
+              "trait": "三使魔并行：在册时全领施工工期额外-1月、工业产出+20%、建筑维护费-20%"
+            },
+            "resourceDelta": {
+              "tools": 4,
+              "magicMaterials": 2
+            },
+            "storyFlag": "flag:egg_yusang",
+            "summaryText": "三尊使魔齐刷刷在工坊排开阵势，反重力定下排期，克劳德起草账目，法典机当晚便改好了炉膛铭文。"
+          }
+        },
+        {
+          "id": "recruit_yusang_coffee",
+          "label": "只备一壶浓麦酒，请他带着三尊使魔入幕",
+          "hint": "不费金库，招揽御桑天陌上",
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_yusang",
+              "name": "御桑天陌上",
+              "title": "多灵构装执政官",
+              "race": "human",
+              "role": "engineer",
+              "command": 6,
+              "stewardship": 10,
+              "diplomacy": 8,
+              "upkeepGold": 10,
+              "hireCostGold": 130,
+              "injuredMonthsLeft": 0,
+              "bio": "端着冷麦酒、眼下带着淡淡青影的工坊奇才，常年同时驱策「反重力（Antigravity）」「克劳德（Claude）」「法典机（Codex）」三尊自律炼金使魔并行赶工。他自己专职批审蓝图，只盼魔能额度撑到天亮。",
+              "trait": "三使魔并行：在册时全领施工工期额外-1月、工业产出+20%、建筑维护费-20%"
+            },
+            "storyFlag": "flag:egg_yusang",
+            "summaryText": "御桑天陌上接过麦酒长舒一口气，拍拍身旁三尊嗡嗡作响的使魔，正式入驻领地工坊。"
+          }
+        },
+        {
+          "id": "borrow_yusang_blueprint",
+          "label": "向三尊构装体讨教几页工坊蓝图后作别",
+          "hint": "收下工具与金币，不强留奇客",
+          "outcome": {
+            "resourceDelta": {
+              "tools": 2,
+              "gold": 20
+            },
+            "storyFlag": "flag:egg_yusang_met",
+            "summaryText": "克劳德唰唰誊出三页工坊省料图样，法典机顺手修好了工坊门轴，一行人随后赶往下一座城邦。"
+          }
+        }
+      ]
+    },
+    "nameTriggers": ["御桑天陌上", "御桑", "yusang"],
+    "naturalConditions": {
+      "minTurn": 5,
+      "requiresAnyBuilding": ["workshop", "forge", "tavern"]
+    }
+  },
+  {
+    "event": {
+      "id": "egg_suethekitten_white_fox",
+      "category": "world",
+      "title": "寻访雪狐的林间行者",
+      "seasonTag": "雪踪",
+      "description": "薄雪初歇，巡林卒在密林古树下遇见一位蹲着用烤鱼干和银梳哄着三只圆滚滚雪白狐狸的旅人 suethekitten。他怀里揣着画满蓬松白尾的《北陆雪狐图鉴》，为追一只传说中的九尾白狐一路循脚印来到庄园外，顺手画下整片林区的斥候暗道，只求一张在林里合法投喂白狐的手谕。",
+      "choices": [
+        {
+          "id": "recruit_suethekitten_feast",
+          "label": "颁布护狐林令并备足烤鱼干，聘为雪野斥候长",
+          "hint": "花 20 金设哨，招揽 suethekitten（木/药+25%；统兵机动+1、无视严冬减速、视野3格）",
+          "cost": {
+            "gold": 20
+          },
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_suethekitten",
+              "name": "suethekitten",
+              "title": "雪尾寻狐客",
+              "race": "human",
+              "role": "general",
+              "command": 9,
+              "stewardship": 7,
+              "diplomacy": 8,
+              "upkeepGold": 8,
+              "hireCostGold": 110,
+              "injuredMonthsLeft": 0,
+              "bio": "腰间常揣烤鱼干、银梳与画满蓬松白尾的《北陆雪狐图鉴》，立誓踏遍双大陆寻访九尾白狐。哪怕兵临城下，只要林缘掠过一抹雪白狐尾也会先掏出画本；营帐外总蹲着几只被喂得圆滚滚的雪狐替他放哨探路。",
+              "trait": "霜狐斥候：在册时木/草药采集+25%；统兵机动+1、无视严冬减速、探索视野扩至3格"
+            },
+            "resourceDelta": {
+              "herbs": 6
+            },
+            "orderDelta": 2,
+            "storyFlag": "flag:egg_suethekitten",
+            "summaryText": "护狐手谕盖下印章，suethekitten 心满意足地领了烤鱼干，三只白狐也跟着溜进了军营。"
+          }
+        },
+        {
+          "id": "recruit_suethekitten_free",
+          "label": "许他在林间自由寻狐，邀他兼领边哨",
+          "hint": "不费金库，招揽 suethekitten 入幕",
+          "outcome": {
+            "grantCharacter": {
+              "id": "egg_char_suethekitten",
+              "name": "suethekitten",
+              "title": "雪尾寻狐客",
+              "race": "human",
+              "role": "general",
+              "command": 9,
+              "stewardship": 7,
+              "diplomacy": 8,
+              "upkeepGold": 8,
+              "hireCostGold": 110,
+              "injuredMonthsLeft": 0,
+              "bio": "腰间常揣烤鱼干、银梳与画满蓬松白尾的《北陆雪狐图鉴》，立誓踏遍双大陆寻访九尾白狐。哪怕兵临城下，只要林缘掠过一抹雪白狐尾也会先掏出画本；营帐外总蹲着几只被喂得圆滚滚的雪狐替他放哨探路。",
+              "trait": "霜狐斥候：在册时木/草药采集+25%；统兵机动+1、无视严冬减速、探索视野扩至3格"
+            },
+            "storyFlag": "flag:egg_suethekitten",
+            "summaryText": "suethekitten 听闻领地林深雪静，当即签下斥候文书，兴冲冲地往树冠最密处去了。"
+          }
+        },
+        {
+          "id": "grant_fox_shelter",
+          "label": "准建喂狐木棚，换取林道暗图后道别",
+          "hint": "收下木材、草药与治安增益",
+          "outcome": {
+            "resourceDelta": {
+              "wood": 15,
+              "herbs": 4
+            },
+            "orderDelta": 2,
+            "storyFlag": "flag:egg_suethekitten_met",
+            "summaryText": "林边多了一座放着干鱼的小木棚，suethekitten 留下详尽的密林草图，继续追着雪地脚印北行。"
+          }
+        }
+      ]
+    },
+    "nameTriggers": ["suethekitten", "白狐"],
+    "naturalConditions": {
+      "minTurn": 6,
+      "anyConditionGroup": [
+        { "requiresAnyBuilding": ["lumber_camp", "archery_range", "tavern"] },
+        { "minTurn": 8, "requiresAnySeason": ["winter"] }
+      ]
+    }
+  }
+]
+
+
+static func get_easter_egg_event_library() -> Array:
+	return EASTER_EGG_EVENT_LIBRARY.duplicate(true)
+
+
 static func _has_active_building(state: Dictionary, btype: String) -> bool:
 	for dist_var in state.get("districts", []):
 		var dist: Dictionary = dist_var
@@ -2912,6 +3268,11 @@ static func _matches_conditions(
 		if not (cond["requiresAnyRace"] as Array).has(race_key):
 			return false
 
+	if cond.has("requiresAnySeason"):
+		var season_key := str(state.get("season", ""))
+		if not (cond["requiresAnySeason"] as Array).has(season_key):
+			return false
+
 	if cond.has("anyConditionGroup"):
 		var any_group := false
 		for sub_var in cond["anyConditionGroup"]:
@@ -2922,6 +3283,26 @@ static func _matches_conditions(
 			return false
 
 	return true
+
+
+static func _matches_name_triggers(keywords: Array, state: Dictionary) -> bool:
+	var haystacks: Array[String] = [
+		str(state.get("lordName", "")).to_lower(),
+		str(state.get("manorName", "")).to_lower(),
+		str((state.get("heir", {}) as Dictionary).get("name", "")).to_lower(),
+	]
+	for leg_var in state.get("legions", []):
+		var leg: Dictionary = leg_var
+		if str(leg.get("ownerId", "")) == "player":
+			haystacks.append(str(leg.get("name", "")).to_lower())
+	for kw in keywords:
+		var needle := str(kw).to_lower()
+		if needle.is_empty():
+			continue
+		for hay in haystacks:
+			if hay.find(needle) >= 0:
+				return true
+	return false
 
 
 static func _pick_from_pool(pool: Array, roll_fn: Callable) -> Dictionary:
@@ -2952,6 +3333,21 @@ static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant:
 	var season_key := str(state.get("season", ""))
 	var seen_ids: Array = state.get("seenEventIds", [])
 
+	# 层 1：起名暗号直通彩蛋（turn >= 4）
+	if turn >= 4:
+		var egg_named: Array = []
+		for e_entry in EASTER_EGG_EVENT_LIBRARY:
+			var e_def: Dictionary = e_entry
+			var e_evt: Dictionary = e_def.get("event", {})
+			var e_id := str(e_evt.get("id", ""))
+			if seen_ids.has(e_id):
+				continue
+			if _matches_name_triggers(e_def.get("nameTriggers", []), state):
+				egg_named.append(e_evt)
+		if not egg_named.is_empty():
+			return _pick_from_pool(egg_named, roll_fn)
+
+	# 层 2：主线隐藏暗史剧情链
 	var eligible_hidden: Array = []
 	for h_entry in HIDDEN_EVENT_LIBRARY:
 		var h_def: Dictionary = h_entry
@@ -2966,6 +3362,23 @@ static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant:
 
 	if not eligible_hidden.is_empty():
 		return _pick_from_pool(eligible_hidden, roll_fn)
+
+	# 层 3：自然建筑/行为低概率邂逅彩蛋（复用 trigger < 0.14，不额外消耗 roll_fn）
+	if trigger < 0.14:
+		var egg_natural: Array = []
+		for e_entry in EASTER_EGG_EVENT_LIBRARY:
+			var e_def: Dictionary = e_entry
+			var e_evt: Dictionary = e_def.get("event", {})
+			var e_id := str(e_evt.get("id", ""))
+			if seen_ids.has(e_id):
+				continue
+			var nat_cond: Dictionary = e_def.get("naturalConditions", {})
+			if _matches_conditions(nat_cond, state, stage_rank, empire_established, seen_ids):
+				egg_natural.append(e_evt)
+		if not egg_natural.is_empty():
+			return _pick_from_pool(egg_natural, roll_fn)
+
+	# 层 4：常规 30 个事件池
 
 	var eligible: Array = []
 	for entry in EVENT_LIBRARY:

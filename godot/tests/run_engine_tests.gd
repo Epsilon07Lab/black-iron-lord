@@ -43,9 +43,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (current engine + hidden event chains baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (current engine + hidden event chains + easter eggs baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "e59d1d8d1c44064af848348b0f4a6bb048b45a8ae224e728f2c26fc0e9fb540c"
+	var expected = "40680c8ad81c6822ee979d554f7c9110a2040ec404519ac6918b51beccd6ac6e"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -387,6 +387,70 @@ func _events():
 	ds.seenEventIds.append("flag:chain_dragon_covenant")
 	var ep = History.build_ending_epilogue(ds, "world_hegemony_victory")
 	_check("【密档补遗】" in ep.epilogue, "hidden epilogue addendum")
+	# 开发组彩蛋双通道触发、专属特色能力与 v2 存档兼容
+	var egg_cases = [
+		["APXS", "egg_apxs_apxia_starlight", "welcome_apxia_tea", "egg_char_apxia"],
+		["Aleketr", "egg_aleketr_dragon_watcher", "recruit_aleketr_invite", "egg_char_aleketr"],
+		["御桑天陌上", "egg_yusang_three_agents", "recruit_yusang_coffee", "egg_char_yusang"],
+		["suethekitten", "egg_suethekitten_white_fox", "recruit_suethekitten_free", "egg_char_suethekitten"],
+	]
+	var egg_pool_state = _rich()
+	for ec in egg_cases:
+		var es = _game()
+		es.turn = 4
+		es.lordName = ec[0]
+		var ev = Events.pick_month_event(es, func(): return 0.1)
+		_check(ev != null and ev.id == ec[1], "easter egg name trigger: " + ec[0])
+		es.pendingEvent = ev
+		es = _run(es, {"type":"RESOLVE_EVENT","choiceId":ec[2]})
+		_check(C.lookup(es.roster, ec[3]).get("id") == ec[3], "easter egg recruit: " + ec[3])
+		_check(T.deserialize_game_state(T.serialize_game_state(es)) == es, "easter egg save compat: " + ec[3])
+		egg_pool_state.roster.append(C.lookup(es.roster, ec[3]).duplicate(true))
+	# 检验 4 位彩蛋角色真实特色能力：
+	var base_s = _rich()
+	base_s.districts[0].buildings.append({"id":"t-forge","type":"forge","activeLevel":1,"level":1,"monthsLeft":0})
+	base_s.districts[0].buildings.append({"id":"t-lumber","type":"lumber_camp","activeLevel":2,"level":2,"monthsLeft":0})
+	base_s.factions[1].hasTradePact = true
+	var base_ledger = E.compute_preview_ledger(base_s)
+	var buff_s = base_s.duplicate(true)
+	buff_s.roster = egg_pool_state.roster.duplicate(true)
+	var buff_ledger = E.compute_preview_ledger(buff_s)
+	_check(buff_ledger.income.weapons > base_ledger.income.weapons, "yusang industry +20%")
+	_check(buff_ledger.income.wood > base_ledger.income.wood and buff_ledger.income.herbs > base_ledger.income.herbs, "suethekitten forest +25%")
+	_check(buff_ledger.income.gold > base_ledger.income.gold, "aleketr trade pact +25%")
+	_check(buff_ledger.populationGrowth > base_ledger.populationGrowth and buff_ledger.orderDelta == base_ledger.orderDelta + 2, "apxia growth & order")
+	# 验证御桑天陌上工期 -1 月、阿普希娅士气 +3、Aleketr 外交赠礼 +8 与法师攻+20%/魔耗-30%、suethekitten 冬季机动+1与3格视野
+	var op_s = _rich()
+	op_s.roster = egg_pool_state.roster.duplicate(true)
+	op_s.season = "winter"
+	op_s.month = 1
+	op_s = _run(op_s, {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"city_wall"}) # 默认 2 月，御桑加速后下月竣工
+	var prev_morale = op_s.legions[0].morale
+	op_s.pendingEvent = null
+	op_s = _month(op_s)
+	_check(op_s.districts[0].buildings.back().activeLevel == 1, "yusang build speed -1")
+	_check(op_s.legions[0].morale == mini(100, prev_morale + 3), "apxia monthly morale +3")
+	var before_op = op_s.factions[0].opinion
+	op_s = _run(op_s, {"type":"DIPLOMACY_ACTION","kind":"improve","factionId":"green"})
+	_check(op_s.factions[0].opinion == before_op + 15 + 10 + 8, "aleketr diplomacy +8")
+	var m_leg = M.new_legion("m-test","法军","player","3,3",{"mage":100})
+	var m_base = M.recalculate_legion(m_leg, op_s)
+	m_leg.commanderId = "egg_char_aleketr"
+	var m_ale = M.recalculate_legion(m_leg, op_s)
+	_check(m_ale.attack > m_base.attack and m_ale.upkeepMagic < m_base.upkeepMagic, "aleketr mage buff & magic cost -30%")
+	var s_leg = M.new_legion("s-test","狐哨","player","3,3",{"light_infantry":10})
+	s_leg.commanderId = "egg_char_suethekitten"
+	var s_sue = M.recalculate_legion(s_leg, op_s)
+	s_sue.movesLeft = s_sue.mobility
+	_check(s_sue.mobility == 4, "suethekitten winter ignore & +1 mobility")
+	op_s.legions.append(s_sue)
+	op_s = _run(op_s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"s-test","targetHexId":"4,2"})
+	var target_h = H.find_hex(op_s.hexes, "4,2")
+	var far_explored = op_s.hexes.any(func(hx): return H.hex_distance(hx, target_h) == 3 and hx.explored)
+	_check(far_explored, "suethekitten 3-hex reveal")
+	op_s.turn = 6
+	var egg_marg = History.build_deterministic_chronicle(op_s, op_s.previewLedger)
+	_check("卷末密注：" in egg_marg.body, "easter egg marginalia")
 	s = _game()
 	s.pendingEvent = {"id":"risk","title":"遇刺","category":"politics","description":"","seasonTag":"",
 		"choices":[{"id":"c","label":"","hint":"","cost":{"gold":20},"outcome":{"assassinationRisk":1,"summaryText":"领主遇刺"}}]}

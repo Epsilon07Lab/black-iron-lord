@@ -627,6 +627,18 @@ static func _build_hidden_marginalia(state: Dictionary, _ledger: Dictionary) -> 
 	if _has_roster_id(state, "tavern_steward_elena") and explored_ruin:
 		notes.append("钟楼檐角近日总歇着一只灰脚渡鸦，伊莲娜每次喂过谷粒，案头便多出一页炭粉拓片")
 
+	if _has_roster_id(state, "egg_char_apxia"):
+		notes.append("城垛晚风拂过阿普希娅垂落的大波浪白发，赤瞳映着黑铁炉火；远道寄来的旧历铜板边缘，APXS 又默默添了一行无人能懂的注释")
+	if _has_roster_id(state, "egg_char_aleketr"):
+		if seen_ids.has("flag:chain_dragon_covenant") or seen_ids.has("flag:chain_dragon_iron") or seen_ids.has("flag:chain_dragon_truth"):
+			notes.append("利维希德龙使离去后，Aleketr 连夜补写了七十页观感，边角批注全是关于银鳞弧度与龙尾摆幅的考据")
+		else:
+			notes.append("Aleketr 近日又抱着单筒望远镜爬上钟楼顶，声称云层深处掠过一角银鳞，可惜仍未看清龙裔使节究竟梳着何种发髻")
+	if _has_roster_id(state, "egg_char_yusang"):
+		notes.append("工坊夜半灯火通明，御桑天陌上端着冷麦酒批阅蓝图，反重力、克劳德与法典机三尊构装体正为一段城防铭文的缩进争执不休，只盼魔能额度撑到天明")
+	if _has_roster_id(state, "egg_char_suethekitten"):
+		notes.append("哨塔外今晨又多了两只被烤鱼干拐来的蓬松白狐，suethekitten 郑重将其编入斥候名册，并严禁任何人打扰它们午睡")
+
 	if notes.is_empty():
 		return ""
 	var chosen := notes[turn % notes.size()]
@@ -663,6 +675,18 @@ static func _build_hidden_epilogue_addendum(state: Dictionary) -> String:
 		parts.append("黑铁礼炮震彻云霄，地上君主以炮火回应了天空之城的凝视")
 	elif seen_ids.has("flag:chain_dragon_truth"):
 		parts.append("云端使节留下的龙鳞刻符与封谷秘录，成为后世学者争相破译的孤证")
+
+	var egg_guests: Array[String] = []
+	if _has_roster_id(state, "egg_char_apxia") or seen_ids.has("flag:egg_apxia") or seen_ids.has("flag:egg_apxs_met"):
+		egg_guests.append("初火铸者 APXS 与白发赤瞳少女阿普希娅")
+	if _has_roster_id(state, "egg_char_aleketr") or seen_ids.has("flag:egg_aleketr") or seen_ids.has("flag:egg_aleketr_met"):
+		egg_guests.append("观龙奇客 Aleketr")
+	if _has_roster_id(state, "egg_char_yusang") or seen_ids.has("flag:egg_yusang") or seen_ids.has("flag:egg_yusang_met"):
+		egg_guests.append("驱策三尊自律构装体的御桑天陌上")
+	if _has_roster_id(state, "egg_char_suethekitten") or seen_ids.has("flag:egg_suethekitten") or seen_ids.has("flag:egg_suethekitten_met"):
+		egg_guests.append("携雪狐同行的 suethekitten")
+	if not egg_guests.is_empty():
+		parts.append("另有%s曾在此邦留下足迹，成为史册边栏最令人会心的一笔" % "、".join(egg_guests))
 
 	if parts.is_empty():
 		return ""

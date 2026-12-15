@@ -43,7 +43,8 @@
 - `static func get_tavern_character_pool() -> Array` — 返回 15 位 `CharacterProfile` 字典副本（键：`id`, `name`, `title`, `race`, `role`, `command`, `stewardship`, `diplomacy`, `upkeepGold`, `hireCostGold`, `injuredMonthsLeft`, `bio`, `trait`）
 - `static func get_event_library() -> Array` — 返回全部 30 个事件定义字典
 - `static func get_hidden_event_library() -> Array` — 返回全部隐藏剧情链事件定义字典
-- `static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant` — 确定性月度事件抽取（`turn <= 1` 固定返回 `null`；从第 2 月起约 45% 概率触发；若隐藏事件前提达成则优先从可触发隐藏事件中确定性抽取，否则从常规事件池抽取；返回 `GameEvent` Dictionary 或 `null`）
+- `static func get_easter_egg_event_library() -> Array` — 返回开发组彩蛋事件定义字典
+- `static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant` — 确定性月度事件抽取（`turn <= 1` 固定返回 `null`；从第 2 月起约 45% 概率触发；按「起名暗号彩蛋 → 主线隐藏剧情链 → 低概率自然邂逅彩蛋 → 常规 30 事件池」四层确定性优先抽取；返回 `GameEvent` Dictionary 或 `null`）
 - 注：`TurnEngine._resolve` 支持 `outcome.storyFlag`（以 `"flag:..."` 写入 `seenEventIds`，保持 `GameState` `version: 2` 存档 100% 兼容）与可选 `outcome.removeCharacterId`（清理在册人物及军团/总督任职）
 
 ### 2.3 `res://scripts/content/chronicle_templates.gd` -> `class_name ChronicleTemplates extends RefCounted`

@@ -89,7 +89,7 @@ export function TitleScreen({
             <Crown size={22} />
           </div>
           <div>
-            <h1>黑铁领主：魔法世界 · 大战略版</h1>
+            <h1>黑铁领主</h1>
             <p className="title-subtitle">
               第四纪元 1952 · 蜂窝六边形双大陆推演 · 五阶段爵位晋升与完整帝国统治
             </p>

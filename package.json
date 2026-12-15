@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "license": "MIT",
   "author": "ArtEnV",
-  "description": "《黑铁领主：魔法世界》文字模拟经营与大战略桌面独立游戏",
+  "description": "《黑铁领主》纯 AI 多模型协作制作的奇幻黑铁时代文字模拟经营与大战略桌面游戏",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev:vite": "vite",

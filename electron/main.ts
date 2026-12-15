@@ -91,7 +91,7 @@ function createWindow(): void {
     height: 860,
     minWidth: 1120,
     minHeight: 720,
-    title: '黑铁领主 · 魔法世界文字模拟经营',
+    title: '黑铁领主',
     backgroundColor: '#141311',
     autoHideMenuBar: true,
     webPreferences: {

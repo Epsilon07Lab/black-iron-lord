@@ -474,7 +474,7 @@ export async function polishSeasonChronicle(
   const styleNote = config.styleNote.trim() || DEFAULT_AI_CONFIG.styleNote;
   const stageTitle = STAGE_LORE[state.stage].title;
   const systemPrompt = [
-    '你是《黑铁领主：魔法世界》第四纪元黑铁时代的皇家史官。',
+    '你是《黑铁领主》第四纪元黑铁时代的皇家史官。',
     `写作风格：${styleNote}。`,
     '必须严格遵守以下铁律：',
     '1. 只能使用用户提供的【事实锚点】中的数字、人名、地名、爵位与事件，绝不编造或篡改任何数字；',

@@ -229,6 +229,7 @@ const STOCK_ORDER: Array = [
 ]
 
 const STOCK_MAX_SHARES: int = 200
+const STOCK_HISTORY_MONTHS: int = 24
 
 const STOCK_DEFS: Dictionary = {
 	"iron_arms": {"id":"iron_arms","name":"弗利茨黑铁军工","sector":"军工","basePrice":40,"minPrice":14,"maxPrice":120,"desc":"承接列强战备与黑铁军械订单，战火愈烈行情愈高。"},
@@ -279,7 +280,8 @@ static func default_stocks() -> Dictionary:
 			"avgCost": 0,
 			"changePct": 0,
 			"note": "初登牌价，交投平稳",
-			"dividendEligible": true
+			"dividendEligible": true,
+			"history": []
 		}
 	return s
 

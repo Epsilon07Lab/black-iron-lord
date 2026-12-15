@@ -521,6 +521,10 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 		if next_p == cur_p and absf(pct_delta) >= 3.0:
 			next_p = clampi(cur_p + (1 if pct_delta > 0.0 else -1), int(def.minPrice), int(def.maxPrice))
 		var real_pct := roundi((float(next_p - cur_p) / float(maxi(1, cur_p))) * 100.0)
+		var history: Array = (st.get("history", []) as Array).duplicate() if st.get("history", []) is Array else []
+		history.append(cur_p)
+		if history.size() > C.STOCK_HISTORY_MONTHS:
+			history = history.slice(history.size() - C.STOCK_HISTORY_MONTHS)
 		stocks[sid] = {
 			"price": next_p,
 			"prevPrice": cur_p,
@@ -529,6 +533,7 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 			"changePct": real_pct,
 			"note": "、".join(reasons.slice(0, 2)) if not reasons.is_empty() else "盘面随市微调",
 			"dividendEligible": eligible and next_p >= base_p,
+			"history": history,
 		}
 
 static func compute_preview_ledger(state: Dictionary) -> Dictionary:

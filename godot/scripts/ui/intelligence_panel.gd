@@ -17,6 +17,7 @@ var _month_lbl: Label
 var _prev_btn: Button
 var _next_btn: Button
 var _list_box: VBoxContainer
+var _scroll: ScrollContainer
 
 
 func _init() -> void:
@@ -64,6 +65,7 @@ func _ready() -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.custom_minimum_size = Vector2(0, 152)
 	root.add_child(scroll)
+	_scroll = scroll
 
 	_list_box = VBoxContainer.new()
 	_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -195,19 +197,21 @@ func _render() -> void:
 
 	var reports := _month_reports()
 	if reports.is_empty() and (_view_year != cur_y or _view_month != cur_m or raid_warnings.is_empty()):
-		var empty := PanelContainer.new()
-		empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 10, 10))
-		var ev := VBoxContainer.new()
-		ev.add_theme_constant_override("separation", 4)
-		ev.add_child(IronTheme.make_label("本月无战事", 13, IronTheme.INK_PRIMARY, true))
-		ev.add_child(IronTheme.make_label("本月没有与我方相关的交战或占领消息。", 11, IronTheme.INK_SECONDARY, false, true))
-		empty.add_child(ev)
-		_list_box.add_child(empty)
+		# 无战事时收成一行，把右栏空间让给编年史
+		_set_compact(true)
+		_list_box.add_child(IronTheme.make_label("本月无战事，未有与我方相关的交战或占领。", 11, IronTheme.INK_MUTED, false, true))
 		return
+
+	_set_compact(false)
 
 	for r_var in reports:
 		var r: Dictionary = r_var
 		_list_box.add_child(_build_report_card(r))
+
+
+func _set_compact(compact: bool) -> void:
+	custom_minimum_size = Vector2(308, 0 if compact else 250)
+	_scroll.custom_minimum_size = Vector2(0, 20 if compact else 152)
 
 
 func _build_report_card(report: Dictionary) -> PanelContainer:

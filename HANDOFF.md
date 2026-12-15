@@ -54,7 +54,7 @@ black-iron-lord/
 │   │   ├── textures/                  # 256×256 无缝地形/羊皮纸/迷雾/海浪贴图与 LICENSES.txt
 │   │   └── audio/                     # bgm/、ambient/（四季）.ogg、sfx/*.wav 与 LICENSES.txt
 │   ├── scripts/
-│   │   ├── main.gd                    # 顶层场景控制器（标题页、四页签指挥台、弹窗、服务调度）
+│   │   ├── main.gd                    # 顶层场景控制器（标题页、五页签指挥台、弹窗、服务调度）
 │   │   ├── engine/                    # 纯确定性规则引擎（零 SceneTree/UI 依赖）
 │   │   │   ├── constants.gd           # GameConstants：季节、资源、建筑、兵种、阶段、法令、种族常量
 │   │   │   ├── hex_map.gd             # HexMapEngine：14×16 双大陆六边形拓扑与地图生成
@@ -75,7 +75,9 @@ black-iron-lord/
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
 │   │   │   ├── tutorial_guide.gd      # TutorialGuide：8 步非阻塞交互式新手教程引导浮层
 │   │   │   ├── top_bar.gd             # TopBar：年月季节、11 项资源净值与推进下月
-│   │   │   ├── territory_panel.gd     # TerritoryPanel：区块切换、6 槽建升拆与领地商栈
+│   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、6 槽建升拆
+│   │   │   ├── exchange_panel.gd      # ExchangePanel：黑铁交易所页签（股市行情、买卖与物资商栈）
+│   │   │   ├── stock_chart.gd         # StockChart：股价涨跌折线图（近 24 月走势、基准价/均价线、悬停读数）
 │   │   │   ├── military_panel.gd      # MilitaryPanel：六维军团、8 兵种征募、酒馆与继承人
 │   │   │   ├── empire_panel.gd        # EmpirePanel：5 阶段晋升、帝国枢密院/法令/总督/臣属与外交
 │   │   │   ├── intelligence_panel.gd  # IntelligencePanel：情报官 · 本月军情（按月回看、定位与战报入口）

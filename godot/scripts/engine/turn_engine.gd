@@ -708,6 +708,14 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 				st["changePct"] = int(st.get("changePct", 0))
 				st["note"] = str(st.get("note", "初登牌价，交投平稳"))
 				st["dividendEligible"] = bool(st.get("dividendEligible", true))
+				var hist: Array = []
+				if st.get("history") is Array:
+					for v in (st.history as Array).slice(-C.STOCK_HISTORY_MONTHS):
+						if v is float or v is int:
+							hist.append(clampi(int(v), int(sdef.minPrice), int(sdef.maxPrice)))
+				else:
+					hist.append(st["prevPrice"])
+				st["history"] = hist
 	if not (s.get("taxPolicy") is Dictionary):
 		s["taxPolicy"] = C.default_tax_policy()
 	else:

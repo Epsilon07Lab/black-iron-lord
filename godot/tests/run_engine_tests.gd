@@ -45,9 +45,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (0.5.1 combat balance + dynamic market + stocks + tax policy baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 stock price history baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "96b67e0863b748d83bce512c9e8dc79f9b7cbd297485d8e4e29d3af3b7e83bac"
+	var expected = "cff8fdb5d1074fa8f39823d10fcadec99a329225c51aa402d6426abe06e42dc1"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -218,6 +218,12 @@ func _economy():
 	ex_s.pendingEvent = null
 	ex_s = _month(ex_s)
 	_check(int(ex_s.stocks.iron_arms.price) > arms_before and int(ex_s.stocks.maritime_trade.price) < trade_before,"war boosts arms & hurts maritime stock")
+	_check(int(ex_s.stocks.iron_arms.history.back()) == arms_before and int(ex_s.stocks.maritime_trade.history.back()) == trade_before,"stock history records month close")
+	var hist_s = _rich()
+	for _m in range(C.STOCK_HISTORY_MONTHS + 2):
+		hist_s.pendingEvent = null
+		hist_s = _month(hist_s)
+	_check(hist_s.stocks.iron_arms.history.size() == C.STOCK_HISTORY_MONTHS,"stock history capped")
 	ex_s.month = 6
 	ex_s.season = "summer"
 	ex_s.stocks.iron_arms.dividendEligible = true
@@ -973,6 +979,10 @@ func _saves():
 	leg_old.legions[0].erase("organization")
 	leg_old.legions[0].erase("forcedMarch")
 	leg_old.erase("market")
+	var hist_old = JSON.parse_string(raw)
+	hist_old.stocks.iron_arms.erase("history")
+	var hist_loaded = T.deserialize_game_state(JSON.stringify(hist_old))
+	_check(hist_loaded is Dictionary and hist_loaded.stocks.iron_arms.history == [int(hist_old.stocks.iron_arms.prevPrice)],"legacy stock missing history backfills prevPrice")
 	leg_old.erase("stocks")
 	leg_old.erase("taxPolicy")
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))

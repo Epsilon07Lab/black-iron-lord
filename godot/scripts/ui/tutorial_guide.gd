@@ -21,6 +21,7 @@ const NAV_SAFE_LEFT := 194.0
 const TAB_LABELS: Dictionary = {
 	"map": "六边形地图",
 	"territory": "领地与建设",
+	"exchange": "黑铁交易所",
 	"military": "军团与人物",
 	"empire": "外交与帝国",
 }

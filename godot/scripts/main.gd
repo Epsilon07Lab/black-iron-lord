@@ -2,7 +2,7 @@ extends Control
 
 # ============================================================================
 # 《黑铁领主》V0.3.1 主场景根控制器（挂载于 res://scenes/main.tscn）
-# - 协调 TitleScreen、战略指挥台（TopBar + 左导航 + 4 工作区 + ChroniclePanel）
+# - 协调 TitleScreen、战略指挥台（TopBar + 左导航 + 5 工作区 + ChroniclePanel）
 # - 协调 GameModals、SaveManager、AiChronicler 与 Toast 消息流
 # ============================================================================
 
@@ -28,6 +28,7 @@ var _nav_buttons_box: VBoxContainer
 var _nav_summary_box: VBoxContainer
 var _hex_map_view: HexMapView
 var _territory_panel: TerritoryPanel
+var _exchange_panel: ExchangePanel
 var _military_panel: MilitaryPanel
 var _empire_panel: EmpirePanel
 var _intel_panel: IntelligencePanel
@@ -149,6 +150,11 @@ func _build_root_layout() -> void:
 	_territory_panel.jump_to_map.connect(func() -> void: _set_active_tab("map"))
 	_territory_panel.jump_to_empire.connect(func() -> void: _set_active_tab("empire"))
 	center_margin.add_child(_territory_panel)
+
+	_exchange_panel = ExchangePanel.new()
+	_exchange_panel.action_requested.connect(_dispatch_player_action)
+	_exchange_panel.jump_to_territory.connect(func() -> void: _set_active_tab("territory"))
+	center_margin.add_child(_exchange_panel)
 
 	_military_panel = MilitaryPanel.new()
 	_military_panel.action_requested.connect(_dispatch_player_action)
@@ -331,6 +337,7 @@ func _refresh_desk(force_map_fit: bool) -> void:
 
 	_hex_map_view.visible = _active_tab == "map"
 	_territory_panel.visible = _active_tab == "territory"
+	_exchange_panel.visible = _active_tab == "exchange"
 	_military_panel.visible = _active_tab == "military"
 	_empire_panel.visible = _active_tab == "empire"
 
@@ -339,6 +346,8 @@ func _refresh_desk(force_map_fit: bool) -> void:
 			_hex_map_view.update_view(st, _selected_hex_id, force_map_fit)
 		"territory":
 			_territory_panel.update_view(st, _selected_district_id)
+		"exchange":
+			_exchange_panel.update_view(st)
 		"military":
 			_military_panel.update_view(st)
 		"empire":
@@ -374,12 +383,10 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 		if str((h_var as Dictionary).get("ownerId", "")) == "player":
 			owned_hexes += 1
 
-	var player_legions := 0
 	var total_army := 0
 	for l_var in st.get("legions", []):
 		var l: Dictionary = l_var
 		if str(l.get("ownerId", "")) == "player":
-			player_legions += 1
 			total_army += int(l.get("size", 0))
 
 	var districts_cnt := (st.get("districts", []) as Array).size()
@@ -394,6 +401,7 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	var nav_items: Array = [
 		{ "id": "map", "label": "六边形地图", "tail": "%d格" % owned_hexes },
 		{ "id": "territory", "label": "领地与建设", "tail": "缺粮!" if food_shortage else ("%d区" % districts_cnt) },
+		{ "id": "exchange", "label": "黑铁交易所", "tail": _exchange_nav_tail(st) },
 		{ "id": "military", "label": "军团与人物", "tail": "%d人" % total_army },
 		{ "id": "empire", "label": "外交与帝国", "tail": "可晋升" if stage_ready else ("帝国" if empire_est else stage_badge) },
 	]
@@ -419,18 +427,6 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 		hbar.show_percentage = false
 		_nav_summary_box.add_child(hbar)
 
-	var rep := int(st.get("reputation", 0))
-	_nav_summary_box.add_child(_make_nav_stat("外交信誉", IronTheme.fmt_signed(float(rep))))
-	_nav_summary_box.add_child(_make_nav_stat("领土 / 区块", "%d格 / %d区" % [owned_hexes, districts_cnt]))
-	_nav_summary_box.add_child(_make_nav_stat("现役军团", "%d支 (%d人)" % [player_legions, total_army]))
-
-	var alive_facs := 0
-	for f_var in st.get("factions", []):
-		if bool((f_var as Dictionary).get("alive", false)):
-			alive_facs += 1
-	_nav_summary_box.add_child(_make_nav_stat("存活列强", "%d 国" % alive_facs))
-
-	_nav_summary_box.add_child(HSeparator.new())
 	var race_k := str(st.get("race", "human"))
 	var heir: Dictionary = st.get("heir", {})
 	_nav_summary_box.add_child(IronTheme.make_label("%s · %s" % [str(st.get("lordName", "")), str((WorldLore.RACE_LORE.get(race_k, {}) as Dictionary).get("name", race_k))], 11, IronTheme.INK_PRIMARY, true, true))
@@ -439,17 +435,18 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	_nav_summary_box.add_child(IronTheme.make_label("继承人：%s" % heir_txt, 11, IronTheme.MOSS_BRIGHT if bool(heir.get("registered", false)) else IronTheme.RUST_BRIGHT, false, true))
 
 
-func _make_nav_stat(k: String, v: String) -> HBoxContainer:
-	var hb := HBoxContainer.new()
-	var kl := IronTheme.make_label(k, 11, IronTheme.INK_MUTED)
-	kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hb.add_child(kl)
-	hb.add_child(IronTheme.make_label(v, 11, IronTheme.INK_PRIMARY, true))
-	return hb
+func _exchange_nav_tail(st: Dictionary) -> String:
+	if EconomyEngine.get_stock_exchange_level(st) <= 0:
+		return "未开市"
+	var value := 0
+	var stocks: Dictionary = st.get("stocks", {}) if st.get("stocks", {}) is Dictionary else {}
+	for sid in stocks:
+		var sv: Variant = stocks[sid]
+		if sv is Dictionary:
+			value += int((sv as Dictionary).get("shares", 0)) * int((sv as Dictionary).get("price", 0))
+	return "市值%d" % value if value > 0 else "开市"
 
 
-# ── 游戏流程与动作调度 ────────────────────────────────────────────────────────
-# 可选服务不参与静态依赖解析。缺失时允许下次扫描重试。
 func _get_mod_manager() -> RefCounted:
 	if _mods != null:
 		return _mods
@@ -830,6 +827,8 @@ func _resolve_tutorial_target(target_key: String) -> Control:
 			return _hex_map_view
 		"territory_workspace":
 			return _territory_panel
+		"exchange_workspace":
+			return _exchange_panel
 		"military_workspace":
 			return _military_panel
 		"empire_workspace":

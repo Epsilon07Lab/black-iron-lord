@@ -6,13 +6,16 @@ const H = preload("res://scripts/engine/hex_map.gd")
 const E = preload("res://scripts/engine/economy.gd")
 const M = preload("res://scripts/engine/military.gd")
 const F = preload("res://scripts/engine/factions.gd")
+const Events = preload("res://scripts/content/events_data.gd")
+const History = preload("res://scripts/content/chronicle_templates.gd")
+const L = preload("res://scripts/content/battle_report_lore.gd")
 var checks = 0
 var failures = 0
 var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -41,9 +44,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON from the TypeScript engine, accumulated monthly.
+	# SHA-256 of sorted compact JSON accumulated monthly (current engine + hidden event chains + easter eggs baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "5c953c0e787f32012f419288bab25592d1feafc45940abae976413cbc4ec15d8"
+	var expected = "40680c8ad81c6822ee979d554f7c9110a2040ec404519ac6918b51beccd6ac6e"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -55,7 +58,9 @@ func _replay():
 				s = _run(s,{"type":"RESOLVE_EVENT","choiceId":c.id})
 				break
 		s = _month(s)
-		var snapshot = s.merged({"chronicles":[s.chronicles[0].ledger]},true)
+		var snapshot = s.duplicate(true)
+		snapshot.erase("battleReports")
+		snapshot["chronicles"] = [s.chronicles[0].ledger]
 		trace.update(JSON.stringify(snapshot).to_utf8_buffer())
 		if i==60: s = T.deserialize_game_state(T.serialize_game_state(s))
 	var digest = trace.finish().hex_encode()
@@ -356,8 +361,99 @@ func _events():
 	for c in event.choices:
 		if not c.get("requiresMinArmySize"):
 			s = _run(s,{"type":"RESOLVE_EVENT","choiceId":c.id})
-			_check(event.id in s.seenEventIds and c.outcome.summaryText in str(_month(s).chronicles[0].ledger.eventSummaries),"event log")
+			_check(event.id in s.seenEventIds and "flag:dusk_sanctuary" in s.seenEventIds and c.outcome.summaryText in str(_month(s).chronicles[0].ledger.eventSummaries),"event log")
 			break
+	# 隐藏事件触发与断契移除人物回归断言
+	var hs = _game()
+	hs.turn = 10
+	hs.roster.append(Events.get_tavern_character_pool()[7]) # 奥兰多·所罗门
+	var h_picked = Events.pick_month_event(hs, func(): return 0.1)
+	_check(h_picked != null and h_picked.id == "hid_split_ring_whisper", "hidden event trigger")
+	var ds = _empire()
+	var sebastian = null
+	for ch in Events.get_tavern_character_pool():
+		if ch.id == "tavern_general_sebastian":
+			sebastian = ch
+			break
+	ds.roster.append(sebastian)
+	ds.legions[0].commanderId = "tavern_general_sebastian"
+	ds.districts[0].governorId = "tavern_general_sebastian"
+	ds.empire.governors.append({"id":"gov-manor","districtId":"manor","characterId":"tavern_general_sebastian","policy":"balanced","autonomy":40})
+	ds.pendingEvent = {"id":"hid_test_pact","title":"暗契","category":"politics","description":"","seasonTag":"",
+		"choices":[{"id":"pact","label":"","hint":"","outcome":{"removeCharacterId":"tavern_general_sebastian","storyFlag":"flag:dark_pact","summaryText":"暗门开启"}}]}
+	ds = _run(ds, {"type":"RESOLVE_EVENT","choiceId":"pact"})
+	_check("flag:dark_pact" in ds.seenEventIds and ds.roster.is_empty() and ds.legions[0].commanderId == null and ds.districts[0].governorId == null and ds.empire.governors.is_empty(), "remove character cleanup")
+	_check(T.deserialize_game_state(T.serialize_game_state(ds)) == ds, "hidden flag save compat")
+	ds.turn = 6
+	var marg = History.build_deterministic_chronicle(ds, ds.previewLedger)
+	_check("卷末密注：" in marg.body, "hidden marginalia")
+	ds.seenEventIds.append("flag:chain_dragon_covenant")
+	var ep = History.build_ending_epilogue(ds, "world_hegemony_victory")
+	_check("【密档补遗】" in ep.epilogue, "hidden epilogue addendum")
+	# 开发组彩蛋双通道触发、专属特色能力与 v2 存档兼容
+	var egg_cases = [
+		["APXS", "egg_apxs_apxia_starlight", "welcome_apxia_tea", "egg_char_apxia"],
+		["Aleketr", "egg_aleketr_dragon_watcher", "recruit_aleketr_invite", "egg_char_aleketr"],
+		["御桑天陌上", "egg_yusang_three_agents", "recruit_yusang_coffee", "egg_char_yusang"],
+		["suethekitten", "egg_suethekitten_white_fox", "recruit_suethekitten_free", "egg_char_suethekitten"],
+	]
+	var egg_pool_state = _rich()
+	for ec in egg_cases:
+		var es = _game()
+		es.turn = 4
+		es.lordName = ec[0]
+		var ev = Events.pick_month_event(es, func(): return 0.1)
+		_check(ev != null and ev.id == ec[1], "easter egg name trigger: " + ec[0])
+		es.pendingEvent = ev
+		es = _run(es, {"type":"RESOLVE_EVENT","choiceId":ec[2]})
+		_check(C.lookup(es.roster, ec[3]).get("id") == ec[3], "easter egg recruit: " + ec[3])
+		_check(T.deserialize_game_state(T.serialize_game_state(es)) == es, "easter egg save compat: " + ec[3])
+		egg_pool_state.roster.append(C.lookup(es.roster, ec[3]).duplicate(true))
+	# 检验 4 位彩蛋角色真实特色能力：
+	var base_s = _rich()
+	base_s.districts[0].buildings.append({"id":"t-forge","type":"forge","activeLevel":1,"level":1,"monthsLeft":0})
+	base_s.districts[0].buildings.append({"id":"t-lumber","type":"lumber_camp","activeLevel":2,"level":2,"monthsLeft":0})
+	base_s.factions[1].hasTradePact = true
+	var base_ledger = E.compute_preview_ledger(base_s)
+	var buff_s = base_s.duplicate(true)
+	buff_s.roster = egg_pool_state.roster.duplicate(true)
+	var buff_ledger = E.compute_preview_ledger(buff_s)
+	_check(buff_ledger.income.weapons > base_ledger.income.weapons, "yusang industry +20%")
+	_check(buff_ledger.income.wood > base_ledger.income.wood and buff_ledger.income.herbs > base_ledger.income.herbs, "suethekitten forest +25%")
+	_check(buff_ledger.income.gold > base_ledger.income.gold, "aleketr trade pact +25%")
+	_check(buff_ledger.populationGrowth > base_ledger.populationGrowth and buff_ledger.orderDelta == base_ledger.orderDelta + 2, "apxia growth & order")
+	# 验证御桑天陌上工期 -1 月、阿普希娅士气 +3、Aleketr 外交赠礼 +8 与法师攻+20%/魔耗-30%、suethekitten 冬季机动+1与3格视野
+	var op_s = _rich()
+	op_s.roster = egg_pool_state.roster.duplicate(true)
+	op_s.season = "winter"
+	op_s.month = 1
+	op_s = _run(op_s, {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"city_wall"}) # 默认 2 月，御桑加速后下月竣工
+	var prev_morale = op_s.legions[0].morale
+	op_s.pendingEvent = null
+	op_s = _month(op_s)
+	_check(op_s.districts[0].buildings.back().activeLevel == 1, "yusang build speed -1")
+	_check(op_s.legions[0].morale == mini(100, prev_morale + 3), "apxia monthly morale +3")
+	var before_op = op_s.factions[0].opinion
+	op_s = _run(op_s, {"type":"DIPLOMACY_ACTION","kind":"improve","factionId":"green"})
+	_check(op_s.factions[0].opinion == before_op + 15 + 10 + 8, "aleketr diplomacy +8")
+	var m_leg = M.new_legion("m-test","法军","player","3,3",{"mage":100})
+	var m_base = M.recalculate_legion(m_leg, op_s)
+	m_leg.commanderId = "egg_char_aleketr"
+	var m_ale = M.recalculate_legion(m_leg, op_s)
+	_check(m_ale.attack > m_base.attack and m_ale.upkeepMagic < m_base.upkeepMagic, "aleketr mage buff & magic cost -30%")
+	var s_leg = M.new_legion("s-test","狐哨","player","3,3",{"light_infantry":10})
+	s_leg.commanderId = "egg_char_suethekitten"
+	var s_sue = M.recalculate_legion(s_leg, op_s)
+	s_sue.movesLeft = s_sue.mobility
+	_check(s_sue.mobility == 4, "suethekitten winter ignore & +1 mobility")
+	op_s.legions.append(s_sue)
+	op_s = _run(op_s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"s-test","targetHexId":"4,2"})
+	var target_h = H.find_hex(op_s.hexes, "4,2")
+	var far_explored = op_s.hexes.any(func(hx): return H.hex_distance(hx, target_h) == 3 and hx.explored)
+	_check(far_explored, "suethekitten 3-hex reveal")
+	op_s.turn = 6
+	var egg_marg = History.build_deterministic_chronicle(op_s, op_s.previewLedger)
+	_check("卷末密注：" in egg_marg.body, "easter egg marginalia")
 	s = _game()
 	s.pendingEvent = {"id":"risk","title":"遇刺","category":"politics","description":"","seasonTag":"",
 		"choices":[{"id":"c","label":"","hint":"","cost":{"gold":20},"outcome":{"assassinationRisk":1,"summaryText":"领主遇刺"}}]}
@@ -388,6 +484,209 @@ func _events():
 	s.districts = []
 	s.legions.pop_front()
 	return _month(s).ending.type=="nameless_defeat"
+
+func _place_legion(s,owner_id,hex_id,units,label=""):
+	var l = C.lookup(s.legions,owner_id,"ownerId")
+	if l.is_empty():
+		l = M.new_legion("test-"+owner_id,label if label else owner_id+"军",owner_id,hex_id,units)
+	else:
+		l.hexId = hex_id
+		l.units = C.empty_units().merged(units,true)
+		if label: l.name = label
+	l = M.recalculate_legion(l,s)
+	l.movesLeft = l.mobility
+	for i in range(s.legions.size()):
+		if s.legions[i].id == l.id:
+			s.legions[i] = l
+			return l
+	s.legions.append(l)
+	return l
+
+func _intel():
+	# 1. 第二军团主动进攻：当月立即呈报、真实损失、定位战场而非撤退位置
+	var s = _empire()
+	s = _run(s,{"type":"CREATE_LEGION","name":"第二军团","hexId":"3,3"})
+	var second = s.legions.back()
+	second.units = C.empty_units()
+	second.units.heavy_armor = 200
+	second = M.recalculate_legion(second,s)
+	second.movesLeft = second.mobility
+	s.legions[s.legions.size()-1] = second
+	var target = H.find_hex(s.hexes,"4,2")
+	var green = C.lookup(s.factions,"green")
+	green.atWarWithPlayer = true
+	target.ownerId = green.id
+	target.garrisonPower = 0
+	var foe = M.recalculate_legion(M.new_legion("foe-green","绿林游骑",green.id,"4,2",{"heavy_armor":80}),s)
+	foe.movesLeft = foe.mobility
+	s.legions.append(foe)
+	var rng_before = int(s.rngState)
+	var twin = s.duplicate(true)
+	var result = T.dispatch_action(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":second.id,"targetHexId":"4,2"})
+	_check(result.ok and result.state.battleReports.size()==1,"player attack recorded")
+	var s2 = result.state
+	var rec = s2.battleReports[0]
+	_check(rec.year==1952 and rec.month==3 and rec.hexId=="4,2" and rec.hexName==target.name,"battle snapshot time/place")
+	_check(rec.kind=="battle" and rec.playerInvolved and rec.attackerWon and rec.occupied,"battle outcome")
+	_check(rec.attacker.legionName=="第二军团" and rec.attacker.startSize==200 and rec.attacker.isPlayer,"actual attacker snapshot")
+	_check(rec.defenders.size()==1 and rec.defenders[0].legionName=="绿林游骑" and rec.defenders[0].startSize==80,"actual defender snapshot")
+	var second_after = C.lookup(s2.legions,second.id)
+	var second_left = int(second_after.get("size",0)) if not second_after.is_empty() else 0
+	_check(rec.attacker.lossTotal==200-second_left and rec.attacker.lossTotal==M.size_of(rec.attacker.losses),"real attacker losses")
+	var foe_after = C.lookup(s2.legions,"foe-green")
+	_check(not foe_after.is_empty() and foe_after.hexId!="4,2" and rec.hexId=="4,2","locate battlefield not retreat")
+	_check(rec.defenders[0].lossTotal==80-int(foe_after.size) and rec.defenders[0].retreated and not rec.defenders[0].destroyed,"defender retreat losses")
+	_check(rec.ownerBefore==green.id and rec.ownerAfter=="player" and rec.ownerBeforeName==green.name and rec.ownerAfterName==s2.manorName,"ownership change snapshot")
+	var rs = rng_before
+	for i in 2: rs = (1664525*rs+1013904223)&0xFFFFFFFF
+	_check(int(s2.rngState)==rs,"recording consumes no extra rng")
+	_check("第二军团" in L.summary_line(rec) and "进攻告捷" in L.summary_line(rec) and "占领" in L.summary_line(rec),"summary wording")
+	_check("损失 %d 人"%rec.attacker.lossTotal in L.attacker_loss_line(rec) and rec.hexName in L.ownership_line(rec),"detail facts")
+	var twin_result = T.dispatch_action(twin,{"type":"MOVE_OR_ATTACK_LEGION","legionId":second.id,"targetHexId":"4,2"})
+	_check(twin_result.ok and twin_result.state.rngState==s2.rngState and twin_result.state.battleReports==s2.battleReports,"deterministic report")
+	# 战时快照不随改名、改地名、覆灭或读档改变
+	var old = rec.duplicate(true)
+	var live = C.lookup(s2.legions,second.id)
+	live.name = "改名军"
+	H.find_hex(s2.hexes,"4,2").name = "改名地"
+	for i in range(s2.legions.size()-1,-1,-1):
+		if s2.legions[i].ownerId==green.id: s2.legions.remove_at(i)
+	var raw_old = T.serialize_game_state(s2)
+	var loaded_old = T.deserialize_game_state(raw_old)
+	_check(s2.battleReports[0]==old and loaded_old.battleReports[0]==old and T.serialize_game_state(loaded_old)==raw_old,"snapshot immutable")
+	_check(T.deserialize_game_state(raw_old).battleReports.size()==1,"no duplicate on open")
+
+	# 2. 无抵抗占领与本地守军
+	var occ_game = _game()
+	H.find_hex(occ_game.hexes,"4,2").garrisonPower = 0
+	var occ_state = _move(occ_game,"4,2")
+	var occ = occ_state.battleReports[0]
+	_check(occ.kind=="occupation" and occ.defenders.is_empty() and occ.engagements.is_empty() and occ.occupied,"unresisted occupation")
+	_check(occ.attackerWon and occ.attacker.lossTotal==0 and occ.ownerBeforeName=="无主之地" and occ.ownerAfter=="player","occupation facts")
+	_check("无抵抗" in L.summary_line(occ) and str(L.outcome_badge(occ).text)=="占领" and "无守方" in str(L.defender_loss_lines(occ)),"occupation wording")
+	var gs = _game()
+	var gt = H.find_hex(gs.hexes,"4,2")
+	gt.garrisonPower = 15
+	_place_legion(gs,"player","3,3",{"light_infantry":80})
+	var gs2 = _move(gs,"4,2")
+	var grec = gs2.battleReports[0]
+	_check(grec.kind=="battle" and grec.defenders.size()==1 and grec.defenders[0].type=="garrison","local garrison recorded")
+	_check(grec.defenders[0].lossTotal==0 and grec.defenders[0].destroyed and grec.defenders[0].startSize==0,"garrison not counted as casualties")
+	_check(grec.attackerWon and grec.occupied and not grec.engagements.is_empty(),"garrison battle outcome")
+	var garrison_mod = {}
+	for m in grec.engagements[0].modifiers:
+		if m.key=="garrison": garrison_mod = m
+	_check(garrison_mod.get("value",0)==15,"garrison modifier snapshot")
+	_check("不计入伤亡" in str(L.defender_loss_lines(grec)[0]) and "本地守军" in str(L.defender_loss_lines(grec)[0]),"garrison detail wording")
+
+	# 3. NPC 月度来袭：守住与失守均记录，跨月保留，纯 NPC 不入军情
+	var hs = _game()
+	for f in hs.factions:
+		if f.id!="green": f.alive = false
+	C.lookup(hs.factions,"green").atWarWithPlayer = true
+	_place_legion(hs,"green","2,3",{"light_infantry":5})
+	_place_legion(hs,"player","3,3",{"heavy_armor":200})
+	hs.pendingEvent = null
+	var hs2 = _month(hs)
+	_check(hs2.month==4 and hs2.battleReports.size()==1,"held attack recorded once")
+	var held = hs2.battleReports[0]
+	_check(held.year==1952 and held.month==3 and held.hexId=="3,3" and held.kind=="battle","held report month/hex")
+	_check(not held.attacker.isPlayer and held.attacker.ownerId=="green" and held.defenders[0].isPlayer and held.defenders[0].legionName=="庄园卫队","held participants")
+	_check(not held.attackerWon and not held.occupied and held.ownerBefore=="player" and held.ownerAfter=="player","held owner unchanged")
+	_check("防守成功" in L.summary_line(held) and "仍由我方控制" in L.summary_line(held),"held wording")
+	var held_after = C.lookup(hs2.legions,held.attacker.legionId)
+	var held_left = int(held_after.get("size",0)) if not held_after.is_empty() else 0
+	_check(held.attacker.lossTotal==int(held.attacker.startSize)-held_left,"held loss math")
+
+	var ls = _game()
+	for f in ls.factions:
+		if f.id!="green": f.alive = false
+	C.lookup(ls.factions,"green").atWarWithPlayer = true
+	_place_legion(ls,"green","2,3",{"heavy_armor":350})
+	_place_legion(ls,"player","3,3",{"light_infantry":15})
+	ls.pendingEvent = null
+	var ls2 = _month(ls)
+	_check(ls2.month==4 and ls2.battleReports.size()==1,"lost attack recorded once")
+	var lost = ls2.battleReports[0]
+	_check(lost.month==3 and lost.hexId=="3,3" and lost.attackerWon and lost.occupied,"lost outcome")
+	_check(lost.ownerBefore=="player" and lost.ownerAfter=="green" and lost.ownerBeforeName==ls.manorName and lost.ownerAfterName==C.lookup(ls.factions,"green").name,"lost ownership change")
+	_check(lost.defenders[0].isPlayer and lost.defenders[0].type=="legion" and lost.defenders[0].legionName=="庄园卫队","lost defender snapshot")
+	_check(H.find_hex(ls2.hexes,"3,3").ownerId=="green" and lost.hexId=="3,3","lost hex ownership")
+	_check("失守" in L.summary_line(lost) and "落入" in L.summary_line(lost),"lost wording")
+
+	# 纯 NPC 交战只进世界动态，不进 battleReports
+	var pure = _game()
+	var pure_before = pure.battleReports.size()
+	var npc_target = H.find_hex(pure.hexes,"4,2")
+	npc_target.ownerId = pure.factions[1].id
+	npc_target.garrisonPower = 5
+	var npc_army = C.lookup(pure.legions,pure.factions[0].id,"ownerId")
+	F.invade(pure,npc_army,npc_target,func(): return 0.5)
+	_check(pure.battleReports.size()==pure_before,"pure NPC battle excluded")
+
+	# 同月多场（玩家占领 + NPC 来袭）逐条保留
+	var ms = _game()
+	H.find_hex(ms.hexes,"4,2").garrisonPower = 0
+	ms = _move(ms,"4,2")
+	for f in ms.factions:
+		if f.id!="green": f.alive = false
+	C.lookup(ms.factions,"green").atWarWithPlayer = true
+	_place_legion(ms,"green","2,3",{"heavy_armor":350})
+	ms.pendingEvent = null
+	var ms2 = _month(ms)
+	var march_reports = ms2.battleReports.filter(func(x): return int(x.year)==1952 and int(x.month)==3)
+	_check(march_reports.size()==2 and ms2.month==4,"same month multiple kept")
+	_check(march_reports.all(func(x): return bool(x.playerInvolved)) and march_reports[0].kind=="occupation" and march_reports[1].kind=="battle","mixed kind kept in order")
+
+	# 4. 军团覆灭（攻方覆灭、守方覆灭）如实记录
+	var astat = _empire()
+	var at = H.find_hex(astat.hexes,"4,2")
+	var green2 = C.lookup(astat.factions,"green")
+	green2.atWarWithPlayer = true
+	at.ownerId = green2.id
+	var strong = M.recalculate_legion(M.new_legion("foe-strong","铁壁重骑",green2.id,"4,2",{"heavy_armor":500}),astat)
+	strong.movesLeft = strong.mobility
+	astat.legions.append(strong)
+	_place_legion(astat,"player","3,3",{"light_infantry":10})
+	var as2 = _run(astat,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":"4,2"})
+	var dead = as2.battleReports[0]
+	_check(dead.attacker.legionName=="庄园卫队" and not dead.attacker.survived and not dead.attackerWon,"attacker destroyed recorded")
+	_check(C.lookup(as2.legions,"private").is_empty() and dead.attacker.lossTotal==dead.attacker.startSize,"destroyed attacker removed")
+	_check("全军覆没" in L.summary_line(dead) and "全军覆没" in L.attacker_loss_line(dead),"destroyed wording")
+
+	var ds = _empire()
+	var dt = H.find_hex(ds.hexes,"4,2")
+	var green3 = C.lookup(ds.factions,"green")
+	green3.atWarWithPlayer = true
+	for h in ds.hexes:
+		if h.ownerId==green3.id: h.ownerId = null
+	dt.ownerId = green3.id
+	green3.capitalHexId = dt.id
+	var tiny = M.recalculate_legion(M.new_legion("foe-tiny","残兵",green3.id,"4,2",{"light_infantry":6}),ds)
+	tiny.movesLeft = tiny.mobility
+	ds.legions.append(tiny)
+	var ds_legion = _place_legion(ds,"player","3,3",{"heavy_armor":200})
+	var ds2 = _run(ds,{"type":"MOVE_OR_ATTACK_LEGION","legionId":ds_legion.id,"targetHexId":"4,2"})
+	var killed = ds2.battleReports[0]
+	_check(killed.attackerWon and killed.occupied and killed.defenders[0].legionName=="残兵","defender destroyed battle")
+	_check(killed.defenders[0].destroyed and not killed.defenders[0].retreated and killed.defenders[0].lossTotal==6,"destroyed defender snapshot")
+	_check(C.lookup(ds2.legions,"foe-tiny").is_empty() and "覆灭" in str(L.defender_loss_lines(killed)[0]),"defender destroyed wording")
+	_check(killed.ownerBeforeName==green3.name and not C.lookup(ds2.factions,green3.id).alive,"record kept after faction eliminated")
+
+	# 5. 旧档缺失字段视为空历史，读入后继续记录；新档存读一致
+	var base = _game()
+	H.find_hex(base.hexes,"4,2").garrisonPower = 0
+	var parsed = JSON.parse_string(T.serialize_game_state(base))
+	parsed.erase("battleReports")
+	var legacy = T.deserialize_game_state(JSON.stringify(parsed))
+	_check(legacy is Dictionary and legacy.battleReports.is_empty(),"legacy missing field empty history")
+	_check(T.deserialize_game_state(T.serialize_game_state(legacy))==legacy,"legacy resave")
+	var legacy_moved = _move(legacy,"4,2")
+	_check(legacy_moved.battleReports.size()==1 and legacy_moved.battleReports[0].kind=="occupation","legacy records after load")
+	var rt_raw = T.serialize_game_state(s2)
+	var rt_loaded = T.deserialize_game_state(rt_raw)
+	_check(rt_loaded==s2 and rt_loaded.battleReports==s2.battleReports and T.serialize_game_state(rt_loaded)==rt_raw,"save roundtrip history")
+	return true
 
 func _saves():
 	var s = _game()

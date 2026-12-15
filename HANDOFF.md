@@ -62,19 +62,21 @@ black-iron-lord/
 │   │   ├── content/                   # 世界观、事件与离线史官模板
 │   │   │   ├── world_lore.gd          # WorldLore：第四纪元世界观与各维度中文文案字典
 │   │   │   ├── events_data.gd         # EventsData：酒馆人物池、月度/帝国事件库与确定性抽取
-│   │   │   └── chronicle_templates.gd # ChronicleTemplates：离线确定性皇家史官与 4 结局碑文
+│   │   │   ├── chronicle_templates.gd # ChronicleTemplates：离线确定性皇家史官与 4 结局碑文
+│   │   │   └── battle_report_lore.gd  # BattleReportLore：情报官军情与单场战报的确定性文案
 │   │   ├── map/
 │   │   │   └── hex_map_view.gd        # HexMapView：原生 2D 尖顶蜂窝六边形画布（平移/缩放/地区↔世界）
 │   │   ├── ui/                        # 铸铁青铜与羊皮纸战略案台 UI 组件
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
-│   │   │   ├── tutorial_guide.gd      # TutorialGuide：7 步非阻塞交互式新手教程引导浮层
+│   │   │   ├── tutorial_guide.gd      # TutorialGuide：8 步非阻塞交互式新手教程引导浮层
 │   │   │   ├── top_bar.gd             # TopBar：年月季节、11 项资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：区块切换、6 槽建升拆与领地商栈
 │   │   │   ├── military_panel.gd      # MilitaryPanel：六维军团、8 兵种征募、酒馆与继承人
 │   │   │   ├── empire_panel.gd        # EmpirePanel：5 阶段晋升、帝国枢密院/法令/总督/臣属与外交
+│   │   │   ├── intelligence_panel.gd  # IntelligencePanel：情报官 · 本月军情（按月回看、定位与战报入口）
 │   │   │   ├── chronicle_panel.gd     # ChroniclePanel：右侧编年史与月度流水
-│   │   │   └── modals.gd              # GameModals：事件决断、设置（存档+AI）、结局弹窗
+│   │   │   └── modals.gd              # GameModals：事件决断、设置（存档+AI）、单场战报、结局弹窗
 │   │   └── services/
 │   │       ├── save_manager.gd        # SaveManager：user://saves/ 原子落盘读写删（兼容 version=2）
 │   │       ├── ai_chronicler.gd       # AiChronicler：HTTPRequest 异步润色、事实锚点与防串档校验
@@ -98,6 +100,7 @@ black-iron-lord/
 - 所有玩家操作统一通过 `TurnEngine.dispatch_action(state, action)` 执行，返回 `{ "ok", "state", "error", "notice" }`。
 - 校验失败时（`ok == false`）**不得修改原 `state`**；成功时先 `state.duplicate(true)` 再变更。
 - 随机数统一走状态内 32 位线性同余 `rngState`（`& 0xFFFFFFFF` 掩码），严禁在引擎层调用 `randf()`/`randi()` 或系统时间。
+- 玩家进攻与 NPC 月度行动在 `FactionsEngine.invade` 汇合；涉及玩家的交战/占领在此一次性快照写入 `GameState.battleReports`（纯 NPC 互打不记录，不消耗额外随机数），旧档缺失该字段时按空历史载入。
 
 ### 4.2 存档校验契约（`godot/scripts/services/save_manager.gd`）
 
@@ -145,6 +148,7 @@ node tools/check-release-notes.mjs
 
 ## 7. 本版技术记录（0.4.0）
 
-- **交互式新手教程引导**：新增 `godot/scripts/ui/tutorial_guide.gd`（7 步非阻塞引导浮层、脉冲目标高亮、页签跳转、标题栏拖拽、收起胶囊与弹窗抑制），并在 `top_bar.gd`、`title_screen.gd` 与 `main.gd` 接入开关及生命周期回调；状态独立持久化于 `user://tutorial_config.json`（`.tmp` 原子写入），不改动 `GameState` v2 与 120 个月确定性重放。
-- **路线图与自动发版流水线**：在 `docs/ROADMAP.md` 补充 1.0 目标与里程碑规划；更新 `.github/workflows/release.yml`，推送 `vX.Y.Z` 标签后直接正式发布 GitHub Release 并发送飞书通知。
-- **验证与发版检查**：通过 Godot 4.7.2-stable headless 导入、确定性引擎回归测试、主场景加载退出以及 `node tools/check-release-notes.mjs 0.4.0` 校验。
+- **交互式新手教程引导**：新增 `godot/scripts/ui/tutorial_guide.gd`（8 步非阻塞引导浮层、脉冲目标高亮、页签跳转、标题栏拖拽、收起胶囊与弹窗抑制），并在 `top_bar.gd`、`title_screen.gd` 与 `main.gd` 接入开关及生命周期回调；状态独立持久化于 `user://tutorial_config.json`（`.tmp` 原子写入）。
+- **情报官军情与单场战报**：新增 `battle_report_lore.gd`、`intelligence_panel.gd` 及 `modals.gd` 单场战报弹窗，在 `FactionsEngine.invade` 统一快照记录玩家交战/占领战报至 `GameState.battleReports`（旧档缺失按空历史兼容，不改动 `version: 2` 与 120 个月重放）。
+- **世界观暗史、隐藏剧情链与彩蛋**：扩充 `world_lore.gd` 势力/建筑/法令注脚、`events_data.gd` 四层确定性事件抽取与开发组彩蛋角色（附专属经济/军事/外交/基建能力）及 `chronicle_templates.gd` 卷末密注与密档补遗。
+- **路线图与自动发版**：更新 `docs/ROADMAP.md` 的 1.0 目标与里程碑，并将 `.github/workflows/release.yml` 改为推送 `vX.Y.Z` 标签后直接正式发布 GitHub Release 并发送飞书通知；通过 Godot 4.7.2-stable headless 导入、回归测试、主场景加载与 `check-release-notes.mjs 0.4.0` 校验。

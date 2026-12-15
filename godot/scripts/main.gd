@@ -27,6 +27,7 @@ var _hex_map_view: HexMapView
 var _territory_panel: TerritoryPanel
 var _military_panel: MilitaryPanel
 var _empire_panel: EmpirePanel
+var _intel_panel: IntelligencePanel
 var _chronicle_panel: ChroniclePanel
 var _modals: GameModals
 var _tutorial_guide: TutorialGuide
@@ -147,10 +148,25 @@ func _build_root_layout() -> void:
 	_empire_panel.action_requested.connect(_dispatch_player_action)
 	center_margin.add_child(_empire_panel)
 
-	# 右侧常驻编年史
+	# 右侧栏：情报官军情（上）+ 皇家史官编年史（下）
+	var right_rail := VBoxContainer.new()
+	right_rail.custom_minimum_size = Vector2(308, 0)
+	right_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_rail.add_theme_constant_override("separation", 8)
+	desk_body.add_child(right_rail)
+
+	_intel_panel = IntelligencePanel.new()
+	_intel_panel.locate_requested.connect(_on_intel_locate)
+	_intel_panel.view_report_requested.connect(func(report: Dictionary) -> void:
+		_modals.show_battle_report(report)
+		if _tutorial_guide != null and _game_state != null:
+			_tutorial_guide.on_action_succeeded("VIEW_BATTLE_REPORT", _game_state as Dictionary, _active_tab)
+	)
+	right_rail.add_child(_intel_panel)
+
 	_chronicle_panel = ChroniclePanel.new()
 	_chronicle_panel.polish_entry_requested.connect(_on_manual_polish_entry)
-	desk_body.add_child(_chronicle_panel)
+	right_rail.add_child(_chronicle_panel)
 
 	# 3. 新手教程引导浮层（位于指挥台之上、弹窗之下）
 	_tutorial_guide = TutorialGuide.new()
@@ -292,6 +308,7 @@ func _refresh_desk(force_map_fit: bool) -> void:
 		"empire":
 			_empire_panel.update_view(st)
 
+	_intel_panel.refresh(st)
 	_chronicle_panel.update_view(st, ai_enabled, _polishing_ids)
 
 	# 同步事件与终局弹窗
@@ -437,9 +454,11 @@ func _on_start_game(config: Dictionary) -> void:
 	var dists: Array = created.get("districts", [])
 	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""
 	_active_tab = "map"
+	_intel_panel.reset_for_state(created)
 	_modals.hide_settings()
 	_modals.hide_ending()
 	_modals.hide_event()
+	_modals.hide_battle_report()
 
 	_autosave()
 	_sync_screen_visibility()
@@ -474,6 +493,8 @@ func _dispatch_player_action(action: Dictionary) -> void:
 	var current: Dictionary = _game_state
 	var prev_chronicles: Array = current.get("chronicles", [])
 	var prev_top_id := str((prev_chronicles[0] as Dictionary).get("id", "")) if prev_chronicles.size() > 0 else ""
+	var prev_reports: Array = current.get("battleReports", []) if current.get("battleReports", []) is Array else []
+	var prev_report_count := prev_reports.size()
 
 	var result: Dictionary = TurnEngine.dispatch_action(current, action)
 	if not bool(result.get("ok", false)):
@@ -488,6 +509,12 @@ func _dispatch_player_action(action: Dictionary) -> void:
 		_push_toast("info", notice)
 
 	var act_type := str(action.get("type", ""))
+	var next_reports: Array = next_state.get("battleReports", []) if next_state.get("battleReports", []) is Array else []
+	if next_reports.size() > prev_report_count:
+		var newest: Dictionary = next_reports[next_reports.size() - 1]
+		_intel_panel.focus_month(int(newest.get("year", next_state.get("year", 1952))), int(newest.get("month", next_state.get("month", 3))))
+	elif act_type == "END_MONTH":
+		_intel_panel.focus_month(int(current.get("year", next_state.get("year", 1952))), int(current.get("month", next_state.get("month", 3))))
 	if act_type == "EXPAND_DISTRICT":
 		var target_hid := str(action.get("hexId", ""))
 		for d_var in next_state.get("districts", []):
@@ -519,6 +546,14 @@ func _dispatch_player_action(action: Dictionary) -> void:
 				_polishing_ids[lid] = true
 				_chronicle_panel.update_view(next_state, true, _polishing_ids)
 				_ai_chronicler.request_polish(next_state, latest)
+
+
+func _on_intel_locate(hex_id: String) -> void:
+	_selected_hex_id = hex_id
+	_set_active_tab("map")
+	_hex_map_view.focus_hex(hex_id)
+	if _tutorial_guide != null and _game_state != null:
+		_tutorial_guide.on_action_succeeded("LOCATE_BATTLE_REPORT", _game_state as Dictionary, _active_tab)
 
 
 func _on_manual_polish_entry(entry: Dictionary) -> void:
@@ -594,7 +629,9 @@ func _on_load_from_slot(slot_id: String) -> void:
 	var dists: Array = st.get("districts", [])
 	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""
 	_active_tab = "map"
+	_intel_panel.reset_for_state(st)
 	_modals.hide_settings()
+	_modals.hide_battle_report()
 	if _tutorial_guide != null:
 		_tutorial_guide.close_without_saving()
 	_sync_screen_visibility()
@@ -632,6 +669,7 @@ func _on_return_to_title() -> void:
 	_modals.hide_settings()
 	_modals.hide_event()
 	_modals.hide_ending()
+	_modals.hide_battle_report()
 	_game_state = null
 	if _tutorial_guide != null:
 		_tutorial_guide.close_without_saving()
@@ -663,6 +701,8 @@ func _resolve_tutorial_target(target_key: String) -> Control:
 			return _military_panel
 		"empire_workspace":
 			return _empire_panel
+		"intel_panel":
+			return _intel_panel
 		_:
 			if target_key.begins_with("nav_"):
 				var tab_id := target_key.substr(4)

@@ -30,8 +30,8 @@ const STEPS: Array[Dictionary] = [
 		"id": "overview",
 		"badge": "基础界面",
 		"title": "认识战略案台与月度节奏",
-		"body": "本作采用「无行动点（AP）」的月度回合制，每回合即一个月。上方状态栏展示 11 项资源存量与括号内的下月预计净变动（绿增红减）；右侧「皇家史官编年史」实时汇总本月收支账本与预警。",
-		"objective": "浏览顶部资源栏与右侧本月预计流水，随时点击「下一步」进入实战。",
+		"body": "本作采用「无行动点（AP）」的月度回合制，每回合即一个月。上方状态栏展示 11 项资源存量与括号内的下月预计净变动（绿增红减）；右侧栏上方为「情报官 · 本月军情」（按月回看我方战事），下方为「皇家史官编年史」（收支账本与预警）。",
+		"objective": "浏览顶部资源栏与右侧情报/编年史栏，随时点击「下一步」进入实战。",
 		"tip": "鼠标悬停任意资源或徽章可查看详细说明与季节系数。",
 		"required_tab": "",
 		"target_key": "top_bar",
@@ -43,9 +43,20 @@ const STEPS: Array[Dictionary] = [
 		"title": "六边形地图与军团开疆",
 		"body": "在「六边形地图」中，左键点选地块，右键/中键（或左键拖拽）平移，滚轮缩放，顶部可切换「地区 / 世界」视野。选中我方军团相邻的绿框荒野或红框敌地，在右侧详情栏点击「行军进驻」或「发起攻占」。",
 		"objective": "在地图上选中相邻地块，指挥庄园卫队迈出第一步（行军或攻占）。",
-		"tip": "占领新地块后，可在右侧详情栏将其「开辟为新领地区块」（最多 6 个建筑槽）。",
+		"tip": "占领或交战后，右侧「情报官 · 本月军情」会即时刷新军情卡片；已占领地块可在详情栏开辟为 6 槽区块。",
 		"required_tab": "map",
 		"target_key": "map_workspace",
+		"optional": false,
+	},
+	{
+		"id": "intel_reports",
+		"badge": "情报战报",
+		"title": "情报官军情与单场战报",
+		"body": "右侧上方常驻「情报官 · 本月军情」，按月记录与我方相关的交战与占领消息（可用 ◀ ▶ 回看历史月份）。每条军情支持一键「定位」至地图交战格，或点击「查看战报」展开各兵种伤亡、士气与地形/克制修正明细。",
+		"objective": "点击右侧「情报官 · 本月军情」中任意军情的「查看战报」或「定位」。",
+		"tip": "若尚未触发战事，可先回到上一步向相邻荒野格行军占领；纯列强互打不会刷屏占用我方军情。",
+		"required_tab": "",
+		"target_key": "intel_panel",
 		"optional": false,
 	},
 	{
@@ -96,7 +107,7 @@ const STEPS: Array[Dictionary] = [
 		"id": "complete",
 		"badge": "启程寄语",
 		"title": "黑铁基业已启",
-		"body": "您已掌握核心治国循环：地图开疆 → 区块建设 → 扩军招贤 → 外交晋升 → 推进月度。之后可随时点击顶部「新手引导」按钮重温本指南，或在「存档/设置」中配置外部 AI 史官润色编年史。",
+		"body": "您已掌握核心治国循环：地图开疆 → 查情报战报 → 区块建设 → 扩军招贤 → 外交晋升 → 推进月度。之后可随时点击顶部「新手引导」按钮重温本指南，或在「存档/设置」中配置外部 AI 史官润色编年史。",
 		"objective": "祝领主武运昌隆，统御第四纪元双大陆秩序！",
 		"tip": "点击「完成引导」后新开局将不再自动弹出本窗口，仍可手动打开。",
 		"required_tab": "",
@@ -378,7 +389,7 @@ func _build_ui() -> void:
 	hh.add_theme_constant_override("separation", 6)
 	_card_header.add_child(hh)
 
-	_step_badge = IronTheme.make_badge("新手引导 · 1/7", "bronze")
+	_step_badge = IronTheme.make_badge("新手引导 · 1/8", "bronze")
 	_step_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hh.add_child(_step_badge)
 
@@ -466,7 +477,7 @@ func _build_ui() -> void:
 	_pill.add_child(ph)
 
 	_pill_expand_btn = Button.new()
-	_pill_expand_btn.text = "新手引导 (1/7) · 展开 ▲"
+	_pill_expand_btn.text = "新手引导 (1/8) · 展开 ▲"
 	IronTheme.style_button(_pill_expand_btn, "steel", true)
 	_pill_expand_btn.pressed.connect(_on_expand_pressed)
 	ph.add_child(_pill_expand_btn)
@@ -493,6 +504,8 @@ func _is_step_done(step: Dictionary) -> bool:
 				if str((h_var as Dictionary).get("ownerId", "")) == "player":
 					owned += 1
 			return owned > 2
+		"intel_reports":
+			return bool(_completed_actions.get("VIEW_BATTLE_REPORT", false)) or bool(_completed_actions.get("LOCATE_BATTLE_REPORT", false))
 		"territory_build":
 			if bool(_completed_actions.get("BUILD_BUILDING", false)) or bool(_completed_actions.get("UPGRADE_BUILDING", false)):
 				return true
@@ -659,6 +672,8 @@ func _reposition_card() -> void:
 
 	if key in ["top_bar", "end_month_btn", "tutorial_btn"]:
 		pos = Vector2(safe_right - card_sz.x - 14.0, 96.0)
+	elif key == "intel_panel":
+		pos = Vector2(safe_right - card_sz.x - 14.0, 104.0)
 	elif key.begins_with("nav_"):
 		var target := _resolve_target_control()
 		var ty := 120.0

@@ -358,6 +358,8 @@ func _rebuild() -> void:
 			dbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			dbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			dbtn.text = "%s%s\n%s" % [str(dinfo.get("name", did)), " [生效中]" if is_act else "", str(dinfo.get("summary", ""))]
+			if WorldLore.DECREE_LORE.has(did):
+				dbtn.tooltip_text = str(WorldLore.DECREE_LORE[did])
 			IronTheme.style_button(dbtn, "nav_active" if is_act else "default", false)
 			dbtn.pressed.connect(func() -> void: action_requested.emit({ "type": "SET_IMPERIAL_DECREE", "decree": did }))
 			dec_grid.add_child(dbtn)
@@ -554,6 +556,9 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	top.add_child(sp)
 	top.add_child(IronTheme.make_label("执政：%s · %d格 · 实力 %d" % [str(fac.get("leaderName", "")), hex_count, int(fac.get("powerRating", 0))], 11, IronTheme.INK_SECONDARY))
 	vb.add_child(top)
+
+	if WorldLore.FACTION_LORE.has(fid):
+		vb.add_child(IronTheme.make_label(str(WorldLore.FACTION_LORE[fid]), 11, IronTheme.INK_SECONDARY, false, true))
 
 	var note := str(fac.get("lastMoveNote", ""))
 	if not note.is_empty():

@@ -30,10 +30,15 @@ static func has_building(s,kind):
 			if b.type == kind and b.activeLevel > 0: return true
 	return false
 
+static func _has_active_officer(s: Dictionary, char_id: String) -> bool:
+	var c = C.lookup(s.get("roster", []), char_id)
+	return not c.is_empty() and int(c.get("injuredMonthsLeft", 0)) == 0
+
 static func _produce(s,income,output,factor,tax,collect):
 	var season = C.SEASON_EFFECTS[s.season]
 	var race = C.RACE_MODIFIERS[s.race]
 	var decree = s.empire.activeDecree
+	var sue_active = _has_active_officer(s, "egg_char_suethekitten")
 	for k in output:
 		var mult = float(factor)
 		match k:
@@ -44,7 +49,7 @@ static func _produce(s,income,output,factor,tax,collect):
 			"weapons":
 				if decree == "iron_mobilization": mult *= 1.25
 		if collect:
-			if k in ["wood","herbs"]: mult *= race.forest
+			if k in ["wood","herbs"]: mult *= race.forest * (1.25 if sue_active else 1.0)
 			if k in ["stone","metal"]: mult *= race.mining
 			if k != "gold": mult *= 1+minf(0.25,s.resources.tools*0.01)
 		income[k] += output[k]*mult
@@ -59,6 +64,9 @@ static func calculate_district_bonuses(s):
 	var growth = 0.0
 	var order = 0
 	var labs = 0
+	var bldg_upkeep = 0
+	var yusang_active = _has_active_officer(s, "egg_char_yusang")
+	var apxia_active = _has_active_officer(s, "egg_char_apxia")
 	for h in s.hexes:
 		if h.ownerId != "player": continue
 		var district = C.lookup(s.districts,h.id,"hexId")
@@ -78,7 +86,7 @@ static func calculate_district_bonuses(s):
 			if not level: continue
 			var info = C.BUILDING_DEFS[b.type]
 			defense[h.id] += info.defenseBonus*level
-			costs.gold += info.upkeepGold*level
+			bldg_upkeep += info.upkeepGold*level
 			if b.type == "city_wall": order += level
 			if b.type == "housing":
 				capacity += C.HOUSING_LEVELS[level].cap
@@ -97,10 +105,15 @@ static func calculate_district_bonuses(s):
 				break
 			spend_resources(available,info.consumes)
 			add_resources(costs,info.consumes)
-			_produce(s,income,info.produces,1,batch.tax,false)
+			var factory_factor = 1.2 if yusang_active and info.category == "industry" else 1.0
+			_produce(s,income,info.produces,factory_factor,batch.tax,false)
 			if info.type == "alchemy_lab": labs += 1
+	costs.gold += roundi(bldg_upkeep * (0.8 if yusang_active else 1.0))
 	if s.empire.activeDecree == "pax_cultivation":
 		growth *= 1.25
+		order += 2
+	if apxia_active:
+		growth *= 1.15
 		order += 2
 	return {"income":income,"consumption":costs,"populationCap":capacity,"populationGrowth":roundi(growth),
 		"orderDelta":order,"defenseByHex":defense,"alchemy":labs,"alerts":alerts}
@@ -118,7 +131,8 @@ static func ledger(s,bonuses):
 	for f in s.factions:
 		if not f.alive or f.atWarWithPlayer: continue
 		if f.hasTradePact:
-			income.gold += 15*C.SEASON_EFFECTS[s.season].tradeMult*race.trade*(1.25 if decree == "mercantile_charter" else 1.0)
+			var aleketr_mult = 1.25 if _has_active_officer(s, "egg_char_aleketr") else 1.0
+			income.gold += 15*C.SEASON_EFFECTS[s.season].tradeMult*race.trade*(1.25 if decree == "mercantile_charter" else 1.0)*aleketr_mult
 		if f.isVassalOfPlayer: income.gold += f.tributeGold*(1.4 if decree == "vassal_levy" else 1.0)
 	for c in s.roster: costs.gold += c.upkeepGold
 	var owned = s.hexes.filter(func(h): return h.ownerId == "player").size()

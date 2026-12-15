@@ -13,7 +13,7 @@
 | 参与模型 | 调度通道 | 负责模块 |
 | :--- | :--- | :--- |
 | **Gemini 4 Neon (High)** | Google Antigravity（主控与子代理） | 需求拆解、全局 TypeScript 类型契约、Node/Electron 桌面宿主、交互式 SVG 蜂窝六边形地图与全套前端 UI/UX、联调与验收 |
-| **GPT-6.3-Astra (High)** | Codex（via Orca） | 核心确定性大战略引擎（六边形世界/地区地图生成、11 项资源与加工经济、8 兵种六维军团与克制、NPC 势力月度演化、五阶段与帝国治理体系）、26 项 Vitest 回归测试与跨家族代码审查 |
+| **GPT-6.3-Astra (High)** | Codex（via Orca） | 核心确定性大战略引擎（六边形世界/地区地图生成、11 项资源与加工经济、8 兵种六维军团与克制、NPC 势力月度演化、五阶段与帝国治理体系）、Vitest 确定性引擎回归测试与跨家族代码审查 |
 | **DeepSeek-V4.1-Flash-1214** | DeepSeek Harness（via Orca） | 黑铁时代世界观地理志、30 个月度/帝国专属事件库、15 位将领总督名录、离线皇家史官模板与外部 AI 史官润色接口 |
 
 ---
@@ -49,7 +49,7 @@ pnpm run dev:desktop
 ```bash
 pnpm run dev:vite     # 启动浏览器开发预览（http://localhost:5173）
 pnpm run typecheck    # 严格 TypeScript 全仓类型校验
-pnpm run test         # 运行 26 项确定性引擎 Vitest 回归测试
+pnpm run test         # 运行 Vitest 确定性引擎回归测试
 pnpm run build        # 编译前端与 Electron 主进程
 ```
 
@@ -69,6 +69,16 @@ pnpm run build        # 编译前端与 Electron 主进程
 │   └── styles/     # Design Tokens 与指挥台样式表
 └── tests/          # Vitest 引擎回归测试（含 120 个月长程模拟）
 ```
+
+---
+
+## 项目文档
+
+- [HANDOFF.md](./HANDOFF.md) — 开发者交接文档（三端运行方式、双宿主契约、目录职责与技术记录）
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — 定位原则、版本规划与玩家向已知限制
+- [CHANGELOG.md](./CHANGELOG.md) — 玩家可见更新日志
+- [AGENTS.md](./AGENTS.md) — 协作者与 AI Agent 工程约定
+- [PRIVACY.md](./PRIVACY.md) / [SECURITY.md](./SECURITY.md) — 隐私边界与安全策略
 
 ---
 

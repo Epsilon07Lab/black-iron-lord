@@ -1,0 +1,59 @@
+name: Bug 报告
+description: 反馈游戏规则异常、界面错乱、存档问题或桌面端启动故障
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认**不要附上真实的 API Key**（如涉及 AI 史官报错，请脱敏后粘贴）。
+  - type: input
+    id: version
+    attributes:
+      label: 游戏版本
+      description: 可在标题或 package.json 查看，例如 0.2.0
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: 运行方式
+      options:
+        - Windows 双击 启动黑铁领主.bat / pnpm run dev:desktop
+        - Electron 桌面端（pnpm run start / 打包版）
+        - 浏览器开发预览（pnpm run dev:vite）
+    validations:
+      required: true
+  - type: input
+    id: game_context
+    attributes:
+      label: 局内上下文（选填）
+      description: 种族、当前爵位阶段、回合/年月（例如：人类 / 地方领主 / 1954年6月）
+      placeholder: "人类 / 庄园领主 / 1952年5月"
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 尽量写清楚从哪一步操作开始触发异常
+      placeholder: |
+        1. 选择人类开局
+        2. 在某区块建造...
+        3. 点击推进本月...
+    validations:
+      required: true
+  - type: textarea
+    id: actual_vs_expected
+    attributes:
+      label: 实际结果与期望结果
+      placeholder: |
+        实际：...
+        期望：...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 控制台报错或附加信息（选填）
+      description: 如有浏览器/终端报错信息可贴在这里（注意隐藏个人路径或 API Key）
+      render: text

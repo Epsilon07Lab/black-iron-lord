@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全漏洞私密报告（Security Advisory）
+    url: https://github.com/Epsilon07Lab/black-iron-lord/security/advisories/new
+    about: 请勿在公开 Issue 中披露安全漏洞、本地端口越权或 API Key 泄露问题，请使用私密安全报告。

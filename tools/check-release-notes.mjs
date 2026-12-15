@@ -1,0 +1,95 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+function fail(errors) {
+  console.error('发版说明校验失败：');
+  for (const err of errors) {
+    console.error(`- ${err}`);
+  }
+  process.exit(1);
+}
+
+const pkgPath = path.join(ROOT_DIR, 'package.json');
+const readmePath = path.join(ROOT_DIR, 'README.md');
+const changelogPath = path.join(ROOT_DIR, 'CHANGELOG.md');
+
+const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+const targetVersion = (process.argv[2] || pkg.version || '').trim();
+
+if (!/^\d+\.\d+\.\d+$/.test(targetVersion)) {
+  fail([`无效版本号 "${targetVersion}"，期望格式为 x.y.z（例如 0.2.0）`]);
+}
+
+const errors = [];
+
+if (pkg.version !== targetVersion) {
+  errors.push(`package.json 的 version（${pkg.version}）与目标版本（${targetVersion}）不一致`);
+}
+
+if (fs.existsSync(readmePath)) {
+  const readme = fs.readFileSync(readmePath, 'utf-8');
+  const firstTenLines = readme.split(/\r?\n/).slice(0, 10).join('\n');
+  if (!firstTenLines.includes(`\`${targetVersion}\``)) {
+    errors.push(`README.md 顶部未找到与目标版本一致的标注 \`${targetVersion}\``);
+  }
+} else {
+  errors.push('缺少 README.md');
+}
+
+if (!fs.existsSync(changelogPath)) {
+  errors.push('缺少 CHANGELOG.md');
+} else {
+  const changelog = fs.readFileSync(changelogPath, 'utf-8');
+  const lines = changelog.split(/\r?\n/);
+  const escaped = targetVersion.replace(/\./g, '\\.');
+  const headingRegex = new RegExp(`^##\\s+${escaped}\\s+—\\s+.+$`);
+  const startIdx = lines.findIndex((line) => headingRegex.test(line.trim()));
+
+  if (startIdx === -1) {
+    errors.push(`CHANGELOG.md 中未找到 "## ${targetVersion} — <标题>" 章节`);
+  } else {
+    const sectionLines = [];
+    for (let i = startIdx + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^##\s+/.test(line)) break;
+      if (line.trim() === '') continue;
+      sectionLines.push({ lineNumber: i + 1, text: line });
+    }
+
+    const bullets = [];
+    for (const item of sectionLines) {
+      if (/^\s+-\s+/.test(item.text)) {
+        errors.push(`CHANGELOG.md 第 ${item.lineNumber} 行存在缩进子项，发版说明不允许嵌套`);
+        continue;
+      }
+      if (!item.text.startsWith('- ')) {
+        errors.push(`CHANGELOG.md 第 ${item.lineNumber} 行必须以 "- " 开头，不能写段落或其它格式`);
+        continue;
+      }
+      const body = item.text.slice(2).trim();
+      if (!body) {
+        errors.push(`CHANGELOG.md 第 ${item.lineNumber} 行为空条目`);
+        continue;
+      }
+      if (body.length > 90) {
+        errors.push(`CHANGELOG.md 第 ${item.lineNumber} 行超过 90 字（当前 ${body.length} 字）`);
+      }
+      bullets.push(body);
+    }
+
+    if (bullets.length < 3 || bullets.length > 6) {
+      errors.push(`版本 ${targetVersion} 的发版说明必须包含 3–6 条，当前为 ${bullets.length} 条`);
+    }
+  }
+}
+
+if (errors.length > 0) {
+  fail(errors);
+}
+
+console.log(`校验通过：版本 ${targetVersion} 的 CHANGELOG 格式与版本号同步均符合规范。`);

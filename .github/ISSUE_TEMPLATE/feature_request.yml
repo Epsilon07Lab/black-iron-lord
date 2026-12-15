@@ -1,0 +1,31 @@
+name: 功能与玩法建议
+description: 提议新事件、兵种/经济平衡调整、界面改进或桌面端体验优化
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: 建议类别
+      options:
+        - 玩法与数值平衡（经济 / 军事 / 外交 / 帝国）
+        - 世界观与事件文案
+        - 地图与桌面端 UI 交互
+        - AI 史官与存档体验
+        - 工程化 / 文档 / 其它
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 当前痛点或游玩场景
+      description: 描述在什么阶段或操作下遇到不足
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 描述你希望实现的效果或规则设计
+    validations:
+      required: true

@@ -578,7 +578,8 @@ static func format_gold_breakdown_compact(ledger: Dictionary) -> String:
 static func format_timestamp_ms(ts_ms: int) -> String:
 	if ts_ms <= 0:
 		return "未知时间"
-	var unix_sec := int(ts_ms / 1000)
+	# 存档时间戳为 UTC，按系统时区换算为本地时间显示
+	var unix_sec := int(ts_ms / 1000) + int(Time.get_time_zone_from_system().get("bias", 0)) * 60
 	var dt: Dictionary = Time.get_datetime_dict_from_unix_time(unix_sec)
 	return "%04d-%02d-%02d %02d:%02d" % [
 		int(dt.get("year", 2026)),

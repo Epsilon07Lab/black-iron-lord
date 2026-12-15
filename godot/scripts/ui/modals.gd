@@ -45,6 +45,8 @@ var _host_box: PanelContainer
 
 var _active_event: Variant = null
 var _event_state: Dictionary = {}
+var _battle_report: Variant = null
+var _battle_expanded: bool = false
 var _ending_state: Variant = null
 var _settings_open: bool = false
 var _settings_tab: String = "saves"
@@ -79,7 +81,7 @@ func _ready() -> void:
 
 
 func has_active_modal() -> bool:
-	return _mods_open or _settings_open or _ending_state != null or _active_event != null
+	return _mods_open or _settings_open or _battle_report != null or _ending_state != null or _active_event != null
 
 
 func show_event(event_data: Dictionary, state: Dictionary) -> void:
@@ -91,6 +93,18 @@ func show_event(event_data: Dictionary, state: Dictionary) -> void:
 func hide_event() -> void:
 	_active_event = null
 	_event_state = {}
+	_render_active()
+
+
+func show_battle_report(report: Dictionary) -> void:
+	_battle_report = report.duplicate(true)
+	_battle_expanded = false
+	_render_active()
+
+
+func hide_battle_report() -> void:
+	_battle_report = null
+	_battle_expanded = false
 	_render_active()
 
 
@@ -152,6 +166,10 @@ func _render_active() -> void:
 		visible = true
 		_host_box.custom_minimum_size = Vector2(720, 520)
 		_build_settings_modal()
+	elif _battle_report != null:
+		visible = true
+		_host_box.custom_minimum_size = Vector2(680, 480)
+		_build_battle_report_modal(_battle_report as Dictionary)
 	elif _ending_state != null:
 		visible = true
 		_host_box.custom_minimum_size = Vector2(720, 480)
@@ -260,6 +278,156 @@ func _get_choice_block_reason(cost: Dictionary, req_army: int, state: Dictionary
 	if req_army > 0 and army_size < req_army:
 		return "兵力不足（需 %d 人，当前 %d 人）" % [req_army, army_size]
 	return ""
+
+
+# ── BattleReportModal ────────────────────────────────────────────────────────
+func _build_battle_report_modal(report: Dictionary) -> void:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 8)
+	_host_box.add_child(root)
+
+	var head := HBoxContainer.new()
+	var modal_title := "占领消息 · %s" % str(report.get("hexName", "")) if str(report.get("kind", "battle")) == "occupation" else "战报 · %s" % BattleReportLore.outcome_title(report)
+	var title := IronTheme.make_label(modal_title, 17, IronTheme.BRONZE_BRIGHT, true, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var btn_x := Button.new()
+	btn_x.text = "关闭 ✕"
+	IronTheme.style_button(btn_x, "ghost", true)
+	btn_x.pressed.connect(hide_battle_report)
+	head.add_child(btn_x)
+	root.add_child(head)
+	btn_x.grab_focus()
+
+	var tags := HFlowContainer.new()
+	tags.add_theme_constant_override("h_separation", 6)
+	var badge_info := BattleReportLore.outcome_badge(report)
+	tags.add_child(IronTheme.make_badge(str(badge_info["text"]), str(badge_info["variant"])))
+	if str(report.get("kind", "battle")) == "occupation":
+		tags.add_child(IronTheme.make_badge("占领消息", "steel"))
+	tags.add_child(IronTheme.make_badge("%d年%d月 · 第 %d 月" % [
+		int(report.get("year", 1952)),
+		int(report.get("month", 3)),
+		int(report.get("turn", 1)),
+	]))
+	tags.add_child(IronTheme.make_badge(str(report.get("hexName", "")), "bronze"))
+	root.add_child(tags)
+	root.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 8)
+	scroll.add_child(body)
+
+	var summary := PanelContainer.new()
+	summary.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PARCHMENT, IronTheme.BRONZE_BORDER, 5, 1, 12, 10))
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 7)
+	summary.add_child(sv)
+	sv.add_child(_battle_field("战果", BattleReportLore.outcome_title(report), IronTheme.INK_PRIMARY))
+	sv.add_child(_battle_field("攻方总损失", BattleReportLore.attacker_loss_line(report)))
+	sv.add_child(_battle_field("守方总损失", "\n".join(BattleReportLore.defender_loss_lines(report))))
+	sv.add_child(_battle_field("领地归属", BattleReportLore.ownership_line(report)))
+	body.add_child(summary)
+
+	var btn_toggle := Button.new()
+	btn_toggle.text = "收起明细 ▴" if _battle_expanded else "展开明细 ▾"
+	IronTheme.style_button(btn_toggle, "default", true)
+	btn_toggle.pressed.connect(func() -> void:
+		_battle_expanded = not _battle_expanded
+		_render_active()
+	)
+	body.add_child(btn_toggle)
+
+	if not _battle_expanded:
+		return
+
+	var detail := PanelContainer.new()
+	detail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 12, 10))
+	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 9)
+	detail.add_child(dv)
+	body.add_child(detail)
+
+	var attacker: Dictionary = report.get("attacker", {})
+	var att_size := int(attacker.get("startSize", 0))
+	var att_remain := maxi(0, att_size - int(attacker.get("lossTotal", 0)))
+	var att_status := "全军覆没" if (not bool(attacker.get("survived", true)) and att_size > 0) else "余部 %d 人" % att_remain
+	dv.add_child(_battle_detail_block("攻方军团 · %s（%s）" % [
+		str(attacker.get("legionName", "")),
+		str(attacker.get("ownerName", "")),
+	], [
+		"参战兵力：%d 人" % att_size,
+		"各兵种损失：%s" % BattleReportLore.unit_loss_text(attacker),
+		"士气变化：%s" % BattleReportLore.morale_text(attacker),
+		"战后状态：%s" % att_status,
+	]))
+
+	var defenders: Array = report.get("defenders", [])
+	if defenders.is_empty():
+		dv.add_child(_battle_detail_block("守方", ["无守方，未发生交锋。"]))
+	else:
+		for d_var in defenders:
+			var d: Dictionary = d_var
+			if str(d.get("type", "")) == "garrison":
+				var g_status := "溃散" if bool(d.get("destroyed", false)) else "坚守"
+				dv.add_child(_battle_detail_block("守方 · 本地守军（%s）" % str(d.get("ownerName", "")), [
+					"编制：本地守军（无野战编制）",
+					"兵力与伤亡：无野战编制，不计入野战伤亡",
+					"战况：%s" % g_status,
+				]))
+			else:
+				var d_size := int(d.get("startSize", 0))
+				var d_remain := maxi(0, d_size - int(d.get("lossTotal", 0)))
+				var d_status := "守住阵地"
+				if bool(d.get("destroyed", false)):
+					d_status = "覆灭"
+				elif bool(d.get("retreated", false)):
+					d_status = "败退"
+				dv.add_child(_battle_detail_block("守方军团 · %s（%s）" % [
+					str(d.get("legionName", "")),
+					str(d.get("ownerName", "")),
+				], [
+					"参战兵力：%d 人" % d_size,
+					"各兵种损失：%s" % BattleReportLore.unit_loss_text(d),
+					"士气变化：%s" % BattleReportLore.morale_text(d),
+					"战后状态：%s（余 %d 人）" % [d_status, d_remain],
+				]))
+
+	dv.add_child(HSeparator.new())
+	dv.add_child(IronTheme.make_label("本次实际生效的修正", 13, IronTheme.BRONZE_BRIGHT, true))
+	var engagements: Array = report.get("engagements", [])
+	if engagements.is_empty():
+		dv.add_child(IronTheme.make_label("未发生交锋，无生效修正。", 12, IronTheme.INK_SECONDARY, false, true))
+	else:
+		for i in range(engagements.size()):
+			var eng: Dictionary = engagements[i]
+			dv.add_child(IronTheme.make_label(BattleReportLore.engagement_heading(eng, i), 12, IronTheme.INK_PRIMARY, true, true))
+			for line in BattleReportLore.modifier_lines(eng):
+				dv.add_child(IronTheme.make_label("· %s" % str(line), 12, IronTheme.INK_BODY, false, true))
+
+
+func _battle_field(key: String, value: String, value_color: Color = IronTheme.INK_BODY) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.add_child(IronTheme.make_label(key, 11, IronTheme.INK_MUTED))
+	box.add_child(IronTheme.make_label(value, 13, value_color, false, true))
+	return box
+
+
+func _battle_detail_block(title: String, lines: Array) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	box.add_child(IronTheme.make_label(title, 12, IronTheme.BRONZE_BRIGHT, true, true))
+	for line in lines:
+		box.add_child(IronTheme.make_label(str(line), 12, IronTheme.INK_BODY, false, true))
+	return box
 
 
 # ── SettingsModal ────────────────────────────────────────────────────────────

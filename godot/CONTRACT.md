@@ -13,7 +13,7 @@
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
 3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
    - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
-   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`
+   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
 6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
@@ -50,6 +50,9 @@
 ### 2.3 `res://scripts/content/chronicle_templates.gd` -> `class_name ChronicleTemplates extends RefCounted`
 - `static func build_deterministic_chronicle(state: Dictionary, ledger: Dictionary) -> Dictionary` — 返回 `{ "headline": String, "body": String }`
 - `static func build_ending_epilogue(state: Dictionary, ending_type: String) -> Dictionary` — 返回 `{ "title": String, "epilogue": String }`
+
+### 2.4 `res://scripts/content/battle_report_lore.gd` -> `class_name BattleReportLore extends RefCounted`
+- 情报官军情与单场战报的确定性文案函数：`summary_line`, `outcome_badge`, `outcome_title`, `attacker_loss_line`, `defender_loss_lines`, `ownership_line`, `unit_loss_text`, `morale_text`, `modifier_lines`, `engagement_heading` — 只格式化 `battleReports` 快照中的事实，不虚构败因。
 
 ---
 
@@ -95,6 +98,8 @@
 - `static func create_initial_factions(faction_capitals: Dictionary) -> Array` — 8 大初始 NPC 势力
 - `static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array`
 - `static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array` — 返回本月世界势力动态字符串数组 `worldChanges`，并原地更新传入的（已克隆）`state`
+- `static func invade(s, army, target, roll)` — 玩家进攻与 NPC 月度行动的唯一交战汇合点；涉及玩家的交战/占领在此向 `state.battleReports` 追加一条快照（纯 NPC 互打不记录，不额外消耗随机数）
+- `GameState.battleReports` 每条记录字段：`id`, `turn`, `year`, `month`, `hexId`, `hexName`, `terrain`, `kind` (`"battle"` | `"occupation"`), `playerInvolved`, `attacker` (`ownerId`, `ownerName`, `legionId`, `legionName`, `isPlayer`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `survived`), `defenders`（元素含 `type` (`"legion"` | `"garrison"`), `ownerId`, `ownerName`, `isPlayer`, `legionId`, `legionName`, `startUnits`, `startSize`, `losses`, `lossTotal`, `moraleBefore`, `moraleAfter`, `moraleDelta`, `destroyed`, `retreated`, `defeated`）, `attackerWon`, `occupied`, `ownerBefore`, `ownerBeforeName`, `ownerAfter`, `ownerAfterName`, `engagements`（元素含 `defenderType`, `defenderLegionId`, `defenderName`, `won`, `attackPower`, `defensePower`, `modifiers`）
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
@@ -136,5 +141,6 @@
   - 顶部 `TopBar`（年月季节、11 项资源与月净值、保存/设置按钮、「推进下月」按钮）
   - 左侧 4 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国）+ 简报摘要
   - 中央工作区：`HexMapView`（支持地区↔世界切换、拖拽平移、滚轮缩放、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
-  - 右侧常驻 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
+  - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
+  - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化与实际生效修正）
   - 弹窗：`EventModal`、`SettingsModal`（存档管理 + AI 史官配置与联通测试）、`EndingModal`

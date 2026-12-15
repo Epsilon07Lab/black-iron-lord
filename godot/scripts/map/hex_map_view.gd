@@ -536,6 +536,27 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 	_refresh_all(first_time or force_fit)
 
 
+func focus_hex(hex_id: String) -> void:
+	if _state.is_empty() or _canvas == null:
+		return
+	var hex_var: Variant = HexMapEngine.find_hex(_state.get("hexes", []), hex_id)
+	if typeof(hex_var) != TYPE_DICTIONARY:
+		return
+	_selected_hex_id = hex_id
+	_refresh_all(false)
+	var shown := false
+	for h_var in _canvas.visible_hexes:
+		if str((h_var as Dictionary).get("id", "")) == hex_id:
+			shown = true
+			break
+	if not shown:
+		_map_mode = "world"
+		_update_mode_buttons()
+		_refresh_all(false)
+	_canvas.center_on_hex(hex_var as Dictionary)
+	hex_selected.emit(hex_id)
+
+
 func _get_default_focus_hex() -> Dictionary:
 	var hexes: Array = _state.get("hexes", [])
 	for h in hexes:

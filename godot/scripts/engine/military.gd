@@ -26,7 +26,7 @@ static func new_legion(id,label,owner,tile,units,imperial=false):
 	return {"id":id,"name":label,"ownerId":owner,"hexId":tile,"isImperial":imperial,
 		"isEmbarked":false,"marchTargetHexId":null,
 		"units":C.empty_units().merged(units,true),"commanderId":null,"size":0,"attack":0,
-		"defense":0,"mobility":0,"movesLeft":0,"morale":80,"organization":100,"forcedMarch":false,
+		"defense":0,"mobility":0,"movesLeft":0,"domesticMovesLeft":0,"roadMovesLeft":0,"morale":80,"organization":100,"forcedMarch":false,
 		"upkeepGold":0,"upkeepFood":0,"upkeepMagic":0}
 
 static func get_legion_capacity(legion: Dictionary, state: Dictionary) -> int:
@@ -119,6 +119,21 @@ static func leadership(army,state):
 	var aff_bonus := 0.05 if int(person.get("affinity", 50)) >= 70 else 0.0
 	return 1.0 + person.command*0.035 + aff_bonus
 
+static func get_supply_zone(legion: Dictionary, state: Dictionary) -> Dictionary:
+	if str(legion.get("ownerId", "")) != "player":
+		return {"zone": "frontier", "label": "", "mult": 1.0}
+	var h := C.lookup(state.get("hexes", []), str(legion.get("hexId", "")))
+	if h.is_empty() or str(h.get("terrain", "")) == "ocean" or bool(legion.get("isEmbarked", false)):
+		return {"zone": "foreign", "label": "境外远征", "mult": C.UPKEEP_SUPPLY_FOREIGN_MULT}
+	if str(h.get("ownerId", "")) == "player" and h.get("occupierId", null) == null:
+		return {"zone": "domestic", "label": "本土驻防", "mult": C.UPKEEP_SUPPLY_DOMESTIC_MULT}
+	if str(h.get("occupierId", "")) == "player" or h.get("ownerId", null) == null:
+		return {"zone": "frontier", "label": "前沿补给", "mult": C.UPKEEP_SUPPLY_FRONTIER_MULT}
+	var f := C.lookup(state.get("factions", []), str(h.get("ownerId", "")))
+	if not f.is_empty() and bool(f.get("alive", false)) and (bool(f.get("hasAlliance", false)) or bool(f.get("isVassalOfPlayer", false))):
+		return {"zone": "frontier", "label": "友境补给", "mult": C.UPKEEP_SUPPLY_FRONTIER_MULT}
+	return {"zone": "foreign", "label": "境外远征", "mult": C.UPKEEP_SUPPLY_FOREIGN_MULT}
+
 static func recalculate_legion(legion: Dictionary, state: Dictionary) -> Dictionary:
 	return stats(legion,state,state.get("previewLedger",{}).get("consumption",{}).get("herbs",0)>0)
 
@@ -175,8 +190,11 @@ static func stats(army,state,alchemy):
 	result["forcedMarch"] = bool(army.get("forcedMarch", false))
 	var max_moves: int = result.mobility + (C.FORCED_MARCH_BONUS_MOVES if result["forcedMarch"] else 0)
 	result.movesLeft = mini(int(army.get("movesLeft", 0)), max_moves)
-	result.upkeepGold = ceili(gold*mods.pay*(0.9 if mobilized else 1.0)*season.supplyCostMult-1e-9)
-	result.upkeepFood = ceili(food*mods.food*season.supplyCostMult-1e-9)
+	result["domesticMovesLeft"] = clampi(int(army.get("domesticMovesLeft", 0)), 0, C.DOMESTIC_MOVE_BONUS) if result.size > 0 else 0
+	result["roadMovesLeft"] = clampi(int(army.get("roadMovesLeft", 0)), 0, C.ROAD_MOVE_BONUS) if result.size > 0 else 0
+	var supply_mult := float(get_supply_zone(army, state).mult)
+	result.upkeepGold = ceili(gold*mods.pay*(0.9 if mobilized else 1.0)*season.supplyCostMult*supply_mult-1e-9)
+	result.upkeepFood = ceili(food*mods.food*season.supplyCostMult*supply_mult-1e-9)
 	result.upkeepMagic = ceili(magic*(0.70 if aleketr_cmd else 1.0)*season.supplyCostMult-1e-9)
 	return result
 

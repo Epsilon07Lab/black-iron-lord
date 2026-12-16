@@ -288,14 +288,14 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 				if yv > 0:
 					gains.append("+%d %s/月" % [yv, _resource_short(rk)])
 			if ntype == "ancient_ruin" and not bool(target_hex.get("ruinExplored", false)):
-				gains.append("探索遗迹 +1遗物 · +6魔材")
+				gains.append("探索遗迹 +1遗物 · +6魔晶原石")
 		if str(owner_id) == "raiders":
 			gains.append("清剿游匪赏金 +25 金 · 声望 +2")
 		else:
 			gains.append("声望 +%d" % (3 if not enemy_faction.is_empty() else 1))
 	else:
 		if str(target_hex.get("nodeType", "")) == "ancient_ruin" and not bool(target_hex.get("ruinExplored", false)):
-			gains.append("探索遗迹 +1遗物 · +6魔材")
+			gains.append("探索遗迹 +1遗物 · +6魔晶原石")
 
 	var risks: Array[String] = []
 	if needs_war:

@@ -709,7 +709,7 @@ func _build_market_section(gold: int) -> PanelContainer:
 	var body: VBoxContainer = sec["body"]
 	var resources: Dictionary = _state.get("resources", {})
 	var market_map: Dictionary = _state.get("market", {}) if _state.get("market", {}) is Dictionary else {}
-	body.add_child(IronTheme.make_label("分级开市：粮木石草与铁矿石须有市场；金属·工具·武器须交易所 1 级，宝石与魔晶原石 2 级，魔材 3 级。购入魔材另需法师塔或炼金室，每级每月限购 %d。" % GameConstants.MAGIC_BUY_QUOTA_PER_LEVEL, 10, IronTheme.INK_MUTED, false, true))
+	body.add_child(IronTheme.make_label("分级开市：粮木石草与铁矿石须有市场；金属·工具·武器与魔晶原石须交易所 1 级，宝石 2 级，魔材 3 级。购入魔材另需法师塔或炼金室，每级每月限购 %d。" % GameConstants.MAGIC_BUY_QUOTA_PER_LEVEL, 10, IronTheme.INK_MUTED, false, true))
 
 	var grid := GridContainer.new()
 	grid.columns = 7
@@ -754,4 +754,61 @@ func _build_market_section(gold: int) -> PanelContainer:
 			IronTheme.style_button(b, "moss" if mode == "buy" else "default", true)
 			b.pressed.connect(func() -> void: action_requested.emit({"type": "MARKET_TRADE", "resource": res_key, "mode": mode, "amount": amt}))
 			grid.add_child(b)
+
+	var auto_preview := EconomyEngine.preview_auto_trades(_state)
+	var auto_items: Array = auto_preview.items
+	var est_gold := int(auto_preview.estGoldDelta)
+	var auto_hdr := HBoxContainer.new()
+	auto_hdr.add_theme_constant_override("separation", 8)
+	auto_hdr.add_child(IronTheme.make_label("每月自动贸易", 12, IronTheme.BRONZE_BRIGHT, true))
+	var badge_txt := ("预计月净金 %+d · %d 项委托" % [est_gold, auto_items.size()]) if not auto_items.is_empty() else "未设常驻委托"
+	auto_hdr.add_child(IronTheme.make_badge(badge_txt, "bronze" if not auto_items.is_empty() else "default"))
+	body.add_child(auto_hdr)
+	body.add_child(IronTheme.make_label("月末按当时市场实时行情自动执行；国库不足时跳过买入，库存不足时按现有库存卖出。", 10, IronTheme.INK_MUTED, false, true))
+
+	var orders_var: Variant = _state.get("autoTrades", {})
+	var orders: Dictionary = orders_var if orders_var is Dictionary else {}
+	var auto_grid := GridContainer.new()
+	auto_grid.columns = 9
+	auto_grid.add_theme_constant_override("h_separation", 4)
+	auto_grid.add_theme_constant_override("v_separation", 4)
+	body.add_child(auto_grid)
+	for ah in ["物资", "当前委托", "", "", "", "", "", "", ""]:
+		auto_grid.add_child(IronTheme.make_label(ah, 10, IronTheme.INK_MUTED))
+
+	for res_key in TRADABLE_RESOURCES:
+		var ov: Variant = orders.get(res_key, null)
+		var cur_mode := str((ov as Dictionary).get("mode", "")) if ov is Dictionary else ""
+		var cur_amt := int((ov as Dictionary).get("amount", 0)) if ov is Dictionary else 0
+		var anl := IronTheme.make_label(IronTheme.res_name(res_key), 11, IronTheme.INK_PRIMARY, true)
+		anl.custom_minimum_size = Vector2(54 if _is_narrow else 66, 0)
+		auto_grid.add_child(anl)
+		var order_txt := "无"
+		if cur_mode == "buy" and cur_amt > 0:
+			order_txt = "买 %d/月" % cur_amt
+		elif cur_mode == "sell" and cur_amt > 0:
+			order_txt = "卖 %d/月" % cur_amt
+		var aol := IronTheme.make_label(order_txt, 11, IronTheme.MOSS_BRIGHT if cur_mode == "buy" else (IronTheme.STEEL_BRIGHT if cur_mode == "sell" else IronTheme.INK_MUTED))
+		aol.custom_minimum_size = Vector2(54 if _is_narrow else 64, 0)
+		auto_grid.add_child(aol)
+
+		var b_stop := Button.new()
+		b_stop.text = "停"
+		b_stop.disabled = cur_amt <= 0
+		IronTheme.style_button(b_stop, "ghost", true)
+		b_stop.pressed.connect(func() -> void: action_requested.emit({"type": "SET_AUTO_TRADE", "resource": res_key, "mode": "none", "amount": 0}))
+		auto_grid.add_child(b_stop)
+
+		for spec in [["buy", 10], ["buy", 25], ["buy", 50], ["sell", 10], ["sell", 25], ["sell", 50]]:
+			var amode := str(spec[0])
+			var aamt := int(spec[1])
+			var access := EconomyEngine.get_market_trade_access(_state, res_key, amode)
+			var ab := Button.new()
+			ab.text = ("买%d" if amode == "buy" else "卖%d") % aamt
+			ab.disabled = not bool(access.get("ok", false))
+			ab.tooltip_text = str(access.get("reason", "")) if ab.disabled else ("设定每月自动%s %d 单位" % ["购入" if amode == "buy" else "售出", aamt])
+			var is_active := cur_mode == amode and cur_amt == aamt
+			IronTheme.style_button(ab, ("moss" if amode == "buy" else "steel") if is_active else "ghost", true)
+			ab.pressed.connect(func() -> void: action_requested.emit({"type": "SET_AUTO_TRADE", "resource": res_key, "mode": amode, "amount": aamt}))
+			auto_grid.add_child(ab)
 	return sec["panel"]

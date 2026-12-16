@@ -34,6 +34,14 @@ const AIR_UNIT_TYPES: Array = ["griffin_rider", "steam_airship"]
 const AIR_SUPERIORITY_BONUS: float = 0.10
 const AIRSHIP_SIEGE_BREAK_MAX: float = 0.35
 
+const WORLD_SIZE_ORDER: Array = ["small", "medium", "large", "huge"]
+const WORLD_SIZE_DEFS: Dictionary = {
+	"small":  {"id": "small",  "name": "小型", "cols": 22, "rows": 24, "factions": 6,  "islands": 1, "desc": "22×24 · 6 势力 · 紧凑快节奏"},
+	"medium": {"id": "medium", "name": "中型", "cols": 30, "rows": 34, "factions": 8,  "islands": 2, "desc": "30×34 · 8 势力 · 标准均衡格局"},
+	"large":  {"id": "large",  "name": "大型", "cols": 38, "rows": 42, "factions": 10, "islands": 2, "desc": "38×42 · 10 势力 · 完整双陆列强"},
+	"huge":   {"id": "huge",   "name": "超大", "cols": 46, "rows": 50, "factions": 12, "islands": 3, "desc": "46×50 · 12 势力 · 史诗广袤疆域"},
+}
+
 const STAGE_ORDER: Array = [
 	"manor_lord",
 	"regional_lord",
@@ -120,7 +128,7 @@ const MARKET_ACCESS_TIERS: Dictionary = {
 	"stone": 0,
 	"herbs": 0,
 	"ironOre": 0,
-	"manaCrystal": 2,
+	"manaCrystal": 1,
 	"metal": 1,
 	"tools": 1,
 	"weapons": 1,
@@ -185,6 +193,17 @@ const FORCED_MARCH_MIN_ORG: int = 20
 const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30
 const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20
 
+# 部队补给区维护倍率（仅作用于金币与粮食，魔材维持 1.0）
+const UPKEEP_SUPPLY_DOMESTIC_MULT: float = 0.80
+const UPKEEP_SUPPLY_FRONTIER_MULT: float = 1.00
+const UPKEEP_SUPPLY_FOREIGN_MULT: float = 1.40
+
+# 国内官道与内线机动
+const ROAD_BUILD_COST: Dictionary = {"gold": 20, "stone": 12, "wood": 6}
+const ROAD_CONTROL_BONUS: int = 12
+const DOMESTIC_MOVE_BONUS: int = 1
+const ROAD_MOVE_BONUS: int = 2
+
 const FLEET_EMBARK_COST: Dictionary = {"gold": 20, "wood": 12}
 const PORT_TRANSFER_GOLD_COST: int = 10
 const AMPHIBIOUS_ATTACK_PENALTY: float = 0.10
@@ -207,8 +226,8 @@ const _BASE_BUILDING_DEFS: Dictionary = {
 	"smelter": {"type":"smelter","category":"industry","name":"冶炼厂","cost":{"gold":38,"wood":10,"stone":18},"produces":{"metal":5},"shortEffect":"铁矿石与木炭冶炼金属","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":3,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"ironOre":10,"wood":5}},
 	"forge": {"type":"forge","category":"industry","name":"锻造厂","cost":{"gold":40,"wood":12,"stone":16,"metal":6},"produces":{"weapons":6},"shortEffect":"金属锻造武器","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"metal":5}},
 	"workshop": {"type":"workshop","category":"industry","name":"工坊","cost":{"gold":32,"wood":14,"stone":6,"metal":4},"produces":{"tools":5},"shortEffect":"木材与金属制工具","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"wood":5,"metal":3}},
-	"alchemy_lab": {"type":"alchemy_lab","category":"industry","name":"炼金室","cost":{"gold":50,"wood":10,"stone":10,"magicMaterials":4,"herbs":6},"produces":{"gold":28},"shortEffect":"炼药获金，恢复士气、增强魔能","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"herbs":4,"magicMaterials":2}},
-	"mana_refinery": {"type":"mana_refinery","category":"industry","name":"魔能精炼坊","cost":{"gold":60,"wood":10,"stone":16,"manaCrystal":6},"produces":{"magicMaterials":3},"shortEffect":"魔晶原石与草药精炼魔材","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredBuilding":"alchemy_lab","consumes":{"manaCrystal":6,"herbs":3}},
+	"alchemy_lab": {"type":"alchemy_lab","category":"industry","name":"炼金室","cost":{"gold":50,"wood":10,"stone":10,"magicMaterials":4,"herbs":6},"produces":{"gold":28},"shortEffect":"炼药获金，恢复士气、增强魔能","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","consumes":{"herbs":4,"magicMaterials":2}},
+	"mana_refinery": {"type":"mana_refinery","category":"industry","name":"魔能精炼坊","cost":{"gold":60,"wood":10,"stone":16,"manaCrystal":6},"produces":{"magicMaterials":3},"shortEffect":"魔晶原石与草药精炼魔材","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"manaCrystal":6,"herbs":3}},
 	"housing": {"type":"housing","category":"civic","name":"民居","cost":{"gold":16,"wood":10,"stone":6},"produces":{},"shortEffect":"每月增员5/9/14，扩容40/75/120","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":1,"popCapBonus":40,"popGrowthPerMonth":5,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"tavern": {"type":"tavern","category":"civic","name":"酒馆","cost":{"gold":28,"wood":14,"stone":6},"produces":{"gold":10},"shortEffect":"延揽人才","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"出售宝石商品","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
@@ -377,6 +396,36 @@ const VASSAL_DEMAND_OPINION: int = 50
 const VASSAL_DEMAND_POWER_RATIO: float = 1.5
 const VASSAL_START_LOYALTY: int = 50
 const VASSAL_START_TRIBUTE: int = 20
+const VASSAL_GOLD_TRIBUTE_RATES: Dictionary = {
+	"exempt": {"label": "免税", "mult": 0.0, "loyaltyDelta": 2, "strictness": -2},
+	"light": {"label": "轻税", "mult": 0.5, "loyaltyDelta": 1, "strictness": -1},
+	"normal": {"label": "常税", "mult": 1.0, "loyaltyDelta": 0, "strictness": 0},
+	"heavy": {"label": "重税", "mult": 1.6, "loyaltyDelta": -2, "strictness": 2},
+}
+const VASSAL_TRIBUTE_RATES: Dictionary = {
+	"none": {"label": "免征", "ratio": 0.0, "loyaltyDelta": 0, "strictness": 0},
+	"light": {"label": "轻征", "ratio": 0.25, "loyaltyDelta": -1, "strictness": 1},
+	"heavy": {"label": "重征", "ratio": 0.50, "loyaltyDelta": -3, "strictness": 3},
+}
+const VASSAL_MILITARY_OBLIGATIONS: Dictionary = {
+	"exempt": {"label": "免役", "loyaltyDelta": 1, "strictness": -1, "joinWars": false, "levyCount": 0, "levyLoyaltyCost": 0, "levyMinLoyalty": 100},
+	"standard": {"label": "常役", "loyaltyDelta": 0, "strictness": 0, "joinWars": true, "levyCount": 20, "levyLoyaltyCost": 15, "levyMinLoyalty": 30},
+	"strict": {"label": "严役", "loyaltyDelta": -2, "strictness": 2, "joinWars": true, "levyCount": 35, "levyLoyaltyCost": 10, "levyMinLoyalty": 20},
+}
+const VASSAL_AUTONOMY_LEVELS: Dictionary = {
+	"charter": {"label": "高度自治", "loyaltyDelta": 2, "opinionDelta": 1, "strictness": -2, "allowIntegrate": false, "integrateMinLoyalty": 100, "integrateGold": 200},
+	"standard": {"label": "常规统辖", "loyaltyDelta": 0, "opinionDelta": 0, "strictness": 0, "allowIntegrate": true, "integrateMinLoyalty": 80, "integrateGold": 200},
+	"centralized": {"label": "强力集权", "loyaltyDelta": -2, "opinionDelta": -1, "strictness": 2, "allowIntegrate": true, "integrateMinLoyalty": 65, "integrateGold": 150},
+}
+const VASSAL_RESOURCE_FOCUS_KEYS: Array = ["all", "food", "wood", "stone", "iron", "magicMaterials"]
+const VASSAL_BASE_RESOURCE_POOL: Dictionary = {
+	"tribe": {"food": 4, "wood": 3, "stone": 1, "iron": 1, "magicMaterials": 0},
+	"lord": {"food": 4, "wood": 3, "stone": 2, "iron": 1, "magicMaterials": 0},
+	"duchy": {"food": 6, "wood": 5, "stone": 3, "iron": 2, "magicMaterials": 1},
+	"kingdom": {"food": 8, "wood": 6, "stone": 4, "iron": 3, "magicMaterials": 1},
+	"empire": {"food": 10, "wood": 8, "stone": 5, "iron": 4, "magicMaterials": 2},
+}
+const AUTO_TRADE_MAX_AMOUNT: int = 100
 
 # 民怨与叛乱：低控制力地块累积民怨，满值时连片地块起事成为新势力并发动独立战争
 const UNREST_WARNING: int = 60
@@ -410,6 +459,11 @@ const SEATS: Array = [
 	["isles","安纳拉海商","海商","#298e96","goblin","tribe","金帆","mercantile",24,13],
 	["iron_crown","铁冕帝国","铁冕","#b83b2a","human","empire","奥古斯都","expansionist",20,6],
 	["aurelia","辉金帝国","辉金","#d49b2a","human","empire","塞勒涅","diplomatic",16,30]
+]
+
+const EXTRA_SEATS: Array = [
+	["frost_clan","霜刃部族","霜刃","#5a87a8","giant","tribe","斯卡德","expansionist",0,0],
+	["sand_league","炽沙商盟","炽沙","#c78636","goblin","duchy","萨利姆","mercantile",0,0],
 ]
 
 const STOCK_ORDER: Array = [
@@ -538,6 +592,37 @@ static func empty_units() -> Dictionary:
 	var units = {}
 	for k in UNIT_TYPES: units[k] = 0
 	return units
+
+static func default_vassal_contract() -> Dictionary:
+	return {
+		"goldTribute": "normal",
+		"resourceTribute": "none",
+		"resourceFocus": "all",
+		"militaryObligation": "standard",
+		"autonomy": "standard",
+	}
+
+static func sanitize_vassal_contract(raw: Variant) -> Dictionary:
+	var out := default_vassal_contract()
+	if not (raw is Dictionary):
+		return out
+	var d: Dictionary = raw
+	var gt := str(d.get("goldTribute", "normal"))
+	if VASSAL_GOLD_TRIBUTE_RATES.has(gt):
+		out["goldTribute"] = gt
+	var rt := str(d.get("resourceTribute", "none"))
+	if VASSAL_TRIBUTE_RATES.has(rt):
+		out["resourceTribute"] = rt
+	var rf := str(d.get("resourceFocus", "all"))
+	if VASSAL_RESOURCE_FOCUS_KEYS.has(rf):
+		out["resourceFocus"] = rf
+	var mo := str(d.get("militaryObligation", "standard"))
+	if VASSAL_MILITARY_OBLIGATIONS.has(mo):
+		out["militaryObligation"] = mo
+	var au := str(d.get("autonomy", "standard"))
+	if VASSAL_AUTONOMY_LEVELS.has(au):
+		out["autonomy"] = au
+	return out
 
 # 按种族取兵种定义：有种族变体时返回合并后的副本，否则返回 UNIT_DEFS 原条目（只读）；未知兵种返回空字典
 static func unit_def(unit_type: String, race: String = "") -> Dictionary:

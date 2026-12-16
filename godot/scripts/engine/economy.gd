@@ -720,18 +720,17 @@ static func ledger(s,bonuses):
 	var tax_def: Dictionary = C.TAX_LEVELS.get(tax_lv, C.TAX_LEVELS.normal)
 	var attitude := get_subject_attitude(int(round(float(s.population.get("order", 75)))))
 	var has_active_war := false
-	var trib_raw := 0.0
 	for f in s.factions:
 		if not f.alive: continue
 		if f.atWarWithPlayer:
 			has_active_war = true
-			continue
-		if f.isVassalOfPlayer: trib_raw += float(f.tributeGold)*(1.4 if decree == "vassal_levy" else 1.0)
+			break
+	var vassal_trib := compute_vassal_resource_tribute(s)
 	var war_tax_active := bool(tax_pol.get("warTax", false)) and has_active_war
 	var gold_tax_mult := float(tax_def.taxMult) * float(attitude.taxEff)
 	var trade_info := compute_trade_pact_details(s)
 	var trade_g := int(trade_info.total)
-	var trib_g := roundi(trib_raw)
+	var trib_g := int(vassal_trib.goldTotal)
 	var terr_g := roundi(float(bonuses.get("territoryGold", 0.0)) * gold_tax_mult)
 	var bldg_g := roundi(float(bonuses.get("buildingGold", 0.0)) * gold_tax_mult)
 	var ind_g := roundi(float(bonuses.get("industryGold", 0.0)))
@@ -760,8 +759,9 @@ static func ledger(s,bonuses):
 		if sc_var is Dictionary:
 			army_up += int((sc_var as Dictionary).get("upkeepGold", C.SCOUT_UPKEEP_GOLD))
 	var bldg_up := int(bonuses.get("buildingUpkeepGold", int(costs.gold)))
+	var vassal_res: Dictionary = vassal_trib.total
 	for k in C.RESOURCE_KEYS:
-		income[k] = roundi(income[k])
+		income[k] = roundi(income[k]) + int(vassal_res.get(k, 0))
 	income["gold"] = terr_g + bldg_g + ind_g + trade_g + trib_g + war_tax_g + div_g + comp_g
 	costs["gold"] = bldg_up + off_up + army_up + admin_up
 	var net = {}
@@ -818,6 +818,113 @@ static func ledger(s,bonuses):
 		"influence":TR.influence_breakdown(s),
 		"capacity":cap_info,
 		"lowControlHexes":low_control,
+		"vassalResources":vassal_res,
 		"goldBreakdown":gold_breakdown,
 		"actionsTaken":s.turnActions.duplicate(),"worldChanges":[],
 		"eventSummaries":s.turnActions.filter(func(a): return a.begins_with("事件：")),"alerts":alerts}
+
+
+static func get_vassal_resource_pool(s: Dictionary, f: Dictionary) -> Dictionary:
+	var tier := str(f.get("tier", "lord"))
+	var base: Dictionary = C.VASSAL_BASE_RESOURCE_POOL.get(tier, C.VASSAL_BASE_RESOURCE_POOL.lord)
+	var pool := {
+		"food": float(base.get("food", 0)),
+		"wood": float(base.get("wood", 0)),
+		"stone": float(base.get("stone", 0)),
+		"iron": float(base.get("iron", 0)),
+		"magicMaterials": float(base.get("magicMaterials", 0)),
+	}
+	var fid := str(f.get("id", ""))
+	for h_var in s.get("hexes", []):
+		if not (h_var is Dictionary):
+			continue
+		var h: Dictionary = h_var
+		if str(h.get("ownerId", "")) != fid or h.get("occupierId", null) != null:
+			continue
+		var ny: Dictionary = (C.NODE_YIELDS.get(str(h.get("nodeType", "empty")), {}) as Dictionary).get("yield", {})
+		for k in ["food", "wood", "stone", "iron", "magicMaterials"]:
+			pool[k] = float(pool[k]) + float(ny.get(k, 0))
+		pool["iron"] = float(pool["iron"]) + float(ny.get("ironOre", 0)) * 0.5
+		pool["magicMaterials"] = float(pool["magicMaterials"]) + float(ny.get("manaCrystal", 0)) * 0.5
+	return {
+		"food": roundi(float(pool["food"])),
+		"wood": roundi(float(pool["wood"])),
+		"stone": roundi(float(pool["stone"])),
+		"iron": roundi(float(pool["iron"])),
+		"magicMaterials": roundi(float(pool["magicMaterials"])),
+	}
+
+
+static func compute_vassal_tribute_for(s: Dictionary, f: Dictionary) -> Dictionary:
+	var contract := C.sanitize_vassal_contract(f.get("vassalContract", null))
+	var decree := str((s.get("empire", {}) as Dictionary).get("activeDecree", ""))
+	var decree_mult := 1.4 if decree == "vassal_levy" else 1.0
+	var gold_def: Dictionary = C.VASSAL_GOLD_TRIBUTE_RATES.get(str(contract.goldTribute), C.VASSAL_GOLD_TRIBUTE_RATES.normal)
+	var gold := roundi(float(f.get("tributeGold", 0)) * float(gold_def.mult) * decree_mult)
+	var res_def: Dictionary = C.VASSAL_TRIBUTE_RATES.get(str(contract.resourceTribute), C.VASSAL_TRIBUTE_RATES.none)
+	var ratio := float(res_def.ratio)
+	var focus := str(contract.resourceFocus)
+	var pool := get_vassal_resource_pool(s, f)
+	var resources := {"food": 0, "wood": 0, "stone": 0, "iron": 0, "magicMaterials": 0}
+	if ratio > 0.0:
+		if focus == "all":
+			for k in ["food", "wood", "stone", "iron", "magicMaterials"]:
+				resources[k] = roundi(float(pool.get(k, 0)) * ratio * decree_mult)
+		elif resources.has(focus):
+			resources[focus] = roundi(float(pool.get(focus, 0)) * ratio * 2.0 * decree_mult)
+	return {"gold": gold, "resources": resources, "pool": pool, "contract": contract}
+
+
+static func compute_vassal_resource_tribute(s: Dictionary) -> Dictionary:
+	var total := {"food": 0, "wood": 0, "stone": 0, "iron": 0, "magicMaterials": 0}
+	var gold_total := 0
+	var items: Array = []
+	for f_var in s.get("factions", []):
+		if not (f_var is Dictionary):
+			continue
+		var f: Dictionary = f_var
+		if not bool(f.get("alive", false)) or bool(f.get("atWarWithPlayer", false)) or not bool(f.get("isVassalOfPlayer", false)):
+			continue
+		var t := compute_vassal_tribute_for(s, f)
+		gold_total += int(t.gold)
+		var res: Dictionary = t.resources
+		for k in ["food", "wood", "stone", "iron", "magicMaterials"]:
+			total[k] = int(total[k]) + int(res.get(k, 0))
+		items.append({
+			"factionId": str(f.get("id", "")),
+			"name": str(f.get("name", "")),
+			"gold": int(t.gold),
+			"resources": res,
+			"contract": t.contract,
+		})
+	return {"total": total, "goldTotal": gold_total, "items": items}
+
+
+static func preview_auto_trades(s: Dictionary) -> Dictionary:
+	var orders_var: Variant = s.get("autoTrades", {})
+	var orders: Dictionary = orders_var if orders_var is Dictionary else {}
+	var items: Array = []
+	var est_gold := 0
+	for res_key in C.TRADABLE_RESOURCES:
+		var order_var: Variant = orders.get(res_key, null)
+		if not (order_var is Dictionary):
+			continue
+		var order: Dictionary = order_var
+		var mode := str(order.get("mode", ""))
+		var amt := int(order.get("amount", 0))
+		if mode not in ["buy", "sell"] or amt <= 0:
+			continue
+		var access := get_market_trade_access(s, res_key, mode)
+		var q := quote_market_trade(s, res_key, mode, amt)
+		var gold := int(q.get("totalGold", 0)) if bool(q.get("ok", false)) else 0
+		if bool(access.get("ok", false)):
+			est_gold += (-gold if mode == "buy" else gold)
+		items.append({
+			"resource": res_key,
+			"mode": mode,
+			"amount": amt,
+			"estGold": gold,
+			"ok": bool(access.get("ok", false)),
+			"reason": str(access.get("reason", "")),
+		})
+	return {"items": items, "estGoldDelta": est_gold}

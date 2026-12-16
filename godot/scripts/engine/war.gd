@@ -70,6 +70,8 @@ static func side_ids(s: Dictionary, war: Dictionary, side: String) -> Array:
 	if lead == "player":
 		for f in s.factions:
 			if bool(f.get("alive", false)) and bool(f.get("isVassalOfPlayer", false)) and str(f.id) != other:
+				if str(vassal_contract_of(f).get("militaryObligation", "standard")) == "exempt":
+					continue
 				ids.append(str(f.id))
 	return ids
 
@@ -385,6 +387,7 @@ static func _make_vassal(f: Dictionary) -> void:
 	f.contacted = true
 	f.vassalLoyalty = C.VASSAL_START_LOYALTY
 	f.tributeGold = C.VASSAL_START_TRIBUTE
+	f["vassalContract"] = C.default_vassal_contract()
 
 
 static func _pay_reparations(s: Dictionary, payer: String, payee: String) -> int:
@@ -677,6 +680,70 @@ static func step_wars_month(s: Dictionary, roll_fn: Callable) -> Dictionary:
 
 # —— 附庸 ——
 
+static func vassal_contract_of(f: Dictionary) -> Dictionary:
+	return C.sanitize_vassal_contract(f.get("vassalContract", null))
+
+
+static func vassal_contract_summary(f: Dictionary) -> Dictionary:
+	var contract := vassal_contract_of(f)
+	var gold_def: Dictionary = C.VASSAL_GOLD_TRIBUTE_RATES.get(str(contract.goldTribute), C.VASSAL_GOLD_TRIBUTE_RATES.normal)
+	var res_def: Dictionary = C.VASSAL_TRIBUTE_RATES.get(str(contract.resourceTribute), C.VASSAL_TRIBUTE_RATES.none)
+	var mil_def: Dictionary = C.VASSAL_MILITARY_OBLIGATIONS.get(str(contract.militaryObligation), C.VASSAL_MILITARY_OBLIGATIONS.standard)
+	var auto_def: Dictionary = C.VASSAL_AUTONOMY_LEVELS.get(str(contract.autonomy), C.VASSAL_AUTONOMY_LEVELS.standard)
+	var loyalty_delta := int(gold_def.loyaltyDelta) + int(res_def.loyaltyDelta) + int(mil_def.loyaltyDelta) + int(auto_def.loyaltyDelta)
+	var opinion_delta := int(auto_def.opinionDelta)
+	var strictness := int(gold_def.strictness) + int(res_def.strictness) + int(mil_def.strictness) + int(auto_def.strictness)
+	var stance := "均衡"
+	if strictness <= -2:
+		stance = "宽松怀柔"
+	elif strictness == -1:
+		stance = "温和"
+	elif strictness <= 3 and strictness > 0:
+		stance = "严厉"
+	elif strictness >= 4:
+		stance = "苛酷高压"
+	return {
+		"contract": contract,
+		"goldDef": gold_def,
+		"resDef": res_def,
+		"milDef": mil_def,
+		"autoDef": auto_def,
+		"goldMult": float(gold_def.mult),
+		"loyaltyDelta": loyalty_delta,
+		"opinionDelta": opinion_delta,
+		"strictness": strictness,
+		"stanceLabel": stance,
+	}
+
+
+static func vassal_monthly_loyalty_delta(s: Dictionary, f: Dictionary) -> Dictionary:
+	var mine := power_of(s, "player")
+	var power_d := 0
+	if mine >= int(f.powerRating) * C.VASSAL_DEMAND_POWER_RATIO:
+		power_d = 1
+	elif mine < int(f.powerRating):
+		power_d = -1
+	var opinion_d := 0
+	if int(f.opinion) < 0:
+		opinion_d = -1
+	elif int(f.opinion) >= 40:
+		opinion_d = 1
+	var csum := vassal_contract_summary(f)
+	var contract_d := int(csum.loyaltyDelta)
+	var decree_d := -2 if str((s.get("empire", {}) as Dictionary).get("activeDecree", "")) == "vassal_levy" else 0
+	var tax_pol: Variant = s.get("taxPolicy", {})
+	var tax_lv := str((tax_pol as Dictionary).get("level", "normal")) if tax_pol is Dictionary else "normal"
+	var tax_d := -1 if tax_lv == "extortion" else 0
+	return {
+		"power": power_d,
+		"opinion": opinion_d,
+		"contract": contract_d,
+		"decree": decree_d,
+		"tax": tax_d,
+		"total": power_d + opinion_d + contract_d + decree_d + tax_d,
+	}
+
+
 static func start_independence(s: Dictionary, f: Dictionary, overlord: String) -> Dictionary:
 	f.isVassalOfPlayer = false
 	f.hasAlliance = false
@@ -685,6 +752,7 @@ static func start_independence(s: Dictionary, f: Dictionary, overlord: String) -
 	f.nonAggressionMonths = 0
 	f.discovered = true
 	f.tributeGold = 0
+	f["vassalContract"] = C.default_vassal_contract()
 	return start_war(s, str(f.id), overlord, {"kind": "independence", "hexIds": []}, 0)
 
 
@@ -703,6 +771,10 @@ static func step_vassals_month(s: Dictionary) -> Array:
 			d -= 1
 		elif int(f.opinion) >= 40:
 			d += 1
+		var csum := vassal_contract_summary(f)
+		d += int(csum.loyaltyDelta)
+		if int(csum.opinionDelta) != 0:
+			f.opinion = clampi(int(f.opinion) + int(csum.opinionDelta), -100, 100)
 		f.vassalLoyalty = clampi(int(f.vassalLoyalty) + d, 0, 100)
 		if int(f.vassalLoyalty) <= 0:
 			start_independence(s, f, "player")
@@ -744,7 +816,7 @@ static func spawn_rebels(s: Dictionary, overlord: String, hex_ids: Array) -> Dic
 		"race": race, "tier": "lord", "leaderName": region + "义军首领", "personality": "defensive", "capitalHexId": str(hex_ids[0]),
 		"alive": true, "opinion": -50, "atWarWithPlayer": false, "hasTradePact": false, "hasAlliance": false, "isVassalOfPlayer": false,
 		"discovered": true, "contacted": true, "hasScoutTransit": false, "nonAggressionMonths": 0,
-		"vassalLoyalty": 0, "tributeGold": 0, "treasury": 60, "powerRating": 0, "lastMoveNote": "揭竿而起",
+		"vassalLoyalty": 0, "tributeGold": 0, "vassalContract": C.default_vassal_contract(), "treasury": 60, "powerRating": 0, "lastMoveNote": "揭竿而起",
 		"influence": 0, "isRebel": true, "rebelOf": overlord, "relation": "hostile"}
 	for hid in hex_ids:
 		var h := C.lookup(s.hexes, str(hid))

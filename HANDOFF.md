@@ -156,13 +156,20 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.6.3）
+## 7. 本版技术记录（0.7.0）
+
+- **魔法线收紧**：`constants.gd` 新增魔兽苑 `griffin_aerie`（狮鹫前置），`MARKET_ACCESS_TIERS` 按市场 / 交易所 1~3 级分级开放物资商栈，`MAGIC_BUY_BUILDINGS` 限定法师塔或炼金室按等级每月限购魔材，存档新增 `magicPurchasedThisMonth`。
+- **疆域治理**：新增 `TerritoryEngine`（`territory.gd`）：独立影响力收支、`BUILD_OUTPOST` 哨站占地、帝国容量与超额惩罚、每格 `control` 控制力（产出系数 `0.3 + 0.7 × control / 100`）、地方长官自地方领主开放；NPC 改为按性格打分并走同一哨站规则扩张。
+- **战争目标与附庸叛乱**：新增 `WarEngine`（`war.gd`）与 `FABRICATE_CLAIM` / `PRESS_CLAIM` / `PEACE_DEAL` / `PACIFY_UNREST`（共 41 种指令）；`GameState.version` 升至 `3`，新增 `wars`、`claims`、地块 `occupierId` 与 `unrest`，v2 旧档的交战状态迁移为「索要赔款」战争；`atWarWithPlayer` 改由 `wars` 派生同步，NPC 只与交战方作战；叛乱势力以 `rebel-<回合>-<序号>` 动态生成。
+- **测试**：回归测试新增疆域治理与战争目标套件，120 月回放基线随规则更新。
+
+## 8. 历史技术记录（0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.6.3
 
 - **窄屏响应式布局**：`user_settings.gd` 设置窗口最小尺寸钳制；`top_bar.gd` 与 `main.gd` 支持右栏折叠及三档断点重排；`military_panel.gd`、`territory_panel.gd`、`exchange_panel.gd`、`empire_panel.gd`、`hex_map_view.gd`、`modals.gd` 启用横向滚动与弹窗尺寸钳制。
 - **封臣文字互动**：新增 `CharacterInteractions` 与 `CHARACTER_INTERACT`（`talk`/`gift`/`mission`/`heal`/`dismiss`），采用惰性字段初始化以保持既定重放哈希，覆盖彩蛋角色专属能力与双人羁绊。
 - **酒馆斥候与特使外交**：`constants.gd`、`hex_map.gd`、`factions.gd`、`economy.gd`、`turn_engine.gd` 实现 `CREATE_SCOUT`/`DISBAND_SCOUT`/`MOVE_SCOUT`、势力发现解锁外交、种族好感矩阵、特使上限与下月结算、过境/换图/互不侵犯条约及赔款议和。
-
-## 8. 历史技术记录（0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.6.1
 

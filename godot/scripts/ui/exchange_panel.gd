@@ -22,54 +22,14 @@ const TOXIC_SLOGANS: Array[String] = [
 ]
 
 
-class ClerkPortrait extends Control:
-	var mood: String = "happy"
+const LUMI_PORTRAIT_PATHS: Dictionary = {
+	"happy": "res://assets/portraits/lumi_happy.png",
+	"despair": "res://assets/portraits/lumi_despair.png",
+	"tired": "res://assets/portraits/lumi_tired.png",
+}
 
-	func _init() -> void:
-		custom_minimum_size = Vector2(48, 48)
-		size_flags_vertical = Control.SIZE_SHRINK_CENTER
-
-	func _draw() -> void:
-		var bg := Color("#231c18") if mood == "happy" else Color("#181c22")
-		var bd := IronTheme.BRONZE_BORDER if mood == "happy" else IronTheme.STEEL_BORDER
-		draw_rect(Rect2(Vector2.ZERO, size), bg, true)
-		draw_rect(Rect2(Vector2.ZERO, size), bd, false, 1.5)
-		var c := size * 0.5
-		# 头发后景与刘海
-		var hair_col := Color("#8b5a3c") if mood == "happy" else Color("#5a4d4c")
-		draw_circle(c + Vector2(0, -1), 16.0, hair_col)
-		# 脸庞
-		var skin_col := Color("#f0d3ba") if mood != "despair" else Color("#cfc5c0")
-		draw_circle(c + Vector2(0, 2), 12.5, skin_col)
-		# 刘海遮额
-		draw_arc(c + Vector2(0, -3), 13.0, PI * 1.12, PI * 1.88, 10, hair_col, 6.0, true)
-
-		if mood == "despair":
-			# 额头阴影斜线
-			for sx in [-6.0, -2.0, 2.0, 6.0]:
-				draw_line(c + Vector2(sx, -8), c + Vector2(sx - 2, -2), Color(0.16, 0.16, 0.22, 0.65), 1.2, true)
-			# 失去高光的空洞眼瞳
-			draw_circle(c + Vector2(-4.5, 1.5), 2.5, Color("#242228"))
-			draw_circle(c + Vector2(4.5, 1.5), 2.5, Color("#242228"))
-			# 颤抖嘴型 + 冷汗
-			draw_line(c + Vector2(-4, 8), c + Vector2(0, 7), Color("#3b2c2a"), 1.3, true)
-			draw_line(c + Vector2(0, 7), c + Vector2(4, 8.5), Color("#3b2c2a"), 1.3, true)
-			draw_circle(c + Vector2(10, -2), 1.8, Color("#74c7ec"))
-		elif mood == "tired":
-			# 深夜黑眼圈与半睁眼
-			draw_arc(c + Vector2(-4.5, 3.0), 3.0, 0.0, PI, 6, Color(0.32, 0.28, 0.42, 0.7), 1.6, true)
-			draw_arc(c + Vector2(4.5, 3.0), 3.0, 0.0, PI, 6, Color(0.32, 0.28, 0.42, 0.7), 1.6, true)
-			draw_line(c + Vector2(-7, 1.5), c + Vector2(-2, 1.5), Color("#2c221e"), 1.8, true)
-			draw_line(c + Vector2(2, 1.5), c + Vector2(7, 1.5), Color("#2c221e"), 1.8, true)
-			draw_line(c + Vector2(-2.5, 8), c + Vector2(2.5, 8), Color("#4a332d"), 1.2, true)
-		else:
-			# 元气高光眼瞳 + 微笑
-			draw_circle(c + Vector2(-4.5, 1.5), 2.5, Color("#3a241b"))
-			draw_circle(c + Vector2(4.5, 1.5), 2.5, Color("#3a241b"))
-			draw_circle(c + Vector2(-5.2, 0.8), 0.9, Color.WHITE)
-			draw_circle(c + Vector2(3.8, 0.8), 0.9, Color.WHITE)
-			draw_arc(c + Vector2(0, 5.5), 3.5, 0.2, PI - 0.2, 8, Color("#9c493b"), 1.4, true)
-
+var _lumi_tex_cache: Dictionary = {}
+var _clerk_portrait_expanded: bool = false
 
 var _state: Dictionary = {}
 var _selected_stock: String = ""
@@ -207,6 +167,18 @@ func _rebuild() -> void:
 	_content.add_child(_build_market_section(gold))
 
 
+func _load_lumi_texture(mood: String) -> Texture2D:
+	if _lumi_tex_cache.has(mood):
+		return _lumi_tex_cache[mood] as Texture2D
+	var path := str(LUMI_PORTRAIT_PATHS.get(mood, LUMI_PORTRAIT_PATHS["happy"]))
+	if ResourceLoader.exists(path):
+		var tex := ResourceLoader.load(path) as Texture2D
+		if tex != null:
+			_lumi_tex_cache[mood] = tex
+			return tex
+	return null
+
+
 func _build_clerk_card() -> PanelContainer:
 	var total_cost := 0
 	var total_val := 0
@@ -257,20 +229,41 @@ func _build_clerk_card() -> PanelContainer:
 	card.add_child(v)
 
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 10)
+	top.add_theme_constant_override("separation", 12)
 	v.add_child(top)
-	var portrait := ClerkPortrait.new()
-	portrait.mood = mood
-	top.add_child(portrait)
+	var portrait_px := 220 if _clerk_portrait_expanded else 96
+	var frame_bd := IronTheme.RUST_BRIGHT if mood == "despair" else (Color("#5ad2e6") if mood == "happy" else IronTheme.STEEL_BORDER)
+	var frame := PanelContainer.new()
+	frame.custom_minimum_size = Vector2(portrait_px, portrait_px)
+	frame.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	frame.add_theme_stylebox_override("panel", IronTheme.make_box(Color("#12161d"), frame_bd, 4, 2, 2, 2))
+	var tex_rect := TextureRect.new()
+	tex_rect.custom_minimum_size = Vector2(portrait_px - 6, portrait_px - 6)
+	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	tex_rect.texture = _load_lumi_texture(mood)
+	frame.add_child(tex_rect)
+	top.add_child(frame)
 
 	var text_col := VBoxContainer.new()
 	text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	text_col.add_theme_constant_override("separation", 3)
+	text_col.add_theme_constant_override("separation", 4)
 	top.add_child(text_col)
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", 6)
-	title_row.add_child(IronTheme.make_label("见习书吏 · 露米", 12, IronTheme.BRONZE_BRIGHT, true))
+	title_row.add_child(IronTheme.make_label("见习书吏 · 露米", 13, IronTheme.BRONZE_BRIGHT, true))
 	title_row.add_child(IronTheme.make_badge(tag, "rust" if mood == "despair" else ("steel" if mood == "tired" else "moss")))
+	var sp_t := Control.new()
+	sp_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(sp_t)
+	var btn_zoom := Button.new()
+	btn_zoom.text = "收起立绘" if _clerk_portrait_expanded else "放大立绘"
+	IronTheme.style_button(btn_zoom, "ghost", true)
+	btn_zoom.pressed.connect(func() -> void:
+		_clerk_portrait_expanded = not _clerk_portrait_expanded
+		_rebuild()
+	)
+	title_row.add_child(btn_zoom)
 	text_col.add_child(title_row)
 	text_col.add_child(IronTheme.make_label("「%s」" % line, 12, IronTheme.INK_BODY, false, true))
 

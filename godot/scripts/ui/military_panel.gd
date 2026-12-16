@@ -482,11 +482,12 @@ func _build_scout_section(built_buildings: Dictionary, owned_land_hexes: Array, 
 		row.add_child(b_dis)
 		body.add_child(row)
 
+	# 自动换行的 Label 放进 HFlowContainer 时最小宽度≈0，会被挤成逐字竖排；提示文字直接放进纵向 body。
+	if not has_tavern:
+		body.add_child(IronTheme.make_label("须先在领地建成「酒馆」方可招募斥候。", 11, IronTheme.AMBER, false, true))
 	var foot := HFlowContainer.new()
 	foot.add_theme_constant_override("h_separation", 8)
 	foot.add_theme_constant_override("v_separation", 4)
-	if not has_tavern:
-		foot.add_child(IronTheme.make_label("须先在领地建成「酒馆」方可招募斥候。", 11, IronTheme.AMBER, false, true))
 	var btn_rec := Button.new()
 	btn_rec.text = "招募斥候队 · %d金" % GameConstants.SCOUT_RECRUIT_GOLD
 	btn_rec.disabled = (not has_tavern) or scouts.size() >= sc_cap or owned_land_hexes.is_empty() or gold_stock < float(GameConstants.SCOUT_RECRUIT_GOLD)

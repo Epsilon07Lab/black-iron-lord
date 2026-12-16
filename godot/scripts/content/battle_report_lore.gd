@@ -237,6 +237,8 @@ static func modifier_lines(engagement: Dictionary) -> Array:
 				out.append("地块守备：守方防御 +%s" % _fmt_num(value))
 			"arcaneWard":
 				out.append("秘法审判：守军获得法抗护盾 ×%s" % _fmt_num(value))
+			"amphibious":
+				out.append("抢滩登陆：跨海强攻海岸，攻方有效攻击 -%d%%" % int(round(float(value))))
 			"ambush":
 				var amb_val := int(round(float(value)))
 				if amb_val >= 25 or bool(m.get("forcedMarch", false)):

@@ -16,7 +16,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -47,7 +47,7 @@ func _month(s):
 func _replay():
 	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 enlarged map + player companies baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "13e9991e1cce9cebdf3a0d5a7ab0b66a7d04b3ca2d808e9c89dd87fc753b7f87"
+	var expected = "a25a54e65039686f45a198c2ca2cb9acb1df6a1f5b921c408a971f2aa4573adb"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -98,7 +98,7 @@ func _calendar():
 	_check(s.districts.size()==2 and s.districts[0].buildings.map(func(b): return b.type)==["manor_hall","housing"],"manor")
 	_check(s.districts[1].buildings[0].type=="farm" and s.previewLedger.populationGrowth==7,"village")
 	_check(s.population.military==40 and s.legions[0].units.archer==10 and s.legions[0].units.light_infantry==30,"guard")
-	_check(s.rngState==2974718024 and s.tavernCandidates.size()==3,"LCG")
+	_check(s.rngState==2138371161 and s.tavernCandidates.size()==3,"LCG")
 	_check(games.undead.previewLedger.consumption.food==0 and games.undead.legions[0].upkeepGold<s.legions[0].upkeepGold,"undead")
 	_check(games.elf.legions[0].attack>s.legions[0].attack and games.giant.legions[0].defense>s.legions[0].defense,"race stats")
 	s.resources.tools = 0
@@ -282,19 +282,23 @@ func _economy():
 func _world():
 	var s = _game()
 	var land = s.hexes.filter(func(h): return h.terrain!="ocean")
+	var main_land = land.filter(func(h): return h.zone!="islands")
+	var blanks = land.filter(func(h): return h.nodeType=="none")
 	var zones = {}
 	var queue = ["3,3"]
 	var i = 0
 	while i<queue.size():
-		var h = H.find_hex(land,queue[i])
+		var h = H.find_hex(main_land,queue[i])
 		zones[h.zone] = true
 		for id in H.get_neighbor_ids(h.q,h.r):
-			if id not in queue and H.find_hex(land,id): queue.append(id)
+			if id not in queue and H.find_hex(main_land,id): queue.append(id)
 		i += 1
-	_check(s.hexes.size()==H.MAP_COLS*H.MAP_ROWS and land.size()>=190 and land.size()<=215 and zones.size()==4 and queue.size()==land.size(),"connected")
+	_check(s.hexes.size()==H.MAP_COLS*H.MAP_ROWS and land.size()>=500 and land.size()<=620 and zones.size()==3 and queue.size()==main_land.size(),"connected mainland")
+	_check(blanks.size()*100 >= land.size()*45 and blanks.size()*100 <= land.size()*70,"blank wilds ratio")
+	_check(land.any(func(h): return h.zone=="islands") and H.has_sea_route(s.hexes,"1,3",C.lookup(s.factions,"isles").capitalHexId),"islands separated by sea")
 	var near = land.filter(func(h): return H.hex_distance(h,{"q":3,"r":3})==1)
 	_check(near.size()==6 and near.all(func(h): return h.explored) and near.filter(func(h): return not h.ownerId).size()==5,"vision")
-	_check(s.factions.size()==8 and land.any(func(h): return not h.explored),"fog")
+	_check(s.factions.size()==10 and land.any(func(h): return not h.explored),"fog")
 	var expand = {"type":"EXPAND_DISTRICT","hexId":"4,2"}
 	_fail(s,expand)
 	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":s.factions[0].capitalHexId})
@@ -304,7 +308,10 @@ func _world():
 	_fail(s,expand)
 	s = _move(s,"3,2")
 	_fail(s,{"type":"EXPAND_DISTRICT","hexId":"3,2"})
-	s = _move(_move(_move(_game(),"3,4"),"3,3"),"3,4")
+	var blank_adj = _game()
+	blank_adj = _move(blank_adj,"2,3")
+	_fail(blank_adj,{"type":"EXPAND_DISTRICT","hexId":"2,3"})
+	s = _move(_move(_move(_game(),"3,4"),"4,4"),"3,4")
 	_check(s.resources.relics==1,"ruin")
 	s = _run(_game(),{"type":"RECRUIT_UNITS","unitType":"light_infantry","count":30,"legionId":"private"})
 	s = _run(_move(s,"3,2"),{"type":"EXPAND_DISTRICT","hexId":"3,2"})
@@ -408,12 +415,12 @@ func _stages():
 		var owned = s.hexes.filter(func(h): return h.ownerId=="player")
 		for h in s.hexes:
 			if owned.size()>=target[0]: break
-			if h.terrain!="ocean" and not h.ownerId:
+			if h.terrain!="ocean" and not h.ownerId and C.NODE_YIELDS[h.nodeType].canExpandDistrict:
 				h.ownerId = "player"
 				owned.append(h)
 		for h in owned:
 			if s.districts.size()>=target[1]: break
-			if not h.districtId: s = _run(s,{"type":"EXPAND_DISTRICT","hexId":h.id})
+			if not h.districtId and C.NODE_YIELDS[h.nodeType].canExpandDistrict: s = _run(s,{"type":"EXPAND_DISTRICT","hexId":h.id})
 		s.reputation = target[3]
 		s.legions[0].units.light_infantry = mini(target[2],400)-10
 		if i==1: _active(s,"council_hall")
@@ -487,6 +494,7 @@ func _governance():
 	s = _run(s,governor)
 	var frontier = H.find_hex(s.hexes,"2,3")
 	frontier.ownerId = "green"
+	s.legions = s.legions.filter(func(l): return l.ownerId != "green" or l.id == "army-green")
 	s.legions[1].hexId = frontier.id
 	s.legions[1].units.heavy_armor = 350
 	s.factions[0].atWarWithPlayer = true
@@ -497,7 +505,7 @@ func _governance():
 	return T.deserialize_game_state(T.serialize_game_state(s))==s
 
 func _events():
-	var s = _game("human",26) # 0.5.2 扩图后该种子前 10 个月抽到黄昏修道院
+	var s = _game("human",12) # 32x36 扩图后该种子前 10 个月抽到黄昏修道院
 
 	for i in 10:
 		if s.pendingEvent: break
@@ -623,7 +631,7 @@ func _events():
 	s = _game()
 	s.stage = "king"
 	for f in s.factions:
-		if f.tier=="kingdom": f.hasAlliance = true
+		if f.tier in ["kingdom","empire"]: f.hasAlliance = true
 	_check(_month(s).ending.type=="co_governance_victory","alliance")
 	s = _game()
 	for h in s.hexes:
@@ -965,13 +973,19 @@ func _limits_fog_raids():
 	_check(amb_mods.any(func(m): return m.key == "ambush" and int(m.value) == 15),"ambush modifier recorded")
 	_check("迷雾伏击" in "\n".join(L.modifier_lines(amb_res.state.battleReports[0].engagements[0])),"ambush lore")
 
-	# 4. NPC 加强：王国级中后期双军团与多兵种
+	# 4. NPC 加强：公国领土达标生成第2军团、帝国中后期生成第3军团
 	var ns = _rich()
-	ns.turn = 10
+	var added := 0
+	for h in ns.hexes:
+		if h.terrain != "ocean" and h.ownerId == null and added < 3:
+			h.ownerId = "kyria"
+			added += 1
+	ns.turn = 12
 	ns.pendingEvent = null
 	ns = _month(ns)
-	var green_legions = ns.legions.filter(func(l): return l.ownerId == "green")
-	_check(green_legions.size() == 2,"kingdom NPC spawns second flank legion")
+	var kyria_legions = ns.legions.filter(func(l): return l.ownerId == "kyria")
+	var iron_legions = ns.legions.filter(func(l): return l.ownerId == "iron_crown")
+	_check(kyria_legions.size() == 2 and iron_legions.size() == 3,"NPC spawns flank & imperial third legion")
 
 	# 5. 动态游匪预警与旧档兼容
 	var rs = _rich()
@@ -988,6 +1002,68 @@ func _limits_fog_raids():
 	legacy_json.erase("raidWarnings")
 	var legacy_loaded = T.deserialize_game_state(JSON.stringify(legacy_json))
 	_check(legacy_loaded is Dictionary and legacy_loaded.raidWarnings.is_empty(),"legacy save missing raidWarnings compat")
+	return true
+
+func _maritime_and_empires():
+	# 1. 既有大帝国开局即拥有多格疆域与多支常备军
+	var s = _rich()
+	var ic = C.lookup(s.factions, "iron_crown")
+	var au = C.lookup(s.factions, "aurelia")
+	_check(not ic.is_empty() and ic.tier == "empire" and not au.is_empty() and au.tier == "empire","two starting empires exist")
+	var ic_hexes = s.hexes.filter(func(h): return h.ownerId == "iron_crown")
+	var ic_legions = s.legions.filter(func(l): return l.ownerId == "iron_crown")
+	_check(ic_hexes.size() >= 8 and ic_legions.size() == 2,"empire starts with multi-hex territory and 2 legions")
+
+	# 2. 贸易港仅限沿海区块建造，且提升通商收益与市场深度
+	_fail(s, {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"trade_port"})
+	var coast_h = H.find_hex(s.hexes, "1,3")
+	coast_h.ownerId = "player"
+	s = _run(s, {"type":"EXPAND_DISTRICT","hexId":"1,3","name":"西湾港"})
+	var port_dist_id = H.find_hex(s.hexes, "1,3").districtId
+	s.factions[1].hasTradePact = true
+	var pact_before = E.compute_trade_pact_details(s).total
+	var depth_before = E.get_market_depth_factor(s)
+	s = _run(s, {"type":"BUILD_BUILDING","districtId":port_dist_id,"buildingType":"trade_port"})
+	s.pendingEvent = null
+	s = _month(s)
+	s.pendingEvent = null
+	s = _month(s)
+	_check(E.get_total_trade_port_levels(s) == 1,"trade_port completes in 2 months")
+	_check(E.compute_trade_pact_details(s).total > pact_before,"trade_port boosts trade pact income")
+	_check(E.get_market_depth_factor(s) < depth_before,"trade_port deepens market liquidity")
+
+	# 3. 未登船禁止入海；在贸易港组建舰队出海，跨海登陆，港口间跨海调兵
+	var sea_nb_id = ""
+	for nb_id in H.get_neighbor_ids(int(coast_h.q), int(coast_h.r)):
+		var nbh = H.find_hex(s.hexes, str(nb_id))
+		if nbh != null and nbh.terrain == "ocean":
+			sea_nb_id = str(nb_id)
+			break
+	_check(not sea_nb_id.is_empty(),"coastal hex has ocean neighbor")
+	s.legions[0].hexId = "1,3"
+	s.legions[0].movesLeft = 3
+	_fail(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":sea_nb_id})
+	s = _run(s, {"type":"EMBARK_FLEET","legionId":"private"})
+	_check(bool(s.legions[0].isEmbarked),"embark fleet succeeds at trade_port")
+	s = _run(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":sea_nb_id})
+	_check(s.legions[0].hexId == sea_nb_id and bool(s.legions[0].isEmbarked),"fleet moves onto ocean")
+	var saved_sea = T.deserialize_game_state(T.serialize_game_state(s))
+	_check(saved_sea == s,"embarked fleet at sea survives save roundtrip")
+	# 登陆回西湾港并解除舰队状态
+	s = _run(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":"1,3"})
+	_check(s.legions[0].hexId == "1,3" and not bool(s.legions[0].isEmbarked),"disembarks when landing")
+
+	# 4. 第二座贸易港与港口间跨海调兵
+	s.stage = "regional_lord"
+	var north_coast = H.find_hex(s.hexes, "1,2")
+	north_coast.ownerId = "player"
+	north_coast.nodeType = "port"
+	s = _run(s, {"type":"EXPAND_DISTRICT","hexId":"1,2","name":"北角港"})
+	var d2_id = H.find_hex(s.hexes, "1,2").districtId
+	C.lookup(s.districts, d2_id).buildings.append({"id":"tp2","type":"trade_port","level":1,"activeLevel":1,"monthsLeft":0})
+	s.legions[0].movesLeft = 2
+	s = _run(s, {"type":"PORT_TRANSFER","legionId":"private","targetHexId":"1,2"})
+	_check(s.legions[0].hexId == "1,2" and s.legions[0].movesLeft == 0,"port transfer moves legion across sea")
 	return true
 
 func _saves():
@@ -1010,6 +1086,7 @@ func _saves():
 	var leg_old = JSON.parse_string(raw)
 	leg_old.legions[0].erase("organization")
 	leg_old.legions[0].erase("forcedMarch")
+	leg_old.legions[0].erase("isEmbarked")
 	leg_old.erase("market")
 	var hist_old = JSON.parse_string(raw)
 	hist_old.stocks.iron_arms.erase("history")
@@ -1019,6 +1096,6 @@ func _saves():
 	leg_old.erase("companies")
 	leg_old.erase("taxPolicy")
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
-	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
+	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
 	_check(leg_loaded is Dictionary and leg_loaded.companies == [],"legacy save missing companies")
-	return actions.size()==26
+	return actions.size()==28

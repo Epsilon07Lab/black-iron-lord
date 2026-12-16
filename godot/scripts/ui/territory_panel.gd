@@ -25,7 +25,7 @@ const CATEGORY_ORDER: Array[String] = ["all", "economy", "industry", "civic", "m
 const BUILDING_ORDER: Array[String] = [
 	"farm", "lumber_camp", "quarry", "iron_mine",
 	"forge", "workshop", "alchemy_lab",
-	"housing", "tavern", "market", "stock_exchange",
+	"housing", "tavern", "market", "stock_exchange", "trade_port",
 	"barracks", "archery_range", "city_wall", "arcane_spire",
 	"manor_hall", "council_hall", "royal_palace", "imperial_senate",
 ]
@@ -212,6 +212,8 @@ func _rebuild() -> void:
 
 		var right_tools := HBoxContainer.new()
 		right_tools.add_theme_constant_override("separation", 6)
+		if typeof(linked_hex) == TYPE_DICTIONARY and HexMapEngine.is_coastal_hex(linked_hex as Dictionary, hexes):
+			right_tools.add_child(IronTheme.make_badge("沿海省份", "bronze"))
 		right_tools.add_child(IronTheme.make_badge("总督：%s" % gov_name, "steel"))
 		var btn_gov := Button.new()
 		btn_gov.text = "委任总督"
@@ -475,6 +477,10 @@ func _catalog_lock_reason(active_dist: Dictionary, bdef: Dictionary, built_types
 	var req_bldg := str(bdef.get("requiredBuilding", "")) if bdef.get("requiredBuilding", null) != null else ""
 	if not req_bldg.is_empty() and not built_types.has(req_bldg):
 		return "需前置：%s" % str((GameConstants.BUILDING_DEFS.get(req_bldg, {}) as Dictionary).get("name", req_bldg))
+	if bool(bdef.get("requiresCoastal", false)):
+		var dh: Variant = HexMapEngine.find_hex(_state.get("hexes", []), str(active_dist.get("hexId", "")))
+		if not (dh is Dictionary) or not HexMapEngine.is_coastal_hex(dh as Dictionary, _state.get("hexes", [])):
+			return "需沿海区块"
 	if bool(bdef.get("uniquePerDistrict", false)):
 		for b_var in active_dist.get("buildings", []):
 			if str((b_var as Dictionary).get("type", "")) == btype:

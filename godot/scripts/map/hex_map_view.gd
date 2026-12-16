@@ -58,6 +58,7 @@ class HexCanvas extends Control:
 	var vision_visible: Dictionary = {}
 	var raid_target_ids: Dictionary = {}
 	var raid_spawn_ids: Dictionary = {}
+	var trade_port_hex_ids: Dictionary = {}
 	var selected_hex_id: String = ""
 	var hovered_hex_id: String = ""
 	var map_mode: String = "regional"
@@ -373,6 +374,12 @@ class HexCanvas extends Control:
 					draw_colored_polygon(poly, Color(0.04, 0.05, 0.08, 0.44))
 					if _tex_fog != null:
 						_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.24, 0.30, 0.38, 0.24), _tex_fog, 148.0)
+				if is_visible_now:
+					for l_var in legions_by_hex.get(hid, []):
+						var leg: Dictionary = l_var
+						if str(leg.get("ownerId", "")) == "player" and int(leg.get("size", 0)) > 0:
+							_draw_fleet_badge(font_bold, sc, int(leg.get("size", 0)))
+							break
 				continue
 
 			var stationed: Array = legions_by_hex.get(hid, []) if is_visible_now else []
@@ -413,8 +420,8 @@ class HexCanvas extends Control:
 				var pill_w := clampf(36.0 * zoom_level, 22.0, 50.0)
 				var pill_h := clampf(15.0 * zoom_level, 11.0, 22.0)
 				var pill_rect := Rect2(sc.x - pill_w * 0.5, sc.y + 1.5 * zoom_level, pill_w, pill_h)
-				var pill_bg := IronTheme.BRONZE
-				var pill_fg := IronTheme.INK_INVERSE
+				var pill_bg := Color("#2f6f9e") if (is_mine and bool(unit_dict.get("isEmbarked", false))) else IronTheme.BRONZE
+				var pill_fg := IronTheme.INK_PRIMARY if (is_mine and bool(unit_dict.get("isEmbarked", false))) else IronTheme.INK_INVERSE
 				var is_raider_unit := str(unit_dict.get("ownerId", "")) == "raiders"
 				if not is_mine:
 					var f_owner := str(unit_dict.get("ownerId", ""))
@@ -428,8 +435,11 @@ class HexCanvas extends Control:
 				draw_rect(pill_rect, pill_bg, true)
 				draw_rect(pill_rect, IronTheme.BG_VOID, false, 1.1)
 				var cnt_sz := clampi(int(round(9.5 * zoom_level)), 8, 14)
-				var cnt_str := ("匪%d" % int(unit_dict.get("size", 0))) if is_raider_unit else ("%d" % int(unit_dict.get("size", 0)))
+				var cnt_str := ("匪%d" % int(unit_dict.get("size", 0))) if is_raider_unit else (("⚓%d" % int(unit_dict.get("size", 0))) if (is_mine and bool(unit_dict.get("isEmbarked", false))) else ("%d" % int(unit_dict.get("size", 0))))
 				_draw_centered_text(font_bold, Vector2(sc.x, pill_rect.position.y + pill_h * 0.72), cnt_str, cnt_sz, pill_fg, false)
+
+			if trade_port_hex_ids.has(hid) and is_visible_now and zoom_level >= 0.60:
+				_draw_trade_port_anchor(sc, r_outer)
 
 			# 已探索但无实时视野的战争迷雾蒙层
 			if vis_state == "fog":
@@ -662,6 +672,23 @@ class HexCanvas extends Control:
 				draw_arc(sc + Vector2(-6.0 * z, -4.0 * z), 9.0 * z, PI * 1.1, PI * 1.85, 8, dune_col, 1.3, true)
 				draw_arc(sc + Vector2(7.0 * z, 6.0 * z), 8.0 * z, PI * 0.1, PI * 0.85, 8, dune_col, 1.2, true)
 
+	func _draw_fleet_badge(font_bold: Font, sc: Vector2, unit_size: int) -> void:
+		var z := clampf(zoom_level, 0.55, 2.0)
+		var pill_w := clampf(40.0 * z, 24.0, 54.0)
+		var pill_h := clampf(16.0 * z, 12.0, 22.0)
+		var pill_rect := Rect2(sc.x - pill_w * 0.5, sc.y - pill_h * 0.5, pill_w, pill_h)
+		draw_rect(pill_rect, Color("#245d87"), true)
+		draw_rect(pill_rect, Color("#9ed4f5"), false, 1.3)
+		var cnt_sz := clampi(int(round(9.5 * z)), 8, 14)
+		_draw_centered_text(font_bold, Vector2(sc.x, pill_rect.position.y + pill_h * 0.74), "⚓%d" % unit_size, cnt_sz, IronTheme.INK_PRIMARY, false)
+
+	func _draw_trade_port_anchor(sc: Vector2, r_outer: float) -> void:
+		var z := clampf(zoom_level, 0.6, 2.0)
+		var pos := sc + Vector2(r_outer * 0.44, -r_outer * 0.48)
+		draw_line(pos + Vector2(0, -5.0 * z), pos + Vector2(0, 4.5 * z), Color("#8fd0f5"), 1.6 * z, true)
+		draw_line(pos + Vector2(-3.5 * z, -2.5 * z), pos + Vector2(3.5 * z, -2.5 * z), Color("#8fd0f5"), 1.3 * z, true)
+		draw_arc(pos + Vector2(0, 1.5 * z), 4.2 * z, 0.15, PI - 0.15, 8, Color("#8fd0f5"), 1.4 * z, true)
+
 	func _draw_node_emblem(ntype: String, pos: Vector2, z: float, is_visible_now: bool) -> void:
 		var col := IronTheme.BRONZE_BRIGHT if is_visible_now else IronTheme.INK_SECONDARY
 		var s := 4.2 * z
@@ -700,6 +727,7 @@ var _selected_hex_id: String = ""
 var _map_mode: String = "regional"
 var _active_legion_id: String = ""
 var _custom_district_name: String = ""
+var _port_transfer_target_id: String = ""
 
 var _btn_regional: Button
 var _btn_world: Button
@@ -996,6 +1024,7 @@ func _refresh_all(fit_camera: bool) -> void:
 	var attack_ids: Dictionary = {}
 	if not active_legion.is_empty() and int(active_legion.get("movesLeft", 0)) > 0 and int(active_legion.get("size", 0)) > 0:
 		var lhid := str(active_legion.get("hexId", ""))
+		var is_embarked := bool(active_legion.get("isEmbarked", false))
 		if hex_by_id.has(lhid):
 			var lhex: Dictionary = hex_by_id[lhid]
 			var nb_ids: Array = HexMapEngine.get_neighbor_ids(int(lhex.get("q", 0)), int(lhex.get("r", 0)))
@@ -1005,6 +1034,8 @@ func _refresh_all(fit_camera: bool) -> void:
 					continue
 				var nb: Dictionary = hex_by_id[nb_id]
 				if str(nb.get("terrain", "")) == "ocean":
+					if is_embarked:
+						move_ids[nb_id] = true
 					continue
 				var enemies_here := false
 				for st_l in legions_by_hex.get(nb_id, []):
@@ -1028,6 +1059,15 @@ func _refresh_all(fit_camera: bool) -> void:
 			raid_targets[str(w.get("targetHexId", ""))] = true
 			raid_spawns[str(w.get("spawnHexId", ""))] = true
 
+	var trade_port_hex_ids := {}
+	for d_var in _state.get("districts", []):
+		if d_var is Dictionary:
+			var d: Dictionary = d_var
+			for b_var in d.get("buildings", []):
+				if b_var is Dictionary and str((b_var as Dictionary).get("type", "")) == "trade_port" and int((b_var as Dictionary).get("activeLevel", 0)) > 0:
+					trade_port_hex_ids[str(d.get("hexId", ""))] = int((b_var as Dictionary).get("activeLevel", 0))
+					break
+
 	_canvas.visible_hexes = visible_hexes
 	_canvas.hex_by_id = hex_by_id
 	_canvas.current_season = str(_state.get("season", "spring"))
@@ -1038,6 +1078,7 @@ func _refresh_all(fit_camera: bool) -> void:
 	_canvas.vision_visible = vision.get("visible", {})
 	_canvas.raid_target_ids = raid_targets
 	_canvas.raid_spawn_ids = raid_spawns
+	_canvas.trade_port_hex_ids = trade_port_hex_ids
 	_canvas.selected_hex_id = _selected_hex_id
 	_canvas.map_mode = _map_mode
 	if fit_camera:
@@ -1067,7 +1108,9 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 	var sel_idx := 0
 	for i in range(player_legions.size()):
 		var l: Dictionary = player_legions[i]
-		opt.add_item("%s（%d人 · 机动 %d/%d）" % [
+		var fleet_tag := "⚓ " if bool(l.get("isEmbarked", false)) else ""
+		opt.add_item("%s%s（%d人 · 机动 %d/%d）" % [
+			fleet_tag,
 			str(l.get("name", "")),
 			int(l.get("size", 0)),
 			int(l.get("movesLeft", 0)),
@@ -1129,6 +1172,7 @@ func _rebuild_legend(factions: Array) -> void:
 	_add_legend_dot(Color(0, 0, 0, 0), Color("#d46250"), "可发起攻占")
 	_add_legend_dot(Color("#0f141b"), Color("#3c4654"), "战争迷雾")
 	_add_legend_dot(IronTheme.RUST, IronTheme.RUST_BRIGHT, "荒野游匪/袭警")
+	_add_legend_dot(Color("#245d87"), Color("#9ed4f5"), "舰队 / 贸易港")
 	_add_legend_dot(Color("#15212d"), Color("#1f3142"), "五海")
 	var shown := 0
 	for f in factions:
@@ -1235,6 +1279,11 @@ func _rebuild_drawer(
 		tags.add_child(fac_badge)
 	elif terrain != "ocean":
 		tags.add_child(IronTheme.make_badge("无主荒野"))
+	if terrain != "ocean" and HexMapEngine.is_coastal_hex(selected_hex, hex_by_id):
+		tags.add_child(IronTheme.make_badge("沿海"))
+	var tp_lv := int(_canvas.trade_port_hex_ids.get(hid, 0))
+	if tp_lv > 0:
+		tags.add_child(IronTheme.make_badge("贸易港 Lv.%d" % tp_lv, "bronze"))
 	if vis_state == "fog":
 		tags.add_child(IronTheme.make_badge("战争迷雾 · 实时敌情未知", "amber"))
 	_drawer_body.add_child(tags)
@@ -1323,7 +1372,23 @@ func _rebuild_drawer(
 		_drawer_body.add_child(s_box)
 
 	# 战略操作区
-	if terrain != "ocean":
+	if terrain == "ocean":
+		if not active_legion.is_empty() and bool(active_legion.get("isEmbarked", false)):
+			var leg_hid_o := str(active_legion.get("hexId", ""))
+			var leg_hex_o: Dictionary = hex_by_id.get(leg_hid_o, {})
+			var dist_o := HexMapEngine.hex_distance(leg_hex_o, selected_hex) if not leg_hex_o.is_empty() else 99
+			var can_sail := int(active_legion.get("size", 0)) > 0 and int(active_legion.get("movesLeft", 0)) > 0 and dist_o == 1
+			_drawer_body.add_child(HSeparator.new())
+			var btn_sail := Button.new()
+			btn_sail.text = "%s · 舰队航行" % str(active_legion.get("name", ""))
+			btn_sail.disabled = not can_sail
+			IronTheme.style_button(btn_sail, "primary", false)
+			var lid_o := str(active_legion.get("id", ""))
+			btn_sail.pressed.connect(func() -> void:
+				action_requested.emit({"type": "MOVE_OR_ATTACK_LEGION", "legionId": lid_o, "targetHexId": hid})
+			)
+			_drawer_body.add_child(btn_sail)
+	elif terrain != "ocean":
 		_drawer_body.add_child(HSeparator.new())
 		if not active_legion.is_empty():
 			var leg_hid := str(active_legion.get("hexId", ""))
@@ -1362,6 +1427,49 @@ func _rebuild_drawer(
 				_drawer_body.add_child(IronTheme.make_label(reason, 11, IronTheme.INK_MUTED, false, true))
 
 		if is_player and not dist_id.is_empty():
+			if tp_lv > 0 and not active_legion.is_empty() and str(active_legion.get("hexId", "")) == hid and int(active_legion.get("size", 0)) > 0:
+				var is_emb := bool(active_legion.get("isEmbarked", false))
+				var lid_emb := str(active_legion.get("id", ""))
+				var btn_emb := Button.new()
+				btn_emb.text = "靠岸解散舰队" if is_emb else "组建舰队出海（20金 12木）"
+				btn_emb.disabled = (not is_emb) and (not IronTheme.can_afford(_state, GameConstants.FLEET_EMBARK_COST))
+				IronTheme.style_button(btn_emb, "default" if is_emb else "amber", false)
+				btn_emb.pressed.connect(func() -> void:
+					action_requested.emit({"type": "EMBARK_FLEET", "legionId": lid_emb})
+				)
+				_drawer_body.add_child(btn_emb)
+
+				var other_ports: Array = []
+				var all_hexes: Array = _state.get("hexes", [])
+				for p_hid_var in _canvas.trade_port_hex_ids.keys():
+					var p_hid := str(p_hid_var)
+					if p_hid != hid and HexMapEngine.has_sea_route(all_hexes, hid, p_hid):
+						other_ports.append(hex_by_id.get(p_hid, {}))
+				if not other_ports.is_empty():
+					var port_opt := OptionButton.new()
+					var sel_p_idx := 0
+					for pi in range(other_ports.size()):
+						var ph: Dictionary = other_ports[pi]
+						port_opt.add_item("%s (%d,%d)" % [str(ph.get("name", "")), int(ph.get("q", 0)), int(ph.get("r", 0))], pi)
+						if str(ph.get("id", "")) == _port_transfer_target_id:
+							sel_p_idx = pi
+					port_opt.select(sel_p_idx)
+					_port_transfer_target_id = str((other_ports[sel_p_idx] as Dictionary).get("id", ""))
+					port_opt.item_selected.connect(func(idx: int) -> void:
+						if idx >= 0 and idx < other_ports.size():
+							_port_transfer_target_id = str((other_ports[idx] as Dictionary).get("id", ""))
+					)
+					_drawer_body.add_child(port_opt)
+
+					var btn_xfer := Button.new()
+					btn_xfer.text = "港口间跨海调兵（10金）"
+					btn_xfer.disabled = int(active_legion.get("movesLeft", 0)) <= 0 or not IronTheme.can_afford(_state, {"gold": GameConstants.PORT_TRANSFER_GOLD_COST})
+					IronTheme.style_button(btn_xfer, "steel", false)
+					btn_xfer.pressed.connect(func() -> void:
+						action_requested.emit({"type": "PORT_TRANSFER", "legionId": lid_emb, "targetHexId": _port_transfer_target_id})
+					)
+					_drawer_body.add_child(btn_xfer)
+
 			var btn_jump := Button.new()
 			btn_jump.text = "前往建设此领地区块"
 			IronTheme.style_button(btn_jump, "steel", false)

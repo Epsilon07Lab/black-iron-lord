@@ -206,6 +206,9 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 	var alchemy := int(bonuses.get("alchemy", 0)) > 0
 	var sim_army: Dictionary = M.stats(legion, state, alchemy)
 	sim_army["race"] = str(state.get("race", "human"))
+	var origin_hex := C.lookup(state.get("hexes", []), str(legion.get("hexId", "")))
+	if bool(legion.get("isEmbarked", false)) and str(origin_hex.get("terrain", "")) == "ocean":
+		sim_army["amphibious"] = true
 	var start_size := int(sim_army.get("size", 0))
 	var local := int(bonuses.defenseByHex.get(target_hex.id, 0)) if str(target_hex.get("ownerId", "")) == "player" else 0
 	var bonus := local + (60 if str(target_hex.get("nodeType", "")) == "fortress" else 0)
@@ -330,6 +333,9 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 		}
 
 	var mod_notes: Array[String] = []
+	var origin_hex_p := C.lookup(state.get("hexes", []), str(legion.get("hexId", "")))
+	if bool(legion.get("isEmbarked", false)) and str(origin_hex_p.get("terrain", "")) == "ocean" and not defenders.is_empty():
+		mod_notes.append("抢滩登陆 -10%")
 	var terrain := str(target_hex.get("terrain", "plains"))
 	var terrain_bonus := int(M.TERRAIN.get(terrain, 0))
 	if terrain_bonus > 0:

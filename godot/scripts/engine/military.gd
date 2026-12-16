@@ -24,6 +24,7 @@ const BUILDING_FORCE_BONUS: Dictionary = {
 
 static func new_legion(id,label,owner,tile,units,imperial=false):
 	return {"id":id,"name":label,"ownerId":owner,"hexId":tile,"isImperial":imperial,
+		"isEmbarked":false,
 		"units":C.empty_units().merged(units,true),"commanderId":null,"size":0,"attack":0,
 		"defense":0,"mobility":0,"movesLeft":0,"morale":80,"organization":100,"forcedMarch":false,
 		"upkeepGold":0,"upkeepFood":0,"upkeepMagic":0}
@@ -137,7 +138,12 @@ static func stats(army,state,alchemy):
 	result.attack = roundi(attack*bonus*mods.attack*(1.12 if mobilized else 1.0))
 	result.defense = roundi(defense*bonus*mods.defense)
 	var mob_pen = 0 if sue_cmd else season.mobilityPenalty
-	result.mobility = (maxi(1,speed-mob_pen) + (1 if sue_cmd else 0)) if result.size else 0
+	var embarked := bool(army.get("isEmbarked", false))
+	result["isEmbarked"] = embarked
+	if embarked:
+		result.mobility = (3 if state.season == "winter" else 4) if result.size else 0
+	else:
+		result.mobility = (maxi(1,speed-mob_pen) + (1 if sue_cmd else 0)) if result.size else 0
 	result["organization"] = clampi(int(army.get("organization", 100)), 0, 100)
 	result["forcedMarch"] = bool(army.get("forcedMarch", false))
 	var max_moves: int = result.mobility + (C.FORCED_MARCH_BONUS_MOVES if result["forcedMarch"] else 0)
@@ -278,10 +284,13 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var att_org := int(attacker.get("organization", 100))
 	var att_org_mult := org_combat_mult(att_org)
 	var att_forced := bool(attacker.get("forcedMarch", false))
+	var amphibious := bool(attacker.get("amphibious", false)) and (size_of(b) > 0 or defender_bonus > 0.0)
 	var ambushed = bool(defender.get("ambush",false))
 	var ambush_penalty := (C.FORCED_MARCH_AMBUSH_PENALTY if att_forced else 0.15) if ambushed else 0.0
 	var attack = (0.7*attacker.attack+0.3*attacker.defense)*(0.5+attacker.morale/160.0)
 	attack *= att_adv * float(att_t.mult) * att_race_t * float(att_syn.mult) * att_org_mult
+	if amphibious:
+		attack *= (1.0 - C.AMPHIBIOUS_ATTACK_PENALTY)
 	if ambushed:
 		attack *= (1.0 - ambush_penalty)
 	attack *= 0.92+0.16*roll_fn.call()
@@ -321,6 +330,7 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 		"attackerRaceTerrainMult":att_race_t,"defenderRaceTerrainMult":def_race_t,
 		"attackerSynergyMult":float(att_syn.mult),"defenderSynergyMult":float(def_syn.mult),
 		"attackerOrgMult":att_org_mult,"defenderOrgMult":def_org_mult,
+		"amphibiousPenaltyPct":roundi(C.AMPHIBIOUS_ATTACK_PENALTY * 100.0) if amphibious else 0,
 		"ambushPenaltyPct":roundi(ambush_penalty * 100.0),"defenderForcedMarch":def_forced,
 		"attackerPursuit":att_pursuit,"defenderPursuit":def_pursuit,"ambush":ambushed,
 		"attackerMoraleDelta":8 if won else -18,"defenderMoraleDelta":-18 if won else 8,"summary":report}

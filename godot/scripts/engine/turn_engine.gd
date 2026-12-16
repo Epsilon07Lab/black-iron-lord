@@ -87,6 +87,8 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 	s.legions.append_array(F.create_initial_npc_legions(s.factions,s.hexes))
 	_tavern(s)
 	_refresh(s,true)
+	for f in s.factions:
+		f.powerRating = M.get_total_army_size(s, str(f.id))
 	return s
 
 static func _check(checks,label,current,required):
@@ -152,6 +154,8 @@ static func _build(s,d,kind):
 	var b = C.BUILDING_DEFS.get(kind)
 	if not b or not _at_least(s,b.requiredStage) or (b.get("requiresEmpire") and not s.empire.established):
 		return _error("爵位不足")
+	if b.get("requiresCoastal") and not H.is_coastal_hex(C.lookup(s.hexes, d.hexId), s.hexes):
+		return _error("须建在沿海区块")
 	if b.get("requiredBuilding") and not E.has_building(s,b.requiredBuilding): return _error("前置建筑尚未投产")
 	if b.get("uniquePerDistrict") and C.lookup(d.buildings,kind,"type"): return _error("本区块已有该建筑")
 	var slots = []
@@ -200,23 +204,99 @@ static func _has_hostile_legion(s: Dictionary, hex_id: String) -> bool:
 			return true
 	return false
 
+static func _has_active_trade_port(s: Dictionary, hex_id: String) -> bool:
+	var h := C.lookup(s.get("hexes", []), hex_id)
+	if h.is_empty() or str(h.get("ownerId", "")) != "player":
+		return false
+	var did = h.get("districtId", null)
+	if did == null or str(did).is_empty():
+		return false
+	var d := C.lookup(s.get("districts", []), str(did))
+	if d.is_empty():
+		return false
+	for b_var in d.get("buildings", []):
+		if b_var is Dictionary:
+			var b: Dictionary = b_var
+			if str(b.get("type", "")) == "trade_port" and int(b.get("activeLevel", 0)) > 0:
+				return true
+	return false
+
+static func _roll_sea_event(s: Dictionary, l: Dictionary, is_port_transfer: bool) -> String:
+	var port_lv := E.get_total_trade_port_levels(s)
+	var base_chance := (0.36 if is_port_transfer else 0.32) if str(s.get("season", "")) == "winter" else (0.25 if is_port_transfer else 0.22)
+	var chance := maxf(0.08, base_chance - minf(0.12, float(port_lv) * 0.04))
+	if C.roll(s) >= chance:
+		return ""
+	var kind_roll := C.roll(s)
+	if kind_roll < 0.35:
+		var rate := 0.05 + C.roll(s) * 0.07
+		var losses: Dictionary = M._losses(l.units, rate)
+		if M.size_of(losses) <= 0 and int(l.size) > 0:
+			for k in C.UNIT_TYPES:
+				if int(l.units.get(k, 0)) > 0:
+					losses[k] = 1
+					break
+		var lost_cnt: int = M.size_of(losses)
+		M.apply_losses(l, losses, -6)
+		if int(l.size) <= 0:
+			s.legions.erase(l)
+			return "海上遭遇狂风暗礁，%s损失 %d 人后全军沉没" % [l.name, lost_cnt]
+		return "海上遭遇狂风暗礁，损兵 %d 人（士气 -6）" % lost_cnt
+	if kind_roll < 0.60:
+		var rate := 0.04 + C.roll(s) * 0.06
+		var repelled := int(l.size) >= 80 or int(l.units.get("archer", 0)) > 0 or int(l.units.get("mage", 0)) > 0
+		if repelled:
+			rate *= 0.5
+		var losses: Dictionary = M._losses(l.units, rate)
+		var lost_cnt: int = M.size_of(losses)
+		M.apply_losses(l, losses, 2 if repelled else -4)
+		if int(l.size) <= 0:
+			s.legions.erase(l)
+			return "五海海盗袭船，%s力战覆没（损兵 %d 人）" % [l.name, lost_cnt]
+		if repelled:
+			s.resources.gold += 20
+			return "击退五海海盗袭船（损兵 %d 人），缴获 20 金" % lost_cnt
+		return "遭五海海盗劫掠袭扰，损兵 %d 人（士气 -4）" % lost_cnt
+	if kind_roll < 0.75:
+		l.movesLeft = maxi(0, int(l.movesLeft) - 1)
+		l["organization"] = maxi(0, int(l.get("organization", 100)) - 10)
+		return "海域突降浓雾迷航（机动 -1、组织度 -10%）"
+	if kind_roll < 0.90:
+		if not is_port_transfer:
+			l.movesLeft = int(l.movesLeft) + 1
+		l.morale = clampi(int(l.morale) + 4, 0, 100)
+		return "巧遇顺风洋流疾航（%s士气 +4）" % ("航程顺利、" if is_port_transfer else "机动 +1、")
+	s.resources.gold += 35
+	s.resources.gems += 2
+	return "打捞古商船残骸，获 35 金与 2 宝石"
+
 static func _move(s,l,id):
 	var origin = C.lookup(s.hexes,l.hexId)
 	var h = C.lookup(s.hexes,id)
 	if not l.size or l.movesLeft<=0: return _error("军团无人或机动不足")
-	if not origin or not h or H.hex_distance(origin,h)!=1 or h.terrain=="ocean": return _error("请选择相邻陆地")
+	if not origin or not h or H.hex_distance(origin,h)!=1: return _error("请选择相邻六边形格")
+	var embarked := bool(l.get("isEmbarked", false))
+	if h.terrain == "ocean":
+		if not embarked:
+			return _error("需先在贸易港组建舰队方可出海")
+		l.movesLeft -= 1
+		l.hexId = h.id
+		H.reveal(s.hexes, h, 2)
+		var sea_note := _roll_sea_event(s, l, false)
+		return ("舰队航行至%s" % h.name) + (("；" + sea_note) if not sea_note.is_empty() else "")
 	var enemy = C.lookup(s.factions,h.ownerId)
 	if enemy and not enemy.atWarWithPlayer: return _error("请先向该势力宣战")
 	var pre_vision = H.compute_player_vision(s)
 	var has_hostile = h.ownerId != "player" or _has_hostile_legion(s, h.id)
 	var is_ambushed = has_hostile and not pre_vision.visible.has(h.id)
+	var from_sea := embarked and str(origin.get("terrain", "")) == "ocean"
 	var was_raider_camp = h.ownerId == "raiders"
 	l.movesLeft -= 1
 	var reveal_radius = 3 if l.get("commanderId") == "egg_char_suethekitten" and _has_active_officer(s, "egg_char_suethekitten") else 2
 	H.reveal(s.hexes,h,reveal_radius)
-	var report = "进驻"+h.name
+	var report = ("跨海登陆" if from_sea else "进驻")+h.name
 	if has_hostile:
-		var battle = F.invade(s,l,h,C.roll.bind(s),is_ambushed)
+		var battle = F.invade(s,l,h,C.roll.bind(s),is_ambushed,from_sea)
 		if not battle.won: return battle.summary
 		report = battle.summary
 		if was_raider_camp:
@@ -226,6 +306,8 @@ static func _move(s,l,id):
 		else:
 			s.reputation += 3 if enemy else 1
 	else: l.hexId = h.id
+	if embarked:
+		l["isEmbarked"] = false
 	if h.nodeType=="ancient_ruin" and not h.get("ruinExplored"):
 		h.ruinExplored = true
 		s.resources.relics += 1
@@ -244,6 +326,43 @@ static func _army_action(s,a):
 		l.commanderId = id
 		return l.name+"调整指挥官"
 	if a.type=="MOVE_OR_ATTACK_LEGION": return _move(s,l,a.get("targetHexId"))
+	if a.type=="EMBARK_FLEET":
+		var cur_h := C.lookup(s.hexes, str(l.get("hexId", "")))
+		if bool(l.get("isEmbarked", false)):
+			if cur_h.is_empty() or str(cur_h.get("terrain", "")) == "ocean":
+				return _error("舰队仍在海上，须先登陆或停靠陆地")
+			l["isEmbarked"] = false
+			return l.name + "靠岸解散舰队"
+		if int(l.size) <= 0:
+			return _error("军团尚无兵员")
+		if not _has_active_trade_port(s, str(l.get("hexId", ""))):
+			return _error("须驻扎在已投产「贸易港」的沿海领地")
+		if not _pay(s, C.FLEET_EMBARK_COST):
+			return _error("资源不足（需 20 金、12 木）")
+		l["isEmbarked"] = true
+		var sea_mob := 3 if str(s.season) == "winter" else 4
+		if int(l.movesLeft) > 0:
+			l.movesLeft = maxi(int(l.movesLeft), sea_mob)
+		return "%s在贸易港组建舰队（耗 20 金、12 木）" % l.name
+	if a.type=="PORT_TRANSFER":
+		if int(l.size) <= 0 or int(l.movesLeft) <= 0:
+			return _error("军团无人或机动不足")
+		var target_id := str(a.get("targetHexId", ""))
+		if target_id == str(l.get("hexId", "")):
+			return _error("请选择另一座贸易港")
+		if not _has_active_trade_port(s, str(l.get("hexId", ""))) or not _has_active_trade_port(s, target_id):
+			return _error("起点与终点均须建有已投产「贸易港」")
+		if not H.has_sea_route(s.hexes, str(l.get("hexId", "")), target_id):
+			return _error("两座贸易港之间无连通航道")
+		if not _pay(s, {"gold": C.PORT_TRANSFER_GOLD_COST}):
+			return _error("国库金币不足（需 10 金）")
+		var target_h := C.lookup(s.hexes, target_id)
+		l.hexId = target_id
+		l["isEmbarked"] = false
+		l.movesLeft = 0
+		H.reveal(s.hexes, target_h, 2)
+		var sea_note := _roll_sea_event(s, l, true)
+		return ("%s跨海直航调防至%s" % [l.name, str(target_h.get("name", target_id))]) + (("；" + sea_note) if not sea_note.is_empty() else "")
 	if a.type=="FORCED_MARCH":
 		if not l.size: return _error("军团尚无兵员")
 		if bool(l.get("forcedMarch", false)): return _error("该军团本月已执行过急行军")
@@ -378,7 +497,7 @@ static func _act(s,a):
 			var label = _name(a.get("name",""),"新军")
 			s.legions.append(M.new_legion(_next_id("legion-",s.legions),label,"player",h.id,{},a.get("isImperial",false)))
 			return "组建"+label
-		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH": return _army_action(s,a)
+		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
 		"HIRE_CHARACTER":
 			var c = C.lookup(s.tavernCandidates,id)
 			if not c or not E.has_building(s,"tavern"): return _error("须先建酒馆并选择在场人物")
@@ -816,6 +935,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 			if l is Dictionary:
 				if not l.has("organization"): l["organization"] = 100
 				if not l.has("forcedMarch"): l["forcedMarch"] = false
+				if not l.has("isEmbarked"): l["isEmbarked"] = false
 	if not _valid_state(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 
@@ -884,5 +1004,5 @@ static func _valid_state(s) -> bool:
 		if not l is Dictionary or not _counts(l.get("units"),C.UNIT_TYPES): return false
 		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale"]): return false
 		var h = tiles.get(l.get("hexId"))
-		if not h or h.terrain=="ocean": return false
+		if not h or (h.terrain=="ocean" and not bool(l.get("isEmbarked", false))): return false
 	return true

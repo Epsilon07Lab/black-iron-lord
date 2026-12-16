@@ -115,6 +115,10 @@ const FORCED_MARCH_MIN_ORG: int = 20
 const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30
 const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20
 
+const FLEET_EMBARK_COST: Dictionary = {"gold": 20, "wood": 12}
+const PORT_TRANSFER_GOLD_COST: int = 10
+const AMPHIBIOUS_ATTACK_PENALTY: float = 0.10
+
 const HOUSING_LEVELS: Array = [
 	{"cap":0,"growth":0},
 	{"cap":40,"growth":5},
@@ -134,6 +138,7 @@ const BUILDING_DEFS: Dictionary = {
 	"tavern": {"type":"tavern","category":"civic","name":"酒馆","cost":{"gold":28,"wood":14,"stone":6},"produces":{"gold":10},"shortEffect":"延揽人才","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"出售宝石商品","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
 	"stock_exchange": {"type":"stock_exchange","category":"civic","name":"黑铁交易所","cost":{"gold":90,"wood":24,"stone":24,"metal":8},"produces":{"gold":12},"shortEffect":"解锁股市交易，升级降印花税并增印花收益","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","requiredBuilding":"market","uniquePerDistrict":true},
+	"trade_port": {"type":"trade_port","category":"civic","name":"贸易港","cost":{"gold":45,"wood":26,"stone":16},"produces":{"gold":32,"gems":1},"shortEffect":"仅沿海可建：海贸增收、深化商栈并可组建舰队出海","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":3,"popCapBonus":20,"popGrowthPerMonth":0,"defenseBonus":12,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
 	"barracks": {"type":"barracks","category":"military","name":"兵营","cost":{"gold":30,"wood":16,"stone":8},"produces":{},"shortEffect":"训练步兵、枪兵与重装兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":8,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"archery_range": {"type":"archery_range","category":"military","name":"靶场与马厩","cost":{"gold":36,"wood":18,"stone":6},"produces":{},"shortEffect":"训练弓弩兵、骑兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"city_wall": {"type":"city_wall","category":"military","name":"城墙","cost":{"gold":50,"wood":12,"stone":35},"produces":{},"shortEffect":"加强防御和治安","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":85,"requiredStage":"manor_lord","uniquePerDistrict":true},
@@ -210,14 +215,16 @@ const IMPERIAL_DECREES: Dictionary = {
 }
 
 const SEATS: Array = [
-	["green","圣格里恩","圣格","#d2a33a","human","kingdom","奥德里克","zealot",12,2],
-	["kyria","凯里亚","凯里","#3876ae","human","duchy","莉迪娅","mercantile",1,2],
-	["sylvan","精灵之森","林庭","#369568","elf","kingdom","艾岚","defensive",10,6],
-	["fritz","弗利茨","弗利","#975336","human","lord","弗雷德","expansionist",3,0],
-	["death","死神联盟","死盟","#84649c","undead","duchy","莫洛","expansionist",6,8],
-	["highland","南境高地","高地","#ad7847","giant","kingdom","岩心","defensive",10,19],
-	["night","夜之国","夜国","#963c64","vampire","kingdom","维拉","diplomatic",14,14],
-	["isles","安纳拉海商","海商","#298e96","goblin","tribe","金帆","mercantile",16,6]
+	["green","圣格里恩","圣格","#d2a33a","human","kingdom","奥德里克","zealot",13,4],
+	["kyria","凯里亚","凯里","#3876ae","human","duchy","莉迪娅","mercantile",2,8],
+	["sylvan","精灵之森","林庭","#369568","elf","kingdom","艾岚","defensive",11,9],
+	["fritz","弗利茨","弗利","#975336","human","lord","弗雷德","expansionist",7,1],
+	["death","死神联盟","死盟","#84649c","undead","duchy","莫洛","expansionist",12,16],
+	["highland","南境高地","高地","#ad7847","giant","kingdom","岩心","defensive",9,28],
+	["night","夜之国","夜国","#963c64","vampire","kingdom","维拉","diplomatic",18,24],
+	["isles","安纳拉海商","海商","#298e96","goblin","tribe","金帆","mercantile",24,13],
+	["iron_crown","铁冕帝国","铁冕","#b83b2a","human","empire","奥古斯都","expansionist",20,6],
+	["aurelia","辉金帝国","辉金","#d49b2a","human","empire","塞勒涅","diplomatic",16,30]
 ]
 
 const STOCK_ORDER: Array = [
@@ -245,7 +252,7 @@ const COMPANY_SECTOR_ORDER: Array = ["arms", "grain", "trade", "arcane", "mining
 const COMPANY_SECTORS: Dictionary = {
 	"arms": {"id":"arms","name":"军工","stockId":"iron_arms","buildings":["barracks","forge","archery_range","city_wall"]},
 	"grain": {"id":"grain","name":"农粮","stockId":"grain_guild","buildings":["farm"]},
-	"trade": {"id":"trade","name":"商贸","stockId":"maritime_trade","buildings":["market","tavern","stock_exchange"]},
+	"trade": {"id":"trade","name":"商贸","stockId":"maritime_trade","buildings":["market","tavern","stock_exchange","trade_port"]},
 	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","arcane_spire"]},
 	"mining": {"id":"mining","name":"矿建","stockId":"iron_mining","buildings":["iron_mine","quarry","lumber_camp","workshop"]}
 }

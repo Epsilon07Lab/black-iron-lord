@@ -2,34 +2,63 @@ class_name HexMapEngine
 extends RefCounted
 
 const C = preload("constants.gd")
-const MAP_COLS: int = 20
-const MAP_ROWS: int = 24
-# 0.5.2 扩大为 24 行 × 20 列偏移格；玩家起点及周边坐标与旧版一致（轴坐标 3,3）。
+const MAP_COLS: int = 32
+const MAP_ROWS: int = 36
+const BLANK_LAND_RATIO: float = 0.58
+# 扩大为 36 行 × 32 列偏移格；玩家起点及周边坐标与旧版一致（轴坐标 3,3）。
 const COAST: Array = [
-	"...NNNN..NNNNN......",
-	".NNNNNNNNNNNNNN.....",
-	".NNNNNNNNNNNNNN.....",
-	"..NNNNNNNNNNNNN.....",
-	"..NNNNNNNNNNNN......",
-	"..NNNNNNNNNNN...II..",
-	"...NNNNNNNNN...IIII.",
-	"....NNNN.NNN...III..",
-	".....CCC..N....I.I..",
-	"......CCC.....II....",
-	".......CC...III.....",
-	".......CSSSI........",
-	"......SSSSSSSS......",
-	"......SSSSSSSSSS....",
-	".....SSSSSSSSSSSS...",
-	"......SSSSSSSSSSS...",
-	"......SSSSSSSSSS....",
-	".......SSSSSSSSS....",
-	".......SSSSSSSS.....",
-	"........SSSSSS......",
-	"........SSSSS.......",
-	".........SSS........",
-	"........SS..........",
-	"...................."
+	"................................",
+	".....NNNNNNNNNNNNNNN............",
+	"..NNNNNNNNNNNNNNNNNNNN..........",
+	"..NNNNNNNNNNNNNNNNNNNNN.........",
+	"..NNNNNNNNNNNNNNNNNNNNNN........",
+	"..NNNNNNNNNNNNNNNNNNNNNNN.......",
+	"..NNNNNNNNNNNNNNNNNNNNNNN.......",
+	"..NNNNNNNNNNNNNNNNNNNNNN....III.",
+	"..NNNNNNNNNNNNNNNNNNNNN....IIII.",
+	"...NNNNNNNNNNNNNNNNNNN....IIIII.",
+	"....NNNNNNNNNNNNNNNNN.....IIII..",
+	".....NNNNNNNNNNNNNNN.....IIIII..",
+	"......NNNNNNNNNNNNN......IIII...",
+	".......NNNNNNNNNNN......IIIII...",
+	"........NNNNNNNNN.......IIII....",
+	".........CCCCCC.........III.....",
+	".........CCCCCCC........II......",
+	"..........CCCCCC................",
+	"..........CCCCCCC..........III..",
+	".........SSSSSSSSS........IIII..",
+	"........SSSSSSSSSSS........III..",
+	".......SSSSSSSSSSSSSS...........",
+	"......SSSSSSSSSSSSSSSSS.....II..",
+	".....SSSSSSSSSSSSSSSSSSS...III..",
+	".....SSSSSSSSSSSSSSSSSSSS..III..",
+	"....SSSSSSSSSSSSSSSSSSSSS.......",
+	"....SSSSSSSSSSSSSSSSSSSSS.......",
+	".....SSSSSSSSSSSSSSSSSSSS.......",
+	".....SSSSSSSSSSSSSSSSSSS........",
+	"......SSSSSSSSSSSSSSSSSS........",
+	".......SSSSSSSSSSSSSSSSS........",
+	"........SSSSSSSSSSSSSSS.........",
+	".........SSSSSSSSSSSSS..........",
+	"..........SSSSSSSSSSS...........",
+	"...........SSSSSSSS.............",
+	"................................"
+]
+
+const NODE_WEIGHTS: Array = [
+	["farmland", 18],
+	["forest_grove", 18],
+	["village", 14],
+	["stone_quarry", 12],
+	["iron_mine", 10],
+	["silver_mine", 8],
+	["spice_estate", 6],
+	["port", 6],
+	["gold_mine", 3],
+	["mana_crystal", 3],
+	["ancient_ruin", 3],
+	["fortress", 2],
+	["city", 1]
 ]
 
 const NODES: Array = [
@@ -147,6 +176,9 @@ static func compute_player_vision(state: Dictionary) -> Dictionary:
 		elif is_scout_legion(l, state):
 			r = 2
 			pierce_r = 2
+		elif bool(l.get("isEmbarked", false)):
+			r = 2
+			pierce_r = 1
 		sources.append({"hex": lhex, "radius": r, "pierce": pierce_r})
 
 	for h_var in hexes:
@@ -172,6 +204,114 @@ static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String:
 	if bool(hex.get("explored", false)):
 		return "fog"
 	return "unexplored"
+
+static func is_coastal_hex(hex: Dictionary, hexes_or_index) -> bool:
+	if hex.is_empty() or str(hex.get("terrain", "ocean")) == "ocean":
+		return false
+	var q := int(hex.get("q", 0))
+	var r := int(hex.get("r", 0))
+	var by_id: Dictionary = {}
+	if hexes_or_index is Dictionary:
+		by_id = hexes_or_index
+	elif hexes_or_index is Array:
+		for h_var in hexes_or_index:
+			if h_var is Dictionary:
+				by_id[str((h_var as Dictionary).get("id", ""))] = h_var
+	for nb_id_var in get_neighbor_ids(q, r):
+		var nb_var: Variant = by_id.get(str(nb_id_var), null)
+		if nb_var is Dictionary and str((nb_var as Dictionary).get("terrain", "")) == "ocean":
+			return true
+	return false
+
+static func has_sea_route(hexes: Array, from_hex_id: String, to_hex_id: String) -> bool:
+	var by_id := {}
+	for h_var in hexes:
+		if h_var is Dictionary:
+			by_id[str((h_var as Dictionary).get("id", ""))] = h_var
+	var from_h: Variant = by_id.get(from_hex_id, null)
+	var to_h: Variant = by_id.get(to_hex_id, null)
+	if not (from_h is Dictionary) or not (to_h is Dictionary):
+		return false
+	var target_oceans := {}
+	for nb_id_var in get_neighbor_ids(int((to_h as Dictionary).get("q", 0)), int((to_h as Dictionary).get("r", 0))):
+		var nb_id := str(nb_id_var)
+		var nb: Variant = by_id.get(nb_id, null)
+		if nb is Dictionary and str((nb as Dictionary).get("terrain", "")) == "ocean":
+			target_oceans[nb_id] = true
+	if target_oceans.is_empty():
+		return false
+	var queue: Array = []
+	var visited := {}
+	for nb_id_var in get_neighbor_ids(int((from_h as Dictionary).get("q", 0)), int((from_h as Dictionary).get("r", 0))):
+		var nb_id := str(nb_id_var)
+		var nb: Variant = by_id.get(nb_id, null)
+		if nb is Dictionary and str((nb as Dictionary).get("terrain", "")) == "ocean":
+			if target_oceans.has(nb_id):
+				return true
+			visited[nb_id] = true
+			queue.append(nb)
+	var idx := 0
+	while idx < queue.size():
+		var cur: Dictionary = queue[idx]
+		idx += 1
+		for nb_id_var in get_neighbor_ids(int(cur.get("q", 0)), int(cur.get("r", 0))):
+			var nb_id := str(nb_id_var)
+			if visited.has(nb_id):
+				continue
+			var nb: Variant = by_id.get(nb_id, null)
+			if nb is Dictionary and str((nb as Dictionary).get("terrain", "")) == "ocean":
+				if target_oceans.has(nb_id):
+					return true
+				visited[nb_id] = true
+				queue.append(nb)
+	return false
+
+static func _blank_terrain(zone: String, r: int, random: Dictionary) -> String:
+	var roll_v := C.roll(random)
+	if r <= 1 or r >= COAST.size() - 2:
+		if roll_v < 0.55: return "tundra"
+		if roll_v < 0.80: return "hills"
+		return "mountain"
+	if zone == "south_continent" and r >= 24:
+		if roll_v < 0.25: return "desert"
+		if roll_v < 0.50: return "plains"
+		if roll_v < 0.72: return "hills"
+		if roll_v < 0.88: return "forest"
+		return "mountain"
+	if zone == "central_isthmus":
+		if roll_v < 0.28: return "swamp"
+		if roll_v < 0.58: return "hills"
+		if roll_v < 0.82: return "forest"
+		return "plains"
+	if roll_v < 0.34: return "plains"
+	if roll_v < 0.56: return "forest"
+	if roll_v < 0.76: return "hills"
+	if roll_v < 0.88: return "mountain"
+	if roll_v < 0.95: return "swamp"
+	return "desert"
+
+static func _blank_name(terrain: String, x: int, r: int) -> String:
+	var prefix := "荒原"
+	match terrain:
+		"forest": prefix = "野林"
+		"hills": prefix = "荒岭"
+		"mountain": prefix = "峻山"
+		"swamp": prefix = "泽地"
+		"desert": prefix = "沙丘"
+		"tundra": prefix = "冻野"
+	return "%s·%d-%d" % [prefix, x + 1, r + 1]
+
+static func _pick_weighted_node(random: Dictionary) -> String:
+	var total := 0
+	for pair in NODE_WEIGHTS:
+		total += int(pair[1])
+	var target := C.roll(random) * float(total)
+	var acc := 0.0
+	for pair in NODE_WEIGHTS:
+		acc += float(pair[1])
+		if target < acc:
+			return str(pair[0])
+	return "farmland"
 
 static func _terrain(kind,r):
 	if r == 0 or r >= COAST.size() - 2: return "tundra"
@@ -199,6 +339,72 @@ static func _place(tiles,x,r,kind,label,owner=null,power=-1):
 	h.terrain = _terrain(kind,r)
 	return h
 
+static func _place_blank(tiles: Array, x: int, r: int, terrain: String) -> Dictionary:
+	var h: Dictionary = tiles[r * COAST[0].length() + x]
+	h.nodeType = "none"
+	h.name = _blank_name(terrain, x, r)
+	h.ownerId = null
+	h.garrisonPower = 0
+	h.terrain = terrain
+	return h
+
+static func _seed_faction_territories(tiles: Array, capitals: Dictionary, seats: Array) -> void:
+	var by_id := {}
+	for h_var in tiles:
+		var h: Dictionary = h_var
+		by_id[str(h.id)] = h
+	var player_start: Dictionary = by_id.get("3,3", {})
+	var tier_targets := {"empire": 9, "kingdom": 5, "duchy": 3, "lord": 2, "tribe": 2}
+	for seat in seats:
+		var fid := str(seat[0])
+		var tier := str(seat[5])
+		var cap_id := str(capitals.get(fid, ""))
+		var cap_h: Variant = by_id.get(cap_id, null)
+		if not (cap_h is Dictionary):
+			continue
+		var target_cnt := int(tier_targets.get(tier, 2))
+		var owned_list: Array = [cap_h]
+		var queue: Array = [cap_h]
+		var seen := {cap_id: true}
+		var idx := 0
+		while idx < queue.size() and owned_list.size() < target_cnt:
+			var cur: Dictionary = queue[idx]
+			idx += 1
+			for nb_id_var in get_neighbor_ids(int(cur.q), int(cur.r)):
+				var nb_id := str(nb_id_var)
+				if seen.has(nb_id):
+					continue
+				seen[nb_id] = true
+				var nb: Variant = by_id.get(nb_id, null)
+				if not (nb is Dictionary):
+					continue
+				var nbh: Dictionary = nb
+				if str(nbh.terrain) == "ocean" or nbh.ownerId != null:
+					continue
+				if not player_start.is_empty() and hex_distance(nbh, player_start) < 4:
+					continue
+				nbh.ownerId = fid
+				owned_list.append(nbh)
+				queue.append(nbh)
+				if owned_list.size() >= target_cnt:
+					break
+		if tier == "empire":
+			var has_fort := false
+			var has_port := false
+			for i in range(1, owned_list.size()):
+				var oh: Dictionary = owned_list[i]
+				if not has_port and is_coastal_hex(oh, by_id):
+					oh.nodeType = "port"
+					oh.name = str(seat[2]) + "商港"
+					oh.garrisonPower = C.NODE_YIELDS["port"].baseGarrison
+					has_port = true
+				elif not has_fort:
+					oh.nodeType = "fortress"
+					oh.name = str(seat[2]) + "要塞"
+					oh.garrisonPower = C.NODE_YIELDS["fortress"].baseGarrison
+					oh.terrain = "hills"
+					has_fort = true
+
 static func generate_world_hexes(race: String, manor_name: String) -> Dictionary:
 	return generate_seeded(race,manor_name,{"rngState":42})
 
@@ -210,26 +416,44 @@ static func generate_seeded(_race,manor_name,random):
 			var q = x - (r >> 1)
 			var zone = ZONES[COAST[r][x]]
 			var sea = zone == "ocean"
-			var kind = "none" if sea else NODES[floori(C.roll(random)*NODES.size())]
-			if kind == "port" and not _coastal(q,r): kind = "farmland"
+			var kind = "none"
+			var terrain_val = "ocean"
+			var label = "外海"
+			if not sea:
+				if C.roll(random) < BLANK_LAND_RATIO:
+					terrain_val = _blank_terrain(zone, r, random)
+					label = _blank_name(terrain_val, x, r)
+				else:
+					kind = _pick_weighted_node(random)
+					if kind == "port" and not _coastal(q, r):
+						kind = "farmland"
+					terrain_val = _terrain(kind, r)
+					label = C.NODE_YIELDS[kind].name + "·%d-%d" % [x + 1, r + 1]
 			var info = C.NODE_YIELDS[kind]
 			tiles.append({"id":hex_id(q,r),"q":q,"r":r,"zone":zone,"nodeType":kind,
-				"name":"外海" if sea else info.name+"·%d-%d" % [x+1,r+1],
-				"terrain":"ocean" if sea else _terrain(kind,r),"ownerId":null,
+				"name":label,
+				"terrain":terrain_val,"ownerId":null,
 				"explored":false,"garrisonPower":info.baseGarrison,"districtId":null})
 	var start = _place(tiles,4,3,"manor_seat",manor_name,"player",0)
 	var village = _place(tiles,5,3,"village","溪畔村","player",0)
 	reveal(tiles,start)
 	reveal(tiles,village)
-	for point in [[4,2,"forest_grove"],[5,2,"iron_mine"],[6,2,"gold_mine"],[3,3,"stone_quarry"],
-			[6,3,"mana_crystal"],[4,4,"spice_estate"],[5,4,"ancient_ruin"]]:
-		var info = C.NODE_YIELDS[point[2]]
-		_place(tiles,point[0],point[1],point[2],info.name,null,mini(20,info.baseGarrison))
-	_place(tiles,9,13,"silver_mine","银脊矿场")
-	_place(tiles,10,14,"farmland","南境沃土")
-	_place(tiles,8,10,"fortress","地峡南关")
+	# 出生点周边去富：仅留少数基础资源点，其余为空白荒野，沿海村落留作早期出海口
+	_place(tiles,4,2,"forest_grove","北林",null,15)
+	_place(tiles,5,2,"iron_mine","浅层铁矿",null,18)
+	_place(tiles,3,2,"stone_quarry","灰岩采石",null,0)
+	_place(tiles,2,3,"village","西湾渔村",null,12)
+	_place_blank(tiles,3,3,"plains")
+	_place_blank(tiles,4,4,"hills")
+	_place_blank(tiles,5,4,"plains")
+	_place(tiles,6,4,"ancient_ruin","古代遗迹",null,20)
+	_place(tiles,11,16,"fortress","地峡中关")
+	_place(tiles,13,22,"silver_mine","南脊银矿")
+	_place(tiles,28,19,"ancient_ruin","东海沉碑")
+	_place(tiles,29,23,"gold_mine","金礁矿脉")
 	var capitals = {}
 	for seat in C.SEATS:
 		var kind = "port" if seat[0] == "isles" else "city"
 		capitals[seat[0]] = _place(tiles,seat[8],seat[9],kind,seat[1]+"首府",seat[0]).id
+	_seed_faction_territories(tiles, capitals, C.SEATS)
 	return {"hexes":tiles,"playerStartHexId":start.id,"secondHexId":village.id,"factionCapitals":capitals}

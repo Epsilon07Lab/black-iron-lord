@@ -19,12 +19,15 @@ const SQRT3 := 1.7320508075688772
 const TERRAIN_COLORS: Dictionary = {
 	"ocean": Color("#15212d"),
 	"plains": Color("#3b4432"),
+	"farmland": Color("#595a2b"),
 	"forest": Color("#273c2c"),
 	"hills": Color("#494133"),
+	"basin": Color("#36483d"),
 	"mountain": Color("#3d3b3c"),
 	"tundra": Color("#3f4b52"),
 	"swamp": Color("#2d3a36"),
 	"desert": Color("#584a32"),
+	"urban": Color("#524844"),
 }
 
 const NODE_SHORT_TAG: Dictionary = {
@@ -520,7 +523,9 @@ class HexCanvas extends Control:
 	func _apply_season_terrain_tint(base: Color, terrain: String) -> Color:
 		match current_season:
 			"autumn":
-				if terrain == "forest" or terrain == "plains":
+				if terrain == "farmland":
+					return base.lerp(Color("#8c6d2c"), 0.28)
+				if terrain == "forest" or terrain == "plains" or terrain == "basin":
 					return base.lerp(Color("#6b4a2b"), 0.22)
 			"winter":
 				if terrain == "ocean":
@@ -528,6 +533,8 @@ class HexCanvas extends Control:
 				if terrain != "desert":
 					return base.lerp(Color("#6f7f8c"), 0.24)
 			"summer":
+				if terrain == "farmland":
+					return base.lerp(Color("#6b7434"), 0.16)
 				if terrain == "plains":
 					return base.lerp(Color("#4c5732"), 0.15)
 		return base
@@ -689,6 +696,33 @@ class HexCanvas extends Control:
 				var dune_col := Color(0.84, 0.72, 0.48, 0.42 * alpha)
 				draw_arc(sc + Vector2(-6.0 * z, -4.0 * z), 9.0 * z, PI * 1.1, PI * 1.85, 8, dune_col, 1.3, true)
 				draw_arc(sc + Vector2(7.0 * z, 6.0 * z), 8.0 * z, PI * 0.1, PI * 0.85, 8, dune_col, 1.2, true)
+			"farmland":
+				var furrow_col := Color(0.78, 0.72, 0.36, 0.42 * alpha) if current_season != "winter" else Color(0.75, 0.82, 0.88, 0.35 * alpha)
+				for i in range(-2, 2):
+					var fy := float(i) * 4.5 * z + 1.5 * z
+					draw_line(sc + Vector2(-12.0 * z, fy - 2.0 * z), sc + Vector2(12.0 * z, fy + 2.0 * z), furrow_col, 1.1, true)
+				var grain_col := Color(0.90, 0.78, 0.34, 0.55 * alpha)
+				for j in range(3):
+					var gx := (-8.0 + float(j) * 8.0) * z
+					draw_circle(sc + Vector2(gx, -5.0 * z), 1.3 * z, grain_col)
+			"basin":
+				var rim_col := Color(0.56, 0.66, 0.54, 0.46 * alpha)
+				var creek_col := Color(0.38, 0.62, 0.76, 0.52 * alpha)
+				draw_arc(sc + Vector2(0, 2.0 * z), 13.5 * z, PI * 1.12, PI * 1.88, 12, rim_col, 1.5, true)
+				draw_arc(sc + Vector2(0, -1.0 * z), 13.5 * z, PI * 0.15, PI * 0.85, 12, rim_col, 1.3, true)
+				draw_line(sc + Vector2(-9.0 * z, 0), sc + Vector2(0, 2.0 * z), creek_col, 1.2, true)
+				draw_line(sc + Vector2(0, 2.0 * z), sc + Vector2(9.0 * z, -1.5 * z), creek_col, 1.2, true)
+			"urban":
+				var roof_col := Color(0.76, 0.52, 0.38, 0.75 * alpha)
+				var wall_col := Color(0.24, 0.21, 0.20, 0.85 * alpha)
+				var rects := [
+					Rect2(sc + Vector2(-12.0 * z, -7.0 * z), Vector2(8.0 * z, 6.0 * z)),
+					Rect2(sc + Vector2(3.0 * z, -8.0 * z), Vector2(8.5 * z, 6.5 * z)),
+					Rect2(sc + Vector2(-4.5 * z, 2.0 * z), Vector2(10.0 * z, 6.5 * z)),
+				]
+				for br in rects:
+					draw_rect(br, roof_col, true)
+					draw_rect(br, wall_col, false, 1.0)
 
 	func _draw_player_unit_token(font_bold: Font, sc: Vector2, r_outer: float, my_legions: Array, is_sea: bool) -> void:
 		var z := clampf(zoom_level, 0.72, 1.85)
@@ -1680,6 +1714,12 @@ func _rebuild_drawer(
 	tags.add_theme_constant_override("v_separation", 4)
 	tags.add_child(IronTheme.make_badge(str(WorldLore.CONTINENT_LABELS.get(zone, zone))))
 	tags.add_child(IronTheme.make_badge(str(WorldLore.TERRAIN_LABELS.get(terrain, terrain))))
+	if terrain != "ocean":
+		var move_cost := int(GameConstants.TERRAIN_MOVE_COSTS.get(terrain, 1))
+		tags.add_child(IronTheme.make_badge("移耗 %d" % move_cost, "steel"))
+		var def_pct := int(MilitaryEngine.TERRAIN.get(terrain, 0))
+		if def_pct > 0:
+			tags.add_child(IronTheme.make_badge("地形防 +%d%%" % def_pct, "moss"))
 	if is_player:
 		tags.add_child(IronTheme.make_badge("我方领土", "bronze"))
 	elif is_raider_camp:
@@ -1702,6 +1742,10 @@ func _rebuild_drawer(
 	if vis_state == "fog":
 		tags.add_child(IronTheme.make_badge("战争迷雾 · 实时敌情未知", "amber"))
 	_drawer_body.add_child(tags)
+
+	var t_sum := str(WorldLore.TERRAIN_SUMMARY.get(terrain, ""))
+	if not t_sum.is_empty():
+		_drawer_body.add_child(IronTheme.make_label(t_sum, 11, IronTheme.INK_SECONDARY, false, true))
 
 	# 资源点卡片
 	var ntype := str(selected_hex.get("nodeType", "none"))

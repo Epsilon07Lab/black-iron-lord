@@ -285,12 +285,15 @@ static func _move(s,l,id):
 		return ("舰队航行至%s" % h.name) + (("；" + sea_note) if not sea_note.is_empty() else "")
 	var enemy = C.lookup(s.factions,h.ownerId)
 	if enemy and not enemy.atWarWithPlayer: return _error("请先向该势力宣战")
+	var step_cost := H.get_step_move_cost(h, l)
+	if not H.can_legion_enter_step(l, h):
+		return _error("剩余机动不足以进入该地形（需 %d 机动）" % step_cost)
 	var pre_vision = H.compute_player_vision(s)
 	var has_hostile = h.ownerId != "player" or _has_hostile_legion(s, h.id)
 	var is_ambushed = has_hostile and not pre_vision.visible.has(h.id)
 	var from_sea := embarked and str(origin.get("terrain", "")) == "ocean"
 	var was_raider_camp = h.ownerId == "raiders"
-	l.movesLeft -= 1
+	l.movesLeft = maxi(0, int(l.movesLeft) - step_cost)
 	var reveal_radius = 3 if l.get("commanderId") == "egg_char_suethekitten" and _has_active_officer(s, "egg_char_suethekitten") else 2
 	H.reveal(s.hexes,h,reveal_radius)
 	var report = ("跨海登陆" if from_sea else "进驻")+h.name
@@ -358,6 +361,8 @@ static func _march_legions(s: Dictionary, a: Dictionary) -> Variant:
 				break
 			var step_id := str(step_var)
 			var step_h := C.lookup(s.hexes, step_id)
+			if not H.can_legion_enter_step(l, step_h):
+				break
 			var was_hostile: bool = step_h.ownerId != "player" or _has_hostile_legion(s, step_id)
 			var res: Variant = _move(s, l, step_id)
 			if res is Dictionary:
@@ -422,6 +427,8 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 			return _error("%s兵力或机动不足，无法参战" % str(l.get("name", lid)))
 		if lh.is_empty() or H.hex_distance(lh, h) != 1:
 			return _error("%s未与目标格相邻，无法参与总攻" % str(l.get("name", lid)))
+		if not H.can_legion_enter_step(l, h):
+			return _error("%s剩余机动不足以进入目标地形" % str(l.get("name", lid)))
 		attackers.append(l)
 	if attackers.size() < 2:
 		return _error("联合总攻至少需要 2 支相邻军团")
@@ -432,7 +439,7 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 	var was_raider_camp := str(h.get("ownerId", "")) == "raiders"
 	for l_var in attackers:
 		var l: Dictionary = l_var
-		l.movesLeft = maxi(0, int(l.movesLeft) - 1)
+		l.movesLeft = maxi(0, int(l.movesLeft) - maxi(1, H.get_step_move_cost(h, l)))
 		l["marchTargetHexId"] = null
 	H.reveal(s.hexes, h, 2)
 	var battle := F.invade_joint(s, attackers, h, C.roll.bind(s), is_ambushed)
@@ -474,6 +481,8 @@ static func _step_auto_marches(s: Dictionary) -> void:
 				break
 			var step_id := str(step_var)
 			var step_h := C.lookup(s.hexes, step_id)
+			if not step_h.is_empty() and not H.can_legion_enter_step(l, step_h):
+				break
 			var is_enemy_step: bool = step_h.is_empty() or (str(step_h.get("terrain", "")) != "ocean" and (step_h.get("ownerId", null) != "player" or int(step_h.get("garrisonPower", 0)) > 0 or _has_hostile_legion(s, step_id)))
 			if is_enemy_step:
 				l["marchTargetHexId"] = null

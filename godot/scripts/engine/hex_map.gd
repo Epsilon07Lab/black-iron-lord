@@ -249,6 +249,20 @@ static func _is_hostile_hex(hex: Dictionary, hostile_hexes: Dictionary) -> bool:
 		return true
 	return int(hex.get("garrisonPower", 0)) > 0
 
+static func get_step_move_cost(hex: Dictionary, legion: Dictionary = {}) -> int:
+	var t := str(hex.get("terrain", "plains"))
+	if t == "ocean" and bool(legion.get("isEmbarked", false)):
+		return 1
+	return maxi(1, int(C.TERRAIN_MOVE_COSTS.get(t, 1)))
+
+static func can_legion_enter_step(legion: Dictionary, hex: Dictionary) -> bool:
+	var cur_moves := int(legion.get("movesLeft", 0))
+	if cur_moves <= 0:
+		return false
+	var step_cost := get_step_move_cost(hex, legion)
+	var mob := maxi(1, int(legion.get("mobility", 1)))
+	return cur_moves >= step_cost or cur_moves >= mob
+
 static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array:
 	var start_id := str(legion.get("hexId", ""))
 	if start_id.is_empty() or target_hex_id.is_empty() or start_id == target_hex_id:
@@ -268,40 +282,59 @@ static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id
 		return []
 
 	var parent := {start_id: ""}
-	var queue: Array = [start_id]
-	var qi := 0
+	var best_cost := {start_id: 0}
+	var closed := {}
+	var open_list: Array = [start_id]
 	var found := false
-	while qi < queue.size():
-		var cur_id := str(queue[qi])
-		qi += 1
+	while not open_list.is_empty():
+		var best_idx := 0
+		var best_val := int(best_cost.get(str(open_list[0]), 999999))
+		for i in range(1, open_list.size()):
+			var cid := str(open_list[i])
+			var cval := int(best_cost.get(cid, 999999))
+			if cval < best_val:
+				best_val = cval
+				best_idx = i
+		var cur_id := str(open_list[best_idx])
+		open_list.remove_at(best_idx)
+		if closed.has(cur_id):
+			continue
+		closed[cur_id] = true
 		if cur_id == target_hex_id:
 			found = true
 			break
 		var cur_h: Dictionary = hex_by_id[cur_id]
+		var cur_is_land := str(cur_h.get("terrain", "")) != "ocean"
+		if embarked and cur_id != start_id and cur_is_land:
+			continue
 		for nb_id_var in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
 			var nb_id := str(nb_id_var)
-			if parent.has(nb_id) or not hex_by_id.has(nb_id):
+			if closed.has(nb_id) or not hex_by_id.has(nb_id):
 				continue
 			var nb: Dictionary = hex_by_id[nb_id]
 			var is_ocean := str(nb.get("terrain", "")) == "ocean"
-			if nb_id == target_hex_id:
-				parent[nb_id] = cur_id
-				found = true
-				break
-			if embarked:
-				if not is_ocean:
-					continue
+			if nb_id != target_hex_id:
+				if embarked:
+					if not is_ocean:
+						continue
+				else:
+					if is_ocean:
+						continue
+					if _is_undeclared_faction_hex(nb, faction_by_id):
+						continue
+					if visible.has(nb_id) and _is_hostile_hex(nb, hostile_hexes):
+						continue
 			else:
-				if is_ocean:
+				if not embarked and is_ocean:
 					continue
 				if _is_undeclared_faction_hex(nb, faction_by_id):
 					continue
-				if visible.has(nb_id) and _is_hostile_hex(nb, hostile_hexes):
-					continue
-			parent[nb_id] = cur_id
-			queue.append(nb_id)
-		if found:
-			break
+			var step_cost := get_step_move_cost(nb, legion)
+			var next_cost := best_val + step_cost
+			if not best_cost.has(nb_id) or next_cost < int(best_cost[nb_id]):
+				best_cost[nb_id] = next_cost
+				parent[nb_id] = cur_id
+				open_list.append(nb_id)
 	if not found:
 		return []
 	var path: Array = []
@@ -318,6 +351,7 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 		return {"move": move_ids, "attack": attack_ids}
 	var start_id := str(legion.get("hexId", ""))
 	var max_steps := int(legion.get("movesLeft", 0))
+	var mob := maxi(1, int(legion.get("mobility", 1)))
 	var embarked := bool(legion.get("isEmbarked", false))
 	var ctx := _build_nav_context(state)
 	var hex_by_id: Dictionary = ctx.hexById
@@ -327,13 +361,23 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 		return {"move": move_ids, "attack": attack_ids}
 
 	var dist_map := {start_id: 0}
-	var queue: Array = [start_id]
-	var qi := 0
-	while qi < queue.size():
-		var cur_id := str(queue[qi])
-		qi += 1
-		var cur_d := int(dist_map[cur_id])
-		if cur_d >= max_steps:
+	var closed := {}
+	var open_list: Array = [start_id]
+	while not open_list.is_empty():
+		var best_idx := 0
+		var best_val := int(dist_map.get(str(open_list[0]), 999999))
+		for i in range(1, open_list.size()):
+			var cid := str(open_list[i])
+			var cval := int(dist_map.get(cid, 999999))
+			if cval < best_val:
+				best_val = cval
+				best_idx = i
+		var cur_id := str(open_list[best_idx])
+		open_list.remove_at(best_idx)
+		if closed.has(cur_id):
+			continue
+		closed[cur_id] = true
+		if best_val >= max_steps:
 			continue
 		var cur_h: Dictionary = hex_by_id[cur_id]
 		var cur_is_land := str(cur_h.get("terrain", "")) != "ocean"
@@ -341,26 +385,38 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 			continue
 		for nb_id_var in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
 			var nb_id := str(nb_id_var)
-			if dist_map.has(nb_id) or not hex_by_id.has(nb_id):
+			if not hex_by_id.has(nb_id):
 				continue
 			var nb: Dictionary = hex_by_id[nb_id]
 			var nb_ocean := str(nb.get("terrain", "")) == "ocean"
 			if nb_ocean:
 				if not embarked:
 					continue
-				dist_map[nb_id] = cur_d + 1
-				move_ids[nb_id] = cur_d + 1
-				queue.append(nb_id)
+				var next_d := best_val + 1
+				if next_d > max_steps:
+					continue
+				if not dist_map.has(nb_id) or next_d < int(dist_map[nb_id]):
+					dist_map[nb_id] = next_d
+					move_ids[nb_id] = next_d
+					open_list.append(nb_id)
 			else:
 				if _is_undeclared_faction_hex(nb, faction_by_id):
 					continue
-				dist_map[nb_id] = cur_d + 1
+				var step_cost := get_step_move_cost(nb, legion)
+				var raw_d := best_val + step_cost
+				var can_force_first := (cur_id == start_id and max_steps >= mob and step_cost > max_steps)
+				var eff_d := max_steps if can_force_first else raw_d
+				if eff_d > max_steps:
+					continue
 				if _is_hostile_hex(nb, hostile_hexes):
-					attack_ids[nb_id] = cur_d + 1
+					if not attack_ids.has(nb_id) or eff_d < int(attack_ids[nb_id]):
+						attack_ids[nb_id] = eff_d
 				else:
-					move_ids[nb_id] = cur_d + 1
-					if not embarked:
-						queue.append(nb_id)
+					if not dist_map.has(nb_id) or eff_d < int(dist_map[nb_id]):
+						dist_map[nb_id] = eff_d
+						move_ids[nb_id] = eff_d
+						if not embarked and not can_force_first:
+							open_list.append(nb_id)
 	return {"move": move_ids, "attack": attack_ids}
 
 static func is_coastal_hex(hex: Dictionary, hexes_or_index) -> bool:
@@ -431,26 +487,34 @@ static func _blank_terrain(zone: String, r: int, random: Dictionary) -> String:
 		if roll_v < 0.80: return "hills"
 		return "mountain"
 	if zone == "south_continent" and r >= 24:
-		if roll_v < 0.25: return "desert"
-		if roll_v < 0.50: return "plains"
-		if roll_v < 0.72: return "hills"
-		if roll_v < 0.88: return "forest"
+		if roll_v < 0.22: return "desert"
+		if roll_v < 0.42: return "plains"
+		if roll_v < 0.54: return "farmland"
+		if roll_v < 0.66: return "basin"
+		if roll_v < 0.82: return "hills"
+		if roll_v < 0.92: return "forest"
 		return "mountain"
 	if zone == "central_isthmus":
-		if roll_v < 0.28: return "swamp"
-		if roll_v < 0.58: return "hills"
-		if roll_v < 0.82: return "forest"
+		if roll_v < 0.24: return "swamp"
+		if roll_v < 0.48: return "hills"
+		if roll_v < 0.66: return "basin"
+		if roll_v < 0.84: return "forest"
 		return "plains"
-	if roll_v < 0.34: return "plains"
-	if roll_v < 0.56: return "forest"
-	if roll_v < 0.76: return "hills"
-	if roll_v < 0.88: return "mountain"
-	if roll_v < 0.95: return "swamp"
+	if roll_v < 0.22: return "plains"
+	if roll_v < 0.34: return "farmland"
+	if roll_v < 0.46: return "basin"
+	if roll_v < 0.64: return "forest"
+	if roll_v < 0.80: return "hills"
+	if roll_v < 0.90: return "mountain"
+	if roll_v < 0.96: return "swamp"
 	return "desert"
 
 static func _blank_name(terrain: String, x: int, r: int) -> String:
 	var prefix := "荒原"
 	match terrain:
+		"farmland": prefix = "沃野"
+		"basin": prefix = "盆谷"
+		"urban": prefix = "旧镇"
 		"forest": prefix = "野林"
 		"hills": prefix = "荒岭"
 		"mountain": prefix = "峻山"
@@ -474,6 +538,8 @@ static func _pick_weighted_node(random: Dictionary) -> String:
 static func _terrain(kind,r):
 	if r == 0 or r >= COAST.size() - 2: return "tundra"
 	match kind:
+		"farmland": return "farmland"
+		"city": return "urban"
 		"forest_grove": return "forest"
 		"stone_quarry","iron_mine": return "mountain"
 		"silver_mine","gold_mine","fortress": return "hills"
@@ -603,7 +669,7 @@ static func generate_seeded(_race,manor_name,random):
 	_place(tiles,2,3,"village","西湾渔村",null,12)
 	_place_blank(tiles,3,3,"plains")
 	_place_blank(tiles,4,4,"hills")
-	_place_blank(tiles,5,4,"plains")
+	_place_blank(tiles,5,4,"basin")
 	_place(tiles,6,4,"ancient_ruin","古代遗迹",null,20)
 	_place(tiles,11,16,"fortress","地峡中关")
 	_place(tiles,13,22,"silver_mine","南脊银矿")

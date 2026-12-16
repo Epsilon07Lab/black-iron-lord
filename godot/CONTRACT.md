@@ -87,7 +87,8 @@
 - `static func hex_distance(a: Dictionary, b: Dictionary) -> int`
 - `static func get_neighbor_ids(q: int, r: int) -> Array`
 - `static func is_coastal_hex(hex: Dictionary, hexes_or_index) -> bool`、`static func has_sea_route(hexes: Array, from_hex_id: String, to_hex_id: String) -> bool`
-- `static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array`、`static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Dictionary`
+- `static func get_step_move_cost(hex: Dictionary, legion: Dictionary = {}) -> int`、`static func can_legion_enter_step(legion: Dictionary, hex: Dictionary) -> bool` — 11 种地形（新增 `farmland` / `basin` / `urban`）的步进移动消耗（`plains`/`farmland`/`urban`/舰队 `ocean`=1，`forest`/`hills`/`basin`/`swamp`/`desert`/`tundra`=2，`mountain`=3），满机动时允许迈入任意相邻 1 格
+- `static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array`、`static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Dictionary` — 基于地形移耗的 Dijkstra 寻路与可达范围计算
 - `static func generate_world_hexes(race: String, manor_name: String) -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary }`（`MAP_ROWS` 36 行 × `MAP_COLS` 32 列偏移格的双大陆与群岛蜂窝六边形地图，含约 58% 空白荒野格及既有势力疆域；旧档沿用原地图）
 - `static func compute_player_vision(state: Dictionary) -> Dictionary`、`static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String`、`static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool` — 三态战争迷雾与隐蔽地形侦察判定
 

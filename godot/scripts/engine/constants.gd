@@ -117,10 +117,30 @@ const _BASE_RACE_MODIFIERS: Dictionary = {
 }
 
 const RACE_TERRAIN_MODIFIERS: Dictionary = {
-	"human": {},
-	"elf": {"forest": 1.20, "plains": 0.90},
-	"giant": {"mountain": 1.15, "hills": 1.15, "tundra": 1.15, "swamp": 0.85},
+	"human": {"farmland": 1.05, "urban": 1.10},
+	"elf": {"forest": 1.20, "plains": 0.90, "urban": 0.90},
+	"giant": {"mountain": 1.15, "hills": 1.15, "tundra": 1.15, "basin": 1.10, "swamp": 0.85},
 	"undead": {"swamp": 1.15, "desert": 0.90}
+}
+
+const TERRAIN_MOVE_COSTS: Dictionary = {
+	"ocean": 1,
+	"plains": 1,
+	"farmland": 1,
+	"urban": 1,
+	"forest": 2,
+	"hills": 2,
+	"basin": 2,
+	"swamp": 2,
+	"desert": 2,
+	"tundra": 2,
+	"mountain": 3,
+}
+
+const TERRAIN_ECON_BONUSES: Dictionary = {
+	"farmland": {"foodMult": 1.15, "popGrowthBonus": 2},
+	"basin": {"foodMult": 1.08, "popGrowthBonus": 1},
+	"urban": {"goldBonus": 8, "popCapBonus": 40},
 }
 
 const FORCED_MARCH_BONUS_MOVES: int = 2
@@ -197,20 +217,26 @@ const _BASE_UNIT_DEFS: Dictionary = {
 
 const _BASE_TERRAIN_UNIT_MODIFIERS: Dictionary = {
 	"plains": {"cavalry": 1.25},
+	"farmland": {"cavalry": 1.25},
 	"forest": {"light_infantry": 1.20, "archer": 1.20, "cavalry": 0.70, "heavy_armor": 0.85},
 	"hills": {"archer": 1.20, "spearman": 1.15, "heavy_infantry": 1.10, "cavalry": 0.80},
+	"basin": {"spearman": 1.15, "heavy_infantry": 1.15, "archer": 1.10, "cavalry": 0.85},
 	"mountain": {"light_infantry": 1.20, "spearman": 1.20, "heavy_infantry": 1.15, "cavalry": 0.60, "heavy_armor": 0.75},
 	"swamp": {"mage": 1.20, "light_infantry": 1.15, "cavalry": 0.60, "heavy_armor": 0.65, "heavy_infantry": 0.85},
 	"desert": {"mage": 1.15, "light_infantry": 1.10, "archer": 1.10, "heavy_armor": 0.80, "cavalry": 0.85},
-	"tundra": {"heavy_infantry": 1.10, "spearman": 1.10, "special": 1.10, "cavalry": 0.75, "mage": 0.90}
+	"tundra": {"heavy_infantry": 1.10, "spearman": 1.10, "special": 1.10, "cavalry": 0.75, "mage": 0.90},
+	"urban": {"heavy_infantry": 1.20, "spearman": 1.15, "light_infantry": 1.10, "cavalry": 0.65, "archer": 0.90}
 }
 
 const TERRAIN_PURSUIT_MULT: Dictionary = {
 	"plains": 1.0,
+	"farmland": 1.0,
 	"hills": 0.5,
+	"basin": 0.4,
 	"desert": 0.5,
 	"tundra": 0.5,
 	"forest": 0.25,
+	"urban": 0.15,
 	"mountain": 0.0,
 	"swamp": 0.0
 }

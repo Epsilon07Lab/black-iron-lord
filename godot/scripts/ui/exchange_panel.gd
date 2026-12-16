@@ -58,6 +58,12 @@ func _rebuild() -> void:
 	header.add_child(title)
 	header.add_child(IronTheme.make_badge("国库 %d 金" % gold, "bronze"))
 	_content.add_child(header)
+
+	var motto_box := PanelContainer.new()
+	motto_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE_BORDER, 4, 1, 10, 6))
+	motto_box.add_child(IronTheme.make_label("「老实赚钱，很枯燥吧。」 —— 黑铁交易所大厅铜牌铭文", 12, IronTheme.BRONZE_BRIGHT, false, true))
+	_content.add_child(motto_box)
+
 	_content.add_child(_build_portfolio_summary())
 
 	_content.add_child(_build_stock_section(ex_lv, gold))

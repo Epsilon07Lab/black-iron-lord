@@ -18,7 +18,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -49,7 +49,7 @@ func _month(s):
 func _replay():
 	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 enlarged map + player companies baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "54f657a0953e41ab5f807ff5a84be4f750072045239a899c23c0851c5330201b"
+	var expected = "fd59c6ac4d0d83c7ca411bf22b40e8f9ac9b947b55845f9e43e1c3f383ee12bf"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -308,15 +308,25 @@ func _world():
 	_check(s.previewLedger.income.metal>=16,"mine")
 	s = _run(s,expand)
 	_fail(s,expand)
+	s = _month(s)
+	s.pendingEvent = null
 	s = _move(s,"3,2")
 	_fail(s,{"type":"EXPAND_DISTRICT","hexId":"3,2"})
 	var blank_adj = _game()
 	blank_adj = _move(blank_adj,"2,3")
 	_fail(blank_adj,{"type":"EXPAND_DISTRICT","hexId":"2,3"})
-	s = _move(_move(_move(_game(),"3,4"),"4,4"),"3,4")
+	s = _move(_game(),"3,4")
+	s = _month(s)
+	s.pendingEvent = null
+	s = _move(s,"4,4")
+	s = _month(s)
+	s.pendingEvent = null
+	s = _move(s,"3,4")
 	_check(s.resources.relics==1,"ruin")
 	s = _run(_game(),{"type":"RECRUIT_UNITS","unitType":"light_infantry","count":30,"legionId":"private"})
 	s = _run(_move(s,"3,2"),{"type":"EXPAND_DISTRICT","hexId":"3,2"})
+	s = _month(s)
+	s.pendingEvent = null
 	s = _run(_move(s,"4,2"),{"type":"ADVANCE_STAGE"})
 	_check(s.stage=="regional_lord","natural progression")
 	s = _run(_game(),{"type":"DIPLOMACY_ACTION","kind":"declare_war","factionId":"fritz"})
@@ -1076,6 +1086,7 @@ func _joint_and_march():
 		if h.id in ["4,3","5,3","6,3","7,3","8,3"]:
 			h.ownerId = "player"
 			h.garrisonPower = 0
+			h.terrain = "plains"
 	s.legions[0].hexId = "3,3"
 	s.legions[0].movesLeft = 3
 	var path = H.find_march_path(s, s.legions[0], "8,3")
@@ -1142,6 +1153,71 @@ func _joint_and_march():
 	_check(int(dist_test[0].light_infantry) + int(dist_test[1].light_infantry) == 11,"distribute_joint_losses conserves exact casualty sum")
 	_check("多向夹击" in "\n".join(L.modifier_lines(jrep.engagements[0])),"flankBonus lore wording")
 	return true
+
+func _ck3_terrains_and_movement():
+	var s: Dictionary = _game()
+	var seen_terrains := {}
+	for h in s.hexes:
+		seen_terrains[str(h.terrain)] = true
+	_check(seen_terrains.has("farmland") and seen_terrains.has("basin") and seen_terrains.has("urban"), "world generates farmland, basin, and urban terrains")
+	for t in ["ocean", "plains", "farmland", "forest", "hills", "basin", "mountain", "tundra", "swamp", "desert", "urban"]:
+		_check(Lore.TERRAIN_LABELS.has(t) and Lore.TERRAIN_SUMMARY.has(t), "terrain lore & summary exist for " + t)
+
+	# 1. 地形防御与兵种地形系数
+	_check(int(M.TERRAIN.get("urban", 0)) == 25 and int(M.TERRAIN.get("basin", 0)) == 15, "urban +25% and basin +15% defense")
+	var cav_units := C.empty_units().merged({"cavalry": 20}, true)
+	_check(int(M.terrain_unit_summary(cav_units, "farmland").pct) == 25, "cavalry +25% in farmland")
+	_check(int(M.terrain_unit_summary(cav_units, "urban").pct) == -35, "cavalry -35% in urban")
+
+	# 2. 农田 / 盆地 / 城镇经济加成与 goldBreakdown 守恒
+	var es: Dictionary = _rich()
+	var h_farm: Dictionary = H.find_hex(es.hexes, "4,3")
+	h_farm.ownerId = "player"
+	h_farm.nodeType = "farmland"
+	h_farm.terrain = "farmland"
+	var l_farm := E.compute_preview_ledger(es)
+	var h_plain: Dictionary = H.find_hex(es.hexes, "4,3")
+	h_plain.terrain = "plains"
+	var l_plain := E.compute_preview_ledger(es)
+	_check(int(l_farm.income.food) > int(l_plain.income.food) and int(l_farm.populationCap) == int(l_plain.populationCap), "farmland boosts food income")
+
+	var h_urban: Dictionary = H.find_hex(es.hexes, "4,3")
+	h_urban.terrain = "urban"
+	var l_urban := E.compute_preview_ledger(es)
+	var ugb: Dictionary = l_urban.goldBreakdown
+	_check(int(l_urban.income.gold) > int(l_plain.income.gold) and int(l_urban.populationCap) == int(l_plain.populationCap) + 40, "urban boosts gold and pop cap")
+	_check(int(ugb.income.territory) + int(ugb.income.buildings) + int(ugb.income.industry) + int(ugb.income.tradePacts) + int(ugb.income.tribute) + int(ugb.income.warTax) + int(ugb.income.dividends) == int(l_urban.income.gold), "urban goldBreakdown matches total gold income")
+
+	# 3. 地形移动消耗、满机动重装进山不卡死、Dijkstra 绕行低耗路线
+	var ms: Dictionary = _rich()
+	for id_str in ["4,3", "5,3", "4,2", "5,2"]:
+		var mh: Dictionary = H.find_hex(ms.hexes, id_str)
+		mh.ownerId = "player"
+		mh.garrisonPower = 0
+		mh.terrain = "plains"
+	# 3,3 -> 4,3 (mountain, cost 3) -> 5,3; 备选绕行 3,3 -> 4,2 (plains, cost 1) -> 5,2 (plains, cost 1) -> 5,3 (plains, cost 1)
+	H.find_hex(ms.hexes, "4,3").terrain = "mountain"
+	ms.legions[0].hexId = "3,3"
+	ms.legions[0].units = C.empty_units().merged({"light_infantry": 20}, true)
+	ms.legions[0] = M.recalculate_legion(ms.legions[0], ms)
+	ms.legions[0].movesLeft = 3
+	var dijk_path := H.find_march_path(ms, ms.legions[0], "5,3")
+	_check(not dijk_path.is_empty() and str(dijk_path[0]) != "4,3", "Dijkstra detours around high-cost mountain")
+	# 消耗验证：步入 mountain 后直接归零（cost 3）
+	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": "4,3"})
+	_check(ms.legions[0].hexId == "4,3" and int(ms.legions[0].movesLeft) == 0, "entering mountain consumes 3 moves")
+	# 满机动重装（mobility=1）仍可跨入相邻山脉
+	ms.legions[0].hexId = "3,3"
+	ms.legions[0].units = C.empty_units().merged({"heavy_armor": 10}, true)
+	ms.legions[0] = M.recalculate_legion(ms.legions[0], ms)
+	ms.legions[0].movesLeft = ms.legions[0].mobility
+	_check(int(ms.legions[0].mobility) == 1 and H.can_legion_enter_step(ms.legions[0], H.find_hex(ms.hexes, "4,3")), "full-mobility heavy armor can still enter adjacent mountain")
+	var reach_ha := H.compute_reachable_hexes(ms, ms.legions[0])
+	_check(reach_ha.move.has("4,3"), "reachable hexes includes adjacent mountain for full-mobility heavy armor")
+	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": "4,3"})
+	_check(ms.legions[0].hexId == "4,3" and int(ms.legions[0].movesLeft) == 0, "heavy armor enters mountain and ends moves")
+	return true
+
 
 func _data_and_mods():
 	# 1. 内置 events.json 加载校验

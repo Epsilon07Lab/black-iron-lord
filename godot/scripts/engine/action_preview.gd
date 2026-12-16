@@ -804,12 +804,15 @@ static func _resource_short(key: String) -> String:
 static func _terrain_label(terrain: String) -> String:
 	match terrain:
 		"plains": return "平原"
+		"farmland": return "农田"
 		"forest": return "森林"
 		"hills": return "丘陵"
+		"basin": return "盆地"
 		"mountain": return "山脉"
 		"swamp": return "沼泽"
 		"desert": return "荒漠"
 		"tundra": return "冻原"
+		"urban": return "城镇"
 		"ocean": return "海洋"
 		_: return terrain
 

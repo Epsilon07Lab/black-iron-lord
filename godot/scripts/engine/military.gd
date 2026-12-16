@@ -2,7 +2,7 @@ class_name MilitaryEngine
 extends RefCounted
 
 const C = preload("constants.gd")
-const TERRAIN = {"mountain":40,"hills":15,"forest":10,"swamp":10,"tundra":5}
+const TERRAIN = {"mountain":40,"urban":25,"hills":15,"basin":15,"forest":10,"swamp":10,"tundra":5}
 
 const STAGE_FORCE_BASE: Dictionary = {
 	"manor_lord": 80,
@@ -212,7 +212,7 @@ static func terrain_unit_summary(units: Dictionary, terrain: String) -> Dictiona
 static func get_unit_terrain_profile(unit_type: String) -> Dictionary:
 	var strong: Array = []
 	var weak: Array = []
-	for t in ["plains", "forest", "hills", "mountain", "swamp", "desert", "tundra"]:
+	for t in ["plains", "farmland", "forest", "hills", "basin", "mountain", "swamp", "desert", "tundra", "urban"]:
 		var mods: Dictionary = C.TERRAIN_UNIT_MODIFIERS.get(t, {})
 		if not mods.has(unit_type):
 			continue

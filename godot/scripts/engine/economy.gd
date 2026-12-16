@@ -80,8 +80,22 @@ static func calculate_district_bonuses(s):
 		var tax = 1+skill*(2 if gov.get("policy") == "tax_focus" else 1)
 		var pop = 1+skill*(2 if gov.get("policy") == "growth_focus" else 1)
 		defense[h.id] = roundi(skill*(250 if gov.get("policy") == "frontier_defense" else 50))
+		var terrain_key := str(h.get("terrain", ""))
+		var t_econ: Dictionary = C.TERRAIN_ECON_BONUSES.get(terrain_key, {})
+		var t_food_mult := float(t_econ.get("foodMult", 1.0))
+		if t_econ.has("popGrowthBonus"):
+			growth += float(t_econ["popGrowthBonus"]) * pop
+		if t_econ.has("popCapBonus"):
+			capacity += int(t_econ["popCapBonus"])
+		if t_econ.has("goldBonus"):
+			var tg: float = float(t_econ["goldBonus"]) * float(tax)
+			income.gold += tg
+			territory_gold += tg
 		var g_before_terr := float(income.gold)
+		var f_before_terr := float(income.food)
 		_produce(s,income,C.NODE_YIELDS[h.nodeType].yields,1,tax,true)
+		if t_food_mult > 1.0:
+			income.food += (float(income.food) - f_before_terr) * (t_food_mult - 1.0)
 		territory_gold += float(income.gold) - g_before_terr
 		if h.nodeType in ["village","city"]:
 			capacity += 120 if h.nodeType == "city" else 60
@@ -100,7 +114,10 @@ static func calculate_district_bonuses(s):
 			if info.has("consumes"): factories.append({"info":info,"level":level,"tax":tax})
 			else:
 				var g_before_bldg := float(income.gold)
+				var f_before_bldg := float(income.food)
 				_produce(s,income,info.produces,level,tax,info.category == "economy")
+				if b.type == "farm" and t_food_mult > 1.0:
+					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
 					income.gold += 10 * level
 				building_gold += float(income.gold) - g_before_bldg

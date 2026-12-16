@@ -785,6 +785,19 @@ static func _act(s,a):
 			st["price"] = int(q.endPrice)
 			s.stocks[sid] = st
 			return "卖出 %s %d 股（实得 %d 金，扣印花税 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.feeGold), int(q.startPrice), int(q.endPrice)]
+		"REQUEST_LEVERAGE":
+			if E.get_stock_exchange_level(s) <= 0:
+				return _error("须先建成并投产「黑铁交易所」")
+			if s.get("pendingEvent", null) != null:
+				return _error("请先处理当前待决事件")
+			var seen_evts: Array = s.get("seenEventIds", [])
+			if seen_evts.has("evt_exchange_leverage_temptation"):
+				return _error("百舌港钱庄已将本领地列入高杠杆观察名单，本局不可再次申请")
+			var lev_evt: Variant = Events.find_event_by_id("evt_exchange_leverage_temptation")
+			if not (lev_evt is Dictionary):
+				return _error("杠杆提案事件暂不可用")
+			s["pendingEvent"] = lev_evt
+			return "账房总管听闻你要上十倍黑铁杠杆，正急匆匆赶来劝阻……"
 		"SET_TAX_POLICY":
 			var lv := str(a.get("level", ""))
 			if not C.TAX_LEVELS.has(lv):

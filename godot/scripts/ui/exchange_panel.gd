@@ -12,10 +12,81 @@ const TRADABLE_RESOURCES: Array[String] = [
 	"food", "wood", "stone", "metal", "gems", "magicMaterials", "herbs", "tools", "weapons",
 ]
 
+const TOXIC_SLOGANS: Array[String] = [
+	"温馨提示：本交易所不提供晨露城草药胃药报销服务。",
+	"相信的心就是你的魔导（指套牢后盼望回本）。",
+	"别人恐惧我贪婪，别人套牢我……我也套牢。",
+	"红木报价板不会骗人，骗你的是你自己的手。",
+	"只要还没点下卖出，账面亏损就只是墨水数字。",
+	"钟楼顶上的北风有点喧嚣呢——不如先回领地看看农田？",
+]
+
+
+class ClerkPortrait extends Control:
+	var mood: String = "happy"
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(48, 48)
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	func _draw() -> void:
+		var bg := Color("#231c18") if mood == "happy" else Color("#181c22")
+		var bd := IronTheme.BRONZE_BORDER if mood == "happy" else IronTheme.STEEL_BORDER
+		draw_rect(Rect2(Vector2.ZERO, size), bg, true)
+		draw_rect(Rect2(Vector2.ZERO, size), bd, false, 1.5)
+		var c := size * 0.5
+		# 头发后景与刘海
+		var hair_col := Color("#8b5a3c") if mood == "happy" else Color("#5a4d4c")
+		draw_circle(c + Vector2(0, -1), 16.0, hair_col)
+		# 脸庞
+		var skin_col := Color("#f0d3ba") if mood != "despair" else Color("#cfc5c0")
+		draw_circle(c + Vector2(0, 2), 12.5, skin_col)
+		# 刘海遮额
+		draw_arc(c + Vector2(0, -3), 13.0, PI * 1.12, PI * 1.88, 10, hair_col, 6.0, true)
+
+		if mood == "despair":
+			# 额头阴影斜线
+			for sx in [-6.0, -2.0, 2.0, 6.0]:
+				draw_line(c + Vector2(sx, -8), c + Vector2(sx - 2, -2), Color(0.16, 0.16, 0.22, 0.65), 1.2, true)
+			# 失去高光的空洞眼瞳
+			draw_circle(c + Vector2(-4.5, 1.5), 2.5, Color("#242228"))
+			draw_circle(c + Vector2(4.5, 1.5), 2.5, Color("#242228"))
+			# 颤抖嘴型 + 冷汗
+			draw_line(c + Vector2(-4, 8), c + Vector2(0, 7), Color("#3b2c2a"), 1.3, true)
+			draw_line(c + Vector2(0, 7), c + Vector2(4, 8.5), Color("#3b2c2a"), 1.3, true)
+			draw_circle(c + Vector2(10, -2), 1.8, Color("#74c7ec"))
+		elif mood == "tired":
+			# 深夜黑眼圈与半睁眼
+			draw_arc(c + Vector2(-4.5, 3.0), 3.0, 0.0, PI, 6, Color(0.32, 0.28, 0.42, 0.7), 1.6, true)
+			draw_arc(c + Vector2(4.5, 3.0), 3.0, 0.0, PI, 6, Color(0.32, 0.28, 0.42, 0.7), 1.6, true)
+			draw_line(c + Vector2(-7, 1.5), c + Vector2(-2, 1.5), Color("#2c221e"), 1.8, true)
+			draw_line(c + Vector2(2, 1.5), c + Vector2(7, 1.5), Color("#2c221e"), 1.8, true)
+			draw_line(c + Vector2(-2.5, 8), c + Vector2(2.5, 8), Color("#4a332d"), 1.2, true)
+		else:
+			# 元气高光眼瞳 + 微笑
+			draw_circle(c + Vector2(-4.5, 1.5), 2.5, Color("#3a241b"))
+			draw_circle(c + Vector2(4.5, 1.5), 2.5, Color("#3a241b"))
+			draw_circle(c + Vector2(-5.2, 0.8), 0.9, Color.WHITE)
+			draw_circle(c + Vector2(3.8, 0.8), 0.9, Color.WHITE)
+			draw_arc(c + Vector2(0, 5.5), 3.5, 0.2, PI - 0.2, 8, Color("#9c493b"), 1.4, true)
+
+
 var _state: Dictionary = {}
 var _selected_stock: String = ""
 var _trade_qty: int = 10
 var _content: VBoxContainer
+
+var _ui_campaign_key: String = ""
+var _ui_last_turn: int = 0
+var _pending_allin_sid: String = ""
+var _pending_allin_shares: int = 0
+var _pending_allin_cost: int = 0
+var _last_trade_watch: Dictionary = {}
+var _reverse_streak: int = 0
+var _reverse_badge_unlocked: bool = false
+var _diamond_hands_badge: bool = false
+var _milestone_2000_badge: bool = false
+var _realized_pnl: int = 0
 
 
 func _init() -> void:
@@ -40,7 +111,71 @@ func update_view(state: Dictionary) -> void:
 	_state = state
 	if not GameConstants.STOCK_DEFS.has(_selected_stock):
 		_selected_stock = str(GameConstants.STOCK_ORDER[0])
+	_update_easter_egg_trackers(state)
 	_rebuild()
+
+
+func _update_easter_egg_trackers(state: Dictionary) -> void:
+	if state.is_empty():
+		return
+	var camp_key := "%d:%s" % [int(state.get("seed", 0)), str(state.get("manorName", ""))]
+	var cur_turn := int(state.get("turn", 1))
+	if camp_key != _ui_campaign_key or cur_turn < _ui_last_turn:
+		_ui_campaign_key = camp_key
+		_ui_last_turn = cur_turn
+		_pending_allin_sid = ""
+		_last_trade_watch.clear()
+		_reverse_streak = 0
+		_reverse_badge_unlocked = false
+		_diamond_hands_badge = false
+		_milestone_2000_badge = false
+		_realized_pnl = 0
+
+	var total_unrealized := 0
+	for sid_var in GameConstants.STOCK_ORDER:
+		var sid := str(sid_var)
+		var st := _stock_state(sid)
+		var sh := int(st.get("shares", 0))
+		var price := int(st.get("price", 0))
+		var avg_cost := int(st.get("avgCost", 0))
+		if sh > 0 and avg_cost > 0:
+			var pnl := (price - avg_cost) * sh
+			total_unrealized += pnl
+			if cur_turn > _ui_last_turn and float(price - avg_cost) / float(avg_cost) <= -0.40:
+				_diamond_hands_badge = true
+	if total_unrealized >= 2000 or (_realized_pnl + total_unrealized) >= 2000:
+		_milestone_2000_badge = true
+
+	if cur_turn > _ui_last_turn and not _last_trade_watch.is_empty():
+		for wid_var in _last_trade_watch.keys():
+			var wid := str(wid_var)
+			var w: Dictionary = _last_trade_watch[wid]
+			if int(w.get("turn", 0)) >= cur_turn:
+				continue
+			var cur_p := int(_stock_state(wid).get("price", 0))
+			var old_p := int(w.get("price", 0))
+			var wmode := str(w.get("mode", ""))
+			var is_reverse := (wmode == "buy" and cur_p < old_p) or (wmode == "sell" and cur_p > old_p)
+			if is_reverse:
+				_reverse_streak += 1
+				if _reverse_streak >= 3:
+					_reverse_badge_unlocked = true
+			else:
+				_reverse_streak = 0
+			_last_trade_watch.erase(wid)
+	_ui_last_turn = cur_turn
+
+
+func _record_trade_action(sid: String, mode: String, shares: int) -> void:
+	var st := _stock_state(sid)
+	var cur_p := int(st.get("price", 0))
+	var avg_cost := int(st.get("avgCost", 0))
+	if mode == "sell" and avg_cost > 0:
+		_realized_pnl += (cur_p - avg_cost) * shares
+		if _realized_pnl >= 2000:
+			_milestone_2000_badge = true
+	_last_trade_watch[sid] = {"mode": mode, "turn": int(_state.get("turn", 1)), "price": cur_p}
+	_pending_allin_sid = ""
 
 
 func _rebuild() -> void:
@@ -64,11 +199,99 @@ func _rebuild() -> void:
 	motto_box.add_child(IronTheme.make_label("「老实赚钱，很枯燥吧。」 —— 黑铁交易所大厅铜牌铭文", 12, IronTheme.BRONZE_BRIGHT, false, true))
 	_content.add_child(motto_box)
 
+	_content.add_child(_build_clerk_card())
 	_content.add_child(_build_portfolio_summary())
 
 	_content.add_child(_build_stock_section(ex_lv, gold))
 	_content.add_child(_build_company_section(ex_lv, gold))
 	_content.add_child(_build_market_section(gold))
+
+
+func _build_clerk_card() -> PanelContainer:
+	var total_cost := 0
+	var total_val := 0
+	for sid_var in GameConstants.STOCK_ORDER:
+		var st := _stock_state(str(sid_var))
+		var sh := int(st.get("shares", 0))
+		if sh > 0:
+			total_cost += sh * int(st.get("avgCost", 0))
+			total_val += sh * int(st.get("price", 0))
+	var pnl := total_val - total_cost
+	var loss_pct := (float(pnl) / float(total_cost)) if total_cost > 0 else 0.0
+	var sel_chg := int(_stock_state(_selected_stock).get("changePct", 0))
+	var hour := int(Time.get_datetime_dict_from_system().get("hour", 12))
+
+	var mood := "happy"
+	var line := "今天也是风平浪静的黑铁交易所呢！领主大人要不要再多建几手仓？赚了就能买下整条商街哦！"
+	var tag := "元气值班"
+	if hour >= 2 and hour < 4:
+		mood = "tired"
+		tag = "深夜盯盘"
+		line = "这么晚了还在盯红木报价板吗？领主大人快去歇息吧，反正天亮开盘可能就……"
+	elif (total_cost > 0 and loss_pct <= -0.45) or sel_chg <= -18:
+		mood = "despair"
+		tag = "胃痛告警"
+		line = "诶……？刚才国库里还在的金币，怎么一眨眼就蒸发了？哈哈……我的胃好痛……今天钟楼顶上的北风有点喧嚣呢。"
+	elif total_cost > 0 and loss_pct <= -0.25:
+		mood = "happy"
+		tag = "阿Q精神"
+		line = "只要领主大人不点下【卖出】，账面上的亏损就只是羊皮纸上的墨水数字，根本不算亏！"
+	elif _milestone_2000_badge or pnl >= 2000:
+		mood = "happy"
+		tag = "两千金执念"
+		line = "终于……赚回这 2,000 金了吗？现在落袋为安的话，领地就能安稳度冬哦。（但领主大人真的会收手吗？）"
+	elif sel_chg < 0:
+		mood = "happy"
+		tag = "技术回调"
+		line = "别慌别慌，这只是健康的技术性回调！你看这根走势线，下个月马上就要 V 型反转了！"
+	elif _reverse_badge_unlocked:
+		mood = "despair"
+		tag = "反向明灯"
+		line = "领主大人该不会是传说中的双陆反向明灯吧？下次买卖前能先悄悄告诉我一声吗……"
+
+	var card := PanelContainer.new()
+	var bd := IronTheme.RUST_BORDER if mood == "despair" else IronTheme.BORDER_STRONG
+	card.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_ELEVATED, bd, 4, 1, 10, 8))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	card.add_child(v)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	v.add_child(top)
+	var portrait := ClerkPortrait.new()
+	portrait.mood = mood
+	top.add_child(portrait)
+
+	var text_col := VBoxContainer.new()
+	text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_col.add_theme_constant_override("separation", 3)
+	top.add_child(text_col)
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 6)
+	title_row.add_child(IronTheme.make_label("见习书吏 · 露米", 12, IronTheme.BRONZE_BRIGHT, true))
+	title_row.add_child(IronTheme.make_badge(tag, "rust" if mood == "despair" else ("steel" if mood == "tired" else "moss")))
+	text_col.add_child(title_row)
+	text_col.add_child(IronTheme.make_label("「%s」" % line, 12, IronTheme.INK_BODY, false, true))
+
+	if _diamond_hands_badge or _reverse_badge_unlocked or _milestone_2000_badge:
+		var badges := HFlowContainer.new()
+		badges.add_theme_constant_override("h_separation", 6)
+		badges.add_theme_constant_override("v_separation", 4)
+		if _diamond_hands_badge:
+			var b1 := IronTheme.make_badge("【只要不平仓就不算亏】· 赠苦艾胃药×1", "amber")
+			b1.tooltip_text = "单只股票浮亏超 40% 仍死扛跨月。附赠：晨露城强效苦艾胃药（纯收藏，无实际疗效）。"
+			badges.add_child(b1)
+		if _reverse_badge_unlocked:
+			var b2 := IronTheme.make_badge("【双陆反向明灯】", "rust")
+			b2.tooltip_text = "连续 3 次刚买就跌或刚卖就涨，已获露米重点反向盯梢。"
+			badges.add_child(b2)
+		if _milestone_2000_badge:
+			var b3 := IronTheme.make_badge("【2,000 金的执念】", "bronze")
+			b3.tooltip_text = "股市盈利曾突破 2,000 金。现在收手的话，一切就都结束了哦。"
+			badges.add_child(b3)
+		v.add_child(badges)
+	return card
 
 
 func _build_portfolio_summary() -> Label:
@@ -227,6 +450,9 @@ func _build_stock_detail(sid: String, ex_lv: int, gold: int) -> VBoxContainer:
 	chart.set_data(_stock_series(sid), int(sdef.basePrice), avg_cost if shares > 0 else 0, int(_state.get("year", 1952)), int(_state.get("month", 3)))
 	box.add_child(chart)
 
+	var slogan_idx := (int(_state.get("year", 1952)) * 12 + int(_state.get("month", 3)) + GameConstants.STOCK_ORDER.find(sid)) % TOXIC_SLOGANS.size()
+	box.add_child(IronTheme.make_label("※ %s" % TOXIC_SLOGANS[slogan_idx], 10, IronTheme.INK_MUTED, false, true))
+
 	var info := "本月动因：%s" % str(st.get("note", "盘面随市微调"))
 	if shares > 0:
 		info = "持 %d 股 · 均价 %d 金 · 浮盈 %s 金 ｜ %s" % [shares, avg_cost, IronTheme.fmt_signed(float((price - avg_cost) * shares)), info]
@@ -259,25 +485,86 @@ func _build_stock_detail(sid: String, ex_lv: int, gold: int) -> VBoxContainer:
 	b_all.disabled = ex_lv <= 0 or shares <= 0
 	b_all.tooltip_text = "卖出全部 %d 股，扣印花税 %d 金" % [shares, int(q_all.get("feeGold", 0))]
 	IronTheme.style_button(b_all, "ghost", true)
-	b_all.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": shares}))
+	b_all.pressed.connect(func() -> void:
+		_record_trade_action(sid, "sell", shares)
+		action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": shares})
+	)
 	trade.add_child(b_all)
+
+	var seen_evts: Array = _state.get("seenEventIds", []) if _state.get("seenEventIds", []) is Array else []
+	var lev_used := seen_evts.has("evt_exchange_leverage_temptation")
+	var b_lev := Button.new()
+	b_lev.text = "杠杆已受限" if lev_used else "申请黑铁杠杆"
+	b_lev.disabled = ex_lv <= 0 or lev_used
+	b_lev.tooltip_text = "本局已触发百舌港钱庄高杠杆风控审查" if lev_used else "向百舌港钱庄申请十倍黑铁杠杆重仓搏一把"
+	IronTheme.style_button(b_lev, "danger" if not lev_used else "ghost", true)
+	b_lev.pressed.connect(func() -> void: action_requested.emit({"type": "REQUEST_LEVERAGE"}))
+	trade.add_child(b_lev)
 
 	var refresh := func(v: float) -> void:
 		var n := int(v)
 		_trade_qty = n
 		var qb := EconomyEngine.quote_stock_trade(_state, sid, "buy", n)
 		var cost := int(qb.get("netGold", 999999))
-		b_buy.text = "买入 · %d金" % cost
+		var is_allin := gold > 0 and cost >= maxi(1, int(floor(float(gold) * 0.80))) and gold >= cost
+		b_buy.text = ("赌上国库 · %d金" % cost) if is_allin else ("买入 · %d金" % cost)
 		b_buy.disabled = ex_lv <= 0 or shares + n > GameConstants.STOCK_MAX_SHARES or gold < cost
-		b_buy.tooltip_text = "买入 %d 股，股价 %d→%d 金（单只上限 %d 股）" % [n, int(qb.get("startPrice", price)), int(qb.get("endPrice", price)), GameConstants.STOCK_MAX_SHARES]
+		if gold < cost:
+			b_buy.tooltip_text = "国库保证金已经见底了哦，要先征税、卖点物资，还是去领地多修两座市场？"
+		else:
+			b_buy.tooltip_text = "买入 %d 股，股价 %d→%d 金（单只上限 %d 股）" % [n, int(qb.get("startPrice", price)), int(qb.get("endPrice", price)), GameConstants.STOCK_MAX_SHARES]
 		var qs := EconomyEngine.quote_stock_trade(_state, sid, "sell", n)
 		b_sell.text = "卖出 · 得%d金" % int(qs.get("netGold", 0)) if shares >= n else "卖出"
 		b_sell.disabled = ex_lv <= 0 or shares < n
 		b_sell.tooltip_text = "卖出 %d 股，扣印花税 %d 金" % [n, int(qs.get("feeGold", 0))] if shares >= n else "持股不足 %d 股" % n
 	refresh.call(qty.value)
 	qty.value_changed.connect(refresh)
-	b_buy.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "buy", "shares": int(qty.value)}))
-	b_sell.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": int(qty.value)}))
+	b_buy.pressed.connect(func() -> void:
+		var n := int(qty.value)
+		var qb := EconomyEngine.quote_stock_trade(_state, sid, "buy", n)
+		var cost := int(qb.get("netGold", 999999))
+		if gold > 0 and cost >= maxi(1, int(floor(float(gold) * 0.80))) and _pending_allin_sid != sid:
+			_pending_allin_sid = sid
+			_pending_allin_shares = n
+			_pending_allin_cost = cost
+			_rebuild()
+			return
+		_record_trade_action(sid, "buy", n)
+		action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "buy", "shares": n})
+	)
+	b_sell.pressed.connect(func() -> void:
+		var n := int(qty.value)
+		_record_trade_action(sid, "sell", n)
+		action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "sell", "shares": n})
+	)
+
+	if _pending_allin_sid == sid:
+		var warn_box := PanelContainer.new()
+		warn_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.RUST_SUBTLE, IronTheme.RUST_BORDER, 4, 1, 10, 6))
+		var wr := HBoxContainer.new()
+		wr.add_theme_constant_override("separation", 8)
+		warn_box.add_child(wr)
+		var wl := IronTheme.make_label("真的要全仓压上 %d 股（%d 金）吗？露米：「心跳已经开始加速了呢……本交易所不提供胃药报销服务。」" % [_pending_allin_shares, _pending_allin_cost], 11, IronTheme.RUST_BRIGHT, false, true)
+		wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wr.add_child(wl)
+		var b_go := Button.new()
+		b_go.text = "赌上未来，确认建仓！"
+		IronTheme.style_button(b_go, "danger", true)
+		b_go.pressed.connect(func() -> void:
+			var sh_go := _pending_allin_shares
+			_record_trade_action(sid, "buy", sh_go)
+			action_requested.emit({"type": "TRADE_STOCK", "stockId": sid, "mode": "buy", "shares": sh_go})
+		)
+		wr.add_child(b_go)
+		var b_cancel := Button.new()
+		b_cancel.text = "冷静一下"
+		IronTheme.style_button(b_cancel, "ghost", true)
+		b_cancel.pressed.connect(func() -> void:
+			_pending_allin_sid = ""
+			_rebuild()
+		)
+		wr.add_child(b_cancel)
+		box.add_child(warn_box)
 	return box
 
 

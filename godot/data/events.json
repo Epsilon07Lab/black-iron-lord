@@ -3075,5 +3075,58 @@
       "minTurn": 6
     },
     "pool": "easter_egg"
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "hint": "拍桌斥退劝谏，强行签下十倍黑铁杠杆契约（高危胃痛警告）",
+          "id": "fear_my_rise",
+          "label": "你们就是怕我好起来",
+          "outcome": {
+            "orderDelta": -3,
+            "reputationDelta": -2,
+            "resourceDelta": {
+              "gold": -60,
+              "herbs": 3
+            },
+            "storyFlag": "flag:leverage_yolo",
+            "summaryText": "你拂袖斥退众人，毅然签下十倍黑铁杠杆契约。不料墨迹未干，报价板先冲云霄转瞬插水；账房总管当场捂胃倒地，交易所紧急替你平仓止损后倒亏 60 金，只余见习书吏露米红着眼眶塞来三捆晨露城苦艾胃药。"
+          }
+        },
+        {
+          "hint": "撕毁杠杆契约，安抚账房并收获治安、信誉与少量清点商税",
+          "id": "stay_spot",
+          "label": "罢手听劝，老实做现货经营",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gold": 20,
+              "herbs": 2
+            },
+            "storyFlag": "flag:leverage_declined",
+            "summaryText": "你盯着账房总管发白的嘴唇长叹一声，终究撕碎了杠杆契约。众下属如释重负，连夜将积压商税清点入库，顺手送来两捆安神草药——老实赚钱虽然枯燥，但今夜总算能睡个好觉。"
+          }
+        }
+      ],
+      "description": "你盯着红木报价板上起伏的曲线，越看越觉得只拿国库现货慢慢倒腾太过憋屈，当即拍案要以领地税契作保、向百舌港钱庄借十倍黑铁杠杆重仓搏一把。账房总管与近侍听完脸色骤白，连忙拦在阶前、声音发颤：「领主大人……这、这不好吧？万一北境战报一翻脸，整座庄园连同今年冬粮都得贴进去啊！」",
+      "id": "evt_exchange_leverage_temptation",
+      "seasonTag": "杠杆",
+      "title": "十倍黑铁杠杆提案"
+    },
+    "nameTriggers": [
+      "杠杆",
+      "梭哈",
+      "久留美"
+    ],
+    "naturalConditions": {
+      "minTurn": 5,
+      "requiresAnyBuilding": [
+        "stock_exchange"
+      ]
+    },
+    "pool": "easter_egg"
   }
 ]

@@ -468,6 +468,17 @@ static func get_easter_egg_event_library() -> Array:
 	return _active_pool("easter_egg").duplicate(true)
 
 
+static func find_event_by_id(event_id: String) -> Variant:
+	for pool_name in ["regular", "hidden", "easter_egg"]:
+		for entry_v in _active_pool(pool_name):
+			if not (entry_v is Dictionary):
+				continue
+			var evt_v: Variant = (entry_v as Dictionary).get("event", null)
+			if evt_v is Dictionary and str((evt_v as Dictionary).get("id", "")) == event_id:
+				return (evt_v as Dictionary).duplicate(true)
+	return null
+
+
 static func _has_active_building(state: Dictionary, btype: String) -> bool:
 	for dist_var in state.get("districts", []):
 		var dist: Dictionary = dist_var

@@ -120,7 +120,7 @@
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 31 种 `PlayerAction`（含 `MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 32 种 `PlayerAction`（含 `MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全；旧档军团缺失 `organization` / `forcedMarch` / `isEmbarked` / `marchTargetHexId` 时自动补默认值 `100` / `false` / `false` / `null`），非法返回 `null`

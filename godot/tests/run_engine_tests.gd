@@ -1270,6 +1270,19 @@ func _data_and_mods():
 	_check(str(Lore.RACE_LORE.human.name) == "铁民" and str(Lore.MONTH_LABELS[3]) == "三月·Mod春" and str(Lore.SEASON_LABELS.spring) == "Mod春", "lore values updated")
 	Lore.reset_lore_overrides()
 	_check(str(Lore.RACE_LORE.human.name) == orig_human_name and str(Lore.MONTH_LABELS[3]) == orig_m3, "reset_lore_overrides restores vanilla")
+
+	# 5. 黑铁交易所杠杆提案事件（REQUEST_LEVERAGE）
+	var ls: Dictionary = _rich()
+	_fail(ls, {"type": "REQUEST_LEVERAGE"})
+	_active(ls, "stock_exchange")
+	ls = _run(ls, {"type": "REQUEST_LEVERAGE"})
+	_check(ls.pendingEvent is Dictionary and str(ls.pendingEvent.id) == "evt_exchange_leverage_temptation", "REQUEST_LEVERAGE triggers leverage event")
+	_check(ls.pendingEvent.choices.size() == 2 and str(ls.pendingEvent.choices[0].label) == "你们就是怕我好起来", "leverage event has fear_my_rise choice")
+	var g_before := int(ls.resources.gold)
+	var h_before := int(ls.resources.herbs)
+	ls = _run(ls, {"type": "RESOLVE_EVENT", "choiceId": "fear_my_rise"})
+	_check(int(ls.resources.gold) == g_before - 60 and int(ls.resources.herbs) == h_before + 3 and ls.seenEventIds.has("flag:leverage_yolo"), "fear_my_rise applies gold loss, herbs, and storyFlag")
+	_fail(ls, {"type": "REQUEST_LEVERAGE"})
 	return true
 
 
@@ -1385,4 +1398,4 @@ func _saves():
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
 	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
 	_check(leg_loaded is Dictionary and leg_loaded.companies == [],"legacy save missing companies")
-	return actions.size()==31
+	return actions.size()==32

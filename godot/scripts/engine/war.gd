@@ -1,0 +1,852 @@
+class_name WarEngine
+extends RefCounted
+
+# 战争与附庸：制造宣称、外交博弈、占领与战争分数、和谈兑现、附庸忠诚、民怨与叛乱
+# 随机数只经调用方传入的 roll_fn（rngState），保持确定性
+
+const C = preload("constants.gd")
+const H = preload("hex_map.gd")
+const M = preload("military.gd")
+const TR = preload("territory.gd")
+
+
+# —— 基础查询 ——
+
+static func player_rank(s: Dictionary) -> int:
+	return int((C.STAGE_DEFS.get(str(s.get("stage", "manor_lord")), {}) as Dictionary).get("order", 1))
+
+
+static func tier_rank(f: Dictionary) -> int:
+	return int(C.WAR_TIER_RANK.get(str(f.get("tier", "lord")), 2))
+
+
+static func power_of(s: Dictionary, id: String) -> int:
+	if id == "player":
+		return M.get_total_army_size(s)
+	return int(C.lookup(s.get("factions", []), id).get("powerRating", 0))
+
+
+static func name_of(s: Dictionary, id: String) -> String:
+	if id == "player":
+		return str(s.get("manorName", "我方"))
+	return str(C.lookup(s.get("factions", []), id).get("name", id))
+
+
+static func capital_of(s: Dictionary, id: String) -> String:
+	if id != "player":
+		return str(C.lookup(s.get("factions", []), id).get("capitalHexId", ""))
+	var fallback := ""
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) != "player" or str(h.get("terrain", "")) == "ocean":
+			continue
+		if str(h.get("nodeType", "")) == "manor_seat":
+			return str(h.id)
+		if fallback.is_empty():
+			fallback = str(h.id)
+	return fallback
+
+
+# 地块的实际控制者：被占领时为占领方，否则为所有者；无主为空串
+static func controller_of(h: Dictionary) -> String:
+	var occ: Variant = h.get("occupierId", null)
+	if occ != null:
+		return str(occ)
+	var owner: Variant = h.get("ownerId", null)
+	return "" if owner == null else str(owner)
+
+
+static func wars(s: Dictionary) -> Array:
+	return s.get("wars", []) if s.get("wars", []) is Array else []
+
+
+static func claims(s: Dictionary) -> Array:
+	return s.get("claims", []) if s.get("claims", []) is Array else []
+
+
+static func side_ids(s: Dictionary, war: Dictionary, side: String) -> Array:
+	var lead := str(war.get("attackerId" if side == "attacker" else "defenderId", ""))
+	var other := str(war.get("defenderId" if side == "attacker" else "attackerId", ""))
+	var ids := [lead]
+	if lead == "player":
+		for f in s.factions:
+			if bool(f.get("alive", false)) and bool(f.get("isVassalOfPlayer", false)) and str(f.id) != other:
+				ids.append(str(f.id))
+	return ids
+
+
+static func side_of(s: Dictionary, war: Dictionary, id: String) -> String:
+	if side_ids(s, war, "attacker").has(id):
+		return "attacker"
+	if side_ids(s, war, "defender").has(id):
+		return "defender"
+	return ""
+
+
+# 与玩家直接对阵（双方均为主导方）的战争或外交博弈
+static func player_war_with(s: Dictionary, fid: String) -> Dictionary:
+	for w in wars(s):
+		var a := str(w.get("attackerId", ""))
+		var d := str(w.get("defenderId", ""))
+		if (a == "player" and d == fid) or (a == fid and d == "player"):
+			return w
+	return {}
+
+
+static func is_busy(s: Dictionary, id: String) -> bool:
+	for w in wars(s):
+		if str(w.get("attackerId", "")) == id or str(w.get("defenderId", "")) == id:
+			return true
+	return false
+
+
+# 处于交战阶段的敌对势力集合（含附庸随宗主参战；兼容仅设置了 atWarWithPlayer 的旧数据）
+static func enemies_of(s: Dictionary, id: String) -> Dictionary:
+	var out := {}
+	for w in wars(s):
+		if str(w.get("phase", "")) != "war":
+			continue
+		var side := side_of(s, w, id)
+		if side.is_empty():
+			continue
+		for e in side_ids(s, w, "defender" if side == "attacker" else "attacker"):
+			out[e] = true
+	for f in s.get("factions", []):
+		if bool(f.get("alive", false)) and bool(f.get("atWarWithPlayer", false)):
+			if id == "player":
+				out[str(f.id)] = true
+			elif str(f.id) == id:
+				out["player"] = true
+	return out
+
+
+static func at_war(s: Dictionary, a: String, b: String) -> bool:
+	return enemies_of(s, a).has(b)
+
+
+static func update_relation(f: Dictionary) -> void:
+	f.opinion = clampi(int(f.opinion), -100, 100)
+	f.vassalLoyalty = clampi(int(f.vassalLoyalty), 0, 100)
+	if f.isVassalOfPlayer: f.relation = "vassal"
+	elif f.hasAlliance: f.relation = "allied"
+	elif f.atWarWithPlayer: f.relation = "hostile"
+	elif f.opinion >= 20: f.relation = "friendly"
+	elif f.opinion < 0: f.relation = "tense"
+	else: f.relation = "neutral"
+
+
+static func sync_flags(s: Dictionary) -> void:
+	var foes := {}
+	for w in wars(s):
+		if str(w.get("phase", "")) != "war":
+			continue
+		var side := side_of(s, w, "player")
+		if side.is_empty():
+			continue
+		for e in side_ids(s, w, "defender" if side == "attacker" else "attacker"):
+			foes[e] = true
+	for f in s.factions:
+		f.atWarWithPlayer = bool(f.get("alive", false)) and foes.has(str(f.id))
+		update_relation(f)
+
+
+static func eliminate(s: Dictionary, f: Dictionary) -> void:
+	f.alive = false
+	f.atWarWithPlayer = false
+	f.hasAlliance = false
+	f.isVassalOfPlayer = false
+	f.hasTradePact = false
+	s.legions = s.legions.filter(func(l): return l.ownerId != f.id)
+	f.powerRating = 0
+	s["claims"] = claims(s).filter(func(c): return str(c.get("factionId", "")) != str(f.id))
+
+
+# —— 战争分数 ——
+
+static func goal_need(war: Dictionary) -> int:
+	var goal: Dictionary = war.get("goal", {})
+	var kind := str(goal.get("kind", "reparations"))
+	if kind == "conquest":
+		return maxi(1, (goal.get("hexIds", []) as Array).size()) * C.WAR_SCORE_GOAL_HEX
+	return int(C.WAR_GOAL_NEED.get(kind, C.WAR_GOAL_NEED.reparations))
+
+
+# 防守方取胜的门槛：独立战争为平叛，其余为索要赔款
+static func defender_need(war: Dictionary) -> int:
+	var kind := str((war.get("goal", {}) as Dictionary).get("kind", ""))
+	return int(C.WAR_GOAL_NEED.independence if kind == "independence" else C.WAR_GOAL_NEED.reparations)
+
+
+static func _hex_value(s: Dictionary, war: Dictionary, h: Dictionary, owner: String) -> int:
+	if str(h.id) == capital_of(s, owner):
+		return C.WAR_SCORE_CAPITAL
+	if ((war.get("goal", {}) as Dictionary).get("hexIds", []) as Array).has(str(h.id)):
+		return C.WAR_SCORE_GOAL_HEX
+	return C.WAR_SCORE_OTHER_HEX
+
+
+# 以进攻方视角计：占领对方地块与会战胜负累积，-100~100
+static func war_score(s: Dictionary, war: Dictionary) -> int:
+	var att := side_ids(s, war, "attacker")
+	var dfn := side_ids(s, war, "defender")
+	var total := int(war.get("battleScore", 0))
+	for h in s.hexes:
+		var occ: Variant = h.get("occupierId", null)
+		var owner: Variant = h.get("ownerId", null)
+		if occ == null or owner == null:
+			continue
+		if dfn.has(str(owner)) and att.has(str(occ)):
+			total += _hex_value(s, war, h, str(owner))
+		elif att.has(str(owner)) and dfn.has(str(occ)):
+			total -= _hex_value(s, war, h, str(owner))
+	return clampi(total, -100, 100)
+
+
+static func score_for(s: Dictionary, war: Dictionary, id: String) -> int:
+	var sc := war_score(s, war)
+	return sc if side_of(s, war, id) == "attacker" else -sc
+
+
+static func record_battle(s: Dictionary, attacker_id: String, defender_id: String, attacker_won: bool) -> void:
+	if defender_id.is_empty() or defender_id == attacker_id:
+		return
+	for w in wars(s):
+		if str(w.get("phase", "")) != "war":
+			continue
+		var sa := side_of(s, w, attacker_id)
+		var sd := side_of(s, w, defender_id)
+		if sa.is_empty() or sd.is_empty() or sa == sd:
+			continue
+		var delta := C.WAR_SCORE_BATTLE if attacker_won else -C.WAR_SCORE_BATTLE
+		if sa == "defender":
+			delta = -delta
+		w.battleScore = clampi(int(w.get("battleScore", 0)) + delta, -C.WAR_SCORE_BATTLE_CAP, C.WAR_SCORE_BATTLE_CAP)
+		w.score = war_score(s, w)
+
+
+# 攻方取胜后处置地块：无主/游匪仅肃清；交战敌方领土记为占领；己方或友方被占地块收复
+static func on_capture(s: Dictionary, army_owner: String, target: Dictionary) -> String:
+	var owner: Variant = target.get("ownerId", null)
+	if owner == null or str(owner) == "raiders":
+		target.ownerId = null
+		target.occupierId = null
+		return "肃清"
+	if str(owner) == army_owner or not at_war(s, army_owner, str(owner)):
+		target.occupierId = null
+		return "收复"
+	target.occupierId = army_owner
+	return "占领"
+
+
+# —— 宣称（仅玩家）与外交博弈 ——
+
+static func claim_cost(f: Dictionary, kind: String, n: int) -> int:
+	if kind == "vassalize":
+		return C.CLAIM_VASSAL_BASE + C.CLAIM_VASSAL_PER_RANK * tier_rank(f)
+	return C.CLAIM_CONQUEST_BASE + C.CLAIM_CONQUEST_PER_HEX * maxi(1, n)
+
+
+# 可宣称的对方地块：与进攻方领土相邻、非对方首府，按产出价值排序
+static func conquest_candidates(s: Dictionary, attacker_id: String, fid: String) -> Array:
+	var index := TR.hex_index(s)
+	var cap := capital_of(s, fid)
+	var scorer := {"personality": "expansionist"}
+	if attacker_id != "player":
+		scorer = C.lookup(s.factions, attacker_id)
+	var out: Array = []
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) != fid or str(h.id) == cap or str(h.get("terrain", "")) == "ocean":
+			continue
+		var touches := false
+		for nb_id in H.get_neighbor_ids(int(h.q), int(h.r)):
+			var nb: Dictionary = index.get(nb_id, {})
+			if not nb.is_empty() and str(nb.get("ownerId", "")) == attacker_id:
+				touches = true
+				break
+		if touches:
+			out.append({"id": str(h.id), "score": TR.score_expansion_hex(scorer, h, 0)})
+	out.sort_custom(func(a, b): return a.score > b.score or (a.score == b.score and a.id < b.id))
+	return out.map(func(e): return e.id)
+
+
+static func check_claim(s: Dictionary, fid: String, kind: String, hex_ids: Array) -> Dictionary:
+	var f := C.lookup(s.factions, fid)
+	if f.is_empty() or not bool(f.get("alive", false)):
+		return {"ok": false, "reason": "势力已不存在"}
+	if not bool(f.get("discovered", true)):
+		return {"ok": false, "reason": "尚未探明该国方位"}
+	if bool(f.isVassalOfPlayer) or bool(f.hasAlliance):
+		return {"ok": false, "reason": "不能对盟友或臣属制造宣称"}
+	if not player_war_with(s, fid).is_empty():
+		return {"ok": false, "reason": "双方已处于外交博弈或交战中"}
+	for c in claims(s):
+		if str(c.get("factionId", "")) == fid:
+			return {"ok": false, "reason": "已对该国持有宣称"}
+	var ids: Array = []
+	if kind == "conquest":
+		var cands := conquest_candidates(s, "player", fid)
+		if cands.is_empty():
+			return {"ok": false, "reason": "须与该国接壤（首府不可宣称）"}
+		ids = hex_ids.map(func(x): return str(x)) if not hex_ids.is_empty() else [cands[0]]
+		if ids.size() > C.CLAIM_CONQUEST_MAX_HEXES:
+			return {"ok": false, "reason": "一次最多宣称 %d 块地" % C.CLAIM_CONQUEST_MAX_HEXES}
+		for hid in ids:
+			if not cands.has(hid) or ids.count(hid) > 1:
+				return {"ok": false, "reason": "宣称地块须为该国与我方接壤的非首府地块"}
+	elif kind == "vassalize":
+		if player_rank(s) <= tier_rank(f):
+			return {"ok": false, "reason": "爵位须高于对方阶位方可发动附庸战"}
+	else:
+		return {"ok": false, "reason": "无效战争目标"}
+	var cost := claim_cost(f, kind, ids.size())
+	if int(s.get("influence", 0)) < cost:
+		return {"ok": false, "reason": "影响力不足（需 %d）" % cost, "cost": cost}
+	return {"ok": true, "reason": "", "cost": cost, "hexIds": ids}
+
+
+static func fabricate_claim(s: Dictionary, fid: String, kind: String, chk: Dictionary) -> String:
+	var f := C.lookup(s.factions, fid)
+	s.influence = int(s.influence) - int(chk.cost)
+	s.claims.append({"id": "claim-%d-%s" % [int(s.turn), fid], "factionId": fid, "kind": kind,
+		"hexIds": chk.hexIds, "monthsLeft": int(C.CLAIM_MONTHS[kind])})
+	f.opinion = int(f.opinion) - C.CLAIM_OPINION_HIT
+	update_relation(f)
+	return "着手对%s制造%s宣称（耗 %d 影响力，%d 个月后就绪）" % [str(f.name), "领土" if kind == "conquest" else "附庸", int(chk.cost), int(C.CLAIM_MONTHS[kind])]
+
+
+static func ready_claim(s: Dictionary, fid: String) -> Dictionary:
+	for c in claims(s):
+		if str(c.get("factionId", "")) == fid and int(c.get("monthsLeft", 1)) <= 0:
+			return c
+	return {}
+
+
+static func start_war(s: Dictionary, attacker: String, defender: String, goal: Dictionary, play_months: int) -> Dictionary:
+	if not (s.get("wars") is Array):
+		s["wars"] = []
+	var w := {"id": "war-%d-%s-%s" % [int(s.turn), attacker, defender], "attackerId": attacker, "defenderId": defender,
+		"goal": goal, "phase": "play" if play_months > 0 else "war", "monthsLeft": play_months, "months": 0,
+		"battleScore": 0, "score": 0, "startTurn": int(s.turn)}
+	s.wars.append(w)
+	sync_flags(s)
+	return w
+
+
+static func goal_text(s: Dictionary, war: Dictionary) -> String:
+	var goal: Dictionary = war.get("goal", {})
+	match str(goal.get("kind", "")):
+		"conquest":
+			var names: Array = []
+			for hid in goal.get("hexIds", []):
+				names.append(str(C.lookup(s.hexes, str(hid)).get("name", hid)))
+			return "割让" + "、".join(names)
+		"vassalize":
+			return "纳为附庸"
+		"independence":
+			return "独立"
+	return "索要赔款"
+
+
+# —— 和谈兑现 ——
+
+static func _relocate(s: Dictionary, l: Dictionary) -> void:
+	var cap := capital_of(s, str(l.ownerId))
+	if not cap.is_empty() and cap != str(l.hexId):
+		l.hexId = cap
+		l["marchTargetHexId"] = null
+
+
+static func _transfer_hex(s: Dictionary, h: Dictionary, new_owner: String) -> void:
+	var old := str(h.get("ownerId", ""))
+	h.ownerId = new_owner
+	h.occupierId = null
+	h.erase("unrest")
+	if old == "player":
+		h.districtId = null
+	if new_owner == "player":
+		h["control"] = C.CONTROL_START_CONQUERED
+		H.reveal(s.hexes, h)
+	for l in s.legions:
+		if str(l.hexId) == str(h.id) and str(l.ownerId) != new_owner:
+			_relocate(s, l)
+	var f := C.lookup(s.factions, old)
+	if not f.is_empty() and str(f.capitalHexId) == str(h.id):
+		var seat := C.lookup(s.hexes, old, "ownerId")
+		if not seat.is_empty():
+			f.capitalHexId = seat.id
+		else:
+			eliminate(s, f)
+
+
+static func _make_vassal(f: Dictionary) -> void:
+	f.isVassalOfPlayer = true
+	f.hasAlliance = false
+	f.hasScoutTransit = true
+	f.discovered = true
+	f.contacted = true
+	f.vassalLoyalty = C.VASSAL_START_LOYALTY
+	f.tributeGold = C.VASSAL_START_TRIBUTE
+
+
+static func _pay_reparations(s: Dictionary, payer: String, payee: String) -> int:
+	var amount := C.WAR_REPARATIONS_GOLD
+	if payer == "player":
+		amount = mini(amount, int(s.resources.gold))
+		s.resources.gold = int(s.resources.gold) - amount
+	else:
+		var pf := C.lookup(s.factions, payer)
+		pf.treasury = maxi(0, int(pf.treasury) - amount)
+	if payee == "player":
+		s.resources.gold = int(s.resources.gold) + amount
+	else:
+		var rf := C.lookup(s.factions, payee)
+		if not rf.is_empty():
+			rf.treasury = int(rf.treasury) + amount
+	return amount
+
+
+static func _end_war(s: Dictionary, war: Dictionary) -> void:
+	var att := side_ids(s, war, "attacker")
+	var dfn := side_ids(s, war, "defender")
+	for h in s.hexes:
+		var occ: Variant = h.get("occupierId", null)
+		var owner: Variant = h.get("ownerId", null)
+		if occ == null:
+			continue
+		if owner == null or (att.has(str(occ)) and dfn.has(str(owner))) or (dfn.has(str(occ)) and att.has(str(owner))):
+			h.occupierId = null
+	s.wars = wars(s).filter(func(w): return str(w.get("id", "")) != str(war.get("id", "")))
+	for l in s.legions:
+		var lh := C.lookup(s.hexes, str(l.hexId))
+		var owner_v: Variant = lh.get("ownerId", null)
+		if owner_v != null and str(owner_v) != str(l.ownerId) and controller_of(lh) != str(l.ownerId) and str(lh.get("terrain", "")) != "ocean":
+			_relocate(s, l)
+	for id in [str(war.attackerId), str(war.defenderId)]:
+		var f := C.lookup(s.factions, id)
+		if not f.is_empty() and (str(war.attackerId) == "player" or str(war.defenderId) == "player"):
+			f.opinion = mini(int(f.opinion), -15)
+	sync_flags(s)
+
+
+static func _suppress(s: Dictionary, war: Dictionary) -> void:
+	var rebel := C.lookup(s.factions, str(war.attackerId))
+	var overlord := str(war.defenderId)
+	if rebel.is_empty():
+		return
+	if bool(rebel.get("isRebel", false)):
+		for h in s.hexes:
+			if str(h.get("ownerId", "")) == str(rebel.id):
+				h.ownerId = overlord
+				h.occupierId = null
+				if overlord == "player":
+					h["control"] = C.CONTROL_START_CONQUERED
+					h["unrest"] = 0
+		eliminate(s, rebel)
+	elif overlord == "player":
+		_make_vassal(rebel)
+
+
+# winner_side: "attacker" 兑现战争目标；"defender" 平叛或索赔
+static func apply_outcome(s: Dictionary, war: Dictionary, winner_side: String) -> String:
+	var att := str(war.attackerId)
+	var dfn := str(war.defenderId)
+	var kind := str((war.get("goal", {}) as Dictionary).get("kind", "reparations"))
+	var text := ""
+	if winner_side == "attacker":
+		match kind:
+			"conquest":
+				var taken: Array = []
+				for hid in war.goal.hexIds:
+					var h := C.lookup(s.hexes, str(hid))
+					if not h.is_empty() and str(h.get("ownerId", "")) == dfn:
+						taken.append(str(h.name))
+						_transfer_hex(s, h, att)
+				text = "%s割让%s予%s" % [name_of(s, dfn), "、".join(taken) if not taken.is_empty() else "（已无可割之地）", name_of(s, att)]
+			"vassalize":
+				_make_vassal(C.lookup(s.factions, dfn))
+				text = "%s向%s俯首称臣" % [name_of(s, dfn), name_of(s, att)]
+			"independence":
+				var rf := C.lookup(s.factions, att)
+				rf.isRebel = false
+				rf.isVassalOfPlayer = false
+				text = "%s脱离%s，宣告独立" % [name_of(s, att), name_of(s, dfn)]
+			_:
+				text = "%s向%s赔款 %d 金" % [name_of(s, dfn), name_of(s, att), _pay_reparations(s, dfn, att)]
+	else:
+		if kind == "independence":
+			text = "%s平定%s" % [name_of(s, dfn), name_of(s, att)]
+			_suppress(s, war)
+			_end_war(s, war)
+			if dfn == "player":
+				s.reputation = int(s.reputation) + 5
+			return text
+		text = "%s向%s赔款 %d 金" % [name_of(s, att), name_of(s, dfn), _pay_reparations(s, att, dfn)]
+	var winner := att if winner_side == "attacker" else dfn
+	if winner == "player":
+		s.reputation = int(s.reputation) + 5
+	_end_war(s, war)
+	return text
+
+
+# —— 玩家和谈（PEACE_DEAL） ——
+
+static func check_peace(s: Dictionary, fid: String, mode: String) -> Dictionary:
+	var war := player_war_with(s, fid)
+	if war.is_empty():
+		return {"ok": false, "reason": "双方并无战事"}
+	if str(war.phase) == "play":
+		return {"ok": mode == "concede", "reason": "" if mode == "concede" else "外交博弈中只能退让", "war": war}
+	var mine := score_for(s, war, "player")
+	match mode:
+		"enforce":
+			var need := goal_need(war) if str(war.attackerId) == "player" else defender_need(war)
+			if mine < need:
+				return {"ok": false, "reason": "战争分数不足（%d/%d）" % [mine, need], "war": war}
+		"white_peace":
+			if str(war.goal.kind) == "independence":
+				return {"ok": false, "reason": "独立战争只能平叛或承认独立", "war": war}
+			if int(war.months) < C.WAR_WHITE_PEACE_MONTHS and -mine >= 10:
+				return {"ok": false, "reason": "对方战局占优，%d 个月前拒绝白和" % C.WAR_WHITE_PEACE_MONTHS, "war": war}
+		"concede":
+			pass
+		_:
+			return {"ok": false, "reason": "无效和谈方式", "war": war}
+	return {"ok": true, "reason": "", "war": war}
+
+
+static func make_peace(s: Dictionary, war: Dictionary, mode: String) -> String:
+	var mine := "attacker" if str(war.attackerId) == "player" else "defender"
+	var theirs := "defender" if mine == "attacker" else "attacker"
+	var fid := str(war.defenderId) if mine == "attacker" else str(war.attackerId)
+	if str(war.phase) == "play":
+		if mine == "attacker":
+			_end_war(s, war)
+			s.reputation = int(s.reputation) - C.PLAY_BACK_DOWN_REPUTATION
+			return "在外交博弈中退让，放弃对%s的宣称（信誉 -%d）" % [name_of(s, fid), C.PLAY_BACK_DOWN_REPUTATION]
+		return "向%s让步：" % name_of(s, fid) + apply_outcome(s, war, theirs)
+	match mode:
+		"enforce":
+			return "与%s议和，兑现战争目标：" % name_of(s, fid) + apply_outcome(s, war, mine)
+		"white_peace":
+			_end_war(s, war)
+			return "与%s议和，白和停战" % name_of(s, fid)
+	return "向%s认输议和：" % name_of(s, fid) + apply_outcome(s, war, theirs)
+
+
+# —— 月度结算 ——
+
+# 旧数据中只有 atWarWithPlayer 标记的战争补建为「索要赔款」战争
+static func ensure_war_records(s: Dictionary) -> void:
+	if not (s.get("wars") is Array):
+		s["wars"] = []
+	if not (s.get("claims") is Array):
+		s["claims"] = []
+	for f in (s.factions if s.get("factions") is Array else []):
+		if not (f is Dictionary):
+			continue
+		if bool(f.get("alive", false)) and bool(f.get("atWarWithPlayer", false)) and player_war_with(s, str(f.id)).is_empty():
+			s.wars.append({"id": "war-%d-player-%s" % [int(s.get("turn", 1)), str(f.id)], "attackerId": "player",
+				"defenderId": str(f.id), "goal": {"kind": "reparations", "hexIds": []}, "phase": "war",
+				"monthsLeft": 0, "months": 0, "battleScore": 0, "score": 0, "startTurn": int(s.get("turn", 1))})
+
+
+static func _npc_concedes(s: Dictionary, war: Dictionary, roll_fn: Callable) -> bool:
+	var dfn := C.lookup(s.factions, str(war.defenderId))
+	if dfn.is_empty() or bool(dfn.get("isRebel", false)) or str(dfn.personality) in ["expansionist", "zealot"]:
+		return false
+	var att_power := 0
+	for id in side_ids(s, war, "attacker"):
+		att_power += power_of(s, id)
+	return att_power >= int(dfn.powerRating) * C.NPC_CONCEDE_POWER_RATIO and roll_fn.call() < 0.6
+
+
+static func _npc_peace(s: Dictionary, war: Dictionary) -> String:
+	var att := str(war.attackerId)
+	var dfn := str(war.defenderId)
+	var sc := int(war.score)
+	var kind := str(war.goal.kind)
+	if att != "player" and sc >= goal_need(war):
+		return apply_outcome(s, war, "attacker")
+	if dfn != "player" and -sc >= defender_need(war) and int(war.months) >= 3:
+		return apply_outcome(s, war, "defender")
+	if att != "player" and int(war.months) >= C.WAR_EXHAUSTION_MONTHS:
+		if kind == "independence" and sc >= 0:
+			return apply_outcome(s, war, "attacker")
+		if dfn != "player" or kind != "independence":
+			_end_war(s, war)
+			return "%s与%s久战无果，白和停战" % [name_of(s, att), name_of(s, dfn)]
+	return ""
+
+
+static func _neighbors_of_owner(s: Dictionary, index: Dictionary, owner: String) -> Dictionary:
+	var out := {}
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) != owner:
+			continue
+		for nb_id in H.get_neighbor_ids(int(h.q), int(h.r)):
+			var nb: Dictionary = index.get(nb_id, {})
+			var o: Variant = nb.get("ownerId", null)
+			if o != null and str(o) != owner and str(o) != "raiders":
+				out[str(o)] = true
+	return out
+
+
+static func _npc_declare(s: Dictionary, roll_fn: Callable, urgent: Array, news: Array) -> void:
+	if int(s.turn) < C.NPC_WAR_START_TURN:
+		return
+	var index := TR.hex_index(s)
+	for f in s.factions:
+		if not bool(f.alive) or bool(f.isVassalOfPlayer) or bool(f.get("isRebel", false)) or is_busy(s, str(f.id)):
+			continue
+		var chance := float(C.NPC_WAR_CHANCE.get(str(f.personality), 0.0))
+		if chance <= 0.0 or roll_fn.call() >= chance:
+			continue
+		var best := ""
+		var best_power := 0
+		for tid in _neighbors_of_owner(s, index, str(f.id)).keys():
+			if tid == "player":
+				if int(f.opinion) > -20 or int(f.get("nonAggressionMonths", 0)) > 0 or bool(f.hasAlliance):
+					continue
+			else:
+				var tf := C.lookup(s.factions, tid)
+				if tf.is_empty() or not bool(tf.alive) or bool(tf.isVassalOfPlayer):
+					continue
+			var p := power_of(s, tid)
+			if float(f.powerRating) < p * C.NPC_WAR_POWER_RATIO:
+				continue
+			if best.is_empty() or p < best_power or (p == best_power and tid < best):
+				best = tid
+				best_power = p
+		if best.is_empty():
+			continue
+		var hexes := conquest_candidates(s, str(f.id), best).slice(0, 2)
+		if hexes.is_empty():
+			continue
+		var cost := claim_cost(f, "conquest", hexes.size())
+		if int(f.get("influence", 0)) < cost:
+			continue
+		f.influence = int(f.influence) - cost
+		var w := start_war(s, str(f.id), best, {"kind": "conquest", "hexIds": hexes}, C.PLAY_MONTHS if best == "player" else C.PLAY_MONTHS_NPC)
+		var txt := "%s对%s提出领土要求（%s），外交博弈 %d 个月后开战" % [str(f.name), name_of(s, best), goal_text(s, w).trim_prefix("割让"), int(w.monthsLeft)]
+		if best == "player":
+			urgent.append(txt + "，可在外交页让步")
+		else:
+			news.append(txt)
+
+
+# 返回 {"urgent": [...], "news": [...]}
+static func step_wars_month(s: Dictionary, roll_fn: Callable) -> Dictionary:
+	ensure_war_records(s)
+	var urgent: Array = []
+	var news: Array = []
+	s.claims = claims(s).filter(func(c): return bool(C.lookup(s.factions, str(c.factionId)).get("alive", false)))
+	for c in s.claims:
+		if int(c.monthsLeft) > 0:
+			c.monthsLeft = int(c.monthsLeft) - 1
+			if int(c.monthsLeft) == 0:
+				urgent.append("对%s的宣称已就绪，可发动外交博弈" % name_of(s, str(c.factionId)))
+	for war in wars(s).duplicate():
+		var alive := true
+		for id in [str(war.attackerId), str(war.defenderId)]:
+			if id != "player" and not bool(C.lookup(s.factions, id).get("alive", false)):
+				alive = false
+		if not alive:
+			_end_war(s, war)
+			continue
+		var involves_player := str(war.attackerId) == "player" or str(war.defenderId) == "player"
+		var out: Array = urgent if involves_player else news
+		if str(war.phase) == "play":
+			war.monthsLeft = int(war.monthsLeft) - 1
+			if int(war.monthsLeft) > 0:
+				continue
+			if str(war.defenderId) != "player" and _npc_concedes(s, war, roll_fn):
+				out.append("外交博弈中%s退让：" % name_of(s, str(war.defenderId)) + apply_outcome(s, war, "attacker"))
+				continue
+			war.phase = "war"
+			sync_flags(s)
+			out.append("外交博弈破裂，%s向%s开战（目标：%s）" % [name_of(s, str(war.attackerId)), name_of(s, str(war.defenderId)), goal_text(s, war)])
+			continue
+		war.months = int(war.months) + 1
+		war.score = war_score(s, war)
+		var note := _npc_peace(s, war)
+		if not note.is_empty():
+			out.append(note)
+	_npc_declare(s, roll_fn, urgent, news)
+	sync_flags(s)
+	return {"urgent": urgent, "news": news}
+
+
+# —— 附庸 ——
+
+static func start_independence(s: Dictionary, f: Dictionary, overlord: String) -> Dictionary:
+	f.isVassalOfPlayer = false
+	f.hasAlliance = false
+	f.hasTradePact = false
+	f.hasScoutTransit = false
+	f.nonAggressionMonths = 0
+	f.discovered = true
+	f.tributeGold = 0
+	return start_war(s, str(f.id), overlord, {"kind": "independence", "hexIds": []}, 0)
+
+
+static func step_vassals_month(s: Dictionary) -> Array:
+	var notes: Array = []
+	var mine := power_of(s, "player")
+	for f in s.factions:
+		if not bool(f.alive) or not bool(f.isVassalOfPlayer):
+			continue
+		var d := 0
+		if mine >= int(f.powerRating) * C.VASSAL_DEMAND_POWER_RATIO:
+			d += 1
+		elif mine < int(f.powerRating):
+			d -= 1
+		if int(f.opinion) < 0:
+			d -= 1
+		elif int(f.opinion) >= 40:
+			d += 1
+		f.vassalLoyalty = clampi(int(f.vassalLoyalty) + d, 0, 100)
+		if int(f.vassalLoyalty) <= 0:
+			start_independence(s, f, "player")
+			notes.append("%s拒绝纳贡，举兵发动独立战争" % str(f.name))
+	return notes
+
+
+# —— 民怨与叛乱 ——
+
+static func rebels_alive(s: Dictionary) -> int:
+	return s.factions.filter(func(f): return bool(f.alive) and bool(f.get("isRebel", false))).size()
+
+
+static func unrest_delta(s: Dictionary, h: Dictionary, over_capacity: bool) -> int:
+	var c := TR.control_of(h)
+	var d := 0
+	if c < C.CONTROL_LOW:
+		d += ceili(float(C.CONTROL_LOW - c) / 5.0)
+	if over_capacity:
+		d += 2
+	if int(s.population.order) < 40:
+		d += 1
+	if c >= C.CONTROL_MIN_FOR_DISTRICT:
+		d -= 4
+	for l in s.legions:
+		if str(l.ownerId) == "player" and str(l.hexId) == str(h.id) and int(l.size) > 0:
+			d -= 3
+			break
+	return d
+
+
+static func spawn_rebels(s: Dictionary, overlord: String, hex_ids: Array) -> Dictionary:
+	var seed_h := C.lookup(s.hexes, str(hex_ids[0]))
+	var region := str(seed_h.name).split("·")[0]
+	var fid := "rebel-%d-%d" % [int(s.turn), s.factions.size()]
+	var race := str(s.race) if overlord == "player" else str(C.lookup(s.factions, overlord).get("race", "human"))
+	var suffix: String = ["义民同盟", "自由邦", "独立军", "起义领"][s.factions.size() % 4]
+	var f := {"id": fid, "name": region + suffix, "shortName": region, "color": C.REBEL_COLORS[s.factions.size() % C.REBEL_COLORS.size()],
+		"race": race, "tier": "lord", "leaderName": region + "义军首领", "personality": "defensive", "capitalHexId": str(hex_ids[0]),
+		"alive": true, "opinion": -50, "atWarWithPlayer": false, "hasTradePact": false, "hasAlliance": false, "isVassalOfPlayer": false,
+		"discovered": true, "contacted": true, "hasScoutTransit": false, "nonAggressionMonths": 0,
+		"vassalLoyalty": 0, "tributeGold": 0, "treasury": 60, "powerRating": 0, "lastMoveNote": "揭竿而起",
+		"influence": 0, "isRebel": true, "rebelOf": overlord, "relation": "hostile"}
+	for hid in hex_ids:
+		var h := C.lookup(s.hexes, str(hid))
+		h.ownerId = fid
+		h.occupierId = null
+		h.districtId = null
+		h.erase("unrest")
+		for l in s.legions:
+			if str(l.hexId) == str(hid) and str(l.ownerId) != fid:
+				_relocate(s, l)
+	var n := hex_ids.size()
+	var army: Dictionary = M.new_legion("army-" + fid, region + "义军", fid, str(hex_ids[0]), {"light_infantry": 10 + 6 * n, "archer": 4 * n})
+	army.merge(M.recalculate_legion(army, s), true)
+	f.powerRating = int(army.size)
+	s.factions.append(f)
+	s.legions.append(army)
+	start_war(s, fid, overlord, {"kind": "independence", "hexIds": hex_ids.duplicate()}, 0)
+	return f
+
+
+static func _cluster(s: Dictionary, index: Dictionary, seed_id: String, owner: String, ok: Callable) -> Array:
+	var out: Array = [seed_id]
+	var i := 0
+	while i < out.size() and out.size() < C.REBEL_CLUSTER_MAX:
+		var h: Dictionary = index[out[i]]
+		i += 1
+		for nb_id in H.get_neighbor_ids(int(h.q), int(h.r)):
+			var nb: Dictionary = index.get(nb_id, {})
+			if out.size() >= C.REBEL_CLUSTER_MAX:
+				break
+			if not nb.is_empty() and not out.has(nb_id) and str(nb.get("ownerId", "")) == owner and ok.call(nb):
+				out.append(nb_id)
+	return out
+
+
+static func _no_player_legion(s: Dictionary, hex_id: String) -> bool:
+	for l in s.legions:
+		if str(l.ownerId) == "player" and str(l.hexId) == hex_id and int(l.size) > 0:
+			return false
+	return true
+
+
+static func step_unrest_month(s: Dictionary, roll_fn: Callable) -> Array:
+	var notes: Array = []
+	var over := int(TR.empire_capacity(s).over) > 0
+	var index := TR.hex_index(s)
+	var cap := capital_of(s, "player")
+	var seed_id := ""
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) != "player" or str(h.get("terrain", "")) == "ocean":
+			continue
+		if h.get("districtId", null) != null or str(h.id) == cap:
+			h.erase("unrest")
+			continue
+		h["unrest"] = clampi(int(h.get("unrest", 0)) + unrest_delta(s, h, over), 0, C.UNREST_OUTBREAK)
+		if seed_id.is_empty() and int(h.unrest) >= C.UNREST_OUTBREAK and h.get("occupierId", null) == null and _no_player_legion(s, str(h.id)):
+			seed_id = str(h.id)
+	if not seed_id.is_empty() and rebels_alive(s) < C.REBEL_MAX:
+		var ids := _cluster(s, index, seed_id, "player", func(nb): return nb.get("districtId", null) == null and str(nb.id) != cap and nb.get("occupierId", null) == null and int(nb.get("unrest", 0)) >= C.UNREST_CLUSTER and _no_player_legion(s, str(nb.id)))
+		var rf := spawn_rebels(s, "player", ids)
+		notes.append("%s等 %d 地民变，%s揭竿而起，发动独立战争" % [str(C.lookup(s.hexes, seed_id).name), ids.size(), str(rf.name)])
+	# NPC 疆域过度膨胀同样会爆发叛乱
+	for f in s.factions.duplicate():
+		if not bool(f.alive) or bool(f.get("isRebel", false)) or bool(f.isVassalOfPlayer) or rebels_alive(s) >= C.REBEL_MAX:
+			continue
+		var cap_n := int(C.NPC_CAPACITY_BY_TIER.get(str(f.tier), 10))
+		if TR.owned_land_count(s, str(f.id)) <= cap_n * C.NPC_REBEL_OVERCAP or roll_fn.call() >= C.NPC_REBEL_CHANCE:
+			continue
+		var fcap := C.lookup(s.hexes, str(f.capitalHexId))
+		var far := ""
+		var far_d := -1
+		for h in s.hexes:
+			if str(h.get("ownerId", "")) != str(f.id) or str(h.id) == str(f.capitalHexId) or h.get("occupierId", null) != null:
+				continue
+			var dist := H.hex_distance(h, fcap)
+			if dist > far_d or (dist == far_d and str(h.id) < far):
+				far = str(h.id)
+				far_d = dist
+		if far.is_empty():
+			continue
+		var ids2 := _cluster(s, index, far, str(f.id), func(nb): return str(nb.id) != str(f.capitalHexId) and nb.get("occupierId", null) == null)
+		ids2 = ids2.slice(0, 3)
+		var rf2 := spawn_rebels(s, str(f.id), ids2)
+		notes.append("%s疆域膨胀失控，%s举兵独立" % [str(f.name), str(rf2.name)])
+	return notes
+
+
+static func pacify_unrest(s: Dictionary, hex_id: String) -> Dictionary:
+	var h := C.lookup(s.hexes, hex_id)
+	if h.is_empty() or str(h.get("ownerId", "")) != "player":
+		return {"ok": false, "reason": "须选择我方地块"}
+	if int(h.get("unrest", 0)) <= 0:
+		return {"ok": false, "reason": "此地并无民怨"}
+	if int(s.resources.gold) < C.PACIFY_UNREST_GOLD or int(s.get("influence", 0)) < C.PACIFY_UNREST_INFLUENCE:
+		return {"ok": false, "reason": "需 %d 金与 %d 影响力" % [C.PACIFY_UNREST_GOLD, C.PACIFY_UNREST_INFLUENCE]}
+	s.resources.gold = int(s.resources.gold) - C.PACIFY_UNREST_GOLD
+	s.influence = int(s.influence) - C.PACIFY_UNREST_INFLUENCE
+	var index := TR.hex_index(s)
+	var touched := 0
+	for hid in [str(h.id)] + H.get_neighbor_ids(int(h.q), int(h.r)):
+		var t: Dictionary = index.get(hid, {})
+		if not t.is_empty() and str(t.get("ownerId", "")) == "player" and int(t.get("unrest", 0)) > 0:
+			t.unrest = maxi(0, int(t.unrest) - C.PACIFY_UNREST_AMOUNT)
+			touched += 1
+	return {"ok": true, "reason": "", "text": "赈济安抚%s一带（%d 地民怨 -%d）" % [str(h.name), touched, C.PACIFY_UNREST_AMOUNT]}

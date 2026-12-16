@@ -62,6 +62,7 @@ black-iron-lord/
 │   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、8 兵种克制与战斗结算
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
 │   │   │   ├── territory.gd           # TerritoryEngine：影响力、哨站占地、帝国容量、每格控制力与 NPC 打分扩张
+│   │   │   ├── war.gd                 # WarEngine：宣称与外交博弈、占领与战争分数、和谈兑现、附庸忠诚、民怨与叛乱独立
 │   │   │   ├── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
 │   │   │   └── action_preview.gd      # ActionPreview：建造/征兵/出征前纯确定性收益风险预估与月结提醒
 │   │   ├── content/                   # 世界观、事件与离线史官模板

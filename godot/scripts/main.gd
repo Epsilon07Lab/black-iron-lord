@@ -857,11 +857,12 @@ func _play_action_sfx(
 			_audio_manager.play_sfx("coin")
 		"ADVANCE_STAGE":
 			_audio_manager.play_sfx("fanfare")
-		"DIPLOMACY_ACTION":
-			if str(action.get("kind", "")) == "declare_war":
-				_audio_manager.play_sfx("battle")
-			else:
-				_audio_manager.play_sfx("event")
+		"PRESS_CLAIM":
+			_audio_manager.play_sfx("battle")
+		"DIPLOMACY_ACTION", "FABRICATE_CLAIM", "PEACE_DEAL":
+			_audio_manager.play_sfx("event")
+		"PACIFY_UNREST":
+			_audio_manager.play_sfx("coin")
 		"VASSAL_ACTION", "REGISTER_HEIR", "SET_IMPERIAL_DECREE", "ASSIGN_GOVERNOR", "RESOLVE_EVENT", "SET_TAX_POLICY":
 			_audio_manager.play_sfx("event")
 		"CHARACTER_INTERACT":

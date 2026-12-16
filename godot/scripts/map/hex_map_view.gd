@@ -360,6 +360,16 @@ class HexCanvas extends Control:
 					bcol.a = 0.85
 				border_queue.append({"sc": sc, "q": q, "r": r, "owner": str(owner_id), "color": bcol})
 
+			# 战时占领：内嵌占领方色块
+			var occ_v: Variant = hex.get("occupierId", null)
+			if not is_ocean and occ_v != null:
+				var occ_col: Color = IronTheme.BRONZE_BRIGHT if str(occ_v) == "player" else Color(str((faction_by_id.get(str(occ_v), {}) as Dictionary).get("color", "#b84a39")))
+				var occ_poly := build_hex_polygon(sc, r_tint * 0.55)
+				draw_colored_polygon(occ_poly, Color(occ_col.r, occ_col.g, occ_col.b, 0.42))
+				var occ_loop := occ_poly.duplicate()
+				occ_loop.append(occ_poly[0])
+				draw_polyline(occ_loop, occ_col, 2.0, true)
+
 			# 基础边框
 			var stroke_col := Color("#1f3142") if is_ocean else Color("#2a2620")
 			var stroke_w := 1.0 if is_ocean else 1.3
@@ -1917,6 +1927,14 @@ func _rebuild_drawer(
 	info_grid.add_child(d_box)
 	_drawer_body.add_child(info_grid)
 
+	# 战时占领
+	var occ_v: Variant = selected_hex.get("occupierId", null)
+	if occ_v != null:
+		var occ_name := "我军" if str(occ_v) == "player" else str((faction_by_id.get(str(occ_v), {}) as Dictionary).get("name", "敌军"))
+		var occ_badge := IronTheme.make_badge("被%s占领" % occ_name, "moss" if str(occ_v) == "player" else "rust")
+		occ_badge.tooltip_text = "占领计入战争分数，归属待和谈兑现；被占领地块停止产出"
+		_drawer_body.add_child(occ_badge)
+
 	# 控制力（我方领土）/ 哨站（无主之地）
 	if is_player and terrain != "ocean":
 		var ct: Dictionary = TerritoryEngine.control_targets(_state).get(hid, {})
@@ -1926,6 +1944,17 @@ func _rebuild_drawer(
 			int(ct.get("base", 0)), int(ct.get("garrison", 0)), int(ct.get("governor", 0)), -int(ct.get("overCapacity", 0)),
 			roundi(TerritoryEngine.control_output_mult(selected_hex) * 100.0), GameConstants.CONTROL_MIN_FOR_DISTRICT]
 		_drawer_body.add_child(c_badge)
+		var unrest := int(selected_hex.get("unrest", 0))
+		if unrest > 0:
+			var u_badge := IronTheme.make_badge("民怨 %d/%d" % [unrest, GameConstants.UNREST_OUTBREAK], "rust" if unrest >= GameConstants.UNREST_WARNING else "amber")
+			u_badge.tooltip_text = "控制力低于 %d、超出帝国容量或治安低落时累积，控制力 ≥ %d 或驻军时消退；满值时连片地块起事独立" % [GameConstants.CONTROL_LOW, GameConstants.CONTROL_MIN_FOR_DISTRICT]
+			_drawer_body.add_child(u_badge)
+			var btn_pac := Button.new()
+			btn_pac.text = "赈济安抚（%d 金 · %d 影响力）" % [GameConstants.PACIFY_UNREST_GOLD, GameConstants.PACIFY_UNREST_INFLUENCE]
+			btn_pac.tooltip_text = "本格与相邻我方地块民怨 -%d" % GameConstants.PACIFY_UNREST_AMOUNT
+			IronTheme.style_button(btn_pac, "default", false)
+			btn_pac.pressed.connect(func() -> void: action_requested.emit({"type": "PACIFY_UNREST", "hexId": hid}))
+			_drawer_body.add_child(btn_pac)
 	elif owner_id == null and terrain != "ocean":
 		var op: Variant = selected_hex.get("outpost", null)
 		if op is Dictionary:

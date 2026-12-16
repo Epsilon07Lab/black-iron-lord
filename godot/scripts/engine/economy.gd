@@ -761,6 +761,19 @@ static func ledger(s,bonuses):
 		alerts.append("疆域超出帝国容量（%d/%d），全境控制力下滑并加收行政金与影响力" % [int(cap_info.used), int(cap_info.cap)])
 	if low_control > 0:
 		alerts.append("%d 块领地控制力低于 %d，民心浮动" % [low_control, C.CONTROL_LOW])
+	var unrest_hot: Array = []
+	var occupied_n := 0
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) != "player":
+			continue
+		if h.get("occupierId", null) != null:
+			occupied_n += 1
+		if int(h.get("unrest", 0)) >= C.UNREST_WARNING:
+			unrest_hot.append(str(h.name))
+	if not unrest_hot.is_empty():
+		alerts.append("叛乱预警：%s民怨沸腾（满 %d 将起事），可驻军、派地方长官或赈济安抚" % ["、".join(unrest_hot.slice(0, 3)), C.UNREST_OUTBREAK])
+	if occupied_n > 0:
+		alerts.append("%d 块领地被敌军占领，停止产出" % occupied_n)
 	if fl.overCount > 0:
 		alerts.append("兵力超出软上限（%d/%d），军费 +%d%%、治安 -%d/月" % [fl.current, fl.softCap, roundi((fl_mult-1.0)*100.0), fl.orderPenalty])
 	if int(round(float(s.population.get("order", 75)))) < 45:

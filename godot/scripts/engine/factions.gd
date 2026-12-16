@@ -6,6 +6,7 @@ const H = preload("hex_map.gd")
 const M = preload("military.gd")
 const E = preload("economy.gd")
 const TR = preload("territory.gd")
+const W = preload("war.gd")
 
 static func create_initial_factions(faction_capitals: Dictionary, player_race: String = "human") -> Array:
 	var factions = []
@@ -93,23 +94,15 @@ static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array:
 	return armies
 
 static func update_relation(f):
-	f.opinion = clampi(f.opinion,-100,100)
-	f.vassalLoyalty = clampi(f.vassalLoyalty,0,100)
-	if f.isVassalOfPlayer: f.relation = "vassal"
-	elif f.hasAlliance: f.relation = "allied"
-	elif f.atWarWithPlayer: f.relation = "hostile"
-	elif f.opinion >= 20: f.relation = "friendly"
-	elif f.opinion < 0: f.relation = "tense"
-	else: f.relation = "neutral"
+	W.update_relation(f)
 
 static func eliminate(s,f):
-	f.alive = false
-	f.atWarWithPlayer = false
-	f.hasAlliance = false
-	f.isVassalOfPlayer = false
-	f.hasTradePact = false
-	s.legions = s.legions.filter(func(l): return l.ownerId != f.id)
-	f.powerRating = 0
+	W.eliminate(s,f)
+
+# 战报记录的地块归属：被占领时为占领方，无主为 null
+static func _ctrl(h):
+	var c := W.controller_of(h)
+	return null if c.is_empty() else c
 
 static func _retreat(s,enemy,target):
 	var fallback = null
@@ -164,8 +157,8 @@ static func _new_report(s,army,target):
 			"startSize":M.size_of(army.units),"losses":C.empty_units(),"lossTotal":0,
 			"moraleBefore":int(army.morale),"moraleAfter":int(army.morale),"moraleDelta":0,"survived":true},
 		"defenders":[],"engagements":[],"attackerWon":false,"occupied":false,
-		"ownerBefore":target.ownerId,"ownerBeforeName":_owner_name(s,target.ownerId),
-		"ownerAfter":target.ownerId,"ownerAfterName":_owner_name(s,target.ownerId)}
+		"ownerBefore":_ctrl(target),"ownerBeforeName":_owner_name(s,_ctrl(target)),
+		"ownerAfter":_ctrl(target),"ownerAfterName":_owner_name(s,_ctrl(target))}
 
 static func _new_defender_entry(s,target,enemy):
 	if enemy == null:
@@ -277,8 +270,8 @@ static func _finalize_report(s,report,army,target):
 	report.attacker.moraleDelta = report.attacker.moraleAfter-int(report.attacker.moraleBefore)
 	report.attacker.survived = M.size_of(army.units) > 0
 	report.attackerWon = report.engagements.all(func(e): return bool(e.won))
-	report.ownerAfter = target.ownerId
-	report.ownerAfterName = _owner_name(s,target.ownerId)
+	report.ownerAfter = _ctrl(target)
+	report.ownerAfterName = _owner_name(s,report.ownerAfter)
 	report.occupied = report.ownerBefore != report.ownerAfter and report.ownerAfter == army.ownerId
 	report.kind = "occupation" if report.defenders.is_empty() else "battle"
 
@@ -288,11 +281,13 @@ static func _append_report(s,report):
 
 static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = false):
 	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != army.ownerId and l.size)
-	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id,0) if target.ownerId == "player" else 0
+	var def_id := W.controller_of(target)
+	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id,0) if def_id == "player" else 0
 	var bonus = local + (60 if target.nodeType == "fortress" else 0)
 	var reports = []
 	if not defenders and (target.garrisonPower or local): defenders.append(null)
-	var tracked = army.ownerId == "player" or target.ownerId == "player"
+	var fought: bool = not defenders.is_empty()
+	var tracked = army.ownerId == "player" or target.ownerId == "player" or def_id == "player"
 	var report = _new_report(s,army,target) if tracked else null
 	for enemy in defenders:
 		var defense = {}
@@ -328,28 +323,19 @@ static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = 
 			report.engagements.append(_new_engagement(enemy,battle,mods))
 			_finish_defender_entry(entry,enemy,battle)
 		if not battle.won:
+			W.record_battle(s,str(army.ownerId),def_id,false)
 			if tracked:
 				_finalize_report(s,report,army,target)
 				_append_report(s,report)
 			return {"won":false,"summary":"；".join(reports)}
 		army.merge(M.recalculate_legion(army,s),true)
 		target.garrisonPower = 0
-	# 无主地块与游匪营寨只被肃清，须另建哨站方可纳入版图；他国领土仍直接攻占
-	var claimable = target.ownerId != null and str(target.ownerId) != "raiders"
-	if claimable and target.ownerId == "player":
-		s.legions = s.legions.filter(func(l): return l.hexId != target.id or l.ownerId != "player" or l.size > 0)
-		target.districtId = null
-	var former = C.lookup(s.factions,target.ownerId) if claimable else {}
+	if fought: W.record_battle(s,str(army.ownerId),def_id,true)
+	# 无主地块与游匪营寨只被肃清（须另建哨站）；交战敌方领土记为占领，归属待和谈兑现
+	var verb := W.on_capture(s,str(army.ownerId),target)
 	army.hexId = target.id
-	target.ownerId = army.ownerId if claimable else null
 	target.garrisonPower = 0
-	if claimable and army.ownerId == "player": target.control = C.CONTROL_START_CONQUERED
-	# Only a displaced capital needs a replacement, in map order.
-	if former and former.capitalHexId == target.id:
-		var seat = C.lookup(s.hexes,former.id,"ownerId")
-		if seat: former.capitalHexId = seat.id
-		else: eliminate(s,former)
-	reports.append(army.name+("占领" if claimable else "肃清")+target.name)
+	reports.append(army.name+verb+target.name)
 	if tracked:
 		_finalize_report(s,report,army,target)
 		_append_report(s,report)
@@ -375,7 +361,8 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 			"moraleBefore": int(l.morale),
 		})
 	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != "player" and l.size)
-	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id, 0) if target.ownerId == "player" else 0
+	var def_id := W.controller_of(target)
+	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id, 0) if def_id == "player" else 0
 	var bonus = local + (60 if target.nodeType == "fortress" else 0)
 	var reports: Array = []
 	if not defenders and (target.garrisonPower or local):
@@ -413,10 +400,10 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 		"engagements": [],
 		"attackerWon": false,
 		"occupied": false,
-		"ownerBefore": target.ownerId,
-		"ownerBeforeName": _owner_name(s, target.ownerId),
-		"ownerAfter": target.ownerId,
-		"ownerAfterName": _owner_name(s, target.ownerId),
+		"ownerBefore": _ctrl(target),
+		"ownerBeforeName": _owner_name(s, _ctrl(target)),
+		"ownerAfter": _ctrl(target),
+		"ownerAfterName": _owner_name(s, _ctrl(target)),
 	}
 
 	var alive_attackers: Array = attackers.duplicate()
@@ -477,16 +464,12 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 					advance_legion = al
 		advance_legion.hexId = target.id
 		advance_legion["isEmbarked"] = false
-		var claimable: bool = target.ownerId != null and str(target.ownerId) != "raiders"
-		var former = C.lookup(s.factions, target.ownerId) if claimable else {}
-		target.ownerId = "player" if claimable else null
+		if not report.defenders.is_empty(): W.record_battle(s, "player", def_id, true)
+		var verb := W.on_capture(s, "player", target)
 		target.garrisonPower = 0
-		if claimable: target["control"] = C.CONTROL_START_CONQUERED
-		if former and former.capitalHexId == target.id:
-			var seat = C.lookup(s.hexes, former.id, "ownerId")
-			if seat: former.capitalHexId = seat.id
-			else: eliminate(s, former)
-		reports.append(str(joint_init.name) + ("攻占" if claimable else "肃清") + str(target.name))
+		reports.append(str(joint_init.name) + verb + str(target.name))
+	elif not report.defenders.is_empty():
+		W.record_battle(s, "player", def_id, false)
 
 	var total_losses := C.empty_units()
 	var total_loss_sum := 0
@@ -518,8 +501,8 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 	report.attacker.moraleDelta = int(report.attacker.moraleAfter) - int(report.attacker.moraleBefore)
 	report.attacker.participatingLegions = part_list
 	report.attackerWon = report.engagements.all(func(e): return bool(e.won))
-	report.ownerAfter = target.ownerId
-	report.ownerAfterName = _owner_name(s, target.ownerId)
+	report.ownerAfter = _ctrl(target)
+	report.ownerAfterName = _owner_name(s, report.ownerAfter)
 	report.occupied = report.ownerBefore != report.ownerAfter and report.ownerAfter == "player"
 	report.kind = "occupation" if report.defenders.is_empty() else "battle"
 	_append_report(s, report)
@@ -536,21 +519,21 @@ static func _neighbors(tiles):
 			if index.has(id): graph[h.id].append(index[id])
 	return graph
 
-# Breadth-first search. Each visited cell remembers the first move on its path.
-static func _first(graph,army,goal,passage="own"):
+# Breadth-first search through own or neutral land. Each visited cell remembers the first move on its path.
+# 前往最近的交战敌方实控地块（含被敌方占领的己方地块）
+static func _first_enemy(graph,army,enemies: Dictionary):
 	var queue = [army.hexId]
 	var first = {army.hexId:null}
 	var i = 0
 	while i < queue.size():
 		var id = queue[i]
 		i += 1
-		for h in graph[id]:
+		for h in graph.get(id, []):
 			if first.has(h.id): continue
 			first[h.id] = first[id] if first[id] else h
-			var own = h.ownerId == army.ownerId
-			var kind = "own" if own else ("neutral" if not h.ownerId else ("player" if h.ownerId == "player" else "rival"))
-			if kind == goal: return first[h.id]
-			if own or passage == "all" or kind == passage: queue.append(h.id)
+			var ctrl := W.controller_of(h)
+			if enemies.has(ctrl): return first[h.id]
+			if ctrl == army.ownerId or ctrl.is_empty(): queue.append(h.id)
 	return null
 
 # 经己方或无主地块前往指定目标格（NPC 肃清扩张目标的守军）
@@ -565,7 +548,8 @@ static func _first_to(graph,army,target_id):
 			if first.has(h.id): continue
 			first[h.id] = first[id] if first[id] else h
 			if h.id == target_id: return first[h.id]
-			if h.ownerId == army.ownerId or h.ownerId == null: queue.append(h.id)
+			var ctrl := W.controller_of(h)
+			if ctrl == army.ownerId or ctrl.is_empty(): queue.append(h.id)
 	return null
 
 static func _first_unguarded_player(graph,army,legions):
@@ -582,23 +566,23 @@ static func _first_unguarded_player(graph,army,legions):
 		for h in graph[id]:
 			if first.has(h.id): continue
 			first[h.id] = first[id] if first[id] else h
-			if h.ownerId == "player" and not guarded.has(h.id): return first[h.id]
-			if h.ownerId == army.ownerId or h.ownerId == null: queue.append(h.id)
+			var ctrl := W.controller_of(h)
+			if ctrl == "player" and not guarded.has(h.id): return first[h.id]
+			if ctrl == army.ownerId or ctrl.is_empty(): queue.append(h.id)
 	return null
 
+# 战时进攻交战方（游骑优先袭扰无人驻守的玩家地块），平时肃清扩张目标或巡防本土；只与交战方发生战斗
 static func _step(graph,f,army,roll,s={}):
 	var dest = null
-	if f.atWarWithPlayer:
-		if str(army.get("id","")).begins_with("flank-") and not s.is_empty():
+	var enemies: Dictionary = W.enemies_of(s, str(f.id)) if not s.is_empty() else {}
+	if not enemies.is_empty():
+		if enemies.has("player") and str(army.get("id","")).begins_with("flank-"):
 			dest = _first_unguarded_player(graph,army,s.get("legions",[]))
-		if not dest: dest = _first(graph,army,"player","neutral")
-		if not dest: dest = _first(graph,army,"player","all")
+		if not dest: dest = _first_enemy(graph,army,enemies)
 	var expand_id = f.get("expandTargetHexId", null)
 	if not dest and expand_id != null: dest = _first_to(graph,army,str(expand_id))
-	if not dest and f.personality == "expansionist" and roll.call() < 0.2: dest = _first(graph,army,"rival")
-	if not dest and roll.call() < 0.15: dest = _first(graph,army,"rival")
 	if dest: return dest
-	var patrol = graph[army.hexId].filter(func(h): return h.ownerId == f.id)
+	var patrol = graph.get(army.hexId, []).filter(func(h): return W.controller_of(h) == str(f.id))
 	var pick = floori(roll.call()*patrol.size())
 	return patrol[pick] if patrol else null
 
@@ -862,8 +846,8 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 		if not f.alive: continue
 		var count = 0
 		for h in s.hexes:
-			if h.ownerId == f.id: count += 1
-		if not count: continue
+			if h.ownerId == f.id and h.get("occupierId", null) == null: count += 1
+		if not count and not s.hexes.any(func(h): return h.ownerId == f.id): continue
 		f.treasury += 12+count*4
 		if s.empire.activeDecree == "mercantile_charter": f.opinion += 1
 		var extortion_tax := str((s.get("taxPolicy", {}) as Dictionary).get("level", "normal")) == "extortion"
@@ -872,16 +856,6 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 				f.vassalLoyalty -= 2
 			if extortion_tax:
 				f.vassalLoyalty -= 1
-			if f.vassalLoyalty <= 0:
-				f.isVassalOfPlayer = false
-				f.hasAlliance = false
-				f.hasTradePact = false
-				f.hasScoutTransit = false
-				f.nonAggressionMonths = 0
-				f.discovered = true
-				f.atWarWithPlayer = true
-				f.tributeGold = 0
-				urgent.append(f.name+"拒绝纳贡，举兵反叛")
 		update_relation(f)
 		var expand_note := TR.step_npc_expansion(s, f, index)
 		var f_legions = s.legions.filter(func(l): return l.ownerId == f.id)
@@ -907,8 +881,8 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 			f.treasury -= recruits*2
 			army.merge(M.recalculate_legion(army,s),true)
 			var dest = _step(graph,f,army,roll_fn,s)
-			if dest and dest.ownerId != f.id:
-				var rival = C.lookup(s.factions,dest.ownerId)
+			if dest and W.controller_of(dest) != str(f.id):
+				var rival = C.lookup(s.factions,W.controller_of(dest))
 				var result = invade(s,army,dest,roll_fn)
 				f.lastMoveNote = ("与"+rival.shortName+"交锋，" if rival else "")+result.summary
 			elif dest:

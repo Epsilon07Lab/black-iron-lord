@@ -316,6 +316,52 @@ const NPC_CAPACITY_BY_TIER: Dictionary = {"tribe": 10, "lord": 10, "duchy": 14, 
 const NPC_INFLUENCE_INCOME: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
 const NPC_INFLUENCE_CAP: int = 60
 
+# 战争目标：先花影响力制造宣称，再经外交博弈（双方调兵）开战；占领累积战争分数，和谈时兑现
+const WAR_TIER_RANK: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
+const CLAIM_CONQUEST_BASE: int = 10
+const CLAIM_CONQUEST_PER_HEX: int = 6
+const CLAIM_CONQUEST_MAX_HEXES: int = 3
+const CLAIM_VASSAL_BASE: int = 15
+const CLAIM_VASSAL_PER_RANK: int = 8
+const CLAIM_MONTHS: Dictionary = {"conquest": 2, "vassalize": 3}
+const CLAIM_OPINION_HIT: int = 10
+const PLAY_MONTHS: int = 2
+const PLAY_MONTHS_NPC: int = 1
+const PLAY_OPINION_HIT: int = 30
+const PLAY_BACK_DOWN_REPUTATION: int = 5
+const WAR_SCORE_GOAL_HEX: int = 15
+const WAR_SCORE_CAPITAL: int = 25
+const WAR_SCORE_OTHER_HEX: int = 5
+const WAR_SCORE_BATTLE: int = 3
+const WAR_SCORE_BATTLE_CAP: int = 30
+const WAR_GOAL_NEED: Dictionary = {"vassalize": 50, "independence": 40, "reparations": 20}
+const WAR_REPARATIONS_GOLD: int = 60
+const WAR_WHITE_PEACE_MONTHS: int = 6
+const WAR_EXHAUSTION_MONTHS: int = 12
+const NPC_WAR_CHANCE: Dictionary = {"expansionist": 0.08, "zealot": 0.06, "mercantile": 0.02, "diplomatic": 0.01, "defensive": 0.0}
+const NPC_WAR_POWER_RATIO: float = 1.2
+const NPC_WAR_START_TURN: int = 12
+const NPC_CONCEDE_POWER_RATIO: float = 2.0
+
+# 附庸：爵位高于对方阶位即可劝降或发动附庸战
+const VASSAL_DEMAND_OPINION: int = 50
+const VASSAL_DEMAND_POWER_RATIO: float = 1.5
+const VASSAL_START_LOYALTY: int = 50
+const VASSAL_START_TRIBUTE: int = 20
+
+# 民怨与叛乱：低控制力地块累积民怨，满值时连片地块起事成为新势力并发动独立战争
+const UNREST_WARNING: int = 60
+const UNREST_CLUSTER: int = 70
+const UNREST_OUTBREAK: int = 100
+const REBEL_MAX: int = 3
+const REBEL_CLUSTER_MAX: int = 4
+const PACIFY_UNREST_GOLD: int = 30
+const PACIFY_UNREST_INFLUENCE: int = 8
+const PACIFY_UNREST_AMOUNT: int = 30
+const NPC_REBEL_OVERCAP: float = 1.25
+const NPC_REBEL_CHANCE: float = 0.04
+const REBEL_COLORS: Array = ["#b0413e", "#9a6a2f", "#7a5a8c", "#4f7a6a", "#8c3f5c", "#6b6f2a"]
+
 const IMPERIAL_DECREES: Dictionary = {
 	"pax_cultivation": {"id":"pax_cultivation","name":"垦殖安民令","summary":"粮食+20%，增长+25%，治安+2/月"},
 	"iron_mobilization": {"id":"iron_mobilization","name":"黑铁总动员","summary":"武器+25%，军团攻击+12%，军饷-10%"},

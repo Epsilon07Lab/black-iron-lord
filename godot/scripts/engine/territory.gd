@@ -197,6 +197,8 @@ static func control_of(h: Dictionary) -> int:
 
 
 static func control_output_mult(h: Dictionary) -> float:
+	if h.get("occupierId", null) != null:
+		return 0.0
 	return 0.3 + 0.7 * float(control_of(h)) / 100.0
 
 

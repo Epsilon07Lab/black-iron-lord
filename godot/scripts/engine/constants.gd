@@ -68,7 +68,7 @@ const _BASE_STARTING_RESOURCES: Dictionary = {
 	"stone": 80,
 	"metal": 32,
 	"gems": 6,
-	"magicMaterials": 16,
+	"magicMaterials": 8,
 	"herbs": 20,
 	"tools": 4,
 	"weapons": 20,
@@ -103,6 +103,22 @@ const TRADABLE_RESOURCES: Array = [
 
 const MARKET_MIN_INDEX: int = 40
 const MARKET_MAX_INDEX: int = 200
+# 物资商栈分级开放：0 = 须有「市场」，1~3 = 须「黑铁交易所」达到对应等级
+const MARKET_ACCESS_TIERS: Dictionary = {
+	"food": 0,
+	"wood": 0,
+	"stone": 0,
+	"herbs": 0,
+	"metal": 1,
+	"tools": 1,
+	"weapons": 1,
+	"gems": 2,
+	"magicMaterials": 3
+}
+# 购入魔材另须持证建筑；每月限购 = 持证建筑最高等级 × 每级额度
+const MAGIC_BUY_BUILDINGS: Array = ["arcane_spire", "alchemy_lab"]
+const MAGIC_BUY_QUOTA_PER_LEVEL: int = 5
+
 const MARKET_IMPACT_PER_10: Dictionary = {
 	"food": 4,
 	"wood": 4,
@@ -111,7 +127,7 @@ const MARKET_IMPACT_PER_10: Dictionary = {
 	"metal": 6,
 	"tools": 7,
 	"weapons": 7,
-	"magicMaterials": 8,
+	"magicMaterials": 12,
 	"gems": 8
 }
 
@@ -186,6 +202,7 @@ const _BASE_BUILDING_DEFS: Dictionary = {
 	"archery_range": {"type":"archery_range","category":"military","name":"靶场与马厩","cost":{"gold":36,"wood":18,"stone":6},"produces":{},"shortEffect":"训练弓弩兵、骑兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"city_wall": {"type":"city_wall","category":"military","name":"城墙","cost":{"gold":50,"wood":12,"stone":35},"produces":{},"shortEffect":"加强防御和治安","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":85,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"arcane_spire": {"type":"arcane_spire","category":"military","name":"法师塔","cost":{"gold":80,"stone":28,"magicMaterials":10},"produces":{},"shortEffect":"训练魔法兵与种族特兵","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":25,"requiredStage":"regional_lord","uniquePerDistrict":true},
+	"griffin_aerie": {"type":"griffin_aerie","category":"military","name":"魔兽苑","cost":{"gold":120,"wood":20,"stone":30,"magicMaterials":12},"produces":{},"shortEffect":"研究魔能驯化，解锁狮鹫骑兵等魔法生物","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":5,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","requiredBuilding":"arcane_spire","uniquePerDistrict":true},
 	"manor_hall": {"type":"manor_hall","category":"politics","name":"领主府邸","cost":{"gold":65,"wood":30,"stone":24},"produces":{"gold":25},"shortEffect":"征税、招募轻步兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":100,"popGrowthPerMonth":0,"defenseBonus":25,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"council_hall": {"type":"council_hall","category":"politics","name":"议事厅","cost":{"gold":100,"wood":35,"stone":35},"produces":{"gold":22},"shortEffect":"建立公国行政体系","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","uniquePerDistrict":true},
 	"royal_palace": {"type":"royal_palace","category":"politics","name":"王宫","cost":{"gold":200,"wood":50,"stone":70,"metal":20},"produces":{"gold":50},"shortEffect":"确立王都","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","requiredBuilding":"council_hall","uniquePerDistrict":true},
@@ -219,7 +236,7 @@ const _BASE_UNIT_DEFS: Dictionary = {
 	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","cavalry"],"counteredBy":["mage","special","steam_airship"],"requiredBuilding":"barracks","requiredStage":"duke"},
 	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor","heavy_infantry","griffin_rider","steam_airship"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
 	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["heavy_armor","mage"],"counteredBy":["spearman","archer"],"requiredBuilding":"arcane_spire","requiredStage":"duke"},
-	"griffin_rider": {"type":"griffin_rider","name":"狮鹫骑兵","domain":"air","attack":8,"defense":5,"mobility":4,"upkeepGold":0.65,"upkeepFood":0.35,"upkeepMagic":0.05,"recruitCost":{"gold":9,"food":2,"magicMaterials":1},"counters":["steam_airship","cavalry","light_infantry"],"counteredBy":["archer","mage"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
+	"griffin_rider": {"type":"griffin_rider","name":"狮鹫骑兵","domain":"air","attack":8,"defense":5,"mobility":4,"upkeepGold":1.0,"upkeepFood":0.35,"upkeepMagic":0.25,"recruitCost":{"gold":18,"food":2,"magicMaterials":3},"counters":["steam_airship","cavalry","light_infantry"],"counteredBy":["archer","mage"],"requiredBuilding":"griffin_aerie","requiredStage":"duke"},
 	"steam_airship": {"type":"steam_airship","name":"黑铁蒸汽飞艇","domain":"air","attack":13,"defense":7,"mobility":2,"upkeepGold":1.10,"upkeepFood":0.20,"upkeepMagic":0.10,"recruitCost":{"gold":14,"metal":3,"weapons":2,"tools":1},"counters":["heavy_armor","heavy_infantry","spearman"],"counteredBy":["griffin_rider","mage","archer"],"requiredBuilding":"workshop","requiredStage":"duke"}
 }
 
@@ -304,7 +321,7 @@ const COMPANY_SECTORS: Dictionary = {
 	"arms": {"id":"arms","name":"军工","stockId":"iron_arms","buildings":["barracks","forge","archery_range","city_wall"]},
 	"grain": {"id":"grain","name":"农粮","stockId":"grain_guild","buildings":["farm"]},
 	"trade": {"id":"trade","name":"商贸","stockId":"maritime_trade","buildings":["market","tavern","stock_exchange","trade_port"]},
-	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","arcane_spire"]},
+	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","arcane_spire","griffin_aerie"]},
 	"mining": {"id":"mining","name":"矿建","stockId":"iron_mining","buildings":["iron_mine","quarry","lumber_camp","workshop"]}
 }
 

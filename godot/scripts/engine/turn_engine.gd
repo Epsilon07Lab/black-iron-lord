@@ -210,7 +210,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
-		"roster":[],"tavernCandidates":[],"scouts":[],"pendingEnvoys":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],
+		"roster":[],"tavernCandidates":[],"scouts":[],"pendingEnvoys":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],"magicPurchasedThisMonth":0,
 		"seenEventIds":[],"chronicles":[],"ending":null,"battleReports":[],"raidWarnings":[]}
 	var world = H.generate_seeded(race,manor,s)
 	s.hexes = world.hexes
@@ -1024,9 +1024,17 @@ static func _act(s,a):
 			var q := E.quote_market_trade(s, res_key, mode, n)
 			if not bool(q.get("ok", false)):
 				return _error("交易方式无效")
+			var access := E.get_market_trade_access(s, res_key, mode)
+			if not bool(access.ok):
+				return _error(str(access.reason))
+			var magic_buy := res_key == "magicMaterials" and mode == "buy"
+			if magic_buy and n > int(access.quotaLeft):
+				return _error("超出本月魔材采购额度（剩余 %d）" % int(access.quotaLeft))
 			if mode=="buy":
 				if not _pay(s,{"gold":int(q.totalGold)}): return _error("资源不足")
 				s.resources[res_key] += n
+				if magic_buy:
+					s["magicPurchasedThisMonth"] = int(s.get("magicPurchasedThisMonth", 0)) + n
 			elif mode=="sell":
 				if not _pay(s,{res_key:n}): return _error("资源不足")
 				s.resources.gold += int(q.totalGold)
@@ -1627,6 +1635,7 @@ static func _month(s):
 	var deficit = s.resources.gold+ledger.net.gold<0
 	var short_magic = s.resources.magicMaterials+ledger.net.magicMaterials<0
 	var labs = bonuses.alchemy
+	s["magicPurchasedThisMonth"] = 0
 	_apply_delta(s,ledger.net)
 	p.civilians = ledger.populationEnd
 	p.lastGrowth = ledger.populationGrowth
@@ -1753,6 +1762,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	if not s.has("raidWarnings"): s["raidWarnings"] = []
 	if not (s.get("scouts") is Array): s["scouts"] = []
 	if not (s.get("pendingEnvoys") is Array): s["pendingEnvoys"] = []
+	s["magicPurchasedThisMonth"] = int(s.magicPurchasedThisMonth) if _count(s.get("magicPurchasedThisMonth")) else 0
 	if s.get("factions") is Array:
 		for f in s.factions:
 			if f is Dictionary:

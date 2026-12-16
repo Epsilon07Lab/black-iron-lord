@@ -709,6 +709,7 @@ func _build_market_section(gold: int) -> PanelContainer:
 	var body: VBoxContainer = sec["body"]
 	var resources: Dictionary = _state.get("resources", {})
 	var market_map: Dictionary = _state.get("market", {}) if _state.get("market", {}) is Dictionary else {}
+	body.add_child(IronTheme.make_label("分级开市：粮木石草须有市场；金属·工具·武器须交易所 1 级，宝石 2 级，魔材 3 级。购入魔材另需法师塔或炼金室，每级每月限购 %d。" % GameConstants.MAGIC_BUY_QUOTA_PER_LEVEL, 10, IronTheme.INK_MUTED, false, true))
 
 	var grid := GridContainer.new()
 	grid.columns = 7
@@ -737,10 +738,18 @@ func _build_market_section(gold: int) -> PanelContainer:
 			var amt := int(spec[1])
 			var q := EconomyEngine.quote_market_trade(_state, res_key, mode, amt)
 			var total := int(q.get("totalGold", 0))
+			var access := EconomyEngine.get_market_trade_access(_state, res_key, mode)
 			var b := Button.new()
 			b.text = ("买%d · %d金" if mode == "buy" else "卖%d · %d金") % [amt, total]
 			b.disabled = gold < total if mode == "buy" else stock < amt
 			b.tooltip_text = "行情 %d%% → %d%%" % [int(q.get("startIndex", m_idx)), int(q.get("endIndex", m_idx))]
+			if not bool(access.get("ok", false)):
+				b.disabled = true
+				b.tooltip_text = str(access.get("reason", ""))
+			elif access.has("quotaLeft"):
+				b.tooltip_text += "\n本月魔材采购余额 %d" % int(access.quotaLeft)
+				if amt > int(access.quotaLeft):
+					b.disabled = true
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			IronTheme.style_button(b, "moss" if mode == "buy" else "default", true)
 			b.pressed.connect(func() -> void: action_requested.emit({"type": "MARKET_TRADE", "resource": res_key, "mode": mode, "amount": amt}))

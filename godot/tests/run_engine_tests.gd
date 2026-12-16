@@ -48,9 +48,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 enlarged map + player companies baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (arcane gating baseline: starting magic 8 + magicPurchasedThisMonth).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "4c29c24edac66eaf15ff1113f99c7ec5402b7456bfa6e4d7720f8e63d8111d99"
+	var expected = "a4fa6127597e1e67b8564f4e86f8e2c8e6c5ef21c8c2acb95edee4a4143eb9bf"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -167,12 +167,19 @@ func _economy():
 	_check(scarce.income.food<s.previewLedger.income.food and scarce.income.weapons==6 and scarce.income.tools==0,"scarcity")
 	_check(scarce.consumption.metal==5 and "工坊" in str(scarce.alerts),"batch")
 	var buy = {"type":"MARKET_TRADE","resource":"metal","mode":"buy","amount":3}
-	s = _run(_game(),buy)
+	_fail(_game(),buy)
+	s = _game()
+	_active(s,"market")
+	_fail(s,buy)
+	_active(s,"stock_exchange")
+	s = _run(s,buy)
 	_check(s.resources.gold==245 and s.resources.metal==35,"buy")
 	s = _run(s,buy.merged({"mode":"sell"},true))
 	for n in [-2,0,1.2,INF,99999]: _fail(s,buy.merged({"amount":n},true))
 	# 动态物价：连续抛售贬值、买涨卖跌无套利、月度回归均衡、金币收支明细与通商递减
 	var mkt_s = _rich()
+	_fail(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
+	_active(mkt_s,"market")
 	mkt_s.resources.food = 1000
 	var sell1_prev = mkt_s.resources.gold
 	mkt_s = _run(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
@@ -185,10 +192,29 @@ func _economy():
 	for _i in 6: mkt_s = _run(mkt_s,{"type":"MARKET_TRADE","resource":"food","mode":"sell","amount":50})
 	_check(int(mkt_s.market.food) >= C.MARKET_MIN_INDEX,"market index floor")
 	var arb_s = _rich()
+	_active(arb_s,"market")
 	var arb_gold0 = arb_s.resources.gold
 	arb_s = _run(arb_s,{"type":"MARKET_TRADE","resource":"wood","mode":"buy","amount":50})
 	arb_s = _run(arb_s,{"type":"MARKET_TRADE","resource":"wood","mode":"sell","amount":50})
 	_check(arb_s.resources.gold < arb_gold0,"no buy-sell arbitrage")
+	# 分级开市：宝石须交易所 2 级，魔材须 3 级；购入魔材另需持证建筑并受月度限额
+	var tier_s = _rich()
+	_active(tier_s,"market")
+	_active(tier_s,"stock_exchange")
+	var magic_buy = {"type":"MARKET_TRADE","resource":"magicMaterials","mode":"buy","amount":5}
+	_fail(tier_s,{"type":"MARKET_TRADE","resource":"gems","mode":"sell","amount":10})
+	tier_s.districts[0].buildings[-1].activeLevel = 3
+	tier_s = _run(tier_s,{"type":"MARKET_TRADE","resource":"gems","mode":"sell","amount":10})
+	tier_s = _run(tier_s,{"type":"MARKET_TRADE","resource":"magicMaterials","mode":"sell","amount":10})
+	_fail(tier_s,magic_buy)
+	_active(tier_s,"arcane_spire")
+	_fail(tier_s,magic_buy.merged({"amount":6},true))
+	tier_s = _run(tier_s,magic_buy)
+	_check(int(tier_s.magicPurchasedThisMonth) == 5 and E.get_magic_buy_quota_left(tier_s) == 0,"magic buy quota consumed")
+	_fail(tier_s,magic_buy.merged({"amount":1},true))
+	tier_s.pendingEvent = null
+	tier_s = _month(tier_s)
+	_check(int(tier_s.magicPurchasedThisMonth) == 0 and E.get_magic_buy_quota_left(tier_s) == 5,"magic buy quota resets monthly")
 	var before_rev = int(mkt_s.market.food)
 	mkt_s.pendingEvent = null
 	mkt_s = _month(mkt_s)
@@ -361,7 +387,7 @@ func _military():
 	var create = {"type":"CREATE_LEGION","name":"近卫","hexId":"3,3","isImperial":true}
 	_fail(s,create)
 	s = _empire()
-	for kind in ["barracks","archery_range","arcane_spire","workshop","tavern"]: _active(s,kind)
+	for kind in ["barracks","archery_range","arcane_spire","griffin_aerie","workshop","tavern"]: _active(s,kind)
 	s = _run(s,create)
 	var id = s.legions.back().id
 	for k in C.UNIT_TYPES:
@@ -1249,6 +1275,13 @@ func _air_force():
 	s.stage = "duke"
 	_active(s, "archery_range")
 	_active(s, "workshop")
+	_fail(s, {"type": "RECRUIT_UNITS", "unitType": "griffin_rider", "count": 10, "legionId": "private"})
+	var aerie := {"type": "BUILD_BUILDING", "districtId": "village", "buildingType": "griffin_aerie"}
+	_fail(s.merged({"stage": "regional_lord"}, true), aerie)
+	_fail(s, aerie)
+	_active(s, "arcane_spire")
+	_check(_run(s, aerie).districts[1].buildings.any(func(b): return b.type == "griffin_aerie" and int(b.monthsLeft) == 3), "griffin aerie needs duke + arcane spire")
+	_active(s, "griffin_aerie")
 	s = _run(s, {"type": "RECRUIT_UNITS", "unitType": "griffin_rider", "count": 10, "legionId": "private"})
 	s = _run(s, {"type": "RECRUIT_UNITS", "unitType": "steam_airship", "count": 5, "legionId": "private"})
 	_check(M.has_air_units(s.legions[0]) and not M.is_pure_air_legion(s.legions[0]), "mixed army has air units")

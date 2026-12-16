@@ -297,6 +297,39 @@ static func get_stock_exchange_level(state: Dictionary) -> int:
 				best = maxi(best, int(b.get("activeLevel", 0)))
 	return best
 
+static func get_best_building_level(state: Dictionary, kinds: Array) -> int:
+	var best := 0
+	for d_var in state.get("districts", []):
+		if not (d_var is Dictionary):
+			continue
+		for b_var in (d_var as Dictionary).get("buildings", []):
+			if b_var is Dictionary and str((b_var as Dictionary).get("type", "")) in kinds:
+				best = maxi(best, int((b_var as Dictionary).get("activeLevel", 0)))
+	return best
+
+static func get_magic_buy_quota_left(state: Dictionary) -> int:
+	var quota := get_best_building_level(state, C.MAGIC_BUY_BUILDINGS) * C.MAGIC_BUY_QUOTA_PER_LEVEL
+	return maxi(0, quota - int(state.get("magicPurchasedThisMonth", 0)))
+
+# 物资商栈准入：品类按市场 / 交易所等级分级开放，魔材购入另需持证建筑并受月度限额约束
+static func get_market_trade_access(state: Dictionary, res_key: String, mode: String) -> Dictionary:
+	if not C.MARKET_ACCESS_TIERS.has(res_key):
+		return {"ok": false, "reason": "该物资不可交易"}
+	var tier := int(C.MARKET_ACCESS_TIERS[res_key])
+	if tier <= 0:
+		if not has_building(state, "market"):
+			return {"ok": false, "reason": "须先建成并投产「市场」"}
+	elif get_stock_exchange_level(state) < tier:
+		return {"ok": false, "reason": "须「黑铁交易所」达到 %d 级" % tier}
+	if res_key == "magicMaterials" and mode == "buy":
+		if get_best_building_level(state, C.MAGIC_BUY_BUILDINGS) <= 0:
+			return {"ok": false, "reason": "购入魔材须有投产的「法师塔」或「炼金室」"}
+		var left := get_magic_buy_quota_left(state)
+		if left <= 0:
+			return {"ok": false, "reason": "本月魔材采购额度已用尽"}
+		return {"ok": true, "reason": "", "quotaLeft": left}
+	return {"ok": true, "reason": ""}
+
 static func get_stock_fee_rate(state: Dictionary) -> float:
 	var lv := get_stock_exchange_level(state)
 	if lv >= 3: return 0.02

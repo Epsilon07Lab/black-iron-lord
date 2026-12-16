@@ -33,7 +33,7 @@ static func _unit_display_name(state: Dictionary, unit_type: String) -> String:
 			"giant": return "泰坦重锤"
 			"undead": return "骸骨死骑"
 			_: return "铁誓近卫"
-	return str((C.UNIT_DEFS.get(unit_type, {}) as Dictionary).get("name", unit_type))
+	return str(C.unit_def(unit_type, str(state.get("race", "human"))).get("name", unit_type))
 
 static func _effective_build_months(state: Dictionary, base_months: int) -> int:
 	var season_key := str(state.get("season", "spring"))
@@ -123,7 +123,7 @@ static func preview_building(
 	}
 
 static func preview_recruit(state: Dictionary, legion_id: String, unit_type: String, count: int) -> Dictionary:
-	var udef: Dictionary = C.UNIT_DEFS.get(unit_type, {})
+	var udef: Dictionary = C.unit_def(unit_type, str(state.get("race", "human")))
 	if udef.is_empty() or count <= 0:
 		return {"attackDelta": 0, "defenseDelta": 0, "mobilityBefore": 0, "mobilityAfter": 0, "mobilityDelta": 0, "upkeepGoldDelta": 0, "upkeepFoodDelta": 0, "upkeepMagicDelta": 0, "netGoldAfter": 0, "netFoodAfter": 0, "netMagicAfter": 0, "risks": []}
 
@@ -375,7 +375,8 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 		risks.append("军团组织度偏低（%d%%），有效战力折损 %d%%" % [att_org, absi(att_org_pct)])
 	if not defenders.is_empty() and defenders[0] != null:
 		var lead_def: Dictionary = defenders[0]
-		var cs := M.counter_summary(att_units, lead_def.get("units", {}))
+		var lead_def_race := str(C.lookup(state.get("factions", []), str(lead_def.get("ownerId", ""))).get("race", ""))
+		var cs := M.counter_summary(att_units, lead_def.get("units", {}), str(state.get("race", "human")), lead_def_race)
 		att_counter_pct = roundi((float(cs.get("attackerMult", 1.0)) - 1.0) * 100.0)
 		def_counter_pct = roundi((float(cs.get("defenderMult", 1.0)) - 1.0) * 100.0)
 		if att_counter_pct >= 1:

@@ -431,7 +431,7 @@ const _BASE_UNIT_LORE: Dictionary = {
   "griffin_rider": {
     "name": "狮鹫骑兵",
     "role": "空中突击",
-    "desc": "须在魔兽苑完成魔能驯化后方可征募、耗费魔材可观的高空奇袭兵种：纯空编队可无视山脉与海洋障碍直飞越境，战斗中免疫所有地形战力惩罚，但畏惧弓弩齐射与魔法对空。"
+    "desc": "须在魔兽苑完成魔能驯化后方可征募、耗费魔材可观的高空奇袭兵种，四族各驯化专属坐骑，数值与克制各异：纯空编队可无视山脉与海洋障碍直飞越境，战斗中免疫所有地形战力惩罚，但畏惧弓弩齐射与魔法对空。"
   },
   "steam_airship": {
     "name": "黑铁蒸汽飞艇",
@@ -440,11 +440,12 @@ const _BASE_UNIT_LORE: Dictionary = {
   }
 }
 
-const RACE_AIR_UNIT_NAMES: Dictionary = {
-  "human": "狮鹫骑兵",
-  "elf": "月影风隼",
-  "giant": "雪鸮猎骑",
-  "undead": "幽魂蝠骑"
+# 四族专属空军（狮鹫槽位）的定位与特性说明；名称与数值见 GameConstants.RACE_UNIT_VARIANTS
+const RACE_AIR_UNIT_LORE: Dictionary = {
+  "human": {"role": "制空空骑", "trait": "空中缠斗：甲胄更厚，专门克制敌方空骑与飞艇"},
+  "elf": {"role": "掠射游骑", "trait": "鞍上掠射：攻击享受精灵弓术加成，猎杀法师与轻步兵"},
+  "giant": {"role": "破阵重爪", "trait": "俯冲破阵：攻防最高、口粮消耗大，专撕重步兵与枪阵"},
+  "undead": {"role": "夜袭蝠群", "trait": "廉价蝠群：征募与军饷最省，适合成群袭扰骑兵与步兵"}
 }
 
 const _BASE_RELATION_LABELS: Dictionary = {

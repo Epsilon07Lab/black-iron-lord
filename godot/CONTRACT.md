@@ -34,6 +34,7 @@
 - `const TERRAIN_LABELS: Dictionary` — 8 地形中文名
 - `const NODE_LORE: Dictionary` — 15 类资源点，每项含：`name`, `flavor`
 - `const UNIT_LORE: Dictionary` — 8 兵种，每项含：`name`, `role`, `desc`
+- `const RACE_AIR_UNIT_LORE: Dictionary` — 四族专属空军的 `role` 与 `trait` 说明（名称与数值见 `GameConstants.RACE_UNIT_VARIANTS`）
 - `const RELATION_LABELS: Dictionary` — 6 外交关系中文名
 - `const FACTION_LORE: Dictionary` — 8 大初始势力暗史密注（键为势力 ID）
 - `const BUILDING_LORE: Dictionary` — 23 种建筑风味注脚（键与 `GameConstants.BUILDING_DEFS` 一致）
@@ -78,6 +79,7 @@
 - `const BUILDING_DEFS: Dictionary` — 23 种建筑完整定义（含 `stock_exchange` 黑铁交易所、`trade_port` 贸易港、`griffin_aerie` 魔兽苑、`smelter` 冶炼厂、`mana_refinery` 魔能精炼坊）
 - `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`（含 `cycleMonths` / `cycleOffset` / `cycleAmp` 行业景气周期参数）、`const COMPANY_SECTOR_ORDER: Array`、`const COMPANY_SECTORS: Dictionary`（行业 → 绑定建筑与同行业股票）、`const COMPANY_FOUND_COST: int = 150`、`const COMPANY_IPO_PCTS: Array = [25, 49]`、`const COMPANY_MAX_PUBLIC_PCT: int = 49`、`const COMPANY_TRADE_STEP_PCT: int = 5`、`const COMPANY_FEE_PCT: int = 5`、- `const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`、`const SCOUT_RECRUIT_GOLD: int`、`const SCOUT_UPKEEP_GOLD: int`、`const SCOUT_BASE_MOBILITY: int`、`const SCOUT_VISION_RADIUS: int`、`const SCOUT_CAPS_BY_STAGE: Dictionary`、`const ENVOY_CAPS_BY_STAGE: Dictionary`、`const RACE_DIPLOMACY_MATRIX: Dictionary`、`const ENVOY_RACE_META: Dictionary`、`static func get_preferred_gift(faction: Dictionary) -> Dictionary`
 - `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
+- `const RACE_UNIT_VARIANTS: Dictionary` — 种族 → 兵种键 → 覆盖字段（`name`、攻防、维护、`recruitCost`、`counters`、`archeryScaled`），目前为四族专属空军（`griffin_rider` 槽位）；`static func unit_def(unit_type: String, race: String = "") -> Dictionary` 返回按种族合并后的兵种定义（无变体时为 `UNIT_DEFS` 原条目，只读），征募、军团属性、交战克制与预览均经此取值
 - `const NODE_YIELDS: Dictionary` — 资源点产出定义
 - `const STAGE_DEFS: Dictionary` — 5 阶段定义（`maxLegions`, `maxDistricts`, `nextRequirements` 等）
 - `const IMPERIAL_DECREES: Dictionary` — 5 项帝国法令
@@ -113,7 +115,7 @@
 - `static func is_air_unit(unit_type: String) -> bool`、`static func air_unit_count(legion_or_units: Dictionary) -> int`、`static func has_air_units(legion_or_units: Dictionary) -> bool`、`static func is_pure_air_legion(legion_or_units: Dictionary) -> bool` — 空军编制与纯空判定
 - `static func terrain_unit_summary(units: Dictionary, terrain: String) -> Dictionary`、`static func get_unit_terrain_profile(unit_type: String) -> Dictionary`、`static func combined_arms_summary(units: Dictionary) -> Dictionary`
 - `static func org_combat_mult(org: int) -> float`、`static func race_terrain_mult(race: String, terrain: String) -> float`、`static func get_forced_march_org_cost(race: String) -> int`
-- `static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: String, defender_bonus: float, roll_fn: Callable) -> Dictionary`
+- `static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: String, defender_bonus: float, roll_fn: Callable) -> Dictionary` — 按 `attacker.race` / `defender.race` 取种族兵种变体，结果含 `attackerRace` / `defenderRace`；`static func counter_summary(attacker_units: Dictionary, defender_units: Dictionary, attacker_race: String = "", defender_race: String = "") -> Dictionary`
 - `static func build_joint_attacker(legions: Array, state: Dictionary, alchemy: bool, target_hex: Dictionary = {}) -> Dictionary`、`static func distribute_joint_losses(legions: Array, total_losses: Dictionary) -> Array`
 
 ### 3.5 `res://scripts/engine/factions.gd` -> `class_name FactionsEngine extends RefCounted`

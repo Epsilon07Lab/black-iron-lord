@@ -146,8 +146,8 @@ static func stats(army,state,alchemy):
 	for k in C.UNIT_TYPES:
 		var count = army.units.get(k,0)
 		if not count: continue
-		var u = C.UNIT_DEFS[k]
-		var factor = mods.archery if k == "archer" else 1.0
+		var u = C.unit_def(k, str(race))
+		var factor = mods.archery if k == "archer" or bool(u.get("archeryScaled", false)) else 1.0
 		if k in ["mage","special"]:
 			factor = mods.magic * (1.15 if player and alchemy else 1.0)
 			if aleketr_cmd:
@@ -189,7 +189,7 @@ static func race_terrain_mult(race: String, terrain: String) -> float:
 static func get_forced_march_org_cost(race: String) -> int:
 	return int((C.RACE_MODIFIERS.get(race, C.RACE_MODIFIERS.human) as Dictionary).get("forcedMarchCost", C.FORCED_MARCH_DEFAULT_ORG_COST))
 
-static func _advantage(a,b):
+static func _advantage(a, b, race_a: String = ""):
 	var size_a: int = size_of(a)
 	var size_b: int = size_of(b)
 	if size_a <= 0 or size_b <= 0:
@@ -200,7 +200,7 @@ static func _advantage(a,b):
 		var a_cnt := int(a.get(k, 0))
 		if a_cnt <= 0:
 			continue
-		var udef: Dictionary = C.UNIT_DEFS[k]
+		var udef: Dictionary = C.unit_def(k, race_a)
 		for target in udef.counters:
 			bonus_pairs += a_cnt * int(b.get(target, 0))
 		for foe in udef.counteredBy:
@@ -270,19 +270,20 @@ static func combined_arms_summary(units: Dictionary) -> Dictionary:
 		pct = 5
 	return {"activeTypes": active_types, "mult": mult, "pct": pct}
 
-static func counter_summary(attacker_units: Dictionary, defender_units: Dictionary) -> Dictionary:
+static func counter_summary(attacker_units: Dictionary, defender_units: Dictionary, attacker_race: String = "", defender_race: String = "") -> Dictionary:
 	var attacker_pairs = []
 	var defender_pairs = []
 	for k in C.UNIT_TYPES:
-		var a_cnt = int(attacker_units.get(k,0))
-		var d_cnt = int(defender_units.get(k,0))
-		for target in C.UNIT_DEFS[k].counters:
-			if a_cnt > 0 and int(defender_units.get(target,0)) > 0:
-				attacker_pairs.append({"unit":k,"target":target})
-			if d_cnt > 0 and int(attacker_units.get(target,0)) > 0:
-				defender_pairs.append({"unit":k,"target":target})
-	return {"attackerMult":_advantage(attacker_units,defender_units),
-		"defenderMult":_advantage(defender_units,attacker_units),
+		if int(attacker_units.get(k,0)) > 0:
+			for target in C.unit_def(k, attacker_race).counters:
+				if int(defender_units.get(target,0)) > 0:
+					attacker_pairs.append({"unit":k,"target":target})
+		if int(defender_units.get(k,0)) > 0:
+			for target in C.unit_def(k, defender_race).counters:
+				if int(attacker_units.get(target,0)) > 0:
+					defender_pairs.append({"unit":k,"target":target})
+	return {"attackerMult":_advantage(attacker_units,defender_units,attacker_race),
+		"defenderMult":_advantage(defender_units,attacker_units,defender_race),
 		"attackerPairs":attacker_pairs,"defenderPairs":defender_pairs}
 
 static func _pursuit(units,speed,terrain = "plains"):
@@ -309,10 +310,12 @@ static func apply_losses(army,losses,delta):
 static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: String, defender_bonus: float, roll_fn: Callable) -> Dictionary:
 	var a = attacker.units
 	var b = defender.get("units",{})
-	var att_adv = _advantage(a,b)
+	var att_race := str(attacker.get("race", ""))
+	var def_race := str(defender.get("race", ""))
+	var att_adv = _advantage(a,b,att_race)
 	var att_t = terrain_unit_summary(a, terrain)
 	var att_syn = combined_arms_summary(a)
-	var att_race_t = race_terrain_mult(str(attacker.get("race", "")), terrain)
+	var att_race_t = race_terrain_mult(att_race, terrain)
 	var att_org := int(attacker.get("organization", 100))
 	var att_org_mult := org_combat_mult(att_org)
 	var att_forced := bool(attacker.get("forcedMarch", false))
@@ -346,16 +349,16 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var base = 0.0
 	for k in C.UNIT_TYPES:
 		if not b.get(k,0): continue
-		var unit = C.UNIT_DEFS[k]
+		var unit = C.unit_def(k, def_race)
 		base += b[k]*(unit.defense*0.7+unit.attack*0.3)
 		speed = mini(speed,unit.mobility)
 	if not strength: strength = base
 	speed = maxi(1,speed-C.SEASON_EFFECTS[defender.get("season","spring")].mobilityPenalty)
 	var has_field_def: bool = size_of(b) > 0
-	var def_adv = _advantage(b,a) if has_field_def else 1.0
+	var def_adv = _advantage(b,a,def_race) if has_field_def else 1.0
 	var def_t = terrain_unit_summary(b, terrain) if has_field_def else {"mult": 1.0, "pct": 0}
 	var def_syn = combined_arms_summary(b) if has_field_def else {"mult": 1.0, "pct": 0}
-	var def_race_t = race_terrain_mult(str(defender.get("race", "")), terrain) if has_field_def else 1.0
+	var def_race_t = race_terrain_mult(def_race, terrain) if has_field_def else 1.0
 	var def_org_mult = org_combat_mult(int(defender.get("organization", 100))) if has_field_def else 1.0
 	var def_forced = has_field_def and bool(defender.get("forcedMarch", false))
 	var def_forced_mult = (1.0 - C.FORCED_MARCH_DEFENSE_PENALTY) if def_forced else 1.0
@@ -377,7 +380,7 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var report = attacker.name+("获胜" if won else "败退")+"，我军损失"+str(size_of(own))
 	report += "，敌军损失"+str(size_of(enemy)) if defender.has("units") else ("，守军溃散" if won else "，守军坚守")
 	return {"won":won,"attackPower":attack,"defensePower":defense,"attackerLosses":own,"defenderLosses":enemy,
-		"attackerCounterMult":att_adv,"defenderCounterMult":def_adv,
+		"attackerCounterMult":att_adv,"defenderCounterMult":def_adv,"attackerRace":att_race,"defenderRace":def_race,
 		"attackerTerrainMult":float(att_t.mult),"defenderTerrainMult":float(def_t.mult),
 		"attackerRaceTerrainMult":att_race_t,"defenderRaceTerrainMult":def_race_t,
 		"attackerSynergyMult":float(att_syn.mult),"defenderSynergyMult":float(def_syn.mult),

@@ -727,7 +727,7 @@ static func _army_action(s,a):
 		l["organization"] = maxi(0, int(l.get("organization", 100)) - org_cost)
 		l["movesLeft"] = int(l.get("movesLeft", 0)) + C.FORCED_MARCH_BONUS_MOVES
 		return "%s急行军：本月机动+%d，组织度-%d%%（遇伏/遇袭将陷劣势）" % [l.name, C.FORCED_MARCH_BONUS_MOVES, org_cost]
-	var u = C.UNIT_DEFS.get(a.get("unitType"))
+	var u = C.unit_def(str(a.get("unitType", "")), str(s.race))
 	if not u or not _count(a.get("count")) or not a.count: return _error("人数必须是正整数")
 	var n = int(a.count)
 	if a.type=="DISBAND_UNITS":

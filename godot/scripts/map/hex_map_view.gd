@@ -16,19 +16,44 @@ signal jump_to_military()
 const HEX_SIZE := 32.0
 const SQRT3 := 1.7320508075688772
 
+# 两种视图共用同一暗色六边形材质，放大后显示完整地貌。
+const SUPPLY_OVERLAY = preload("res://scripts/map/supply_overlay.gd")
+const TILE_HOVER_HELP = preload("res://scripts/map/tile_hover_help.gd")
+const UNIT_REFERENCE = preload("res://scripts/map/unit_reference.gd")
+const HOVER_PROGRESS_RING = preload("res://scripts/map/hover_progress_ring.gd")
+const TILE_HOVER_DETAIL_DELAY := 1.50
+const REGIONAL_RADIUS := 3
+# 近景取景按地图净宽约 5.55 个六边形适配，不受双侧栏或显示缩放影响。
+const REGIONAL_CLOSE_WIDTH_HEXES := 5.55
+const REGIONAL_MIN_HEIGHT_HEXES := 2.3
 const TERRAIN_COLORS: Dictionary = {
-	"ocean": Color("#15212d"),
-	"plains": Color("#3b4432"),
-	"farmland": Color("#595a2b"),
-	"forest": Color("#273c2c"),
-	"hills": Color("#494133"),
-	"basin": Color("#36483d"),
-	"mountain": Color("#3d3b3c"),
-	"tundra": Color("#3f4b52"),
-	"swamp": Color("#2d3a36"),
-	"desert": Color("#584a32"),
-	"urban": Color("#524844"),
+	"ocean": Color("#19364c"),
+	"plains": Color("#4a5f4b"),
+	"farmland": Color("#666439"),
+	"forest": Color("#2d5545"),
+	"hills": Color("#665747"),
+	"basin": Color("#3e6055"),
+	"mountain": Color("#555967"),
+	"tundra": Color("#647883"),
+	"swamp": Color("#365357"),
+	"desert": Color("#765a3e"),
+	"urban": Color("#67504e"),
 }
+const SUPPLY_ZONES: Dictionary = {
+	"domestic": {"name": "本土", "color": Color("#56a983"), "mult": GameConstants.UPKEEP_SUPPLY_DOMESTIC_MULT},
+	"frontier": {"name": "前沿", "color": Color("#bd9760"), "mult": GameConstants.UPKEEP_SUPPLY_FRONTIER_MULT},
+	"foreign": {"name": "境外", "color": Color("#ba697c"), "mult": GameConstants.UPKEEP_SUPPLY_FOREIGN_MULT},
+}
+
+const ATLAS_DETAIL_ZOOM := 0.62
+const ALL_NODE_LABELS_ZOOM := 0.73
+const LANDMARK_TYPES := ["manor_seat", "fortress", "city", "port"]
+const HEX_CORNERS := [
+	Vector2(SQRT3 * 0.5, -0.5), Vector2(SQRT3 * 0.5, 0.5), Vector2(0.0, 1.0),
+	Vector2(-SQRT3 * 0.5, 0.5), Vector2(-SQRT3 * 0.5, -0.5), Vector2(0.0, -1.0),
+]
+# HexMapEngine.OFFSETS 顺序对应的多边形边。
+const NEIGHBOR_EDGE := [4, 5, 3, 0, 2, 1]
 
 const NODE_SHORT_TAG: Dictionary = {
 	"none": "",
@@ -56,6 +81,8 @@ class HexCanvas extends Control:
 	signal hex_hover_changed(hex_id: String)
 
 	var visible_hexes: Array = []
+	var world_hexes: Array = []
+	var world_board_radius := 0
 	var hex_by_id: Dictionary = {}
 	var faction_by_id: Dictionary = {}
 	var legions_by_hex: Dictionary = {}
@@ -83,10 +110,28 @@ class HexCanvas extends Control:
 	var _tex_parchment: Texture2D = null
 	var _tex_fog: Texture2D = null
 	var _tex_ocean: Texture2D = null
+	var _atlas_coast_edges: Dictionary = {}
+	var _tile_surface_colors: Dictionary = {}
+	var supply_zones: Dictionary = {}
 
 	var camera_center: Vector2 = Vector2.ZERO
 	var pan_offset: Vector2 = Vector2.ZERO
 	var zoom_level: float = 1.0
+	var focus_insets := Vector4.ZERO
+	var regional_anchor_id := ""
+
+	func focus_rect() -> Rect2:
+		var lo := Vector2(minf(focus_insets.x, size.x * 0.4), minf(focus_insets.y, size.y * 0.4))
+		var hi := Vector2(minf(focus_insets.z, size.x * 0.4), minf(focus_insets.w, size.y * 0.4))
+		return Rect2(lo, (size - lo - hi).max(Vector2.ONE))
+
+	func set_focus_insets(next: Vector4) -> void:
+		if focus_insets == next:
+			return
+		focus_insets = next
+		if not _user_moved:
+			fit_to_visible()
+		queue_redraw()
 
 	var _dragging: bool = false
 	var _drag_button: int = 0
@@ -101,6 +146,7 @@ class HexCanvas extends Control:
 		clip_contents = true
 		texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_exited.connect(clear_hover)
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		size_flags_vertical = Control.SIZE_EXPAND_FILL
 		custom_minimum_size = Vector2(280, 240)
@@ -135,15 +181,14 @@ class HexCanvas extends Control:
 		var pts := PackedVector2Array()
 		pts.resize(6)
 		for i in range(6):
-			var ang := deg_to_rad(60.0 * float(i) - 30.0)
-			pts[i] = Vector2(center.x + radius * cos(ang), center.y + radius * sin(ang))
+			pts[i] = center + HEX_CORNERS[i] * radius
 		return pts
 
 	func world_to_screen(world_pt: Vector2) -> Vector2:
-		return (world_pt - camera_center) * zoom_level + size * 0.5 + pan_offset
+		return (world_pt - camera_center) * zoom_level + focus_rect().get_center() + pan_offset
 
 	func screen_to_world(screen_pt: Vector2) -> Vector2:
-		return (screen_pt - size * 0.5 - pan_offset) / zoom_level + camera_center
+		return (screen_pt - focus_rect().get_center() - pan_offset) / zoom_level + camera_center
 
 	func fit_to_visible() -> void:
 		if visible_hexes.is_empty():
@@ -159,25 +204,48 @@ class HexCanvas extends Control:
 			max_x = maxf(max_x, p.x)
 			min_y = minf(min_y, p.y)
 			max_y = maxf(max_y, p.y)
-		var pad := HEX_SIZE * (1.6 if map_mode == "world" else 1.1)
-		var span_x := maxf(100.0, (max_x - min_x) + pad * 2.0)
-		var span_y := maxf(100.0, (max_y - min_y) + pad * 2.0)
 		camera_center = Vector2((min_x + max_x) * 0.5, (min_y + max_y) * 0.5)
 		pan_offset = Vector2.ZERO
-		if size.x > 20.0 and size.y > 20.0:
-			var zx := size.x / span_x
-			var zy := size.y / span_y
-			zoom_level = clampf(minf(zx, zy), 0.25, 2.3)
-			_needs_initial_fit = false
-			_user_moved = false
-		else:
+		var usable := focus_rect().size
+		if usable.x <= 20.0 or usable.y <= 20.0:
 			zoom_level = 1.0
+			queue_redraw()
+			return
+		if map_mode == "world":
+			# 旧棋盘维持原取景。新六边棋盘把整条外缘留在可视地图区内。
+			var pad := HEX_SIZE * 1.6
+			var span_x := maxf(100.0, (max_x - min_x) + pad * 2.0)
+			var span_y := maxf(100.0, (max_y - min_y) + pad * 2.0)
+			var fitted := minf(usable.x / span_x, usable.y / span_y)
+			if world_board_radius <= 0:
+				var window_fit := minf(size.x / span_x, size.y / span_y)
+				fitted = maxf(fitted, minf(window_fit * 1.10, fitted * 1.68))
+			zoom_level = clampf(fitted, 0.25, 2.3)
+		else:
+			# 固定以选定区域的锚点对准镜头。靠近世界边缘时缺失的地块不挤偏视角。
+			var anchor: Dictionary = hex_by_id.get(regional_anchor_id, {})
+			if not anchor.is_empty():
+				camera_center = hex_to_world(int(anchor.q), int(anchor.r))
+			zoom_level = _regional_close_zoom(usable)
+		_needs_initial_fit = false
+		_user_moved = false
 		queue_redraw()
 
+	func _regional_close_zoom(usable: Vector2) -> float:
+		var edge_radius := HEX_SIZE - 1.0
+		var width_zoom := usable.x / (SQRT3 * edge_radius * REGIONAL_CLOSE_WIDTH_HEXES)
+		# 超宽或矮窗仍至少留出两格多的垂直空间，不只看见一条地带。
+		var height_zoom := usable.y / (2.0 * edge_radius * REGIONAL_MIN_HEIGHT_HEXES)
+		return clampf(minf(width_zoom, height_zoom), 0.25, 16.0)
+
 	func adjust_zoom(factor: float, pivot_screen: Vector2 = Vector2(-1, -1)) -> void:
-		var pivot := pivot_screen if pivot_screen.x >= 0.0 else size * 0.5
+		var usable := focus_rect()
+		var pivot := pivot_screen if pivot_screen.x >= 0.0 else usable.get_center()
 		var world_before := screen_to_world(pivot)
-		zoom_level = clampf(zoom_level * factor, 0.25, 2.45)
+		var max_zoom := 2.45
+		if map_mode == "regional":
+			max_zoom = maxf(4.5, maxf(zoom_level, _regional_close_zoom(usable.size) * 1.65))
+		zoom_level = clampf(zoom_level * factor, 0.25, max_zoom)
 		var screen_after := world_to_screen(world_before)
 		pan_offset += (pivot - screen_after)
 		_user_moved = true
@@ -207,9 +275,18 @@ class HexCanvas extends Control:
 					best_id = str(h.get("id", ""))
 		return best_id
 
+	func clear_hover() -> void:
+		if hovered_hex_id.is_empty():
+			return
+		hovered_hex_id = ""
+		hex_hover_changed.emit("")
+		queue_redraw()
+
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
+			if mb.pressed:
+				clear_hover()
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 				adjust_zoom(1.14, mb.position)
 				accept_event()
@@ -271,27 +348,39 @@ class HexCanvas extends Control:
 				queue_redraw()
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#10151b"), true)
+		var background := PackedColorArray([Color("#101d2a"), Color("#111c28"), Color("#0a1119"), Color("#0c1620")])
+		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), size, Vector2(0.0, size.y)]), background)
 		if visible_hexes.is_empty():
 			return
 
+		var global_edge := _world_board_outline() if map_mode == "world" and world_board_radius > 0 else PackedVector2Array()
+		if not global_edge.is_empty():
+			# 海图底板只作衬色，不裁去任何地块，也不显示迷雾里的地形。
+			draw_colored_polygon(global_edge, Color("#183042"))
 		var font_reg := IronTheme.get_font(false)
 		var font_bold := IronTheme.get_font(true)
 		var r_outer := (HEX_SIZE - 1.0) * zoom_level
 		var r_tint := (HEX_SIZE - 3.6) * zoom_level
 		var r_dist := (HEX_SIZE - 6.6) * zoom_level
+		var detailed := zoom_level >= ATLAS_DETAIL_ZOOM
 
 		var highlight_queue: Array = []
 		var border_queue: Array = []
 
-		for h_var in visible_hexes:
+		# 地区模式用附近地块取景，但画布也绘制外围地块的迷雾轮廓。
+		var frame_center := focus_rect().get_center() + pan_offset - camera_center * zoom_level
+		var fog_detail_bounds := focus_rect().grow(r_outer * 1.5)
+		var drawn_hexes := world_hexes if not world_hexes.is_empty() else visible_hexes
+		for h_var in drawn_hexes:
 			var hex: Dictionary = h_var
-			var hid := str(hex.get("id", ""))
-			var world_c := hex_to_world(int(hex.get("q", 0)), int(hex.get("r", 0)))
-			var sc := world_to_screen(world_c)
+			var q := int(hex.get("q", 0))
+			var r := int(hex.get("r", 0))
+			var world_c := hex_to_world(q, r)
+			var sc := world_c * zoom_level + frame_center
 			if sc.x < -r_outer * 1.5 or sc.x > size.x + r_outer * 1.5 or sc.y < -r_outer * 1.5 or sc.y > size.y + r_outer * 1.5:
 				continue
 
+			var hid := str(hex.get("id", ""))
 			var terrain := str(hex.get("terrain", "ocean"))
 			var is_ocean := terrain == "ocean"
 			var is_visible_now := vision_visible.has(hid)
@@ -299,25 +388,27 @@ class HexCanvas extends Control:
 			var vis_state := "visible" if is_visible_now else ("fog" if is_explored else "unexplored")
 
 			var poly := build_hex_polygon(sc, r_outer)
-			var q := int(hex.get("q", 0))
-			var r := int(hex.get("r", 0))
 			if vis_state == "unexplored":
-				draw_colored_polygon(poly, Color("#0d1218"))
-				if _tex_fog != null:
-					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.28, 0.34, 0.42, 0.48), _tex_fog, 148.0)
-				if _tex_parchment != null:
-					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.22, 0.19, 0.16, 0.18), _tex_parchment, 180.0)
-				var u_loop := poly.duplicate()
-				u_loop.append(poly[0])
-				draw_polyline(u_loop, Color("#1b232e"), 1.0, true)
-				_draw_unexplored_border_fade(hex, sc, r_outer)
+				draw_colored_polygon(poly, Color("#141e2a"))
 				var is_sel_u := hid == selected_hex_id
 				var is_hov_u := hid == hovered_hex_id
 				var is_mv_u := reachable_move_ids.has(hid)
 				var is_atk_u := reachable_attack_ids.has(hid)
-				if is_sel_u or is_hov_u or is_mv_u or is_atk_u:
-					highlight_queue.append({"loop": u_loop, "selected": is_sel_u, "hovered": is_hov_u, "move": is_mv_u, "attack": is_atk_u})
-				if zoom_level >= 0.7 and not is_ocean:
+				var has_marker := is_sel_u or is_hov_u or is_mv_u or is_atk_u
+				var fog_detail := detailed and fog_detail_bounds.has_point(sc)
+				if fog_detail or has_marker:
+					var u_loop := poly.duplicate()
+					u_loop.append(poly[0])
+					if fog_detail:
+						if _tex_fog != null:
+							_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.28, 0.34, 0.42, 0.48), _tex_fog, 148.0)
+						if _tex_parchment != null:
+							_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.22, 0.19, 0.16, 0.18), _tex_parchment, 180.0)
+						draw_polyline(u_loop, Color("#243549"), 1.0, true)
+						_draw_unexplored_border_fade(hex, sc, r_outer)
+					if has_marker:
+						highlight_queue.append({"loop": u_loop, "selected": is_sel_u, "hovered": is_hov_u, "move": is_mv_u, "attack": is_atk_u})
+				if zoom_level >= 0.7 and (is_sel_u or is_hov_u):
 					_draw_centered_text(font_reg, Vector2(sc.x, sc.y + 4.0 * zoom_level), "?", clampi(int(round(11.0 * zoom_level)), 8, 15), Color("#465263"), false)
 				continue
 
@@ -328,31 +419,33 @@ class HexCanvas extends Control:
 			if owner_id != null and not is_player and not is_raider_camp and faction_by_id.has(str(owner_id)):
 				owner_fac = faction_by_id[str(owner_id)]
 
-			var fill_col: Color = TERRAIN_COLORS.get(terrain, Color("#2b323b"))
-			fill_col = _apply_season_terrain_tint(fill_col, terrain)
-			draw_colored_polygon(poly, fill_col)
+			_draw_tile_surface(poly, hid, q, r, terrain)
 
-			if is_ocean:
-				if _tex_ocean != null:
-					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.32, 0.48, 0.62, 0.30), _tex_ocean, 132.0)
-			else:
-				if _tex_terrain != null:
-					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.86, 0.82, 0.75, 0.11), _tex_terrain, 110.0)
-				if _tex_parchment != null:
-					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.75, 0.66, 0.52, 0.10), _tex_parchment, 175.0)
-
-			_draw_terrain_detail(hex, q, r, terrain, sc, r_outer, is_visible_now)
+			if detailed:
+				if is_ocean:
+					if _tex_ocean != null:
+						_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.39, 0.57, 0.72, 0.36), _tex_ocean, 132.0)
+				else:
+					if _tex_terrain != null:
+						_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.81, 0.89, 0.89, 0.21), _tex_terrain, 110.0)
+					if _tex_parchment != null:
+						_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.64, 0.70, 0.75, 0.07), _tex_parchment, 175.0)
+				_draw_terrain_detail(hex, q, r, terrain, sc, r_outer, is_visible_now)
+			if terrain == "mountain" or terrain == "plains":
+				_draw_landmark(terrain, sc, is_visible_now, detailed)
+			elif not detailed and not is_ocean:
+				_draw_atlas_glyph(terrain, sc, is_visible_now)
 
 			if not is_ocean and is_player:
 				var tint_poly := build_hex_polygon(sc, r_tint)
-				draw_colored_polygon(tint_poly, Color(0.784, 0.608, 0.329, 0.30))
+				draw_colored_polygon(tint_poly, Color(0.76, 0.64, 0.37, 0.14))
 				border_queue.append({"sc": sc, "q": q, "r": r, "owner": "player", "color": IronTheme.BRONZE_BRIGHT})
 			elif not is_ocean and is_raider_camp and is_visible_now:
 				var tint_poly := build_hex_polygon(sc, r_tint)
 				draw_colored_polygon(tint_poly, Color(0.722, 0.290, 0.224, 0.28))
 			elif not is_ocean and not owner_fac.is_empty():
 				var fcol := Color(str(owner_fac.get("color", "#b84a39")))
-				fcol.a = 0.30 if is_visible_now else 0.24
+				fcol.a = 0.19 if is_visible_now else 0.13
 				var tint_poly := build_hex_polygon(sc, r_tint)
 				draw_colored_polygon(tint_poly, fcol)
 				var bcol := Color(str(owner_fac.get("color", "#b84a39"))).lightened(0.15)
@@ -371,15 +464,21 @@ class HexCanvas extends Control:
 				draw_polyline(occ_loop, occ_col, 2.0, true)
 
 			# 基础边框
-			var stroke_col := Color("#1f3142") if is_ocean else Color("#2a2620")
-			var stroke_w := 1.0 if is_ocean else 1.3
+			var stroke_col := Color(0.11, 0.20, 0.27, 0.70) if is_ocean else Color(0.08, 0.13, 0.17, 0.82)
+			var stroke_w := (1.0 if is_ocean else 1.25) if detailed else 0.85
 			if is_raider_camp and is_visible_now:
 				stroke_col = IronTheme.RUST_BRIGHT
 				stroke_w = 2.0
 
 			var loop_pts := poly.duplicate()
 			loop_pts.append(poly[0])
-			draw_polyline(loop_pts, stroke_col, stroke_w, true)
+			if detailed or not is_ocean:
+				draw_polyline(loop_pts, stroke_col, stroke_w, true)
+			if not is_ocean:
+				if detailed:
+					draw_polyline(PackedVector2Array([poly[4], poly[5], poly[0]]), Color(0.78, 0.88, 0.94, 0.19), 1.05, true)
+					draw_polyline(PackedVector2Array([poly[1], poly[2], poly[3]]), Color(0.04, 0.08, 0.11, 0.47), 1.4, true)
+				_draw_coastal_ink(hid, q, r, poly)
 
 			# 已建领地区块内框
 			if hex.get("districtId", null) != null and str(hex.get("districtId", "")) != "":
@@ -406,8 +505,8 @@ class HexCanvas extends Control:
 
 			if is_ocean:
 				if vis_state == "fog":
-					draw_colored_polygon(poly, Color(0.04, 0.05, 0.08, 0.44))
-					if _tex_fog != null:
+					draw_colored_polygon(poly, Color(0.035, 0.07, 0.12, 0.27))
+					if detailed and _tex_fog != null:
 						_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.24, 0.30, 0.38, 0.24), _tex_fog, 148.0)
 				if is_visible_now:
 					var sea_mines: Array = player_legions_by_hex.get(hid, [])
@@ -425,19 +524,28 @@ class HexCanvas extends Control:
 
 			var ntype := str(hex.get("nodeType", "none"))
 			var node_tag := str(NODE_SHORT_TAG.get(ntype, ""))
-			var label_sz := clampi(int(round(10.5 * zoom_level)), 8, 15)
-			var sub_sz := clampi(int(round(8.5 * zoom_level)), 7, 12)
+			var close_labels := map_mode == "regional" and zoom_level > 2.3
+			var label_sz := clampi(int(round(10.5 * zoom_level)), 8, 22 if close_labels else 15)
+			var sub_sz := clampi(int(round(8.5 * zoom_level)), 7, 17 if close_labels else 12)
 
-			# 资源点文字与微图标
-			if not node_tag.is_empty() and zoom_level >= 0.55:
+			# 远景仅保留庄园、城镇、港口和要塞；放大后再逐步显示资源标签。
+			var landmark := ntype in LANDMARK_TYPES or hid == str(owner_fac.get("capitalHexId", ""))
+			if not node_tag.is_empty() and (zoom_level >= ALL_NODE_LABELS_ZOOM or (landmark and detailed)):
 				var ny := sc.y - (10.0 * zoom_level if (not my_all.is_empty() or not enemy_unit.is_empty()) else 1.0 * zoom_level)
 				if zoom_level >= 0.68:
 					_draw_node_emblem(ntype, Vector2(sc.x, ny - 11.5 * zoom_level), zoom_level, is_visible_now)
-				var f_use := font_bold if (ntype == "manor_seat" or ntype == "city") else font_reg
+				var f_use := font_bold if landmark else font_reg
 				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
+			elif landmark and not detailed and my_all.is_empty() and enemy_unit.is_empty():
+				var radius := clampf(9.0 * zoom_level, 2.0, 5.0)
+				var pin := PackedVector2Array([sc + Vector2(0, -radius), sc + Vector2(radius, 0), sc + Vector2(0, radius), sc + Vector2(-radius, 0)])
+				var pin_color := Color("#e5c88a") if is_visible_now else Color("#8da6ab")
+				draw_colored_polygon(pin, pin_color)
+				pin.append(pin[0])
+				draw_polyline(pin, Color("#281e17"), 1.0, true)
 
 			# 地区模式或放大后显示地名/守军
-			if my_all.is_empty() and enemy_unit.is_empty() and (map_mode == "regional" or zoom_level >= 1.1) and zoom_level >= 0.65:
+			if my_all.is_empty() and enemy_unit.is_empty() and (map_mode == "regional" or zoom_level >= 1.1) and zoom_level >= ALL_NODE_LABELS_ZOOM:
 				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * zoom_level if not node_tag.is_empty() else 3.0 * zoom_level)
@@ -487,13 +595,14 @@ class HexCanvas extends Control:
 
 			# 已探索但无实时视野的战争迷雾蒙层
 			if vis_state == "fog":
-				draw_colored_polygon(poly, Color(0.05, 0.06, 0.09, 0.46))
-				if _tex_fog != null:
-					_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.26, 0.32, 0.40, 0.28), _tex_fog, 148.0)
-				var hatch_col := Color(0.10, 0.13, 0.18, 0.26)
-				for k in range(-2, 3):
-					var off := float(k) * r_outer * 0.34
-					draw_line(sc + Vector2(-r_outer * 0.45, off + r_outer * 0.20), sc + Vector2(r_outer * 0.45, off - r_outer * 0.20), hatch_col, 1.0, true)
+				draw_colored_polygon(poly, Color(0.04, 0.07, 0.12, 0.31))
+				if detailed:
+					if _tex_fog != null:
+						_draw_textured_hex(poly, world_c, HEX_SIZE - 1.0, Color(0.26, 0.32, 0.40, 0.28), _tex_fog, 148.0)
+					var hatch_col := Color(0.10, 0.13, 0.18, 0.26)
+					for k in range(-2, 3):
+						var off := float(k) * r_outer * 0.34
+						draw_line(sc + Vector2(-r_outer * 0.45, off + r_outer * 0.20), sc + Vector2(r_outer * 0.45, off - r_outer * 0.20), hatch_col, 1.0, true)
 
 			# 边境袭警标记
 			if raid_target_ids.has(hid) or raid_spawn_ids.has(hid):
@@ -510,6 +619,11 @@ class HexCanvas extends Control:
 
 		_draw_borders(border_queue, r_outer)
 		_draw_roads()
+		if not global_edge.is_empty():
+			global_edge.append(global_edge[0])
+			draw_polyline(global_edge, Color(0.36, 0.55, 0.64, 0.86), 1.5, true)
+		if map_mode == "world":
+			_draw_plate_ornaments()
 
 		for hl_var in highlight_queue:
 			var hl: Dictionary = hl_var
@@ -545,17 +659,94 @@ class HexCanvas extends Control:
 			draw_string(font, pos + Vector2(1, 1), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0.03, 0.03, 0.03, 0.90))
 		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
 
+	func invalidate_tile_art() -> void:
+		_atlas_coast_edges.clear()
+		_tile_surface_colors.clear()
+
+	func _draw_tile_surface(poly: PackedVector2Array, hid: String, q: int, r: int, terrain: String) -> void:
+		# 以顶点渐变画明暗面；平移、悬停时不重复生成材质颜色。
+		var cached: Variant = _tile_surface_colors.get(hid, null)
+		var shades: PackedColorArray
+		if cached != null:
+			shades = cached
+		else:
+			var base: Color = TERRAIN_COLORS.get(terrain, Color("#2b353f"))
+			base = _apply_season_terrain_tint(base, terrain)
+			var wash := (_hex_rand01(q, r, 362) - 0.5) * 0.13
+			base = base.lightened(wash) if wash >= 0.0 else base.darkened(-wash)
+			var supply: Dictionary = SUPPLY_ZONES.get(supply_zones.get(hid, ""), {})
+			if not supply.is_empty():
+				base = base.lerp(supply.color, 0.56)
+			shades = PackedColorArray([
+				base.lightened(0.09), base.darkened(0.08), base.darkened(0.18),
+				base.darkened(0.10), base.lightened(0.07), base.lightened(0.18),
+			])
+			_tile_surface_colors[hid] = shades
+		draw_polygon(poly, shades)
+
+	func _draw_coastal_ink(hid: String, q: int, r: int, poly: PackedVector2Array) -> void:
+		# 仅绘制双方均已探明的岸线；雾中地形不参与边界判定。
+		# 同一地图状态下复用邻边，悬停和平移不会再次检查邻格。
+		var cached: Variant = _atlas_coast_edges.get(hid, null)
+		var known_edges: PackedByteArray
+		if cached != null:
+			known_edges = cached
+		else:
+			known_edges = PackedByteArray()
+			for n in range(HexMapEngine.OFFSETS.size()):
+				var off: Array = HexMapEngine.OFFSETS[n]
+				var id := HexMapEngine.hex_id(q + int(off[0]), r + int(off[1]))
+				var nb: Dictionary = hex_by_id.get(id, {})
+				if nb.get("terrain", "") == "ocean" and (nb.get("explored", false) or vision_visible.has(id)):
+					known_edges.append(NEIGHBOR_EDGE[n])
+			_atlas_coast_edges[hid] = known_edges
+		for edge in known_edges:
+			var p1 := poly[edge]
+			var p2 := poly[(edge + 1) % 6]
+			draw_line(p1, p2, Color("#0d242d"), 2.0, true)
+			draw_line(p1.lerp(p2, 0.09), p2.lerp(p1, 0.09), Color(0.50, 0.78, 0.75, 0.75), 0.85, true)
+
+	func _world_board_outline() -> PackedVector2Array:
+		var points := PackedVector2Array()
+		if world_board_radius <= 0:
+			return points
+		# 六边棋盘的六个角以原点为中心。每边外让略多于一个小格的半径，
+		# 让最外圈小格的顶点落在描边内，不会把描边误认为不可点击区域。
+		var edge_radius := HEX_SIZE * SQRT3 * (float(world_board_radius) + 0.73)
+		for corner in range(6):
+			var axis := Vector2.RIGHT.rotated(float(corner) * TAU / 6.0)
+			points.append(world_to_screen(axis * edge_radius))
+		return points
+
+	func _draw_plate_ornaments() -> void:
+		var clear := focus_rect()
+		if clear.size.x < 270.0 or clear.size.y < 170.0:
+			return
+		var ink := Color("#adc7cf")
+		var brass := Color("#6b8b97")
+		var border_title := Rect2(clear.position + Vector2(11, 12), Vector2(126, 27))
+		draw_rect(border_title, Color(0.055, 0.10, 0.14, 0.84), true)
+		draw_rect(border_title, Color(0.36, 0.52, 0.57, 0.60), false, 1.0)
+		_draw_centered_text(IronTheme.get_font(true), border_title.position + Vector2(63, 18), "黑铁海图 · 第四纪元", 11, ink, false)
+		var pivot := Vector2(clear.end.x - 34.0, clear.position.y + 47.0)
+		draw_circle(pivot, 25.0, Color(0.06, 0.11, 0.15, 0.94))
+		draw_arc(pivot, 25.0, 0.0, TAU, 42, brass, 1.0, true)
+		draw_arc(pivot, 21.0, 0.0, TAU, 42, Color(0.50, 0.69, 0.76, 0.32), 0.7, true)
+		for k in range(8):
+			var axis := Vector2.UP.rotated(float(k) * TAU / 8.0)
+			var side := axis.orthogonal() * (4.0 if k % 2 == 0 else 2.0)
+			var tip := pivot + axis * (20.0 if k % 2 == 0 else 12.0)
+			draw_colored_polygon(PackedVector2Array([pivot, pivot + side, tip]), ink if k % 2 == 0 else brass)
+			draw_colored_polygon(PackedVector2Array([pivot, tip, pivot - side]), brass)
+		draw_circle(pivot, 2.0, ink)
+		_draw_centered_text(IronTheme.get_font(true), pivot - Vector2(0, 29), "北", 11, ink, false)
+
 	func _draw_textured_hex(poly: PackedVector2Array, world_c: Vector2, world_radius: float, tint: Color, tex: Texture2D, tile_px: float) -> void:
 		var uvs := PackedVector2Array()
 		uvs.resize(6)
-		var cols := PackedColorArray()
-		cols.resize(6)
 		for i in range(6):
-			var ang := deg_to_rad(60.0 * float(i) - 30.0)
-			var wpt := Vector2(world_c.x + world_radius * cos(ang), world_c.y + world_radius * sin(ang))
-			uvs[i] = wpt / tile_px
-			cols[i] = tint
-		draw_polygon(poly, cols, uvs, tex)
+			uvs[i] = (world_c + HEX_CORNERS[i] * world_radius) / tile_px
+		draw_colored_polygon(poly, tint, uvs, tex)
 
 	func _apply_season_terrain_tint(base: Color, terrain: String) -> Color:
 		match current_season:
@@ -579,7 +770,7 @@ class HexCanvas extends Control:
 	# 国界线：只在与不同势力（或无主地、海洋）相邻的边上画粗线，内侧收进半个线宽，
 	# 两国接壤时双方各占一侧，颜色互不覆盖。
 	func _draw_borders(entries: Array, r_outer: float) -> void:
-		var base_w := clampf(3.2 * zoom_level, 2.4, 5.0)
+		var base_w := clampf(3.2 * zoom_level, 1.4, 5.0)
 		for e_var in entries:
 			var e: Dictionary = e_var
 			var q := int(e.q)
@@ -587,15 +778,15 @@ class HexCanvas extends Control:
 			var is_me := str(e.owner) == "player"
 			var w := base_w * (1.6 if is_me else 1.0)
 			var pts := build_hex_polygon(e.sc, r_outer - w * 0.5)
-			for off in HexMapEngine.OFFSETS:
+			for n in range(HexMapEngine.OFFSETS.size()):
+				var off: Array = HexMapEngine.OFFSETS[n]
 				var nb: Variant = hex_by_id.get(HexMapEngine.hex_id(q + int(off[0]), r + int(off[1])), null)
 				var nb_owner := ""
 				if nb is Dictionary and (nb as Dictionary).get("ownerId", null) != null:
 					nb_owner = str((nb as Dictionary).ownerId)
 				if nb_owner == str(e.owner):
 					continue
-				var d := hex_to_world(q + int(off[0]), r + int(off[1])) - hex_to_world(q, r)
-				var i := posmod(roundi(rad_to_deg(atan2(d.y, d.x)) / 60.0), 6)
+				var i: int = NEIGHBOR_EDGE[n]
 				if is_me:
 					draw_line(pts[i], pts[(i + 1) % 6], Color(0.05, 0.04, 0.02, 0.85), w + 2.0, true)
 				draw_line(pts[i], pts[(i + 1) % 6], e.color, w, true)
@@ -633,6 +824,63 @@ class HexCanvas extends Control:
 			iloop.append(inner[0])
 			draw_polyline(iloop, Color(0.22, 0.28, 0.36, 0.35), 1.4, true)
 
+	func _draw_landmark(terrain: String, sc: Vector2, is_visible_now: bool, detailed: bool) -> void:
+		var z := zoom_level
+		var p := sc + Vector2(0.0, -6.0 * z)
+		var opacity := 0.90 if is_visible_now else 0.57
+		if terrain == "mountain":
+			var peak := p + Vector2(-3, -11) * z
+			var left := p + Vector2(-16, 9) * z
+			var right := p + Vector2(16, 9) * z
+			var ridge := p + Vector2(6, 1) * z
+			var shape := PackedVector2Array([left, peak, ridge, p + Vector2(9, -4) * z, right])
+			draw_colored_polygon(shape, Color("#364052", opacity))
+			draw_polyline(shape, Color("#a6b4cc", opacity), maxf(1.0, 1.4 * z), true)
+			draw_colored_polygon(PackedVector2Array([peak, peak.lerp(ridge, 0.60), p + Vector2(-4, -4) * z, peak.lerp(left, 0.42)]), Color("#eef6ff", opacity))
+			if detailed:
+				draw_line(peak + Vector2(0, 2) * z, p + Vector2(3, 8) * z, Color("#17242f", opacity), maxf(1.0, z), true)
+		else:
+			var grass := Color("#aecb8e" if current_season != "winter" else "#b2c7c0", opacity * 0.83)
+			# Low, widely spaced strokes read as open country rather than a ridge.
+			draw_line(p + Vector2(-13, 5) * z, p + Vector2(13, 5) * z, grass, maxf(0.9, 1.05 * z), true)
+			draw_polyline(PackedVector2Array([p + Vector2(-9, 0) * z, p + Vector2(-4, 3) * z, p + Vector2(-3, -3) * z, p + Vector2(-2, 3) * z, p + Vector2(3, 0) * z]), grass, maxf(0.8, z), true)
+			if detailed:
+				draw_line(p + Vector2(4, 2) * z, p + Vector2(10, -1) * z, grass, maxf(0.8, z), true)
+
+
+	func _draw_atlas_glyph(terrain: String, sc: Vector2, is_visible_now: bool) -> void:
+		var z := zoom_level
+		var p := sc + Vector2(0, -4) * z
+		var alpha := 0.74 if is_visible_now else 0.46
+		var w := maxf(0.9, 1.05 * z)
+		match terrain:
+			"forest":
+				var green := Color("#83b8a0", alpha)
+				draw_colored_polygon(PackedVector2Array([p + Vector2(-13, 7) * z, p + Vector2(-6, -8) * z, p + Vector2(0, 7) * z]), green)
+				draw_colored_polygon(PackedVector2Array([p + Vector2(-2, 7) * z, p + Vector2(5, -5) * z, p + Vector2(12, 7) * z]), green)
+			"hills":
+				draw_arc(p + Vector2(-5, 5) * z, 8.0 * z, PI, TAU, 9, Color("#bea58b", alpha), w, true)
+				draw_arc(p + Vector2(8, 5) * z, 6.0 * z, PI, TAU, 7, Color("#bea58b", alpha), w, true)
+			"farmland":
+				for row in [-5.0, 0.0, 5.0]:
+					draw_line(p + Vector2(-10, row + 3) * z, p + Vector2(10, row - 2) * z, Color("#d5c183", alpha), w, true)
+			"basin":
+				draw_arc(p, 10.0 * z, 0.20, PI - 0.20, 10, Color("#83c3aa", alpha), w, true)
+			"tundra":
+				for k in range(3):
+					var ray := Vector2.from_angle(float(k) * PI / 3.0) * 8.0 * z
+					draw_line(p - ray, p + ray, Color("#ccedfa", alpha), w, true)
+			"swamp":
+				draw_arc(p + Vector2(0, 3) * z, 7.0 * z, 0.0, TAU, 10, Color("#7bb5bc", alpha), w, true)
+				draw_line(p + Vector2(7, -7) * z, p + Vector2(7, 1) * z, Color("#abc6a2", alpha), w, true)
+			"desert":
+				draw_polyline(PackedVector2Array([p + Vector2(-14, 5) * z, p + Vector2(-7, -1) * z, p + Vector2(0, 1) * z, p + Vector2(7, -3) * z, p + Vector2(14, 2) * z]), Color("#efc08a", alpha), w, true)
+			"urban":
+				var brick := Color("#d5a7a1", alpha)
+				draw_rect(Rect2(p + Vector2(-11, -3) * z, Vector2(8, 10) * z), brick)
+				draw_rect(Rect2(p + Vector2(0, -8) * z, Vector2(9, 15) * z), brick)
+
+
 	func _draw_terrain_detail(hex: Dictionary, q: int, r: int, terrain: String, sc: Vector2, r_outer: float, is_visible_now: bool) -> void:
 		if zoom_level < 0.48:
 			return
@@ -645,26 +893,6 @@ class HexCanvas extends Control:
 				var w_off := (_hex_rand01(q, r, 1) - 0.5) * 10.0 * z
 				draw_arc(sc + Vector2(w_off, -4.0 * z), 8.5 * z, deg_to_rad(20), deg_to_rad(160), 8, wave_col, 1.1, true)
 				draw_arc(sc + Vector2(-w_off * 0.7, 7.0 * z), 7.0 * z, deg_to_rad(200), deg_to_rad(340), 8, wave_col, 1.0, true)
-				# 海岸线检测
-				if not hex_by_id.is_empty():
-					var has_land := false
-					for nb_id_var in HexMapEngine.get_neighbor_ids(q, r):
-						var nb_var: Variant = hex_by_id.get(str(nb_id_var), null)
-						if nb_var is Dictionary and str((nb_var as Dictionary).get("terrain", "ocean")) != "ocean":
-							has_land = true
-							break
-					if has_land:
-						var shore := build_hex_polygon(sc, r_outer * 0.86)
-						var sloop := shore.duplicate()
-						sloop.append(shore[0])
-						draw_polyline(sloop, Color(0.54, 0.73, 0.84, 0.30 * alpha), 1.3, true)
-			"plains":
-				var grass_col := Color(0.60, 0.68, 0.45, 0.36 * alpha) if current_season != "winter" else Color(0.75, 0.80, 0.86, 0.32 * alpha)
-				for i in range(3):
-					var ox := (_hex_rand01(q, r, 10 + i) - 0.5) * 26.0 * z
-					var oy := (_hex_rand01(q, r, 20 + i) - 0.5) * 20.0 * z
-					var p := sc + Vector2(ox, oy)
-					draw_line(p - Vector2(3.5 * z, 0), p + Vector2(3.5 * z, 0), grass_col, 1.1, true)
 			"forest":
 				var leaf_col := Color("#1c3523")
 				var hi_col := Color("#3a6342")
@@ -685,13 +913,15 @@ class HexCanvas extends Control:
 				for i in range(tree_offsets.size()):
 					var tp: Vector2 = sc + tree_offsets[i] + Vector2((_hex_rand01(q, r, 30 + i) - 0.5) * 4.0 * z, 0)
 					var ts := (4.8 + _hex_rand01(q, r, 40 + i) * 1.8) * z
-					var tri := PackedVector2Array([
-						tp + Vector2(0, -ts * 1.3),
-						tp + Vector2(ts, ts * 0.7),
-						tp + Vector2(-ts, ts * 0.7),
+					var top := tp + Vector2(0, -ts * 1.46)
+					var shape := PackedVector2Array([
+						top, tp + Vector2(ts * 0.52, -ts * 0.44), tp + Vector2(ts * 0.27, -ts * 0.48),
+						tp + Vector2(ts * 0.95, ts * 0.58), tp + Vector2(-ts * 0.95, ts * 0.58),
+						tp + Vector2(-ts * 0.27, -ts * 0.48), tp + Vector2(-ts * 0.52, -ts * 0.44),
 					])
-					draw_colored_polygon(tri, leaf_col)
-					draw_line(tri[0], tri[1], hi_col, 1.0, true)
+					draw_line(tp + Vector2(-ts * 1.0, ts * 0.69), tp + Vector2(ts * 1.08, ts * 0.69), Color(0.05, 0.12, 0.11, 0.42 * alpha), 1.35, true)
+					draw_colored_polygon(shape, leaf_col)
+					draw_polyline(PackedVector2Array([shape[6], top, shape[1], shape[2], shape[3]]), hi_col, 1.0, true)
 			"hills":
 				var hill_col := Color(0.72, 0.63, 0.47, 0.45 * alpha)
 				var shade_col := Color(0.18, 0.15, 0.11, 0.38 * alpha)
@@ -699,23 +929,6 @@ class HexCanvas extends Control:
 					var hc := sc + Vector2((-6.0 + float(i) * 12.0) * z, (4.0 - float(i) * 7.0) * z)
 					draw_arc(hc, 8.5 * z, PI * 1.08, PI * 1.92, 10, hill_col, 1.4, true)
 					draw_line(hc + Vector2(2.0 * z, -4.5 * z), hc + Vector2(5.5 * z, -1.0 * z), shade_col, 1.0, true)
-			"mountain":
-				var rock_dark := Color(0.20, 0.20, 0.22, 0.85 * alpha)
-				var rock_lit := Color(0.48, 0.47, 0.49, 0.78 * alpha)
-				var snow_col := Color(0.86, 0.89, 0.94, 0.82 * alpha)
-				for idx in range(2):
-					var px := (-7.5 + float(idx) * 14.0) * z
-					var py := (5.0 - float(idx) * 3.0) * z
-					var ph := (13.0 if idx == 0 else 10.5) * z
-					var pw := (9.5 if idx == 0 else 8.0) * z
-					var peak := sc + Vector2(px, py - ph)
-					var left := sc + Vector2(px - pw, py + 3.0 * z)
-					var right := sc + Vector2(px + pw, py + 3.0 * z)
-					draw_colored_polygon(PackedVector2Array([peak, right, sc + Vector2(px, py + 3.0 * z)]), rock_dark)
-					draw_colored_polygon(PackedVector2Array([peak, sc + Vector2(px, py + 3.0 * z), left]), rock_lit)
-					var cap_l := peak.lerp(left, 0.34)
-					var cap_r := peak.lerp(right, 0.34)
-					draw_colored_polygon(PackedVector2Array([peak, cap_r, cap_l]), snow_col)
 			"tundra":
 				var ice_col := Color(0.75, 0.84, 0.90, 0.42 * alpha)
 				draw_line(sc + Vector2(-10.0 * z, -5.0 * z), sc + Vector2(-2.0 * z, -8.0 * z), ice_col, 1.1, true)
@@ -735,9 +948,13 @@ class HexCanvas extends Control:
 				draw_arc(sc + Vector2(7.0 * z, 6.0 * z), 8.0 * z, PI * 0.1, PI * 0.85, 8, dune_col, 1.2, true)
 			"farmland":
 				var furrow_col := Color(0.78, 0.72, 0.36, 0.42 * alpha) if current_season != "winter" else Color(0.75, 0.82, 0.88, 0.35 * alpha)
-				for i in range(-2, 2):
-					var fy := float(i) * 4.5 * z + 1.5 * z
-					draw_line(sc + Vector2(-12.0 * z, fy - 2.0 * z), sc + Vector2(12.0 * z, fy + 2.0 * z), furrow_col, 1.1, true)
+				var rows := 1.0 if (q + r) % 2 == 0 else -1.0
+				var field := PackedVector2Array([sc + Vector2(-15, -5 * rows) * z, sc + Vector2(9, -10 * rows) * z,
+					sc + Vector2(15, 5 * rows) * z, sc + Vector2(-9, 10 * rows) * z])
+				draw_colored_polygon(field, Color(0.21, 0.25, 0.14, 0.55 * alpha))
+				for i in range(1, 5):
+					var t := float(i) / 5.0
+					draw_line(field[0].lerp(field[3], t), field[1].lerp(field[2], t), furrow_col, 1.2, true)
 				var grain_col := Color(0.90, 0.78, 0.34, 0.55 * alpha)
 				for j in range(3):
 					var gx := (-8.0 + float(j) * 8.0) * z
@@ -874,6 +1091,7 @@ class HexCanvas extends Control:
 		var road_rim := Color("#2a2216", 0.75)
 		var w_rim := clampf(4.6 * zoom_level, 2.8, 7.0)
 		var w_in := clampf(2.2 * zoom_level, 1.3, 3.6)
+		var road_bounds := Rect2(Vector2.ZERO, size).grow(HEX_SIZE * zoom_level * 2.0)
 		for h_var in visible_hexes:
 			var h: Dictionary = h_var
 			if str(h.get("terrain", "")) == "ocean" or not bool(h.get("hasRoad", false)):
@@ -883,6 +1101,8 @@ class HexCanvas extends Control:
 			var q := int(h.get("q", 0))
 			var r := int(h.get("r", 0))
 			var p1 := world_to_screen(hex_to_world(q, r))
+			if not road_bounds.has_point(p1):
+				continue
 			var linked := false
 			for nb_id_v in HexMapEngine.get_neighbor_ids(q, r):
 				var nb: Variant = hex_by_id.get(str(nb_id_v), null)
@@ -973,13 +1193,109 @@ var _port_transfer_target_id: String = ""
 
 var _btn_regional: Button
 var _btn_world: Button
-var _legion_box: HBoxContainer
+var _btn_supply: Button
+var _show_supply_layer := false
+const MAP_USER_SETTINGS := preload("res://scripts/services/user_settings.gd")
+var _map_shortcuts: Dictionary = MAP_USER_SETTINGS.default_map_shortcuts()
+var _next_legion_button: Button
+var _legion_box: HFlowContainer
 var _legion_roster_panel: PanelContainer
-var _legion_chips_box: HFlowContainer
+var _legion_chips_box: VBoxContainer
 var _canvas: HexCanvas
-var _legend_box: HFlowContainer
 var _drawer_body: VBoxContainer
 var _world_moves_box: VBoxContainer
+var _map_overlays: VBoxContainer
+var _map_toolbar: PanelContainer
+var _map_drawer: PanelContainer
+var _drawer_external := false
+var _map_moves: PanelContainer
+var _world_moves_button: Button
+var _world_moves_revision: Array = []
+var _regional_anchor_id := ""
+var _hud_insets := Vector4.ZERO
+var _tile_hover_panel: PanelContainer
+var _tile_hover_title: Label
+var _tile_hover_summary: Label
+var _tile_hover_detail: Label
+var _tile_hover_ring: Control
+var _tile_hover_tween: Tween
+var _tile_hover_id := ""
+var _tile_hover_phase := 0
+var _unit_reference_overlay: Control
+var _unit_reference_panel: PanelContainer
+var _unit_reference_body: VBoxContainer
+var _unit_reference_source: Button
+
+
+func set_map_shortcuts(bindings: Dictionary) -> void:
+	_map_shortcuts = MAP_USER_SETTINGS.sanitize_map_shortcuts(bindings)
+	_update_shortcut_labels()
+
+
+func _shortcut_label(action: String) -> String:
+	return MAP_USER_SETTINGS.map_shortcut_label(int(_map_shortcuts[action]))
+
+
+func _update_shortcut_labels() -> void:
+	var camera_help := "滚轮或 %s/%s 缩放，%s 复位" % [_shortcut_label("mapZoomIn"), _shortcut_label("mapZoomOut"), _shortcut_label("mapResetView")]
+	if is_instance_valid(_btn_regional):
+		_btn_regional.tooltip_text = "地区地图 · " + camera_help
+	if is_instance_valid(_btn_world):
+		_btn_world.tooltip_text = "世界地图 · " + camera_help
+	if is_instance_valid(_next_legion_button):
+		_next_legion_button.text = "下一待命 (%s)" % _shortcut_label("mapNextLegion")
+
+
+func set_hud_insets(left: float, top: float, right: float, bottom: float) -> void:
+	_hud_insets = Vector4(maxf(0.0, left), maxf(0.0, top), maxf(0.0, right), maxf(0.0, bottom))
+	_layout_map_overlays()
+
+
+# Main can dock the live detail panel in its right rail without rebuilding
+# or duplicating its scroll view. Standalone map views retain their local panel.
+func attach_details_to(target: Container) -> void:
+	if not is_instance_valid(target) or not is_instance_valid(_map_drawer):
+		return
+	_drawer_external = true
+	if _map_drawer.get_parent() != target:
+		_map_drawer.reparent(target, false)
+	_map_drawer.custom_minimum_size.x = 0.0
+	_map_drawer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_drawer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_layout_map_overlays()
+
+
+func attach_legions_to(target: Container) -> void:
+	if not is_instance_valid(target) or not is_instance_valid(_legion_roster_panel):
+		return
+	if _legion_roster_panel.get_parent() != target:
+		_legion_roster_panel.reparent(target, false)
+	_legion_roster_panel.show()
+
+
+func _layout_map_overlays() -> void:
+	if not is_instance_valid(_map_overlays) or not is_instance_valid(_map_moves):
+		return
+	var left := minf(_hud_insets.x, size.x * 0.26)
+	var right := minf(_hud_insets.z, size.x * 0.30)
+	var top := minf(_hud_insets.y, size.y * 0.25)
+	var bottom := minf(_hud_insets.w, size.y * 0.25)
+	_map_overlays.offset_left = left + 8.0
+	_map_overlays.offset_top = top + 7.0
+	_map_overlays.offset_right = -right - 8.0
+	_map_overlays.offset_bottom = -bottom - 7.0
+	_canvas.set_focus_insets(Vector4(left + 8.0, top + _map_toolbar.size.y + 16.0, right + (0.0 if _drawer_external else _map_drawer.size.x) + 14.0, bottom + 14.0))
+	if is_instance_valid(_world_moves_button):
+		var button_size := _world_moves_button.get_combined_minimum_size()
+		_world_moves_button.size = button_size
+		_world_moves_button.position = Vector2(maxf(8.0, size.x - right - 8.0 - button_size.x), top + 7.0)
+	if _map_moves.visible:
+		_place_world_moves.call_deferred()
+	if _tile_hover_phase > 0:
+		_place_tile_hover.call_deferred()
+
+func _hud_style(fill: Color, border: Color, radius: int, margin_x: int, margin_y: int) -> StyleBoxFlat:
+	return IronTheme.make_box(Color(fill, 0.83), Color(border, 0.77), radius, 1, margin_x, margin_y)
 
 
 func _init() -> void:
@@ -989,112 +1305,127 @@ func _init() -> void:
 
 func _ready() -> void:
 	_build_ui()
+	_build_tile_hover()
+	_build_unit_reference_popup()
+	visibility_changed.connect(func() -> void:
+		if not is_visible_in_tree():
+			_canvas.clear_hover()
+			_clear_tile_hover()
+			_set_world_moves_open(false)
+			_hide_unit_reference()
+	)
 
 
 func _build_ui() -> void:
+	_canvas = HexCanvas.new()
+	_canvas.custom_minimum_size = Vector2.ZERO
+	_canvas.hex_left_clicked.connect(_on_left_clicked)
+	_canvas.hex_right_clicked.connect(_on_right_clicked)
+	_canvas.hex_hover_changed.connect(_on_hover_changed)
+	add_child(_canvas)
+	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
 	var root := VBoxContainer.new()
+	_map_overlays = root
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_theme_constant_override("separation", 6)
 	add_child(root)
 
-	# 顶部工具栏
+	# 两组独立悬浮按钮，中间区域仍可直接操作地图。
+	var toolbar_row := HBoxContainer.new()
+	toolbar_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(toolbar_row)
+
 	var toolbar_panel := PanelContainer.new()
-	toolbar_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 10, 6))
-	root.add_child(toolbar_panel)
-
-	var tb := HFlowContainer.new()
-	tb.add_theme_constant_override("h_separation", 6)
-	tb.add_theme_constant_override("v_separation", 4)
+	toolbar_panel.name = "MapModeButtons"
+	_map_toolbar = toolbar_panel
+	toolbar_panel.add_theme_stylebox_override("panel", _hud_style(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 5, 4))
+	toolbar_row.add_child(toolbar_panel)
+	var tb := HBoxContainer.new()
+	tb.add_theme_constant_override("separation", 4)
 	toolbar_panel.add_child(tb)
-
 	_btn_regional = Button.new()
-	_btn_regional.text = "地区地图"
+	_btn_regional.text = "地区"
+	_btn_regional.tooltip_text = "地区地图 · 滚轮或 PgUp/PgDn 缩放，Home 复位"
 	_btn_regional.pressed.connect(func() -> void: _set_map_mode("regional"))
 	tb.add_child(_btn_regional)
 
 	_btn_world = Button.new()
-	_btn_world.text = "世界地图"
+	_btn_world.text = "世界"
+	_btn_world.tooltip_text = "世界地图 · 滚轮或 PgUp/PgDn 缩放，Home 复位"
 	_btn_world.pressed.connect(func() -> void: _set_map_mode("world"))
 	tb.add_child(_btn_world)
 
-	var btn_zin := Button.new()
-	btn_zin.text = "+"
-	btn_zin.tooltip_text = "放大（也可用鼠标滚轮）"
-	IronTheme.style_button(btn_zin, "ghost", true)
-	btn_zin.pressed.connect(func() -> void: _canvas.adjust_zoom(1.18))
-	tb.add_child(btn_zin)
-
-	var btn_zout := Button.new()
-	btn_zout.text = "−"
-	btn_zout.tooltip_text = "缩小（也可用鼠标滚轮）"
-	IronTheme.style_button(btn_zout, "ghost", true)
-	btn_zout.pressed.connect(func() -> void: _canvas.adjust_zoom(1.0 / 1.18))
-	tb.add_child(btn_zout)
-
-	var btn_reset := Button.new()
-	btn_reset.text = "⟲"
-	btn_reset.tooltip_text = "居中并重置缩放"
-	IronTheme.style_button(btn_reset, "ghost", true)
-	btn_reset.pressed.connect(_on_reset_view)
-	tb.add_child(btn_reset)
+	_btn_supply = Button.new()
+	_btn_supply.text = "补给"
+	_btn_supply.tooltip_text = "显示当前可见地块的驻军维护费变化，迷雾内不显示实时补给。基准花 10 时，本土花 8，前沿花 10，境外和海上花 14；不表示可通行。"
+	_btn_supply.toggle_mode = true
+	_btn_supply.toggled.connect(_on_supply_toggled)
+	tb.add_child(_btn_supply)
 
 	var spacer := Control.new()
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tb.add_child(spacer)
+	toolbar_row.add_child(spacer)
+	_world_moves_button = Button.new()
+	_world_moves_button.name = "WorldMovesButton"
+	_world_moves_button.text = "动态 ▾"
+	_world_moves_button.tooltip_text = "打开本月世界势力动态"
+	_world_moves_button.toggle_mode = true
+	_world_moves_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_world_moves_button.toggled.connect(_set_world_moves_open)
+	IronTheme.style_button(_world_moves_button, "default", true)
+	add_child(_world_moves_button)
 
-	_legion_box = HBoxContainer.new()
-	_legion_box.add_theme_constant_override("separation", 6)
-	tb.add_child(_legion_box)
-
-	# 常驻军团快捷条（部队总览与联军编组多选）
 	_legion_roster_panel = PanelContainer.new()
-	_legion_roster_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 4))
-	root.add_child(_legion_roster_panel)
-
-	_legion_chips_box = HFlowContainer.new()
-	_legion_chips_box.add_theme_constant_override("h_separation", 6)
-	_legion_chips_box.add_theme_constant_override("v_separation", 4)
-	_legion_roster_panel.add_child(_legion_chips_box)
-
+	_legion_roster_panel.name = "LegionRoster"
+	_legion_roster_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_legion_roster_panel.add_theme_stylebox_override("panel", _hud_style(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 8, 8))
+	add_child(_legion_roster_panel)
+	_legion_roster_panel.hide()
+	var roster_scroll := ScrollContainer.new()
+	roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_legion_roster_panel.add_child(roster_scroll)
+	var roster_content := VBoxContainer.new()
+	roster_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster_content.add_theme_constant_override("separation", 8)
+	roster_scroll.add_child(roster_content)
+	roster_content.add_child(IronTheme.make_label("军团编队", 15, IronTheme.INK_PRIMARY, true))
+	roster_content.add_child(IronTheme.make_label("勾选编组，点击军团定位。", 11, IronTheme.INK_SECONDARY, false, true))
+	_legion_box = HFlowContainer.new()
+	_legion_box.add_theme_constant_override("h_separation", 5)
+	_legion_box.add_theme_constant_override("v_separation", 4)
+	roster_content.add_child(_legion_box)
+	_legion_chips_box = VBoxContainer.new()
+	_legion_chips_box.add_theme_constant_override("separation", 6)
+	roster_content.add_child(_legion_chips_box)
 	# 中间主工作区（左画布 + 右侧详情）
 	var work := HBoxContainer.new()
+	work.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	work.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	work.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	work.add_theme_constant_override("separation", 8)
 	root.add_child(work)
 
 	var left_col := VBoxContainer.new()
+	left_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_col.add_theme_constant_override("separation", 5)
 	work.add_child(left_col)
 
-	var canvas_frame := PanelContainer.new()
-	canvas_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	canvas_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	canvas_frame.add_theme_stylebox_override("panel", IronTheme.make_box(Color("#10151b"), IronTheme.BORDER_STRONG, 5, 1, 2, 2))
-	left_col.add_child(canvas_frame)
-
-	_canvas = HexCanvas.new()
-	_canvas.hex_left_clicked.connect(_on_left_clicked)
-	_canvas.hex_right_clicked.connect(_on_right_clicked)
-	_canvas.hex_hover_changed.connect(_on_hover_changed)
-	canvas_frame.add_child(_canvas)
-
-	var legend_panel := PanelContainer.new()
-	legend_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 4, 1, 8, 4))
-	left_col.add_child(legend_panel)
-
-	_legend_box = HFlowContainer.new()
-	_legend_box.add_theme_constant_override("h_separation", 10)
-	_legend_box.add_theme_constant_override("v_separation", 4)
-	legend_panel.add_child(_legend_box)
+	var open_map := Control.new()
+	open_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	open_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_child(open_map)
 
 	# 右侧地块详情与指令栏
 	var drawer_panel := PanelContainer.new()
-	drawer_panel.custom_minimum_size = Vector2(236, 0)
+	_map_drawer = drawer_panel
+	drawer_panel.custom_minimum_size = Vector2(210, 0)
 	drawer_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	drawer_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 1, 10, 8))
+	drawer_panel.add_theme_stylebox_override("panel", _hud_style(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 10, 8))
 	work.add_child(drawer_panel)
 
 	var drawer_scroll := ScrollContainer.new()
@@ -1108,15 +1439,24 @@ func _build_ui() -> void:
 	_drawer_body.add_theme_constant_override("separation", 8)
 	drawer_scroll.add_child(_drawer_body)
 
-	# 底部世界势力动态条
+	# 世界动态按需在右上角展开，不占用底部地图空间。
 	var moves_panel := PanelContainer.new()
-	moves_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 10, 5))
-	root.add_child(moves_panel)
+	_map_moves = moves_panel
+	moves_panel.name = "WorldMovesPopup"
+	moves_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	moves_panel.add_theme_stylebox_override("panel", IronTheme.make_box(Color(0.052, 0.080, 0.105, 0.96), Color(0.37, 0.51, 0.55, 0.82), 10, 1, 12, 10))
+	add_child(moves_panel)
+	moves_panel.hide()
 
 	_world_moves_box = VBoxContainer.new()
-	_world_moves_box.add_theme_constant_override("separation", 2)
+	_world_moves_box.add_theme_constant_override("separation", 6)
 	moves_panel.add_child(_world_moves_box)
 
+	resized.connect(_layout_map_overlays)
+	for panel: Control in [toolbar_panel, drawer_panel]:
+		panel.resized.connect(_layout_map_overlays)
+	_update_shortcut_labels()
+	_layout_map_overlays()
 	_update_mode_buttons()
 
 
@@ -1125,12 +1465,23 @@ func _update_mode_buttons() -> void:
 		return
 	IronTheme.style_button(_btn_regional, "selected" if _map_mode == "regional" else "default", true)
 	IronTheme.style_button(_btn_world, "selected" if _map_mode == "world" else "default", true)
+	if _btn_supply != null:
+		IronTheme.style_button(_btn_supply, "selected" if _show_supply_layer else "default", true)
+
+
+func _on_supply_toggled(enabled: bool) -> void:
+	_show_supply_layer = enabled
+	_update_mode_buttons()
+	_refresh_all(false)
 
 
 func _set_map_mode(mode: String) -> void:
 	if _map_mode == mode:
 		return
+	_canvas.clear_hover()
 	_map_mode = mode
+	if mode == "regional":
+		_regional_anchor_id = _selected_hex_id
 	_update_mode_buttons()
 	_refresh_all(true)
 
@@ -1140,6 +1491,8 @@ func _on_reset_view() -> void:
 	if not focus.is_empty():
 		var hid := str(focus.get("id", ""))
 		_selected_hex_id = hid
+		if _map_mode == "regional":
+			_regional_anchor_id = hid
 		hex_selected.emit(hid)
 	_refresh_all(true)
 
@@ -1151,6 +1504,7 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 	if campaign_changed:
 		_active_legion_id = ""
 		_selected_legion_ids.clear()
+		_regional_anchor_id = ""
 	if not selected_hex_id.is_empty():
 		_selected_hex_id = selected_hex_id
 	_refresh_all(first_time or force_fit)
@@ -1174,7 +1528,9 @@ func focus_hex(hex_id: String) -> void:
 	if typeof(hex_var) != TYPE_DICTIONARY:
 		return
 	_selected_hex_id = hex_id
-	_refresh_all(false)
+	if _map_mode == "regional":
+		_regional_anchor_id = hex_id
+	_refresh_all(_map_mode == "regional")
 	var shown := false
 	for h_var in _canvas.visible_hexes:
 		if str((h_var as Dictionary).get("id", "")) == hex_id:
@@ -1309,10 +1665,132 @@ func _on_right_clicked(hid: String) -> void:
 		action_requested.emit({"type": "MARCH_LEGIONS", "legionIds": ids, "targetHexId": hid})
 
 
-func _on_hover_changed(_hid: String) -> void:
+func _build_tile_hover() -> void:
+	_tile_hover_panel = PanelContainer.new()
+	_tile_hover_panel.name = "TileHoverPopup"
+	_tile_hover_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tile_hover_panel.add_theme_stylebox_override("panel", IronTheme.make_box(Color(0.04, 0.071, 0.10, 0.96), Color(0.36, 0.55, 0.60, 0.93), 5, 1, 10, 7))
+	var body := VBoxContainer.new()
+	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_theme_constant_override("separation", 4)
+	_tile_hover_panel.add_child(body)
+	var heading := HBoxContainer.new()
+	heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	heading.add_theme_constant_override("separation", 7)
+	body.add_child(heading)
+	_tile_hover_title = IronTheme.make_label("", 13, IronTheme.INK_PRIMARY, true)
+	_tile_hover_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tile_hover_title.clip_text = true
+	_tile_hover_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_tile_hover_title.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	heading.add_child(_tile_hover_title)
+	_tile_hover_ring = HOVER_PROGRESS_RING.new()
+	heading.add_child(_tile_hover_ring)
+	_tile_hover_summary = IronTheme.make_label("", 12, Color("#acc8d1"), false, true)
+	_tile_hover_detail = IronTheme.make_label("", 11, IronTheme.INK_SECONDARY, false, true)
+	for label: Label in [_tile_hover_summary, _tile_hover_detail]:
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		body.add_child(label)
+	add_child(_tile_hover_panel)
+	_tile_hover_panel.hide()
+
+
+func _on_hover_changed(hid: String) -> void:
 	_update_hover_preview()
 	if _canvas != null:
 		_canvas.queue_redraw()
+	_clear_tile_hover()
+	if hid.is_empty() or not is_visible_in_tree() or _tile_hover_panel == null:
+		return
+	_tile_hover_id = hid
+	_tile_hover_ring.set("progress", 0.0)
+	_show_tile_hover_phase(2)
+	if not _tile_hover_panel.visible:
+		return
+	_tile_hover_tween = create_tween()
+	_tile_hover_tween.tween_property(_tile_hover_ring, "progress", 1.0, TILE_HOVER_DETAIL_DELAY)
+	_tile_hover_tween.tween_callback(_show_tile_hover_phase.bind(3))
+
+
+func _clear_tile_hover() -> void:
+	_tile_hover_id = ""
+	_tile_hover_phase = 0
+	if _tile_hover_panel != null:
+		_tile_hover_panel.hide()
+	if _tile_hover_tween != null and _tile_hover_tween.is_valid():
+		_tile_hover_tween.kill()
+	_tile_hover_tween = null
+	if _tile_hover_ring != null:
+		_tile_hover_ring.set("progress", 0.0)
+
+
+func _show_tile_hover_phase(phase: int) -> void:
+	if _tile_hover_id.is_empty() or _tile_hover_panel == null or not is_visible_in_tree():
+		return
+	var hex: Dictionary = _canvas.hex_by_id.get(_tile_hover_id, {})
+	var info: Dictionary = TILE_HOVER_HELP.describe(hex, _canvas.vision_visible, _state.get("factions", []), {
+		"move": _canvas.reachable_move_ids.has(_tile_hover_id),
+		"attack": _canvas.reachable_attack_ids.has(_tile_hover_id),
+		"scout": _canvas.scout_reachable_ids.has(_tile_hover_id),
+	}, phase >= 3)
+	if str(info.get("title", "")).is_empty():
+		_clear_tile_hover()
+		return
+	_tile_hover_phase = phase
+	_tile_hover_title.text = str(info.title)
+	_tile_hover_summary.text = str(info.summary)
+	_tile_hover_detail.text = str(info.detail)
+	_tile_hover_summary.visible = phase >= 2 and not _tile_hover_summary.text.is_empty()
+	_tile_hover_detail.visible = phase >= 3 and not _tile_hover_detail.text.is_empty()
+	var width_limit := maxf(110.0, _canvas.focus_rect().size.x - 12.0)
+	var want := 218.0 if phase == 2 else 304.0
+	var width := minf(want, width_limit)
+	_tile_hover_panel.custom_minimum_size.x = width
+	var font := _tile_hover_title.get_theme_font("font")
+	var title_width := font.get_string_size(_tile_hover_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _tile_hover_title.get_theme_font_size("font_size")).x + 2.0
+	_tile_hover_title.custom_minimum_size.x = minf(title_width, width - 45.0)
+	# 先给自动换行的子标签正确宽度，再量高度；否则控件会按零宽换行。
+	for line: Label in [_tile_hover_summary, _tile_hover_detail]:
+		line.custom_minimum_size.x = width - 20.0
+		line.size.x = width - 20.0
+	_tile_hover_panel.size = Vector2(width, 0.0)
+	_tile_hover_panel.show()
+	_place_tile_hover.call_deferred()
+	_fit_tile_hover.call_deferred(_tile_hover_id, phase, width)
+
+
+func _fit_tile_hover(hid: String, phase: int, width: float) -> void:
+	# 等待容器和文本换行结算，也避免上一地块的排版覆盖新提示。
+	await get_tree().process_frame
+	if _tile_hover_id != hid or _tile_hover_phase != phase or not _tile_hover_panel.visible:
+		return
+	_tile_hover_panel.size = Vector2(width, _tile_hover_panel.get_combined_minimum_size().y)
+	_place_tile_hover()
+
+
+func _place_tile_hover() -> void:
+	if _tile_hover_phase == 0 or _tile_hover_panel == null or not _tile_hover_panel.visible:
+		return
+	var hex: Dictionary = _canvas.hex_by_id.get(_tile_hover_id, {})
+	if hex.is_empty():
+		return
+	var bounds := _canvas.focus_rect().grow(-5.0)
+	var center := _canvas.world_to_screen(HexCanvas.hex_to_world(int(hex.q), int(hex.r)))
+	var gap := HEX_SIZE * _canvas.zoom_level + 8.0
+	var panel_size := _tile_hover_panel.size
+	var x := center.x + gap
+	if x + panel_size.x > bounds.end.x:
+		x = center.x - gap - panel_size.x
+	var y := center.y - 16.0
+	if x < bounds.position.x:
+		x = center.x - panel_size.x * 0.5
+		y = center.y + gap
+		if y + panel_size.y > bounds.end.y:
+			y = center.y - gap - panel_size.y
+	_tile_hover_panel.position = Vector2(
+		clampf(x, bounds.position.x, maxf(bounds.position.x, bounds.end.x - panel_size.x)),
+		clampf(y, bounds.position.y, maxf(bounds.position.y, bounds.end.y - panel_size.y))
+	)
 
 
 func _update_hover_preview() -> void:
@@ -1324,7 +1802,8 @@ func _update_hover_preview() -> void:
 	if hid.is_empty():
 		return
 	var target_h: Dictionary = _canvas.hex_by_id.get(hid, {})
-	if target_h.is_empty():
+	# 迷雾中的预览不能借路线颜色或标签泄露实时敌情。
+	if target_h.is_empty() or not _canvas.vision_visible.has(hid):
 		return
 	if not _active_scout_id.is_empty():
 		var act_sc := GameConstants.lookup(_state.get("scouts", []), _active_scout_id)
@@ -1416,10 +1895,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var ke := event as InputEventKey
 		if ke.pressed and not ke.echo:
-			if ke.keycode == KEY_TAB:
-				_cycle_ready_legion()
-				get_viewport().set_input_as_handled()
-			elif ke.keycode == KEY_ESCAPE:
+			if ke.keycode == KEY_ESCAPE:
 				if _selected_legion_ids.size() > 1:
 					_selected_legion_ids = [_active_legion_id] if not _active_legion_id.is_empty() else []
 					_refresh_all(false)
@@ -1524,33 +2000,21 @@ func _refresh_all(fit_camera: bool) -> void:
 		selected_hex = _get_default_focus_hex()
 		_selected_hex_id = str(selected_hex.get("id", ""))
 
-	# 计算可见地块
+	# 世界地图展示整图；地区地图只展示一个固定半径的局部，不因长期探索而无限扩张。
 	var visible_hexes: Array = []
+	var regional_reframe := false
 	if _map_mode == "world":
 		visible_hexes = hexes
 	else:
-		var anchors: Array = []
-		var legion_hex_set: Dictionary = {}
-		for pl in player_legions:
-			legion_hex_set[str((pl as Dictionary).get("hexId", ""))] = true
-		for h in hexes:
-			var hd: Dictionary = h
-			if str(hd.get("ownerId", "")) == "player" or legion_hex_set.has(str(hd.get("id", ""))):
-				anchors.append(hd)
-		if anchors.is_empty():
-			visible_hexes = hexes
-		else:
-			for h in hexes:
-				var hd: Dictionary = h
-				if bool(hd.get("explored", false)) or str(hd.get("ownerId", "")) == "player":
-					visible_hexes.append(hd)
-					continue
-				for a in anchors:
-					if HexMapEngine.hex_distance(a, hd) <= 2:
-						visible_hexes.append(hd)
-						break
-			if visible_hexes.is_empty():
-				visible_hexes = hexes
+		var anchor: Dictionary = hex_by_id.get(_regional_anchor_id, {})
+		if anchor.is_empty() or (not selected_hex.is_empty() and HexMapEngine.hex_distance(anchor, selected_hex) > REGIONAL_RADIUS):
+			anchor = selected_hex
+			_regional_anchor_id = str(anchor.get("id", ""))
+			regional_reframe = true
+		if not anchor.is_empty():
+			for h: Dictionary in hexes:
+				if HexMapEngine.hex_distance(h, anchor) <= REGIONAL_RADIUS:
+					visible_hexes.append(h)
 
 	# 计算多步可达进驻/攻占格 & 斥候可达格
 	var reach := HexMapEngine.compute_reachable_hexes(_state, active_legion) if not active_legion.is_empty() else {"move": {}, "attack": {}}
@@ -1592,6 +2056,8 @@ func _refresh_all(fit_camera: bool) -> void:
 				planned_routes.append({"points": pts, "color": Color("#63b3ed")})
 
 	_canvas.visible_hexes = visible_hexes
+	_canvas.world_hexes = hexes if _map_mode == "world" else visible_hexes
+	_canvas.world_board_radius = int(_state.get("worldRadius", 0))
 	_canvas.hex_by_id = hex_by_id
 	_canvas.current_season = str(_state.get("season", "spring"))
 	_canvas.faction_by_id = faction_by_id
@@ -1604,21 +2070,25 @@ func _refresh_all(fit_camera: bool) -> void:
 	_canvas.reachable_attack_ids = attack_ids
 	_canvas.scout_reachable_ids = scout_reach
 	_canvas.vision_visible = vision.get("visible", {})
+	_canvas.supply_zones = SUPPLY_OVERLAY.build_zones(_state, _canvas.vision_visible) if _show_supply_layer else {}
+	_canvas.invalidate_tile_art()
 	_canvas.raid_target_ids = raid_targets
 	_canvas.raid_spawn_ids = raid_spawns
 	_canvas.trade_port_hex_ids = trade_port_hex_ids
 	_canvas.planned_routes = planned_routes
 	_canvas.selected_hex_id = _selected_hex_id
+	_canvas.regional_anchor_id = _regional_anchor_id
 	_canvas.map_mode = _map_mode
 	_update_hover_preview()
-	if fit_camera:
+	if fit_camera or regional_reframe:
 		_canvas.fit_to_visible()
 	else:
 		_canvas.queue_redraw()
 
 	_rebuild_legion_toolbar(player_legions, active_legion)
 	_rebuild_legion_chips(player_legions, active_legion)
-	_rebuild_legend(factions)
+	if _tile_hover_phase > 0:
+		_show_tile_hover_phase(_tile_hover_phase)
 	_rebuild_drawer(selected_hex, active_legion, hex_by_id, faction_by_id, legions_by_hex, attack_ids, vision)
 	_rebuild_world_moves()
 
@@ -1635,7 +2105,8 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 
 	var has_ready := player_legions.any(func(l): return int((l as Dictionary).get("size", 0)) > 0 and HexMapEngine.legion_total_moves_left(l as Dictionary) > 0)
 	var btn_next := Button.new()
-	btn_next.text = "下一待命 (Tab)"
+	_next_legion_button = btn_next
+	_update_shortcut_labels()
 	btn_next.disabled = not has_ready
 	IronTheme.style_button(btn_next, "moss" if has_ready else "default", true)
 	btn_next.pressed.connect(_cycle_ready_legion)
@@ -1691,9 +2162,8 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		return
 	IronTheme.clear_children(_legion_chips_box)
 	if player_legions.is_empty():
-		_legion_chips_box.add_child(IronTheme.make_label("尚无军团，点击右侧前往组建", 11, IronTheme.INK_MUTED))
+		_legion_chips_box.add_child(IronTheme.make_label("尚无军团，可用上方按钮组建。", 11, IronTheme.INK_MUTED))
 		return
-	_legion_chips_box.add_child(IronTheme.make_label("我方军团（勾选编组 · 点击定位）：", 11, IronTheme.INK_SECONDARY))
 	for l_var in player_legions:
 		var l: Dictionary = l_var
 		var lid := str(l.get("id", ""))
@@ -1743,8 +2213,30 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 				_selected_legion_ids = [lid]
 			focus_hex(lhid)
 		)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.clip_text = true
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		btn.tooltip_text = btn.text + " · 点击定位"
 		chip.add_child(btn)
-		_legion_chips_box.add_child(chip)
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _hud_style(IronTheme.BG_INSET, IronTheme.BORDER, 4, 5, 3))
+		_legion_chips_box.add_child(card)
+		var details := VBoxContainer.new()
+		details.add_theme_constant_override("separation", 2)
+		card.add_child(details)
+		details.add_child(chip)
+		_add_legion_composition(details, l)
+		var replenish := CheckButton.new()
+		replenish.name = "AutoReplenish"
+		replenish.text = "自动补员"
+		replenish.button_pressed = bool(l.get("autoReplenish", false))
+		replenish.tooltip_text = "每月按设定人数上限补回编制内的损失。仅限未被占领的本土且未登船，照常消耗征募资源。"
+		replenish.add_theme_font_size_override("font_size", 11)
+		replenish.toggled.connect(func(enabled: bool) -> void:
+			action_requested.emit({"type": "SET_LEGION_AUTO_REPLENISH", "legionId": lid, "enabled": enabled})
+		)
+		details.add_child(replenish)
+		_add_legion_replenish_limit(details, l)
 
 	for sc_var in _state.get("scouts", []):
 		if not (sc_var is Dictionary):
@@ -1758,6 +2250,8 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		var is_act_sc := scid == _active_scout_id
 		var sbtn := Button.new()
 		sbtn.text = "[斥] %s (%s)" % [str(sc.get("name", "")), ("休整%d月" % srest) if srest > 0 else ("%d/%d" % [smv, smob])]
+		sbtn.clip_text = true
+		sbtn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		sbtn.tooltip_text = "斥候队（无作战能力 · 不可占地 · 视野%d格）" % int(sc.get("visionRadius", 3))
 		IronTheme.style_button(sbtn, "selected" if is_act_sc else ("steel" if smv > 0 and srest == 0 else "default"), true)
 		sbtn.pressed.connect(func() -> void:
@@ -1769,38 +2263,241 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		_legion_chips_box.add_child(sbtn)
 
 
-func _rebuild_legend(factions: Array) -> void:
-	IronTheme.clear_children(_legend_box)
-	_add_legend_dot(IronTheme.BRONZE, IronTheme.BRONZE_BRIGHT, "我方领土（金色粗边 + 小旗）")
-	_add_legend_dot(Color(0, 0, 0, 0), Color("#7cb386"), "可一步进驻")
-	_add_legend_dot(Color(0, 0, 0, 0), Color("#d46250"), "可发起攻占")
-	_add_legend_dot(Color("#0f141b"), Color("#3c4654"), "战争迷雾")
-	_add_legend_dot(IronTheme.RUST, IronTheme.RUST_BRIGHT, "荒野游匪/袭警")
-	_add_legend_dot(Color("#245d87"), Color("#9ed4f5"), "舰队 / 贸易港")
-	_add_legend_dot(Color("#15212d"), Color("#1f3142"), "五海")
-	_legend_box.add_child(IronTheme.make_label("操作：左键点兵棋选中 · 左键空白处取消选中 · Shift+左键编组 · 右键行军/联军总攻 · Tab切待命", 11, IronTheme.BRONZE_BRIGHT))
-	var shown := 0
-	for f in factions:
-		var fd: Dictionary = f
-		if not bool(fd.get("alive", false)):
+func _add_legion_composition(card: VBoxContainer, legion: Dictionary) -> void:
+	var caption := HBoxContainer.new()
+	caption.add_theme_constant_override("separation", 4)
+	card.add_child(caption)
+	var heading := IronTheme.make_label("兵种构成", 11, IronTheme.INK_SECONDARY, true)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	caption.add_child(heading)
+	_add_legion_rename(card, caption, legion)
+	var types := HFlowContainer.new()
+	types.name = "LegionComposition"
+	types.add_theme_constant_override("h_separation", 4)
+	types.add_theme_constant_override("v_separation", 3)
+	card.add_child(types)
+	var units: Dictionary = legion.get("units", {})
+	var race := str(_state.get("race", "human"))
+	for unit_type: String in GameConstants.UNIT_TYPES:
+		var count := int(units.get(unit_type, 0))
+		if count <= 0:
 			continue
-		var c := Color(str(fd.get("color", "#888888")))
-		_add_legend_dot(c, c, str(fd.get("shortName", fd.get("name", ""))))
-		shown += 1
-		if shown >= 5:
-			break
+		var unit: Dictionary = GameConstants.unit_def(unit_type, race)
+		if not unit.is_empty():
+			var badge := Button.new()
+			badge.name = "UnitCount_" + unit_type
+			badge.text = "%s ×%d" % [str(unit.get("name", unit_type)), count]
+			badge.tooltip_text = "点击查看兵种用途与战斗属性"
+			IronTheme.style_button(badge, "steel", true)
+			badge.pressed.connect(_show_unit_reference.bind(legion, unit_type, badge))
+			types.add_child(badge)
+	if types.get_child_count() == 0:
+		types.add_child(IronTheme.make_label("尚无兵员", 11, IronTheme.INK_MUTED))
 
 
-func _add_legend_dot(fill: Color, border: Color, label_text: String) -> void:
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 4)
-	var dot := Panel.new()
-	dot.custom_minimum_size = Vector2(10, 10)
-	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	dot.add_theme_stylebox_override("panel", IronTheme.make_box(fill, border, 2, 1, 0, 0))
-	hb.add_child(dot)
-	hb.add_child(IronTheme.make_label(label_text, 11, IronTheme.INK_SECONDARY))
-	_legend_box.add_child(hb)
+func _build_unit_reference_popup() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 8
+	add_child(layer)
+	_unit_reference_overlay = Control.new()
+	_unit_reference_overlay.name = "UnitReferenceOverlay"
+	_unit_reference_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	layer.add_child(_unit_reference_overlay)
+	_unit_reference_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var shade := ColorRect.new()
+	shade.color = Color(0.015, 0.025, 0.035, 0.58)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_unit_reference_overlay.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_unit_reference_overlay.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_unit_reference_panel = PanelContainer.new()
+	_unit_reference_panel.name = "UnitReferencePopup"
+	_unit_reference_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_unit_reference_panel.add_theme_stylebox_override("panel", IronTheme.make_box(Color("#111b24"), IronTheme.BRONZE_BORDER, 10, 1, 16, 13))
+	center.add_child(_unit_reference_panel)
+	_unit_reference_body = VBoxContainer.new()
+	_unit_reference_body.add_theme_constant_override("separation", 8)
+	_unit_reference_panel.add_child(_unit_reference_body)
+	_unit_reference_overlay.hide()
+
+
+func _show_unit_reference(legion: Dictionary, unit_type: String, source: Button) -> void:
+	var info: Dictionary = UNIT_REFERENCE.describe(_state, legion, unit_type)
+	if info.is_empty():
+		return
+	_unit_reference_source = source
+	_clear_tile_hover()
+	_canvas.clear_hover()
+	_set_world_moves_open(false)
+	IronTheme.clear_children(_unit_reference_body)
+	_unit_reference_panel.custom_minimum_size.x = minf(444.0, get_viewport_rect().size.x - 28.0)
+
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	_unit_reference_body.add_child(head)
+	var heading := IronTheme.make_label(str(info.name), 20, IronTheme.BRONZE_BRIGHT, true)
+	heading.name = "UnitReferenceName"
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(heading)
+	var close := Button.new()
+	close.name = "UnitReferenceClose"
+	close.text = "关闭"
+	close.tooltip_text = "关闭兵种图鉴（Esc）"
+	IronTheme.style_button(close, "ghost", true)
+	close.pressed.connect(_hide_unit_reference)
+	head.add_child(close)
+
+	var context := "%s · %s现有 %d 人" % [str(info.domain), str(legion.get("name", "本军团")), int(info.count)]
+	_unit_reference_body.add_child(IronTheme.make_label(context, 12, IronTheme.INK_SECONDARY))
+	var role := IronTheme.make_label(str(info.role), 14, IronTheme.INK_PRIMARY, false, true)
+	role.name = "UnitReferenceRole"
+	_unit_reference_body.add_child(role)
+	_unit_reference_body.add_child(HSeparator.new())
+	_unit_reference_body.add_child(IronTheme.make_label("单兵基础属性", 12, IronTheme.INK_SECONDARY, true))
+	var stats := HFlowContainer.new()
+	stats.name = "UnitReferenceStats"
+	stats.add_theme_constant_override("h_separation", 6)
+	stats.add_theme_constant_override("v_separation", 4)
+	_unit_reference_body.add_child(stats)
+	stats.add_child(IronTheme.make_badge("攻击 %s" % str(info.attack), "rust"))
+	stats.add_child(IronTheme.make_badge("防御 %s" % str(info.defense), "steel"))
+	stats.add_child(IronTheme.make_badge("机动 %s" % str(info.speed), "moss"))
+
+	var counters := PackedStringArray(info.get("counters", []))
+	var threats := PackedStringArray(info.get("countered_by", []))
+	if not counters.is_empty():
+		_unit_reference_body.add_child(IronTheme.make_label("克制：%s" % "、".join(counters), 12, IronTheme.MOSS_BRIGHT, false, true))
+	if not threats.is_empty():
+		_unit_reference_body.add_child(IronTheme.make_label("需留意：%s" % "、".join(threats), 12, IronTheme.RUST_BRIGHT, false, true))
+	var note := IronTheme.make_label(str(info.combat_note), 11, IronTheme.INK_SECONDARY, false, true)
+	note.name = "UnitReferenceCombatNote"
+	_unit_reference_body.add_child(note)
+	_unit_reference_overlay.show()
+	close.grab_focus()
+
+
+func _hide_unit_reference() -> void:
+	if _unit_reference_overlay == null:
+		return
+	_unit_reference_overlay.hide()
+	if is_instance_valid(_unit_reference_source) and _unit_reference_source.is_visible_in_tree():
+		_unit_reference_source.grab_focus()
+	_unit_reference_source = null
+
+
+func _add_legion_rename(card: VBoxContainer, caption: HBoxContainer, legion: Dictionary) -> void:
+	var lid := str(legion.get("id", ""))
+	var stored := str(legion.get("name", ""))
+	var edit_btn := Button.new()
+	edit_btn.name = "RenameLegion"
+	edit_btn.text = "改名"
+	edit_btn.tooltip_text = "修改此军团的名称"
+	IronTheme.style_button(edit_btn, "ghost", true)
+	caption.add_child(edit_btn)
+
+	var edit_row := HBoxContainer.new()
+	edit_row.name = "LegionRenameRow"
+	edit_row.add_theme_constant_override("separation", 4)
+	card.add_child(edit_row)
+	edit_row.hide()
+	var name_edit := LineEdit.new()
+	name_edit.name = "LegionNameEdit"
+	name_edit.placeholder_text = "输入新的军团名"
+	name_edit.tooltip_text = "最多 %d 个字符，按 Enter 确定，Esc 取消" % TurnEngine.LEGION_NAME_MAX_LENGTH
+	name_edit.max_length = TurnEngine.LEGION_NAME_MAX_LENGTH
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.add_theme_font_size_override("font_size", 11)
+	edit_row.add_child(name_edit)
+	var confirm := Button.new()
+	confirm.name = "ConfirmLegionRename"
+	confirm.text = "确定"
+	IronTheme.style_button(confirm, "moss", true)
+	edit_row.add_child(confirm)
+	var cancel := Button.new()
+	cancel.name = "CancelLegionRename"
+	cancel.text = "取消"
+	IronTheme.style_button(cancel, "ghost", true)
+	edit_row.add_child(cancel)
+
+	edit_btn.pressed.connect(func() -> void:
+		edit_row.visible = not edit_row.visible
+		if edit_row.visible:
+			name_edit.text = stored
+			name_edit.grab_focus()
+			name_edit.select_all()
+			confirm.disabled = stored.strip_edges().is_empty()
+	)
+	cancel.pressed.connect(func() -> void:
+		edit_row.hide()
+		edit_btn.grab_focus()
+	)
+	name_edit.text_changed.connect(func(current: String) -> void:
+		confirm.disabled = current.strip_edges().is_empty()
+	)
+	name_edit.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			name_edit.accept_event()
+			edit_row.hide()
+			edit_btn.grab_focus()
+	)
+	var confirm_name := func() -> void:
+		var selected := name_edit.text.strip_edges()
+		if selected.is_empty():
+			return
+		if selected == stored:
+			edit_row.hide()
+			edit_btn.grab_focus()
+			return
+		action_requested.emit({"type": "RENAME_LEGION", "legionId": lid, "name": selected})
+	confirm.pressed.connect(confirm_name)
+	name_edit.text_submitted.connect(func(_text: String) -> void: confirm_name.call())
+
+
+func _add_legion_replenish_limit(card: VBoxContainer, legion: Dictionary) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	card.add_child(row)
+	var hint := IronTheme.make_label("每月补员上限", 11, IronTheme.INK_SECONDARY)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(hint)
+	var lid := str(legion.get("id", ""))
+	var current := int(legion.get("autoReplenishLimit", TurnEngine.AUTO_REPLENISH_DEFAULT_LIMIT))
+	var limit := SpinBox.new()
+	limit.name = "LegionReplenishLimit"
+	limit.custom_minimum_size.x = 70.0
+	limit.min_value = 1.0
+	limit.max_value = TurnEngine.AUTO_REPLENISH_MAX_LIMIT
+	limit.step = 1.0
+	limit.suffix = "人"
+	limit.value = current
+	limit.add_theme_font_size_override("font_size", 11)
+	limit.tooltip_text = "可设 1–%d 人。不会超过实缺人数，征募条件和可用资源也会影响实补人数。" % TurnEngine.AUTO_REPLENISH_MAX_LIMIT
+	row.add_child(limit)
+	var save := Button.new()
+	save.name = "ApplyLegionReplenishLimit"
+	save.text = "应用"
+	save.tooltip_text = "应用此军团的月度补员上限"
+	IronTheme.style_button(save, "ghost", true)
+	row.add_child(save)
+	save.pressed.connect(func() -> void:
+		limit.apply()
+		var selected := int(limit.value)
+		if selected != current:
+			action_requested.emit({"type": "SET_LEGION_REPLENISH_LIMIT", "legionId": lid, "limit": selected})
+	)
+
+
+func _supply_label(supply: Dictionary) -> String:
+	var change := roundi((float(supply.mult) - 1.0) * 100.0)
+	if change == 0:
+		return "%s · 维护费基准" % str(supply.name)
+	return "%s · 维护费 %s%d%%" % [str(supply.name), "+" if change > 0 else "−", absi(change)]
 
 
 func _rebuild_drawer(
@@ -1897,6 +2594,9 @@ func _rebuild_drawer(
 		tags.add_child(IronTheme.make_badge("贸易港 Lv.%d" % tp_lv, "bronze"))
 	if vis_state == "fog":
 		tags.add_child(IronTheme.make_badge("战争迷雾 · 实时敌情未知", "amber"))
+	var supply: Dictionary = SUPPLY_ZONES.get(_canvas.supply_zones.get(hid, ""), {})
+	if not supply.is_empty():
+		tags.add_child(IronTheme.make_badge("补给 · " + _supply_label(supply), "default", supply.color))
 	_drawer_body.add_child(tags)
 
 	var t_sum := str(WorldLore.TERRAIN_SUMMARY.get(terrain, ""))
@@ -2259,17 +2959,103 @@ func _rebuild_drawer(
 				_drawer_body.add_child(IronTheme.make_label("控制力须达 %d 方可开辟区块：驻军或委派地方长官可加快巩固。" % GameConstants.CONTROL_MIN_FOR_DISTRICT, 11, IronTheme.AMBER, false, true))
 
 
+func _set_world_moves_open(open: bool) -> void:
+	if _map_moves == null or _world_moves_button == null:
+		return
+	_map_moves.visible = open
+	_world_moves_button.set_pressed_no_signal(open)
+	_set_world_moves_caption()
+	if open:
+		_rebuild_world_moves()
+		_place_world_moves.call_deferred()
+
+
+func _set_world_moves_caption() -> void:
+	var count := (_state.get("lastWorldMoves", []) as Array).size()
+	var arrow := "▴" if _map_moves.visible else "▾"
+	_world_moves_button.text = "动态 %d %s" % [count, arrow] if count > 0 else "动态 " + arrow
+
+
 func _rebuild_world_moves() -> void:
-	IronTheme.clear_children(_world_moves_box)
+	_set_world_moves_caption()
+	if not _map_moves.visible:
+		return
 	var moves: Array = _state.get("lastWorldMoves", [])
-	var head := IronTheme.make_label("本月世界势力动态", 11, IronTheme.BRONZE_BRIGHT, true)
+	if _world_moves_revision == moves and _world_moves_box.get_child_count() > 0:
+		return
+	_world_moves_revision = moves.duplicate()
+	IronTheme.clear_children(_world_moves_box)
+	var head := IronTheme.make_label("本月世界势力动态", 13, IronTheme.BRONZE_BRIGHT, true)
 	_world_moves_box.add_child(head)
 	if moves.is_empty():
-		_world_moves_box.add_child(IronTheme.make_label("第四纪元 1952 初春局势暂稳，列强正整军备战；进入下月后将实时呈报诸国扩张与征伐动向。", 11, IronTheme.INK_SECONDARY, false, true))
+		_world_moves_box.add_child(IronTheme.make_label("本月暂无公开动向。", 12, IronTheme.INK_SECONDARY, false, true))
 	else:
-		var max_show := mini(moves.size(), 3)
-		for i in range(max_show):
-			_world_moves_box.add_child(IronTheme.make_label("• %s" % str(moves[i]), 11, IronTheme.INK_BODY, false, true))
+		for i in range(mini(moves.size(), 6)):
+			_world_moves_box.add_child(IronTheme.make_label("• %s" % str(moves[i]), 12, IronTheme.INK_BODY, false, true))
+	_place_world_moves.call_deferred()
+
+
+func _place_world_moves() -> void:
+	if _map_moves == null or not _map_moves.visible:
+		return
+	var width := clampf(_map_overlays.size.x * 0.56, 210.0, 360.0)
+	_map_moves.custom_minimum_size.x = width
+	for child: Control in _world_moves_box.get_children():
+		child.custom_minimum_size.x = width - 24.0
+		child.size.x = width - 24.0
+	_map_moves.size = Vector2(width, 0.0)
+	var button_rect := _world_moves_button.get_global_rect()
+	var box_right := button_rect.end.x - global_position.x
+	var box_top := button_rect.end.y - global_position.y + 6.0
+	_map_moves.position = Vector2(maxf(8.0, box_right - width), box_top)
+	await get_tree().process_frame
+	if _map_moves.visible:
+		_map_moves.size = Vector2(width, _map_moves.get_combined_minimum_size().y)
+
+
+func _map_shortcuts_enabled() -> bool:
+	# The main desk disables its focus tree while a modal is open.
+	var node: Node = self
+	while node is Control:
+		if (node as Control).focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED:
+			return false
+		node = node.get_parent()
+	return true
+
+func _input(event: InputEvent) -> void:
+	if _unit_reference_overlay != null and _unit_reference_overlay.visible:
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_hide_unit_reference()
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not _unit_reference_panel.get_global_rect().has_point(event.position):
+			_hide_unit_reference()
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and is_visible_in_tree() and not _state.is_empty() and _map_shortcuts_enabled():
+		var foc := get_viewport().gui_get_focus_owner()
+		if not (foc is LineEdit or foc is TextEdit) and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed or event.shift_pressed):
+			if event.keycode == int(_map_shortcuts.mapZoomIn) or event.keycode == int(_map_shortcuts.mapZoomOut):
+				_canvas.clear_hover()
+				_canvas.adjust_zoom(1.14 if event.keycode == int(_map_shortcuts.mapZoomIn) else 1.0 / 1.14)
+				get_viewport().set_input_as_handled()
+				return
+			if event.keycode == int(_map_shortcuts.mapResetView):
+				_canvas.clear_hover()
+				_on_reset_view()
+				get_viewport().set_input_as_handled()
+				return
+			if event.keycode == int(_map_shortcuts.mapNextLegion):
+				_cycle_ready_legion()
+				get_viewport().set_input_as_handled()
+				return
+	if _map_moves == null or not _map_moves.is_visible_in_tree():
+		return
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_set_world_moves_open(false)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if not _map_moves.get_global_rect().has_point(event.position) and not _world_moves_button.get_global_rect().has_point(event.position):
+			_set_world_moves_open(false)
 
 
 func _build_combat_preview_box(prev: Dictionary) -> PanelContainer:

@@ -21,7 +21,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_territory,_war_goals,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_war_goals,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -118,9 +118,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (industry chain baseline: raw ore, smelting, mana refining, worker and tool upkeep).
+	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world and v0.7.2 economy baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "753532f128b225e40783d7b7498499bea673d6cc6e8852ac6d1e3b4adcb246a3"
+	var expected = "deb6391691bc6d632e1bb30e809791b1ac3dba9ecbfffb4fe245c79f33dd8a4a"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -502,12 +502,12 @@ func _economy():
 
 func _world():
 	# 1. 四档世界规模（小/中/大/超大）与势力数量、连通性、跨海航线
-	var expected_sizes := {"small": [22, 24, 6], "medium": [30, 34, 8], "large": [38, 42, 10], "huge": [46, 50, 12]}
+	var expected_sizes := {"small": [547, 6], "medium": [1027, 8], "large": [1657, 10], "huge": [2269, 12]}
 	for ws in C.WORLD_SIZE_ORDER:
 		var wg = _game("human", 42, ws)
 		var exp_arr: Array = expected_sizes[ws]
-		_check(wg.worldSize == ws and wg.hexes.size() == int(exp_arr[0]) * int(exp_arr[1]), ws + " hex count")
-		_check(wg.factions.size() == int(exp_arr[2]), ws + " faction count")
+		_check(wg.worldSize == ws and wg.hexes.size() == int(exp_arr[0]), ws + " hex count")
+		_check(wg.factions.size() == int(exp_arr[1]), ws + " faction count")
 		var w_land: Array = wg.hexes.filter(func(h): return h.terrain != "ocean")
 		var w_main: Array = w_land.filter(func(h): return h.zone != "islands")
 		var w_queue := [_start_id(wg)]
@@ -583,6 +583,8 @@ func _world():
 
 	var second_nb := _adj_neutral(s, _start_id(s))
 	second_nb.garrisonPower = 0
+	if H.hex_distance(H.find_hex(s.hexes, iron_id), second_nb) > 1:
+		s = _move(s, _start_id(s))
 	s = _move(s, str(second_nb.id))
 	_fail(s,{"type":"EXPAND_DISTRICT","hexId":str(second_nb.id)})
 
@@ -603,7 +605,8 @@ func _world():
 	var prog_s = _run(_game(),{"type":"RECRUIT_UNITS","unitType":"light_infantry","count":30,"legionId":"private"})
 	var prog_nbs := _adj_lands(prog_s, _start_id(prog_s)).filter(func(h): return h.ownerId == null)
 	var p1: Dictionary = prog_nbs[0]
-	var p2: Dictionary = prog_nbs[1]
+	# Hex map shape changes seed 42 geography; choose an adjacent pair rather than relying on row order.
+	var p2: Dictionary = prog_nbs.filter(func(h): return H.hex_distance(p1, h) == 1)[0]
 	p1.nodeType = "stone_quarry"
 	p1.garrisonPower = 0
 	p2.nodeType = "iron_mine"
@@ -1172,13 +1175,16 @@ func _intel():
 	var ms = _game()
 	var ms_nbs := _adj_lands(ms, _start_id(ms)).filter(func(h): return h.ownerId == null)
 	var ms_t := str(ms_nbs[0].id)
-	var ms_atk := str(ms_nbs[1].id)
+	var ms_atk := str(ms_nbs.filter(func(h): return H.hex_distance(h, ms_nbs[0]) > 1)[0].id)
 	_war_hex(ms,ms_t)
 	ms = _move(ms,ms_t)
 	for f in ms.factions:
 		if f.id!="green": f.alive = false
 	_at_war(ms,"green")
 	_place_legion(ms,"green",ms_atk,{"heavy_armor":350})
+	# Guard both possible starting holdings; faction AI can pick either as the target on this terrain.
+	for holding in ms.districts:
+		ms.legions.append(M.recalculate_legion(M.new_legion("test-reserve-"+str(holding.id),"领地留守队","player",str(holding.hexId),{"light_infantry":8}),ms))
 	ms.pendingEvent = null
 	var ms2 = _month(ms)
 	var march_reports = ms2.battleReports.filter(func(x): return int(x.year)==1952 and int(x.month)==3)
@@ -1411,6 +1417,60 @@ func _limits_fog_raids():
 	legacy_json.erase("raidWarnings")
 	var legacy_loaded = T.deserialize_game_state(JSON.stringify(legacy_json))
 	_check(legacy_loaded is Dictionary and legacy_loaded.raidWarnings.is_empty(),"legacy save missing raidWarnings compat")
+	return true
+
+func _vision_index():
+	var tiles: Array = []
+	var by_id := {}
+	for r in range(-8, 9):
+		for q in range(-8, 9):
+			var id := H.hex_id(q, r)
+			var tile := {"id": id, "q": q, "r": r, "ownerId": null, "terrain": "forest", "nodeType": "none"}
+			tiles.append(tile)
+			by_id[id] = tile
+	by_id["0,0"].ownerId = "player"
+	by_id["-4,0"].ownerId = "player"
+	by_id["-4,0"].districtId = "wall"
+	by_id["5,0"].ownerId = "ally"
+	by_id["-5,6"].ownerId = "vassal"
+	by_id["6,6"].ownerId = "former_ally"
+	by_id["1,0"].terrain = "plains"
+	var s := {
+		"hexes": tiles,
+		"districts": [{"id": "wall", "buildings": [{"type": "city_wall", "activeLevel": 1}]}],
+		"factions": [
+			{"id": "ally", "alive": true, "hasAlliance": true},
+			{"id": "vassal", "alive": true, "isVassalOfPlayer": true},
+			{"id": "former_ally", "alive": false, "hasAlliance": true},
+		],
+		"legions": [{"ownerId": "player", "hexId": "5,-4", "size": 10, "units": {"cavalry": 10}}],
+		"scouts": [
+			{"hexId": "0,5", "visionRadius": 3},
+			{"hexId": "7,7", "visionRadius": 2, "restMonthsLeft": 1},
+			{"hexId": "50,50", "visionRadius": 3},
+		],
+	}
+	var sources: Array = [["0,0", 1, 0], ["-4,0", 2, 1], ["5,0", 1, 1], ["-5,6", 1, 1], ["5,-4", 2, 2], ["0,5", 3, 3]]
+	for large in [false, true]:
+		if large:
+			s.scouts.append({"hexId": "-8,-8", "visionRadius": 16})
+			sources.append(["-8,-8", 16, 16])
+		var expected_visible: Array = []
+		var expected_pierced: Array = []
+		for h: Dictionary in tiles:
+			var visible := false
+			var pierced := false
+			for src: Array in sources:
+				var distance := H.hex_distance(h, by_id[src[0]])
+				visible = visible or distance <= int(src[1])
+				pierced = pierced or distance <= int(src[2])
+			if visible and (pierced or h.ownerId == "player" or h.terrain not in H.COVER_TERRAINS):
+				expected_visible.append(h.id)
+			if pierced:
+				expected_pierced.append(h.id)
+		var actual := H.compute_player_vision(s)
+		_check(actual.visible.keys() == expected_visible, "indexed vision matches full scan, large radius " + str(large))
+		_check(actual.pierced.keys() == expected_pierced, "indexed piercing matches full scan, large radius " + str(large))
 	return true
 
 func _territory():
@@ -2437,6 +2497,12 @@ func _vassal_contract_and_auto_trade():
 	_check(int(s_at.resources.food) == food_before + int(led_at.net.food) + 20, "auto-trade buys 20 food at month end")
 	_check(int(s_at.resources.wood) == wood_before + int(led_at.net.wood) - 15, "auto-trade sells 15 wood at month end")
 	_check(int(s_at.market.food) > 100 and int(s_at.market.wood) < 100, "auto-trade moves market indices")
+	var first_settlement: Dictionary = s_at.chronicles[0].ledger.autoTradeSettlement
+	_check(first_settlement.orders.size() == 2 and int(first_settlement.orders[0].filled) == 20 and int(first_settlement.orders[1].filled) == 15, "auto-trade ledger records both fills")
+	_check(first_settlement.net.food == 20 and first_settlement.net.wood == -15 and first_settlement.net.gold == first_settlement.orders[0].goldDelta + first_settlement.orders[1].goldDelta, "auto-trade ledger reconciles material and gold changes")
+	_check(s_at.chronicles[0].ledger.net.food == led_at.net.food, "auto-trade ledger preserves operating net")
+	var treasury: Dictionary = first_settlement.treasury
+	_check(treasury.before == 500 and treasury.after == s_at.resources.gold and treasury.change == treasury.after - treasury.before, "auto-trade ledger records actual treasury opening, closing and change")
 
 	# 金币不足跳过买入、库存不足部分卖出
 	s_at = _run(s_at, {"type": "SET_AUTO_TRADE", "resource": "food", "mode": "buy", "amount": 100})
@@ -2448,6 +2514,11 @@ func _vassal_contract_and_auto_trade():
 	s_at = _month(s_at)
 	_check(int(s_at.resources.food) == maxi(0, food_pre_skip + int(led_skip.net.food)), "auto-trade buy skips safely when treasury lacks gold")
 	_check(int(s_at.resources.wood) == 0, "auto-trade sell caps at available stock")
+	var second_settlement: Dictionary = s_at.chronicles[0].ledger.autoTradeSettlement
+	_check(second_settlement.orders[0].filled == 0 and second_settlement.orders[0].goldDelta == 0 and not second_settlement.orders[0].reason.is_empty(), "auto-trade ledger records unaffordable buy")
+	_check(second_settlement.orders[1].filled > 0 and second_settlement.orders[1].filled < second_settlement.orders[1].requested and second_settlement.net.wood == -second_settlement.orders[1].filled, "auto-trade ledger records partial sale")
+	var loaded_at: Dictionary = T.deserialize_game_state(T.serialize_game_state(s_at))
+	_check(loaded_at.chronicles[0].ledger.autoTradeSettlement == second_settlement, "auto-trade ledger survives save round trip")
 
 	s_at = _run(s_at, {"type": "SET_AUTO_TRADE", "resource": "food", "mode": "none", "amount": 0})
 	_check(not s_at.autoTrades.has("food"), "SET_AUTO_TRADE mode none clears standing order")

@@ -10,6 +10,7 @@ extends PanelContainer
 signal end_month_requested()
 signal open_settings_requested()
 signal tutorial_requested()
+signal toggle_left_rail_requested()
 signal toggle_right_rail_requested()
 
 const PRIMARY_RESOURCES: Array[String] = ["gold", "food", "wood", "stone", "metal"]
@@ -17,6 +18,7 @@ const SECONDARY_RESOURCES: Array[String] = ["ironOre", "manaCrystal", "gems", "m
 
 var _show_secondary: bool = true
 var _compact_mode: bool = false
+var _left_rail_open: bool = true
 var _right_rail_open: bool = true
 var _last_ai_enabled: bool = false
 var _last_has_event: bool = false
@@ -31,6 +33,7 @@ var _secondary_row: HBoxContainer
 var _btn_toggle_sec: Button
 var _btn_tutorial: Button
 var _btn_settings: Button
+var _btn_left_rail: Button
 var _btn_right_rail: Button
 var _btn_end_month: Button
 
@@ -88,9 +91,15 @@ func _ready() -> void:
 	_btn_settings.pressed.connect(func() -> void: open_settings_requested.emit())
 	right_box.add_child(_btn_settings)
 
+	_btn_left_rail = Button.new()
+	_btn_left_rail.text = "左栏 ◂"
+	IronTheme.style_button(_btn_left_rail, "ghost", true)
+	_btn_left_rail.pressed.connect(func() -> void: toggle_left_rail_requested.emit())
+	right_box.add_child(_btn_left_rail)
+
 	_btn_right_rail = Button.new()
-	_btn_right_rail.text = "军情栏 ▸"
-	_btn_right_rail.tooltip_text = "展开或收起右侧军情与编年史栏"
+	_btn_right_rail.text = "右栏 ▸"
+	_btn_right_rail.tooltip_text = "展开或收起右侧地块详情、军情与编年史"
 	IronTheme.style_button(_btn_right_rail, "ghost", true)
 	_btn_right_rail.pressed.connect(func() -> void: toggle_right_rail_requested.emit())
 	right_box.add_child(_btn_right_rail)
@@ -358,6 +367,11 @@ func set_compact_mode(compact: bool) -> void:
 	_sync_button_labels()
 
 
+func set_left_rail_open(is_open: bool) -> void:
+	_left_rail_open = is_open
+	_sync_button_labels()
+
+
 func set_right_rail_open(is_open: bool) -> void:
 	_right_rail_open = is_open
 	_sync_button_labels()
@@ -373,9 +387,13 @@ func _sync_button_labels() -> void:
 		_btn_settings.text = "史官 ●" if _compact_mode else "存档/史官 ●"
 	else:
 		_btn_settings.text = "设置" if _compact_mode else "存档/设置"
+	if _btn_left_rail != null:
+		_btn_left_rail.text = "左栏 ◂" if _left_rail_open else "左栏 ▸"
+		_btn_left_rail.tooltip_text = "收起左侧操作栏" if _left_rail_open else "恢复左侧操作栏"
+		IronTheme.style_button(_btn_left_rail, "steel" if _left_rail_open else "ghost", true)
 	if _btn_right_rail != null:
-		var r_arrow := "▸" if _right_rail_open else "◂"
-		_btn_right_rail.text = ("侧栏 %s" if _compact_mode else "军情栏 %s") % r_arrow
+		_btn_right_rail.text = "右栏 ▸" if _right_rail_open else "右栏 ◂"
+		_btn_right_rail.tooltip_text = "收起右侧地块详情、军情与编年史" if _right_rail_open else "恢复右侧地块详情、军情与编年史"
 		IronTheme.style_button(_btn_right_rail, "steel" if _right_rail_open else "ghost", true)
 	if _last_has_event:
 		_btn_end_month.text = "下月 ▶" if _compact_mode else "推进下月 ▶"

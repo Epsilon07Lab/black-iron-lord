@@ -1,6 +1,12 @@
 class_name TurnEngine
 extends RefCounted
 
+const LEGION_NAME_MAX_LENGTH := 24
+const AUTO_REPLENISH_DEFAULT_LIMIT := 10
+const AUTO_REPLENISH_MAX_LIMIT := 100
+
+const DIFFICULTY = preload("res://scripts/engine/game_difficulty.gd")
+
 const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const E = preload("economy.gd")
@@ -201,12 +207,55 @@ static func _active(kind):
 static func _district(id,label,tile,kind,buildings):
 	return {"id":id,"name":label,"hexId":tile,"kind":kind,"maxBuildings":6,"buildings":buildings,"governorId":null}
 
+static func _start_world_size(config: Dictionary) -> String:
+	var size := str(config.get("worldSize", "medium"))
+	return size if C.WORLD_SIZE_DEFS.has(size) else "medium"
+
+static func _initial_ai_cap(value: Variant, world_size: String) -> int:
+	var limit := int(C.WORLD_SIZE_DEFS[world_size].factions)
+	return clampi(int(value), 3, limit) if value is int else limit
+
+static func _store_start_options(state: Dictionary, config: Dictionary, world_size: String) -> void:
+	var difficulty := DIFFICULTY.sanitize_difficulty(config.get("difficulty"))
+	var scaling := DIFFICULTY.sanitize_scaling(config.get("difficultyScaling"))
+	var ai_cap := _initial_ai_cap(config.get("aiFactionCap"), world_size)
+	if difficulty != "standard":
+		state["difficulty"] = difficulty
+	else:
+		state.erase("difficulty")
+	if scaling != "none":
+		state["difficultyScaling"] = scaling
+	else:
+		state.erase("difficultyScaling")
+	if ai_cap != int(C.WORLD_SIZE_DEFS[world_size].factions):
+		state["aiFactionCap"] = ai_cap
+	else:
+		state.erase("aiFactionCap")
+
+static func preview_start(config: Dictionary) -> Dictionary:
+	var seed := int(config.get("seed", 42)) & 0xFFFFFFFF
+	var size := _start_world_size(config)
+	var manor = _name(config.get("manorName", ""), "黑铁庄园")
+	var world := H.generate_seeded(config.get("race", "human"), manor, {"rngState": seed}, size, _initial_ai_cap(config.get("aiFactionCap"), size))
+	var home: Dictionary = H.find_hex(world.hexes, world.playerStartHexId)
+	var preview_tiles: Array[Dictionary] = []
+	for hex: Dictionary in world.hexes:
+		if H.hex_distance(home, hex) > 3:
+			continue
+		var known := bool(hex.get("explored", false))
+		var owner: Variant = hex.get("ownerId")
+		preview_tiles.append({"q": int(hex.q), "r": int(hex.r), "known": known,
+			"terrain": str(hex.terrain) if known else "",
+			"nodeType": str(hex.nodeType) if known and (owner == null or owner == "player") else "none",
+			"isStart": str(hex.id) == str(home.id), "isPlayer": known and owner == "player"})
+	return {"startQ": int(home.q), "startR": int(home.r), "previewTiles": preview_tiles, "seed": seed, "hexId": str(home.id), "coastal": H.is_coastal_hex(home, world.hexes),
+		"island": str(home.zone) == "islands", "terrain": str(home.terrain), "zone": str(home.zone),
+		"place": str(home.name), "factionCount": world.factionCapitals.size(), "worldRadius": int(world.radius)}
+
 static func create_new_game(config: Dictionary) -> Dictionary:
 	var initial_seed = int(config.get("seed",42)) & 0xFFFFFFFF
 	var race = config.get("race","human")
-	var world_size := str(config.get("worldSize", "medium"))
-	if not C.WORLD_SIZE_DEFS.has(world_size):
-		world_size = "medium"
+	var world_size := _start_world_size(config)
 	var manor = _name(config.get("manorName",""),"黑铁庄园")
 	var registered = config.get("registerHeir",false)
 	var s = {"version":4,"seed":initial_seed,"rngState":initial_seed,"worldSize":world_size,"turn":1,"year":1952,"month":3,
@@ -226,8 +275,10 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
 		"roster":[],"tavernCandidates":[],"scouts":[],"pendingEnvoys":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],"magicPurchasedThisMonth":0,
 		"wars":[],"claims":[],"seenEventIds":[],"chronicles":[],"ending":null,"battleReports":[],"raidWarnings":[]}
-	var world = H.generate_seeded(race,manor,s,world_size)
+	_store_start_options(s, config, world_size)
+	var world = H.generate_seeded(race,manor,s,world_size,_initial_ai_cap(config.get("aiFactionCap"),world_size))
 	s.hexes = world.hexes
+	s["worldRadius"] = int(world.radius)
 	var start = world.playerStartHexId
 	var village = world.secondHexId
 	H.find_hex(s.hexes,start).districtId = "manor"
@@ -725,6 +776,33 @@ static func _step_auto_marches(s: Dictionary) -> void:
 static func _army_action(s,a):
 	var l = C.lookup(_armies(s),a.get("legionId"))
 	if not l: return _error("军团不存在")
+	if a.type=="RENAME_LEGION":
+		var raw_name: Variant = a.get("name")
+		if not raw_name is String: return _error("军团名称必须是文字")
+		for i in raw_name.length():
+			var code: int = raw_name.unicode_at(i)
+			if code < 32 or (code >= 127 and code <= 159) or code == 0x2028 or code == 0x2029:
+				return _error("军团名称不能包含换行或控制字符")
+		var new_name: String = raw_name.strip_edges()
+		if new_name.is_empty() or new_name.length() > LEGION_NAME_MAX_LENGTH:
+			return _error("军团名称须为 1–%d 个字符" % LEGION_NAME_MAX_LENGTH)
+		var old_name: String = l.name
+		l.name = new_name
+		return "%s改名为「%s」" % [old_name, new_name]
+	if a.type=="SET_LEGION_REPLENISH_LIMIT":
+		var limit: Variant = a.get("limit")
+		if not _valid_auto_replenish_limit(limit): return _error("月度补员上限必须为 %d–%d 之间的整数" % [1, AUTO_REPLENISH_MAX_LIMIT])
+		l["autoReplenishLimit"] = int(limit)
+		return "%s：月度自动补员上限设为 %d 人" % [l.name, int(limit)]
+	if a.type=="SET_LEGION_AUTO_REPLENISH":
+		var enabled: Variant = a.get("enabled")
+		if not enabled is bool: return _error("自动补员设置无效")
+		if enabled and not bool(l.get("autoReplenish", false)):
+			l["autoReplenishTarget"] = l.units.duplicate(true)
+		elif not enabled:
+			l.erase("autoReplenishTarget")
+		l["autoReplenish"] = enabled
+		return str(l.name) + ("：开启自动补员" if enabled else "：关闭自动补员")
 	if a.type=="ASSIGN_COMMANDER":
 		var id = a.get("characterId")
 		if id and id!=l.commanderId:
@@ -791,18 +869,84 @@ static func _army_action(s,a):
 		if l.units[u.type]<n: return _error("兵力不足")
 		l.units[u.type] -= n
 		s.population.civilians += n
+		if bool(l.get("autoReplenish", false)):
+			var target: Dictionary = l.get("autoReplenishTarget", {})
+			target[u.type] = maxi(int(l.units[u.type]), int(target.get(u.type, 0)) - n)
+			l["autoReplenishTarget"] = target
 		if not M.size_of(l.units): s.legions.erase(l)
 		return "遣散%d名%s" % [n,u.name]
-	if s.population.civilians<n or l.size+n>_capacity(l, s): return _error("人口不足或超出编制")
+	var issue := _recruit_issue(s, l, u, n)
+	if not issue.is_empty(): return _error(issue)
+	_recruit_units(s, l, u, n)
+	if bool(l.get("autoReplenish", false)):
+		var target: Dictionary = l.get("autoReplenishTarget", {})
+		target[u.type] = maxi(int(l.units[u.type]), int(target.get(u.type, 0)))
+		l["autoReplenishTarget"] = target
+	return "招募%d名%s" % [n,u.name]
+
+
+static func _recruit_issue(s: Dictionary, l: Dictionary, u: Dictionary, n: int) -> String:
+	if s.population.civilians<n or M.size_of(l.units)+n>_capacity(l, s): return "人口不足或超出编制"
 	var fl = M.get_force_limit(s)
-	if fl.current+n>fl.hardCap: return _error("超出全军最大动员极限（%d/%d）" % [fl.current+n, fl.hardCap])
+	if fl.current+n>fl.hardCap: return "超出全军最大动员极限（%d/%d）" % [fl.current+n, fl.hardCap]
 	var training = E.has_building(s,u.requiredBuilding) or (u.type=="light_infantry" and E.has_building(s,"barracks"))
-	if not _at_least(s,u.requiredStage) or not training: return _error("缺少征募建筑或爵位不足")
-	if not _pay(s,E.scaled(u.recruitCost,n)): return _error("资源不足")
+	if not _at_least(s,u.requiredStage) or not training: return "缺少征募建筑或爵位不足"
+	if not E.has_resources(s.resources,E.scaled(u.recruitCost,n)): return "资源不足"
+	return ""
+
+
+static func _recruit_units(s: Dictionary, l: Dictionary, u: Dictionary, n: int) -> void:
+	E.spend_resources(s.resources,E.scaled(u.recruitCost,n))
+	if not M.size_of(l.units): l.movesLeft = 4
 	l.units[u.type] += n
 	s.population.civilians -= n
-	if not l.size: l.movesLeft = 4
-	return "招募%d名%s" % [n,u.name]
+
+
+static func _valid_auto_replenish_limit(value: Variant) -> bool:
+	return _count(value) and int(value) >= 1 and int(value) <= AUTO_REPLENISH_MAX_LIMIT
+
+
+static func _step_auto_replenish(s: Dictionary, ledger: Dictionary) -> bool:
+	var recruited_any := false
+	for l: Dictionary in _armies(s):
+		if not bool(l.get("autoReplenish", false)) or bool(l.get("isEmbarked", false)):
+			continue
+		var target: Dictionary = l.get("autoReplenishTarget", {})
+		var supply: Dictionary = M.get_supply_zone(l, s)
+		if supply.zone != "domestic": continue
+		var budget := clampi(int(l.get("autoReplenishLimit", AUTO_REPLENISH_DEFAULT_LIMIT)), 1, AUTO_REPLENISH_MAX_LIMIT)
+		var total := 0
+		var counts: PackedStringArray = []
+		for unit_type: String in C.UNIT_TYPES:
+			if budget == 0: break
+			var shortage := clampi(int(target.get(unit_type, 0)) - int(l.units.get(unit_type, 0)), 0, budget)
+			if shortage == 0: continue
+			var u: Dictionary = C.unit_def(unit_type, str(s.race))
+			var low := 0
+			var high := shortage
+			while low < high:
+				var mid := (low + high + 1) >> 1
+				if _recruit_issue(s, l, u, mid).is_empty():
+					low = mid
+				else:
+					high = mid - 1
+			var n := low
+			if n == 0: continue
+			_recruit_units(s, l, u, n)
+			s.population.military += n
+			for key: String in u.recruitCost:
+				var spent := ceili(float(u.recruitCost[key]) * n)
+				ledger.consumption[key] = int(ledger.consumption.get(key, 0)) + spent
+				ledger.net[key] = int(ledger.net.get(key, 0)) - spent
+			budget -= n
+			total += n
+			counts.append("%d名%s" % [n, u.name])
+		if total > 0:
+			ledger.actionsTaken.append("%s自动补员：%s" % [l.name, "、".join(counts)])
+			recruited_any = true
+	if recruited_any:
+		ledger["populationEnd"] = s.population.civilians
+	return recruited_any
 
 # 以就绪的宣称发难：进入外交博弈，双方调兵，期满未让步即开战
 static func _press_claim(s: Dictionary, fid: String) -> Variant:
@@ -1135,7 +1279,7 @@ static func _act(s,a):
 			if not found_names.is_empty():
 				msg += "，发现新势力：%s" % "、".join(found_names)
 			return msg
-		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
+		"RECRUIT_UNITS","DISBAND_UNITS","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
 		"MARCH_LEGIONS": return _march_legions(s,a)
 		"CANCEL_MARCH": return _cancel_march(s,a)
 		"JOINT_ATTACK": return _joint_attack(s,a)
@@ -1885,14 +2029,16 @@ static func _resolve_pending_envoys(s: Dictionary) -> Array:
 	return reports
 
 
-static func _step_auto_trades(s: Dictionary) -> Array:
+static func _step_auto_trades(s: Dictionary) -> Dictionary:
 	var orders_var: Variant = s.get("autoTrades", {})
 	if not (orders_var is Dictionary) or (orders_var as Dictionary).is_empty():
-		return []
+		return {}
 	var orders: Dictionary = orders_var
 	if not (s.get("market") is Dictionary):
 		s["market"] = C.default_market()
 	var notes: Array = []
+	var orders_settled: Array = []
+	var net := {"gold": 0}
 	for res_key in C.TRADABLE_RESOURCES:
 		var order_var: Variant = orders.get(res_key, null)
 		if not (order_var is Dictionary):
@@ -1902,20 +2048,26 @@ static func _step_auto_trades(s: Dictionary) -> Array:
 		var amt := int(order.get("amount", 0))
 		if mode not in ["buy", "sell"] or amt <= 0:
 			continue
+		var entry := {"resource": res_key, "mode": mode, "requested": amt, "filled": 0, "goldDelta": 0, "reason": ""}
+		orders_settled.append(entry)
 		var access := E.get_market_trade_access(s, res_key, mode)
 		if not bool(access.ok):
+			entry["reason"] = str(access.get("reason", ""))
 			continue
 		var exec_amt := amt
 		if mode == "buy":
 			if res_key == "magicMaterials":
 				exec_amt = mini(exec_amt, int(access.get("quotaLeft", 0)))
 			if exec_amt <= 0:
+				entry["reason"] = "当月魔材采购额度不足"
 				continue
 			var q := E.quote_market_trade(s, res_key, "buy", exec_amt)
 			if not bool(q.get("ok", false)):
+				entry["reason"] = "无法取得成交报价"
 				continue
 			var cost := int(q.totalGold)
 			if int(s.resources.gold) < cost:
+				entry["reason"] = "国库不足"
 				notes.append("自动购入%s略过（国库不足 %d 金）" % [res_key, cost])
 				continue
 			s.resources.gold = int(s.resources.gold) - cost
@@ -1923,21 +2075,35 @@ static func _step_auto_trades(s: Dictionary) -> Array:
 			s.market[res_key] = int(q.endIndex)
 			if res_key == "magicMaterials":
 				s["magicPurchasedThisMonth"] = int(s.get("magicPurchasedThisMonth", 0)) + exec_amt
+			entry["filled"] = exec_amt
+			entry["goldDelta"] = -cost
+			if exec_amt < amt:
+				entry["reason"] = "受当月魔材采购额度限制"
+			net["gold"] -= cost
+			net[res_key] = exec_amt
 			notes.append("自动购入 %s %d（-%d 金）" % [res_key, exec_amt, cost])
 		else:
 			var stock := int(floor(float(s.resources.get(res_key, 0))))
 			exec_amt = mini(exec_amt, stock)
 			if exec_amt <= 0:
+				entry["reason"] = "库存不足"
 				continue
 			var q := E.quote_market_trade(s, res_key, "sell", exec_amt)
 			if not bool(q.get("ok", false)):
+				entry["reason"] = "无法取得成交报价"
 				continue
 			var gain := int(q.totalGold)
 			s.resources[res_key] = int(s.resources[res_key]) - exec_amt
 			s.resources.gold = int(s.resources.gold) + gain
 			s.market[res_key] = int(q.endIndex)
+			entry["filled"] = exec_amt
+			entry["goldDelta"] = gain
+			if exec_amt < amt:
+				entry["reason"] = "库存不足"
+			net["gold"] += gain
+			net[res_key] = -exec_amt
 			notes.append("自动售出 %s %d（+%d 金）" % [res_key, exec_amt, gain])
-	return notes
+	return {"orders": orders_settled, "net": net, "notes": notes}
 
 
 static func _month(s):
@@ -1948,9 +2114,13 @@ static func _month(s):
 	var short_magic = s.resources.magicMaterials+ledger.net.magicMaterials<0
 	var labs = bonuses.alchemy
 	TR.apply_influence_month(s)
+	var treasury_before := int(s.resources.gold)
 	_apply_delta(s,ledger.net)
-	for at_note in _step_auto_trades(s):
-		ledger.actionsTaken.append(str(at_note))
+	var trade_settlement := _step_auto_trades(s)
+	if not trade_settlement.is_empty():
+		ledger["autoTradeSettlement"] = {"orders": trade_settlement.orders, "net": trade_settlement.net}
+		for at_note in trade_settlement.notes:
+			ledger.actionsTaken.append(str(at_note))
 	s["magicPurchasedThisMonth"] = 0
 	p.civilians = ledger.populationEnd
 	p.lastGrowth = ledger.populationGrowth
@@ -2012,6 +2182,10 @@ static func _month(s):
 				b.activeLevel = b.level
 				ledger.actionsTaken.append(d.name+"的"+C.BUILDING_DEFS[b.type].name+"竣工")
 	_refresh(s)
+	if not trade_settlement.is_empty():
+		var treasury_after := int(s.resources.gold)
+		ledger.autoTradeSettlement["treasury"] = {"before": treasury_before, "after": treasury_after, "change": treasury_after - treasury_before}
+	if _step_auto_replenish(s, ledger): _refresh(s)
 	var text = History.build_deterministic_chronicle(s,ledger)
 	s.chronicles.push_front({"id":"month-"+str(s.turn),"turn":s.turn,"year":s.year,"month":s.month,"season":s.season,
 		"source":"deterministic","ledger":ledger,"headline":text.headline,"body":text.body})
@@ -2091,6 +2265,13 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	s["influence"] = int(s.influence) if _count(s.get("influence")) else C.INFLUENCE_START
 	if not C.WORLD_SIZE_DEFS.has(str(s.get("worldSize", ""))):
 		s["worldSize"] = "medium"
+	if s.has("worldRadius"):
+		var radius: Variant = s.get("worldRadius")
+		if not _count(radius) or int(radius) < 1 or int(radius) > 256 or not s.get("hexes") is Array or s.hexes.size() != 1 + 3 * int(radius) * (int(radius) + 1):
+			s.erase("worldRadius")
+		else:
+			s["worldRadius"] = int(radius)
+	_store_start_options(s, s, str(s.worldSize))
 	# v2 → v3：战争改为战争目标制，旧档的交战状态在校验后补建为「索要赔款」战争
 	s["version"] = 4
 	# v3 → v4：产业链拆分新增「铁矿石」「魔晶原石」，旧档库存与账本补 0
@@ -2227,6 +2408,21 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 				if not l.has("roadMovesLeft"): l["roadMovesLeft"] = 0
 				if not l.has("marchTargetHexId") or (l.get("marchTargetHexId") != null and not (l.get("marchTargetHexId") is String)):
 					l["marchTargetHexId"] = null
+				if l.has("autoReplenishLimit"):
+					if str(l.get("ownerId", "")) == "player" and _valid_auto_replenish_limit(l.get("autoReplenishLimit")):
+						l["autoReplenishLimit"] = int(l.autoReplenishLimit)
+					else:
+						l.erase("autoReplenishLimit")
+				if l.get("autoReplenish") != true or not l.get("autoReplenishTarget") is Dictionary or str(l.get("ownerId", "")) != "player":
+					l.erase("autoReplenish")
+					l.erase("autoReplenishTarget")
+				else:
+					var normalized_target := {}
+					for uk in C.UNIT_TYPES:
+						var value: Variant = l.autoReplenishTarget.get(uk, 0)
+						if _count(value):
+							normalized_target[uk] = int(value)
+					l["autoReplenishTarget"] = normalized_target
 				if l.get("units") is Dictionary:
 					var u_dict: Dictionary = l["units"]
 					for uk in C.UNIT_TYPES:

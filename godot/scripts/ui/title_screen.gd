@@ -14,11 +14,30 @@ signal delete_save_requested(slot_id: String)
 signal open_ai_settings_requested()
 
 const RACE_ORDER: Array[String] = ["human", "elf", "giant", "undead"]
+const OPENING_REFERENCE_SIZE := Vector2(1200.0, 918.0)
+const OPENING_NATIVE_LAYOUT := preload("res://scripts/ui/opening_native_layout.gd")
 
 var _selected_race: String = "human"
 var _selected_world_size: String = "medium"
 var _world_size_buttons: Dictionary = {}
 var _world_size_desc: Label
+var _opening_preview: Label
+var _opening_map: OpeningMap
+var _preview_timer: Timer
+var _ai_cap: SpinBox
+var _difficulty: OptionButton
+var _difficulty_scaling: OptionButton
+var _difficulty_note: Label
+var _start_button: Button
+var _launch_hint: Label
+var _blank_seed := 0
+var _cap_changed := false
+var _updating_cap := false
+
+const DIFFICULTY_IDS := ["story", "standard", "hard", "very_hard", "extreme"]
+const DIFFICULTY_LABELS := ["故事", "标准", "困难", "严酷", "极限"]
+const DIFFICULTY_RATES := [80, 100, 125, 150, 175]
+const SCALING_IDS := ["none", "mid", "late"]
 var _manor_edited: bool = false
 var _lord_edited: bool = false
 var _heir_edited: bool = false
@@ -43,11 +62,76 @@ signal open_mods_requested()
 var _menu := Control.new()
 var _hall := MarginContainer.new()
 var _setup_panel := PanelContainer.new()
+var _setup_scroll: ScrollContainer
+var _opening_ui_scale := 1.0
+var _opening_layout_applied := 0.0
+var _opening_font_delta := -999
 var _archives := PanelContainer.new()
 var _heading := IronTheme.make_label("择族启封",22,IronTheme.BRONZE_BRIGHT,true)
 var _recent := IronTheme.make_label("", 12, IronTheme.INK_SECONDARY)
 var _transition: Tween
 var _history := IronTheme.make_label("",13,IronTheme.INK_SECONDARY,false,true)
+
+class OpeningMap extends Control:
+	const PALETTE := {
+		"ocean": Color("#305b78"), "plains": Color("#718954"), "forest": Color("#315940"),
+		"farmland": Color("#a28c4e"), "hills": Color("#89745f"), "mountain": Color("#8798ae"),
+		"basin": Color("#527a6a"), "tundra": Color("#9eb6bd"), "swamp": Color("#49656d"),
+		"desert": Color("#a57d50"), "urban": Color("#997572"),
+	}
+	const HEX_SCALE_X := 1.7320508075688772
+	const CROWN := Color("#ffdc8b")
+	const UNKNOWN := Color("#182029")
+	var tiles: Array = []
+	var spawn := Vector2i.ZERO
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(196, 128)
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mouse_filter = Control.MOUSE_FILTER_PASS
+
+	func show_preview(preview: Dictionary) -> void:
+		tiles = preview.get("previewTiles", [])
+		spawn = Vector2i(int(preview.get("startQ", 0)), int(preview.get("startR", 0)))
+		queue_redraw()
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED:
+			queue_redraw()
+
+	func _draw() -> void:
+		var bounds := Rect2(Vector2.ZERO, size)
+		draw_rect(bounds, Color("#10151b"))
+		draw_rect(bounds.grow(-0.5), Color("#504636"), false, 1.0)
+		if tiles.is_empty():
+			return
+		var radius := minf((size.y - 8.0) / 11.0, (size.x - 8.0) / (7.0 * HEX_SCALE_X))
+		var origin := size * 0.5
+		for tile: Dictionary in tiles:
+			var q := int(tile.get("q", 0)) - spawn.x
+			var r := int(tile.get("r", 0)) - spawn.y
+			var center := origin + radius * Vector2(HEX_SCALE_X * (float(q) + float(r) * 0.5), 1.5 * float(r))
+			var known := bool(tile.get("known", false))
+			var terrain := str(tile.get("terrain", "")) if known else ""
+			var fill: Color = PALETTE.get(terrain, UNKNOWN)
+			var corners := PackedVector2Array()
+			for index in range(6):
+				var theta := PI / 6.0 + float(index) * PI / 3.0
+				corners.append(center + Vector2.from_angle(theta) * (radius - 0.8))
+			draw_colored_polygon(corners, fill)
+			corners.append(corners[0])
+			var start := known and bool(tile.get("isStart", false))
+			var owned := known and bool(tile.get("isPlayer", false))
+			draw_polyline(corners, CROWN if start or owned else Color("#3e4a51"), 2.0 if start else 1.0, true)
+			if start:
+				var roof := PackedVector2Array([center + Vector2(-4, 0), center + Vector2(0, -4), center + Vector2(4, 0)])
+				draw_colored_polygon(roof, CROWN)
+				draw_rect(Rect2(center + Vector2(-3, 0), Vector2(6, 4)), CROWN)
+			elif known and terrain == "ocean":
+				draw_line(center + Vector2(-3, 0), center + Vector2(3, 0), Color("#91c1da"), 1.0, true)
+			elif known and terrain == "mountain":
+				draw_polyline(PackedVector2Array([center + Vector2(-3, 2), center + Vector2(0, -3), center + Vector2(3, 2)]), Color("#e3eff8"), 1.0, true)
+
 
 class Chart extends Control:
 	func _draw() -> void:
@@ -186,16 +270,60 @@ func _switch_page(hall: bool, archives := false) -> void:
 	_setup_panel.visible = not archives
 	_archives.visible = archives
 	_heading.text = "继续游戏  /  历史档案" if archives else "择族启封"
-	_hall.anchor_left = 0.14 if archives else 0.08
-	_hall.anchor_right = 1.0 - _hall.anchor_left
+	_layout_hall_width()
 	if _transition:
 		_transition.kill()
 	var page := _hall if hall else _menu
 	_hall.visible = hall
 	_menu.visible = not hall
+	if hall and not archives:
+		_schedule_opening_preview()
 	page.modulate.a = 0
 	_transition = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	_transition.tween_property(page,"modulate:a",1.0,0.32)
+
+func get_opening_ui_scale() -> float:
+	return _opening_ui_scale
+
+
+func _layout_hall_width() -> void:
+	if size.x < 1.0 or size.y < 1.0:
+		return
+	var logical_size := Vector2.ZERO
+	if _archives.visible:
+		# The archive page keeps its original fixed-size viewport.
+		_opening_ui_scale = 1.0
+		logical_size = Vector2(minf(size.x * 0.72, 1040.0), size.y)
+	else:
+		# Fit the complete form, not just its width. A large window gets uniformly
+		# larger typography, buttons and painted preview; a short window scrolls
+		# within the form instead of indefinitely shrinking its text.
+		var available := Vector2(size.x * 0.86, size.y - maxf(size.y - OPENING_REFERENCE_SIZE.y, 0.0) * 0.12)
+		_opening_ui_scale = maxf(1.0, minf(available.x / OPENING_REFERENCE_SIZE.x, available.y / OPENING_REFERENCE_SIZE.y))
+		logical_size = (available / _opening_ui_scale).min(OPENING_REFERENCE_SIZE)
+	# Use real integer sizes for type, spacing and controls. The global UI
+	# density still works, but this page doesn't add another drawing transform.
+	_apply_native_opening_layout()
+	_hall.size = (logical_size * _opening_ui_scale).round()
+	_hall.position = ((size - _hall.size) * 0.5).round()
+
+
+func _apply_native_opening_layout() -> void:
+	# Limit style/cache churn while someone drags the window edge.
+	var factor := maxf(1.0, floorf(_opening_ui_scale * 100.0 + 0.001) * 0.01)
+	var font_delta := IronTheme.get_font_size_delta()
+	if is_equal_approx(factor, _opening_layout_applied) and font_delta == _opening_font_delta:
+		return
+	_opening_layout_applied = factor
+	_opening_font_delta = font_delta
+	_hall.theme = OPENING_NATIVE_LAYOUT.theme_at(factor)
+	OPENING_NATIVE_LAYOUT.apply_tree(_hall, factor)
+
+
+func refresh_opening_fonts() -> void:
+	_opening_layout_applied = 0.0
+	_layout_hall_width()
+
 
 func show_menu() -> void:
 	_switch_page(false)
@@ -211,6 +339,8 @@ func _init() -> void:
 
 func _ready() -> void:
 	_build_ui()
+	_layout_hall_width()
+	resized.connect(_layout_hall_width)
 	_select_race("human")
 	set_saves(_saves)
 
@@ -293,7 +423,7 @@ func _build_ui() -> void:
 
 	_hall.hide()
 	var margin := _hall
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	margin.add_theme_constant_override("margin_left", 20)
 	margin.add_theme_constant_override("margin_right", 20)
 	margin.add_theme_constant_override("margin_top", 16)
@@ -329,18 +459,23 @@ func _build_ui() -> void:
 	bh.add_child(btn_ai)
 
 	_setup_panel.size_flags_vertical = SIZE_EXPAND_FILL
-	_setup_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 5, 1, 26, 22))
+	_setup_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 5, 1, 22, 14))
 	root.add_child(_setup_panel)
 
+	var setup_layout := VBoxContainer.new()
+	setup_layout.add_theme_constant_override("separation", 6)
+	_setup_panel.add_child(setup_layout)
 	var setup_scroll := ScrollContainer.new()
+	_setup_scroll = setup_scroll
+	setup_scroll.name = "OpeningSetupScroll"
 	setup_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	setup_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	setup_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_setup_panel.add_child(setup_scroll)
+	setup_layout.add_child(setup_scroll)
 
 	var setup_v := VBoxContainer.new()
 	setup_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	setup_v.add_theme_constant_override("separation", 17)
+	setup_v.add_theme_constant_override("separation", 9)
 	setup_scroll.add_child(setup_v)
 
 	var sh := HBoxContainer.new()
@@ -353,8 +488,8 @@ func _build_ui() -> void:
 	# 四大种族卡片网格
 	var race_grid := GridContainer.new()
 	race_grid.columns = 2
-	race_grid.add_theme_constant_override("h_separation", 18)
-	race_grid.add_theme_constant_override("v_separation", 16)
+	race_grid.add_theme_constant_override("h_separation", 12)
+	race_grid.add_theme_constant_override("v_separation", 8)
 	setup_v.add_child(race_grid)
 
 	for race_id in RACE_ORDER:
@@ -364,10 +499,9 @@ func _build_ui() -> void:
 		race_grid.add_child(card)
 
 	var history_panel := PanelContainer.new()
-	history_panel.add_theme_stylebox_override("panel",IronTheme.make_box(IronTheme.BG_PARCHMENT,IronTheme.BORDER_STRONG,2,1,16,12))
+	history_panel.add_theme_stylebox_override("panel",IronTheme.make_box(IronTheme.BG_PARCHMENT,IronTheme.BORDER_STRONG,2,1,12,8))
 	_history.add_theme_constant_override("line_spacing",5)
 	history_panel.add_child(_history)
-	setup_v.add_child(history_panel)
 	setup_v.add_child(IronTheme.make_label("领主敕书",16,IronTheme.BRONZE_BRIGHT,true))
 
 	# 表单输入网格
@@ -405,14 +539,23 @@ func _build_ui() -> void:
 	seed_row.add_theme_constant_override("separation", 4)
 	_seed_input = LineEdit.new()
 	_seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_seed_input.placeholder_text = "例如 195203"
+	_blank_seed = _roll_opening_seed()
+	_seed_input.placeholder_text = str(_blank_seed)
+	_seed_input.tooltip_text = "留空使用当前预览的随机种子。点随机可换一个；也可输入整数复现开局。"
+	_seed_input.text_changed.connect(func(_text: String) -> void: _schedule_opening_preview())
+	_seed_input.text_submitted.connect(func(_text: String) -> void: _refresh_opening_preview())
 	_seed_input.max_length = 12
 	seed_row.add_child(_seed_input)
 	var btn_rand := Button.new()
 	btn_rand.text = "随机"
 	IronTheme.style_button(btn_rand, "default", true)
 	btn_rand.pressed.connect(func() -> void:
-		_seed_input.text = str((Time.get_ticks_msec() * 1103515245 + 12345) & 0x7fffffff)
+		var previous := _selected_opening_seed()
+		_blank_seed = _roll_opening_seed()
+		if _blank_seed == previous:
+			_blank_seed = (_blank_seed % 2147483646) + 1
+		_seed_input.text = str(_blank_seed)
+		_schedule_opening_preview()
 	)
 	seed_row.add_child(btn_rand)
 	f3.add_child(seed_row)
@@ -422,7 +565,7 @@ func _build_ui() -> void:
 	var ws_row := HFlowContainer.new()
 	ws_row.add_theme_constant_override("h_separation", 8)
 	ws_row.add_theme_constant_override("v_separation", 6)
-	ws_row.add_child(IronTheme.make_label("世界规模（真随机地形与势力）", 12, IronTheme.INK_SECONDARY))
+	ws_row.add_child(IronTheme.make_label("世界规模（六边棋盘）", 12, IronTheme.INK_SECONDARY))
 	for ws_id_var in GameConstants.WORLD_SIZE_ORDER:
 		var ws_id := str(ws_id_var)
 		var ws_def: Dictionary = GameConstants.WORLD_SIZE_DEFS.get(ws_id, {})
@@ -435,7 +578,9 @@ func _build_ui() -> void:
 	_world_size_desc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	ws_row.add_child(_world_size_desc)
 	setup_v.add_child(ws_row)
+	_build_opening_card(setup_v)
 	_select_world_size(_selected_world_size)
+	setup_v.add_child(history_panel)
 
 	# 继承人配置行
 	var heir_row := HBoxContainer.new()
@@ -461,20 +606,23 @@ func _build_ui() -> void:
 	_tutorial_check.button_pressed = _tutorial_default
 	setup_v.add_child(_tutorial_check)
 
-	# 启程按钮栏
+	# 启程栏固定在滚动表单下方，仅在新游戏页显示。
+	setup_layout.add_child(HSeparator.new())
 	var launch_row := HBoxContainer.new()
 	launch_row.add_theme_constant_override("separation", 10)
-	var hint := IronTheme.make_label("起于庄园领主，历经地方领主、大公、国王直至加冕称帝，统御双大陆秩序", 12, IronTheme.INK_SECONDARY, false, true)
-	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	launch_row.add_child(hint)
+	_launch_hint = IronTheme.make_label("等待出生地预览…", 12, IronTheme.INK_SECONDARY, false, true)
+	_launch_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_launch_hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	launch_row.add_child(_launch_hint)
 
 	var btn_start := Button.new()
+	_start_button = btn_start
 	btn_start.text = "颁布建领敕令 · 1952年3月启程 ▶"
 	IronTheme.style_button(btn_start, "primary", false)
 	btn_start.custom_minimum_size = Vector2(240, 38)
 	btn_start.pressed.connect(_on_start_pressed)
 	launch_row.add_child(btn_start)
-	setup_v.add_child(launch_row)
+	setup_layout.add_child(launch_row)
 
 	_archives.size_flags_vertical = SIZE_EXPAND_FILL
 	_archives.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 5, 1, 24, 20))
@@ -533,7 +681,7 @@ func _make_race_card(race_id: String, lore: Dictionary) -> PanelContainer:
 	row.add_child(ribbon)
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation",7)
+	vb.add_theme_constant_override("separation",4)
 	vb.mouse_filter = MOUSE_FILTER_IGNORE
 	row.add_child(vb)
 	var head := HBoxContainer.new()
@@ -559,10 +707,12 @@ func _select_race(race_id: String) -> void:
 		var is_sel: bool = str(rid) == _selected_race
 		var bg := Color("#382c1e") if is_sel else Color("#202225")
 		var bd := IronTheme.BRONZE_BRIGHT if is_sel else IronTheme.BORDER_STRONG
-		var frame := IronTheme.make_box(bg,bd,3,2 if is_sel else 1,21,20)
+		var frame := IronTheme.make_box(bg,bd,3,2 if is_sel else 1,15,11)
 		frame.shadow_color = IronTheme.BRONZE_SUBTLE
 		frame.shadow_size = 5 if is_sel else 0
 		card.add_theme_stylebox_override("panel",frame)
+		if _opening_layout_applied > 0.0:
+			OPENING_NATIVE_LAYOUT.apply_one(card, _opening_layout_applied)
 
 	var lore: Dictionary = WorldLore.RACE_LORE.get(race_id, {})
 	_history.text = str(lore.get("summary",""))
@@ -575,9 +725,146 @@ func _select_race(race_id: String) -> void:
 	if not _heir_edited:
 		_heir_input.text = str(lore.get("defaultHeir", "埃德蒙"))
 	_heir_input.placeholder_text = str(lore.get("defaultHeir", "埃德蒙"))
+	_schedule_opening_preview()
+
+
+func _build_opening_card(parent: VBoxContainer) -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE_BORDER, 5, 1, 14, 10))
+	parent.add_child(panel)
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 16)
+	panel.add_child(columns)
+	var map_col := VBoxContainer.new()
+	map_col.add_theme_constant_override("separation", 4)
+	columns.add_child(map_col)
+	_opening_map = OpeningMap.new()
+	map_col.add_child(_opening_map)
+	var map_legend := IronTheme.make_label("金色 · 庄园  蓝色 · 海岸水域", 11, IronTheme.INK_SECONDARY)
+	map_col.add_child(map_legend)
+	map_col.add_child(IronTheme.make_label("暗格 · 尚未探索", 11, IronTheme.INK_MUTED))
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	body.add_theme_constant_override("separation", 8)
+	columns.add_child(body)
+	body.add_child(IronTheme.make_label("开局预览与势力规则", 15, IronTheme.BRONZE_BRIGHT, true))
+	_opening_preview = IronTheme.make_label("打开启封大厅以预览出生地。", 13, IronTheme.INK_PRIMARY, true, true)
+	body.add_child(_opening_preview)
+	var fields := HFlowContainer.new()
+	fields.add_theme_constant_override("h_separation", 16)
+	fields.add_theme_constant_override("v_separation", 8)
+	body.add_child(fields)
+
+	_ai_cap = SpinBox.new()
+	_ai_cap.min_value = 3
+	_ai_cap.step = 1
+	_ai_cap.update_on_text_changed = false
+	_ai_cap.tooltip_text = "限制初始 AI 势力数，不计玩家，也不限制后续叛乱产生的新势力。上限随世界规模变化。"
+	_ai_cap.value_changed.connect(func(_value: float) -> void:
+		if not _updating_cap:
+			_cap_changed = true
+		_schedule_opening_preview()
+	)
+	_add_opening_field(fields, "初始 AI 势力上限", _ai_cap)
+
+	_difficulty = OptionButton.new()
+	for label in DIFFICULTY_LABELS:
+		_difficulty.add_item(label)
+	_difficulty.select(1)
+	_difficulty.tooltip_text = "故事 80% · 标准 100% · 困难 125% · 严酷 150% · 极限 175%。只影响 AI 常规每月国库收入，不加成战斗。"
+	_difficulty.item_selected.connect(func(_index: int) -> void: _update_difficulty_note())
+	_add_opening_field(fields, "难度", _difficulty)
+
+	_difficulty_scaling = OptionButton.new()
+	for label in ["关闭 · 开局全额", "中期 · 第 61 月", "后期 · 第 121 月"]:
+		_difficulty_scaling.add_item(label)
+	_difficulty_scaling.select(0)
+	_difficulty_scaling.tooltip_text = "标准以上可用。由标准国库收入起步，逐月增长，第 61 或 121 回合达到所选难度的完整倍率。"
+	_difficulty_scaling.item_selected.connect(func(_index: int) -> void: _update_difficulty_note())
+	_add_opening_field(fields, "难度渐进", _difficulty_scaling)
+	_difficulty_note = IronTheme.make_label("", 11, IronTheme.INK_MUTED, false, true)
+	body.add_child(_difficulty_note)
+	_update_difficulty_note()
+
+	_preview_timer = Timer.new()
+	_preview_timer.one_shot = true
+	_preview_timer.wait_time = 0.35
+	_preview_timer.timeout.connect(_refresh_opening_preview)
+	add_child(_preview_timer)
+
+
+func _add_opening_field(parent: HFlowContainer, label: String, input: Control) -> void:
+	var col := VBoxContainer.new()
+	col.custom_minimum_size.x = 135
+	col.add_child(IronTheme.make_label(label, 12, IronTheme.INK_SECONDARY))
+	col.add_child(input)
+	parent.add_child(col)
+
+
+func _update_difficulty_note() -> void:
+	var level := _difficulty.selected
+	_difficulty_scaling.disabled = level <= 1
+	var progress := ""
+	if level > 1 and _difficulty_scaling.selected > 0:
+		progress = "，从 100% 起步，第 " + str(61 if _difficulty_scaling.selected == 1 else 121) + " 月达到全额"
+	_difficulty_note.text = "AI 常规月收入：标准档的 " + str(DIFFICULTY_RATES[level]) + "%" + progress + "。不改变战斗数值。"
+
+
+func _roll_opening_seed() -> int:
+	return maxi(1, (int(Time.get_unix_time_from_system()) ^ int(Time.get_ticks_usec())) & 0x7fffffff)
+
+
+func _selected_opening_seed() -> int:
+	var input := _seed_input.text.strip_edges()
+	return _blank_seed if input.is_empty() else (int(input) & 0x7fffffff if input.is_valid_int() else 0)
+
+
+func _schedule_opening_preview() -> void:
+	if _preview_timer == null or not _hall.visible or not _setup_panel.visible:
+		return
+	_opening_map.show_preview({})
+	_set_opening_preview_text("正在准备出生预览…")
+	if _start_button != null:
+		_start_button.disabled = true
+	_preview_timer.start()
+
+
+func _refresh_opening_preview() -> void:
+	_preview_timer.stop()
+	var config := _opening_config()
+	if int(config.seed) <= 0:
+		_opening_map.show_preview({})
+		_set_opening_preview_text("种子无效：请输入可用整数，或点「随机」。")
+		_start_button.disabled = true
+		return
+	var preview: Dictionary = TurnEngine.preview_start(config)
+	if preview.is_empty():
+		_opening_map.show_preview({})
+		_set_opening_preview_text("未生成出生预览，请更换种子再试。")
+		_start_button.disabled = true
+		return
+	_opening_map.show_preview(preview)
+	var place := "岛屿" if bool(preview.get("island", false)) else ("大陆沿海" if bool(preview.get("coastal", false)) else "大陆内陆")
+	var terrain_id := str(preview.get("terrain", ""))
+	var terrain := str(WorldLore.TERRAIN_LABELS.get(terrain_id, terrain_id))
+	_set_opening_preview_text("%s · %s  |  种子 %d  |  %d 个初始 AI 势力" % [place, terrain, int(config.seed), int(preview.get("factionCount", config.aiFactionCap))])
+	_opening_preview.tooltip_text = "出生地由地图生成器决定；当前生成规则从大陆选址，不提供强制岛屿开局。"
+	_start_button.disabled = false
+
+
+func _set_opening_preview_text(value: String) -> void:
+	_opening_preview.text = value
+	if _launch_hint != null:
+		_launch_hint.text = value
 
 
 func _on_start_pressed() -> void:
+	if not _start_button.disabled:
+		start_game_requested.emit(_opening_config())
+
+
+func _opening_config() -> Dictionary:
 	var lore: Dictionary = WorldLore.RACE_LORE.get(_selected_race, {})
 	var manor := _manor_input.text.strip_edges()
 	if manor.is_empty():
@@ -590,25 +877,19 @@ func _on_start_pressed() -> void:
 	if reg_heir and heir.is_empty():
 		heir = str(lore.get("defaultHeir", "埃德蒙"))
 
-	var seed_text := _seed_input.text.strip_edges()
-	var seed_val := 0
-	if not seed_text.is_empty() and seed_text.is_valid_int():
-		seed_val = int(seed_text) & 0x7fffffff
-	else:
-		seed_val = (int(Time.get_unix_time_from_system()) ^ int(Time.get_ticks_usec())) & 0x7fffffff
-	if seed_val <= 0:
-		seed_val = 195203
-
-	start_game_requested.emit({
+	return {
 		"race": _selected_race,
 		"worldSize": _selected_world_size,
 		"manorName": manor,
 		"lordName": lord,
 		"registerHeir": reg_heir,
 		"heirName": heir if reg_heir else "",
-		"seed": seed_val,
+		"seed": _selected_opening_seed(),
+		"aiFactionCap": int(_ai_cap.value),
+		"difficulty": DIFFICULTY_IDS[_difficulty.selected],
+		"difficultyScaling": SCALING_IDS[_difficulty_scaling.selected] if _difficulty.selected > 1 else "none",
 		"enableTutorial": _tutorial_check.button_pressed if _tutorial_check != null else _tutorial_default,
-	})
+	}
 
 
 func _select_world_size(ws_id: String) -> void:
@@ -618,9 +899,18 @@ func _select_world_size(ws_id: String) -> void:
 	for k in _world_size_buttons.keys():
 		var btn: Button = _world_size_buttons[k]
 		IronTheme.style_button(btn, "selected" if str(k) == ws_id else "default", true)
+		if _opening_layout_applied > 0.0:
+			OPENING_NATIVE_LAYOUT.apply_one(btn, _opening_layout_applied)
 	if _world_size_desc != null:
 		var ws_def: Dictionary = GameConstants.WORLD_SIZE_DEFS.get(ws_id, {})
 		_world_size_desc.text = str(ws_def.get("desc", ""))
+		if _ai_cap != null:
+			_updating_cap = true
+			var previous := _ai_cap.value
+			_ai_cap.max_value = float(ws_def.get("factions", 8))
+			_ai_cap.value = clampf(previous, _ai_cap.min_value, _ai_cap.max_value) if _cap_changed else _ai_cap.max_value
+			_updating_cap = false
+	_schedule_opening_preview()
 
 
 func set_tutorial_default(enabled: bool) -> void:

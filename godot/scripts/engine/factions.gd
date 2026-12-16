@@ -7,6 +7,7 @@ const M = preload("military.gd")
 const E = preload("economy.gd")
 const TR = preload("territory.gd")
 const W = preload("war.gd")
+const DIFFICULTY = preload("game_difficulty.gd")
 
 static func create_initial_factions(faction_capitals: Dictionary, player_race: String = "human") -> Array:
 	var factions = []
@@ -845,13 +846,17 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 	var graph = _neighbors(s.hexes)
 	var index := TR.hex_index(s)
 	var alchemy = E.calculate_district_bonuses(s).alchemy > 0
+	var income_multiplier := DIFFICULTY.treasury_multiplier(s.get("difficulty"), s.get("difficultyScaling"), int(s.turn))
 	for f in s.factions:
 		if not f.alive: continue
 		var count = 0
 		for h in s.hexes:
 			if h.ownerId == f.id and h.get("occupierId", null) == null: count += 1
 		if not count and not s.hexes.any(func(h): return h.ownerId == f.id): continue
-		f.treasury += 12+count*4
+		var treasury_income: int = 12 + count * 4
+		if not bool(f.isVassalOfPlayer) and income_multiplier != 1.0:
+			treasury_income = roundi(float(treasury_income) * income_multiplier)
+		f.treasury += treasury_income
 		if s.empire.activeDecree == "mercantile_charter": f.opinion += 1
 		var extortion_tax := str((s.get("taxPolicy", {}) as Dictionary).get("level", "normal")) == "extortion"
 		if f.isVassalOfPlayer and (s.empire.activeDecree == "vassal_levy" or extortion_tax):

@@ -17,7 +17,7 @@ const BG_SCRIM := Color(0.035, 0.031, 0.027, 0.80)
 const INK_PRIMARY := Color("#efe6d5")
 const INK_BODY := Color("#e8dfd0")
 const INK_SECONDARY := Color("#a99d8b")
-const INK_MUTED := Color("#7b7163")
+const INK_MUTED := Color("#898074")
 const INK_INVERSE := Color("#141311")
 
 const BRONZE := Color("#c89b54")

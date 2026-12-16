@@ -171,12 +171,13 @@ func hide_ending() -> void:
 
 
 func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary, user_settings: Dictionary = {}, ai_security_meta: Dictionary = {}) -> void:
+	_map_key_capture = ""
 	_settings_open = true
 	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
 	if _settings_game != null:
-		_settings_tab = initial_tab if initial_tab in ["saves", "display", "ai"] else "saves"
+		_settings_tab = initial_tab if initial_tab in ["saves", "display", "shortcuts", "ai"] else "saves"
 	else:
-		_settings_tab = initial_tab if initial_tab in ["display", "ai"] else "display"
+		_settings_tab = initial_tab if initial_tab in ["display", "shortcuts", "ai"] else "display"
 	_saves = saves
 	_ai_draft = ai_config.duplicate(true)
 	_ai_security_meta = ai_security_meta.duplicate(true)
@@ -214,6 +215,7 @@ func set_ai_test_result(ok: bool, message: String) -> void:
 
 func hide_settings() -> void:
 	var was_open := _settings_open
+	_map_key_capture = ""
 	_settings_open = false
 	_ai_testing = false
 	if was_open and not _user_settings_saved.is_empty():
@@ -555,6 +557,7 @@ func _battle_detail_block(title: String, lines: Array) -> VBoxContainer:
 
 # ── SettingsModal ────────────────────────────────────────────────────────────
 func _build_settings_modal() -> void:
+	_map_key_capture = ""
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 10)
 	_host_box.add_child(root)
@@ -597,6 +600,16 @@ func _build_settings_modal() -> void:
 	)
 	tabs.add_child(b_disp)
 
+	var b_keys := Button.new()
+	b_keys.name = "ShortcutSettingsTab"
+	b_keys.text = "按键"
+	IronTheme.style_button(b_keys, "primary" if _settings_tab == "shortcuts" else "default", false)
+	b_keys.pressed.connect(func() -> void:
+		_settings_tab = "shortcuts"
+		_render_active.call_deferred()
+	)
+	tabs.add_child(b_keys)
+
 	var b_ai := Button.new()
 	b_ai.text = "外部 AI 史官接口"
 	IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
@@ -623,9 +636,131 @@ func _build_settings_modal() -> void:
 		_build_saves_tab(body)
 	elif _settings_tab == "display":
 		_build_display_audio_tab(body)
+	elif _settings_tab == "shortcuts":
+		_build_shortcuts_tab(body)
 	else:
 		_build_ai_tab(body)
 
+
+const MAP_SHORTCUT_ACTIONS := {
+	"mapZoomIn": "放大地图",
+	"mapZoomOut": "缩小地图",
+	"mapResetView": "复位地图",
+	"mapNextLegion": "下一待命军团",
+}
+var _map_key_capture := ""
+var _map_swallowed_key := 0
+var _map_shortcut_buttons: Dictionary = {}
+var _map_shortcut_status: Label
+
+
+func _build_shortcuts_tab(body: VBoxContainer) -> void:
+	_map_shortcut_buttons.clear()
+	body.add_child(IronTheme.make_label("自定义按键", 16, IronTheme.BRONZE_BRIGHT, true))
+	body.add_child(IronTheme.make_label("点击右侧键位，再按一个键。Esc 取消，重复键位会互换。滚轮缩放仍然可用。", 12, IronTheme.INK_SECONDARY, false, true))
+	for action: String in MAP_SHORTCUT_ACTIONS:
+		var row := HBoxContainer.new()
+		var title := IronTheme.make_label(MAP_SHORTCUT_ACTIONS[action], 13, IronTheme.INK_PRIMARY)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(title)
+		var key_button := Button.new()
+		key_button.name = "Shortcut_" + action
+		key_button.custom_minimum_size.x = 120.0
+		key_button.tooltip_text = "点击后按下想绑定的键"
+		IronTheme.style_button(key_button, "default", true)
+		key_button.pressed.connect(_begin_map_key_capture.bind(action))
+		row.add_child(key_button)
+		body.add_child(row)
+		_map_shortcut_buttons[action] = key_button
+
+	_map_shortcut_status = IronTheme.make_label("", 12, IronTheme.INK_SECONDARY, false, true)
+	_map_shortcut_status.name = "MapShortcutStatus"
+	body.add_child(_map_shortcut_status)
+	_update_map_shortcut_buttons()
+
+	var actions := HBoxContainer.new()
+	var reset := Button.new()
+	reset.name = "ResetMapShortcuts"
+	reset.text = "恢复默认按键"
+	IronTheme.style_button(reset, "ghost", false)
+	reset.pressed.connect(func() -> void:
+		_map_key_capture = ""
+		_user_settings_draft["mapShortcuts"] = UserSettings.default_map_shortcuts()
+		_update_map_shortcut_buttons("已恢复默认按键。应用并保存后生效。")
+	)
+	actions.add_child(reset)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(spacer)
+	var save := Button.new()
+	save.name = "SaveMapShortcuts"
+	save.text = "应用并保存"
+	IronTheme.style_button(save, "primary", false)
+	save.pressed.connect(func() -> void:
+		_map_key_capture = ""
+		_user_settings_saved = UserSettings.sanitize_settings(_user_settings_draft)
+		_user_settings_draft = _user_settings_saved.duplicate(true)
+		_update_map_shortcut_buttons()
+		user_settings_saved.emit(_user_settings_saved.duplicate(true))
+	)
+	actions.add_child(save)
+	body.add_child(actions)
+
+
+func _begin_map_key_capture(action: String) -> void:
+	_map_key_capture = action
+	_update_map_shortcut_buttons("按下要绑定的键，或按 Esc 取消。")
+
+
+func _update_map_shortcut_buttons(message := "") -> void:
+	var bindings := UserSettings.sanitize_map_shortcuts(_user_settings_draft.get("mapShortcuts"))
+	for action: String in _map_shortcut_buttons:
+		var button: Button = _map_shortcut_buttons[action]
+		button.text = "等待按键…" if action == _map_key_capture else UserSettings.map_shortcut_label(int(bindings[action]))
+	if is_instance_valid(_map_shortcut_status):
+		_map_shortcut_status.text = message
+
+
+func _handle_map_key_capture(event: InputEventKey) -> bool:
+	var code := int(event.keycode)
+	if _map_swallowed_key != 0 and code == _map_swallowed_key:
+		if not event.pressed:
+			_map_swallowed_key = 0
+		elif not event.echo:
+			# Focus changes can discard the previous release event.
+			_map_swallowed_key = 0
+		if not event.pressed or event.echo:
+			return true
+	if not _settings_open or _settings_tab != "shortcuts" or _map_key_capture.is_empty() or _mods_open or _end_month_open:
+		return false
+	if not event.pressed or event.echo:
+		return true
+	if code == KEY_ESCAPE:
+		_map_swallowed_key = code
+		_map_key_capture = ""
+		_update_map_shortcut_buttons("已取消，键位未修改。")
+		return true
+	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed or event.shift_pressed or not UserSettings.is_bindable_map_key(code):
+		_update_map_shortcut_buttons("请选择一个不带组合键的可用按键，或按 Esc 取消。")
+		return true
+	var bindings := UserSettings.sanitize_map_shortcuts(_user_settings_draft.get("mapShortcuts"))
+	var action := _map_key_capture
+	var old_key := int(bindings[action])
+	var message := "键位已修改。应用并保存后生效。"
+	if old_key == code:
+		message = "键位未修改。"
+	else:
+		for other: String in bindings:
+			if other != action and int(bindings[other]) == code:
+				bindings[other] = old_key
+				message = "已与「%s」互换按键。应用并保存后生效。" % MAP_SHORTCUT_ACTIONS[other]
+				break
+		bindings[action] = code
+		_user_settings_draft["mapShortcuts"] = bindings
+	_map_key_capture = ""
+	_map_swallowed_key = code
+	_update_map_shortcut_buttons(message)
+	return true
 
 func _build_saves_tab(body: VBoxContainer) -> void:
 	var summary_by_slot: Dictionary = {}
@@ -882,6 +1017,7 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 	wm_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wm_col.add_child(IronTheme.make_label("显示模式", 12, IronTheme.INK_SECONDARY))
 	var wm_opt := OptionButton.new()
+	wm_opt.name = "DisplayWindowMode"
 	var cur_wm := str(_user_settings_draft.get("windowMode", "windowed"))
 	for i in range(UserSettings.WINDOW_MODES.size()):
 		var mode_k: String = UserSettings.WINDOW_MODES[i]
@@ -896,10 +1032,12 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 	res_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	res_col.add_child(IronTheme.make_label("窗口分辨率（仅窗口模式生效）", 12, IronTheme.INK_SECONDARY))
 	var res_opt := OptionButton.new()
+	res_opt.name = "DisplayResolution"
 	var cur_res := str(_user_settings_draft.get("resolution", "1360x860"))
 	for i in range(UserSettings.RESOLUTIONS.size()):
 		var r_str: String = UserSettings.RESOLUTIONS[i]
-		res_opt.add_item(r_str.replace("x", " × "), i)
+		var suffix := "（2K/QHD）" if r_str == "2560x1440" else ("（4K/UHD）" if r_str == "3840x2160" else "")
+		res_opt.add_item(r_str.replace("x", " × ") + suffix, i)
 		if r_str == cur_res:
 			res_opt.select(i)
 	res_opt.disabled = cur_wm != "windowed"
@@ -919,14 +1057,21 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 	scale_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scale_col.add_child(IronTheme.make_label("界面整体缩放", 12, IronTheme.INK_SECONDARY))
 	var scale_opt := OptionButton.new()
+	scale_opt.name = "DisplayUIScale"
+	scale_opt.add_item("自动（随窗口分辨率）", 0)
+	var auto_scale := bool(_user_settings_draft.get("autoUiScale", UserSettings.default_settings().get("autoUiScale", false)))
 	var cur_scale := float(_user_settings_draft.get("uiScale", 1.0))
 	for i in range(UserSettings.UI_SCALES.size()):
 		var sc: float = UserSettings.UI_SCALES[i]
-		scale_opt.add_item("%d%%" % int(round(sc * 100.0)), i)
-		if absf(sc - cur_scale) < 0.02:
-			scale_opt.select(i)
+		scale_opt.add_item("%d%%" % int(round(sc * 100.0)), i + 1)
+		if not auto_scale and absf(sc - cur_scale) < 0.02:
+			scale_opt.select(i + 1)
+	if auto_scale:
+		scale_opt.select(0)
 	scale_opt.item_selected.connect(func(idx: int) -> void:
-		_user_settings_draft["uiScale"] = UserSettings.UI_SCALES[idx]
+		_user_settings_draft["autoUiScale"] = idx == 0
+		if idx > 0:
+			_user_settings_draft["uiScale"] = UserSettings.UI_SCALES[idx - 1]
 	)
 	scale_col.add_child(scale_opt)
 	grid.add_child(scale_col)
@@ -947,6 +1092,19 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 	)
 	font_col.add_child(font_opt)
 	grid.add_child(font_col)
+
+	var display_status := IronTheme.make_label("", 12, IronTheme.INK_SECONDARY, false, true)
+	display_status.name = "DisplayRenderStatus"
+	disp_body.add_child(display_status)
+	var display_window := get_window()
+	var refresh_display_status := _refresh_display_status.bind(display_status)
+	refresh_display_status.call()
+	display_window.size_changed.connect(refresh_display_status)
+	display_status.tree_exiting.connect(func() -> void:
+		if is_instance_valid(display_window) and display_window.size_changed.is_connected(refresh_display_status):
+			display_window.size_changed.disconnect(refresh_display_status)
+	)
+	disp_body.add_child(IronTheme.make_label("无边框与独占全屏跟随系统的显示分辨率。窗口较小时会限制界面放大，避免内容被裁切。", 11, IronTheme.INK_SECONDARY, false, true))
 
 	# 音频与音量区
 	var aud_sec := IronTheme.make_section("音频与音量控制")
@@ -1026,18 +1184,27 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 	act_row.add_child(sp_act)
 
 	var btn_apply := Button.new()
+	btn_apply.name = "ApplyDisplaySettings"
 	btn_apply.text = "应用并保存"
 	IronTheme.style_button(btn_apply, "primary", false)
 	btn_apply.pressed.connect(func() -> void:
 		_user_settings_saved = UserSettings.sanitize_settings(_user_settings_draft)
 		_user_settings_draft = _user_settings_saved.duplicate(true)
 		user_settings_saved.emit(_user_settings_saved.duplicate(true))
+		refresh_display_status.call_deferred()
 	)
 	act_row.add_child(btn_apply)
 	body.add_child(act_row)
 
 
 # ── EndingModal ──────────────────────────────────────────────────────────────
+func _refresh_display_status(caption: Label) -> void:
+	if not is_instance_valid(caption) or not is_inside_tree():
+		return
+	var window := get_window()
+	caption.text = "当前画面：%d × %d  ·  实际界面缩放：%d%%" % [window.size.x, window.size.y, roundi(window.content_scale_factor * 100.0)]
+
+
 func _build_ending_modal(state: Dictionary) -> void:
 	var ending_var: Variant = state.get("ending", null)
 	if typeof(ending_var) != TYPE_DICTIONARY:
@@ -1157,6 +1324,9 @@ func _make_end_stat(title: String, val: String) -> PanelContainer:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and _handle_map_key_capture(event as InputEventKey):
+		get_viewport().set_input_as_handled()
+		return
 	if (_mods_open or _settings_open or _end_month_open) and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		if _mods_open:

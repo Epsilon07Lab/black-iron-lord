@@ -22,6 +22,7 @@ config/icon="res://icon.svg"
 window/size/viewport_width=1360
 window/size/viewport_height=860
 window/stretch/mode="disabled"
+window/dpi/allow_hidpi=true
 
 [rendering]
 

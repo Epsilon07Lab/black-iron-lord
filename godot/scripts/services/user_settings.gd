@@ -9,8 +9,9 @@ extends RefCounted
 
 const CONFIG_PATH := "user://user_settings.json"
 const WINDOW_MODES: Array[String] = ["windowed", "borderless", "fullscreen"]
-const RESOLUTIONS: Array[String] = ["1280x720", "1360x860", "1600x900", "1920x1080"]
-const UI_SCALES: Array[float] = [0.9, 1.0, 1.1, 1.25]
+const RESOLUTIONS: Array[String] = ["1280x720", "1360x860", "1600x900", "1920x1080", "2560x1440", "3840x2160"]
+const UI_SCALES: Array[float] = [0.9, 1.0, 1.1, 1.25, 1.5]
+const MIN_UI_LAYOUT_PX := Vector2(960.0, 600.0)
 const FONT_SIZES: Array[String] = ["small", "normal", "large"]
 
 const WINDOW_MODE_LABELS: Dictionary = {
@@ -26,17 +27,112 @@ const FONT_SIZE_LABELS: Dictionary = {
 }
 
 
+const SIDEBAR_RIGHT_MODES: Array[String] = ["auto", "show", "hide"]
+
+
+static func default_sidebars() -> Dictionary:
+	return {
+		"leftVisible": true,
+		"rightMode": "auto",
+		"leftAdvice": true,
+		"leftSummary": true,
+		"leftCompact": false,
+		"rightDetails": true,
+		"rightArmies": true,
+		"rightIntel": true,
+		"rightChronicle": true,
+		"rightCompact": false,
+	}
+
+
+static func sanitize_sidebars(raw: Variant) -> Dictionary:
+	var out := default_sidebars()
+	if not raw is Dictionary:
+		return out
+	var src: Dictionary = raw
+	var right_mode: Variant = src.get("rightMode")
+	if right_mode is String and SIDEBAR_RIGHT_MODES.has(right_mode):
+		out["rightMode"] = right_mode
+	for key in out:
+		if key == "rightMode":
+			continue
+		var value: Variant = src.get(key)
+		if value is bool:
+			out[key] = value
+	return out
+
+
+static func default_map_shortcuts() -> Dictionary:
+	return {
+		"mapZoomIn": KEY_PAGEUP,
+		"mapZoomOut": KEY_PAGEDOWN,
+		"mapResetView": KEY_HOME,
+		"mapNextLegion": KEY_TAB,
+	}
+
+
+static func is_bindable_map_key(code: int) -> bool:
+	if code <= 0 or code > KEY_UNKNOWN:
+		return false
+	# Escape remains the universal cancel key. Modifiers alone are not commands.
+	if code in [KEY_UNKNOWN, KEY_ESCAPE, KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK, KEY_NUMLOCK, KEY_SCROLLLOCK, KEY_PRINT, KEY_MENU]:
+		return false
+	return not OS.get_keycode_string(code as Key).is_empty()
+
+
+static func map_shortcut_label(code: int) -> String:
+	match code:
+		KEY_PAGEUP: return "PgUp"
+		KEY_PAGEDOWN: return "PgDn"
+		KEY_HOME: return "Home"
+		KEY_TAB: return "Tab"
+	return OS.get_keycode_string(code as Key)
+
+
+static func sanitize_map_shortcuts(raw: Variant) -> Dictionary:
+	var defaults := default_map_shortcuts()
+	if not raw is Dictionary:
+		return defaults
+	var source: Dictionary = raw
+	var chosen := {}
+	var used := {}
+	for action: String in defaults:
+		var candidate: Variant = source.get(action)
+		if not (candidate is int or candidate is float):
+			continue
+		if not is_finite(float(candidate)) or float(candidate) != floorf(float(candidate)) or not is_bindable_map_key(int(candidate)) or used.has(int(candidate)):
+			continue
+		chosen[action] = int(candidate)
+		used[int(candidate)] = true
+	for action: String in defaults:
+		if chosen.has(action):
+			continue
+		var fallback := int(defaults[action])
+		if used.has(fallback):
+			for alternate: int in defaults.values():
+				if not used.has(alternate):
+					fallback = alternate
+					break
+		chosen[action] = fallback
+		used[fallback] = true
+	return chosen
+
+
+
 static func default_settings() -> Dictionary:
 	return {
 		"windowMode": "windowed",
 		"resolution": "1360x860",
 		"uiScale": 1.0,
+		"autoUiScale": true,
 		"fontSize": "normal",
 		"masterVolume": 0.85,
 		"bgmVolume": 0.65,
 		"ambientVolume": 0.55,
 		"sfxVolume": 0.80,
 		"muted": false,
+		"sidebars": default_sidebars(),
+		"mapShortcuts": default_map_shortcuts(),
 	}
 
 
@@ -54,7 +150,13 @@ static func sanitize_settings(raw: Variant) -> Dictionary:
 	if RESOLUTIONS.has(res_str):
 		out["resolution"] = res_str
 
-	var raw_scale := float(src.get("uiScale", out["uiScale"]))
+	var preferred_scale: Variant = src.get("uiScale")
+	var raw_scale := 1.0
+	if (preferred_scale is float or preferred_scale is int) and is_finite(float(preferred_scale)):
+		raw_scale = float(preferred_scale)
+	var automatic: Variant = src.get("autoUiScale")
+	# Older settings only stored a number, so show and honor it as a manual pick.
+	out["autoUiScale"] = bool(automatic) if automatic is bool else not src.has("uiScale")
 	var best_scale := float(out["uiScale"])
 	var best_diff := 999.0
 	for s in UI_SCALES:
@@ -75,6 +177,8 @@ static func sanitize_settings(raw: Variant) -> Dictionary:
 		out[k] = clampf(v, 0.0, 1.0)
 
 	out["muted"] = bool(src.get("muted", out["muted"]))
+	out["sidebars"] = sanitize_sidebars(src.get("sidebars"))
+	out["mapShortcuts"] = sanitize_map_shortcuts(src.get("mapShortcuts"))
 	return out
 
 
@@ -127,13 +231,41 @@ static func parse_resolution(res_str: String) -> Vector2i:
 	return Vector2i(w, h)
 
 
+static func preferred_auto_ui_scale(pixel_size: Vector2i) -> float:
+	# Rendering stays native. These steps change layout density only, and apply
+	# to the actual window rather than the screen behind it.
+	var relative := minf(float(pixel_size.x) / 1920.0, float(pixel_size.y) / 1080.0)
+	if relative >= 1.80:
+		return 1.50
+	if relative >= 1.21:
+		return 1.25
+	if relative >= 1.10:
+		return 1.10
+	return 1.00
+
+
+static func effective_ui_scale(settings: Dictionary, pixel_size: Vector2i) -> float:
+	var wanted := preferred_auto_ui_scale(pixel_size) if bool(settings.get("autoUiScale", false)) else float(settings.get("uiScale", 1.0))
+	if pixel_size.x < 1 or pixel_size.y < 1:
+		return clampf(wanted, 0.9, 1.5)
+	var fit := minf(float(pixel_size.x) / MIN_UI_LAYOUT_PX.x, float(pixel_size.y) / MIN_UI_LAYOUT_PX.y)
+	var limit := maxf(0.9, floorf(fit * 20.0 + 0.001) / 20.0)
+	return clampf(minf(wanted, limit), 0.9, 1.5)
+
+
+static func apply_display_scale(window: Window, settings: Dictionary) -> void:
+	if window == null or DisplayServer.get_name() == "headless":
+		return
+	var next := effective_ui_scale(settings, window.size)
+	if not is_equal_approx(window.content_scale_factor, next):
+		window.content_scale_factor = next
+
+
 static func apply_display_settings(window: Window, settings: Dictionary) -> void:
 	if window == null or DisplayServer.get_name() == "headless":
 		return
 	var clean := sanitize_settings(settings)
 	var wm := str(clean["windowMode"])
-	var scale := clampf(float(clean["uiScale"]), 0.85, 1.35)
-	window.content_scale_factor = scale
 
 	match wm:
 		"fullscreen":
@@ -158,3 +290,4 @@ static func apply_display_settings(window: Window, settings: Dictionary) -> void
 			else:
 				window.min_size = Vector2i(980, 620)
 				window.size = target
+	apply_display_scale(window, clean)

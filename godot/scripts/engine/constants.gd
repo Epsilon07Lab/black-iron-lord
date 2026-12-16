@@ -36,10 +36,10 @@ const AIRSHIP_SIEGE_BREAK_MAX: float = 0.35
 
 const WORLD_SIZE_ORDER: Array = ["small", "medium", "large", "huge"]
 const WORLD_SIZE_DEFS: Dictionary = {
-	"small":  {"id": "small",  "name": "小型", "cols": 22, "rows": 24, "factions": 6,  "islands": 1, "desc": "22×24 · 6 势力 · 紧凑快节奏"},
-	"medium": {"id": "medium", "name": "中型", "cols": 30, "rows": 34, "factions": 8,  "islands": 2, "desc": "30×34 · 8 势力 · 标准均衡格局"},
-	"large":  {"id": "large",  "name": "大型", "cols": 38, "rows": 42, "factions": 10, "islands": 2, "desc": "38×42 · 10 势力 · 完整双陆列强"},
-	"huge":   {"id": "huge",   "name": "超大", "cols": 46, "rows": 50, "factions": 12, "islands": 3, "desc": "46×50 · 12 势力 · 史诗广袤疆域"},
+	"small":  {"id": "small",  "name": "小型", "cols": 27, "rows": 27, "radius": 13, "tileCount": 547, "factions": 6,  "islands": 1, "desc": "547 格 · 最多 6 势力 · 紧凑快节奏"},
+	"medium": {"id": "medium", "name": "中型", "cols": 37, "rows": 37, "radius": 18, "tileCount": 1027, "factions": 8,  "islands": 2, "desc": "1027 格 · 最多 8 势力 · 标准均衡格局"},
+	"large":  {"id": "large",  "name": "大型", "cols": 47, "rows": 47, "radius": 23, "tileCount": 1657, "factions": 10, "islands": 2, "desc": "1657 格 · 最多 10 势力 · 完整双陆列强"},
+	"huge":   {"id": "huge",   "name": "超大", "cols": 55, "rows": 55, "radius": 27, "tileCount": 2269, "factions": 12, "islands": 3, "desc": "2269 格 · 最多 12 势力 · 史诗广袤疆域"},
 }
 
 const STAGE_ORDER: Array = [

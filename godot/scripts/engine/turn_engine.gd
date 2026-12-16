@@ -218,6 +218,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 		"market":C.default_market(),
 		"autoTrades":{},
 		"stocks":C.default_stocks(),
+		"exchange":C.default_exchange(),
 		"companies":[],
 		"taxPolicy":C.default_tax_policy(),
 		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
@@ -345,6 +346,33 @@ static func _officer_error(s,id):
 
 static func _capacity(l, s):
 	return M.get_legion_capacity(l, s)
+
+static func _clean_holders(raw: Variant) -> Dictionary:
+	var out := {}
+	if raw is Dictionary:
+		for fid in (raw as Dictionary).keys():
+			var v := int((raw as Dictionary)[fid])
+			if v > 0:
+				out[str(fid)] = mini(v, C.FOREIGN_STAKE_MAX)
+	return out
+
+static func _trim_foreign_holders(co: Dictionary) -> void:
+	# 公众持股缩减后，外资持股不得超过公众持股：从持股最多的势力起按 5% 递减
+	var fh: Dictionary = co.get("foreignHolders", {}) if co.get("foreignHolders", {}) is Dictionary else {}
+	var total := 0
+	for v in fh.values():
+		total += int(v)
+	while total > int(co.get("publicPct", 0)) and not fh.is_empty():
+		var top := ""
+		for fid in fh.keys():
+			if top == "" or int(fh[fid]) > int(fh[top]):
+				top = str(fid)
+		var cut := mini(int(fh[top]), mini(C.FOREIGN_STAKE_STEP, total - int(co.get("publicPct", 0))))
+		fh[top] = int(fh[top]) - cut
+		total -= cut
+		if int(fh[top]) <= 0:
+			fh.erase(top)
+	co["foreignHolders"] = fh
 
 static func _count(n):
 	return (n is int or n is float) and is_finite(n) and n>=0 and n<=9007199254740991 and int(n)==n
@@ -1205,41 +1233,77 @@ static func _act(s,a):
 			var mode := str(a.get("mode", ""))
 			if not C.STOCK_DEFS.has(sid) or not _count(a.get("shares")) or int(a.shares) <= 0:
 				return _error("股票或股数无效")
-			var sh := int(a.shares)
-			if not (s.get("stocks") is Dictionary):
-				s["stocks"] = C.default_stocks()
-			var st: Dictionary = s.stocks.get(sid, C.default_stocks()[sid])
-			var cur_sh := int(st.get("shares", 0))
-			if mode == "buy":
-				if cur_sh + sh > C.STOCK_MAX_SHARES:
-					return _error("单只股票最多持有 %d 股" % C.STOCK_MAX_SHARES)
-			elif mode == "sell":
-				if cur_sh < sh:
-					return _error("持有股数不足")
-			else:
+			if not (mode in ["buy", "sell"]):
 				return _error("交易方式无效")
-			var q := E.quote_stock_trade(s, sid, mode, sh)
-			if not bool(q.get("ok", false)):
-				return _error("交易报价失败")
+			var sh := int(a.shares)
+			var r := E.apply_stock_trade(s, sid, mode, sh)
+			if not bool(r.ok):
+				return _error(str(r.error))
+			var q: Dictionary = r.quote
+			# 记录本月手动成交，月末核查是否与本人推出的行业举措构成内幕交易
+			var ex := E.get_exchange(s)
+			var mt: Dictionary = ex.get("monthTrades", {}) if ex.get("monthTrades", {}) is Dictionary else {}
+			mt[sid] = int(mt.get(sid, 0)) + (sh if mode == "buy" else -sh)
+			ex["monthTrades"] = mt
 			var sdef: Dictionary = C.STOCK_DEFS[sid]
 			if mode == "buy":
-				if not _pay(s, {"gold": int(q.netGold)}):
-					return _error("国库金币不足")
-				var total_cost := cur_sh * int(st.get("avgCost", 0)) + int(q.netGold)
-				var next_sh := cur_sh + sh
-				st["shares"] = next_sh
-				st["avgCost"] = roundi(float(total_cost) / float(maxi(1, next_sh)))
-				st["price"] = int(q.endPrice)
-				s.stocks[sid] = st
 				return "买入 %s %d 股（耗 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.startPrice), int(q.endPrice)]
-			var next_sh := cur_sh - sh
-			s.resources.gold += int(q.netGold)
-			st["shares"] = next_sh
-			if next_sh <= 0:
-				st["avgCost"] = 0
-			st["price"] = int(q.endPrice)
-			s.stocks[sid] = st
 			return "卖出 %s %d 股（实得 %d 金，扣印花税 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.feeGold), int(q.startPrice), int(q.endPrice)]
+		"SET_STOCK_ORDER":
+			if E.get_stock_exchange_level(s) <= 0:
+				return _error("须先建成并投产「黑铁交易所」")
+			var sid := str(a.get("stockId", ""))
+			if not C.STOCK_DEFS.has(sid):
+				return _error("股票无效")
+			for k in ["takeProfit", "stopLoss", "dca"]:
+				if not _count(a.get(k, 0)):
+					return _error("委托参数无效")
+			var tp := int(a.get("takeProfit", 0))
+			var sl := int(a.get("stopLoss", 0))
+			var dca := mini(int(a.get("dca", 0)), C.STOCK_MAX_SHARES)
+			var price := int((s.stocks.get(sid, {}) as Dictionary).get("price", 0))
+			if tp > 0 and tp <= price:
+				return _error("止盈价须高于现价 %d 金" % price)
+			if sl > 0 and sl >= price:
+				return _error("止损价须低于现价 %d 金" % price)
+			var ex := E.get_exchange(s)
+			var orders: Dictionary = ex.get("orders", {}) if ex.get("orders", {}) is Dictionary else {}
+			var sname := str((C.STOCK_DEFS[sid] as Dictionary).name)
+			if tp <= 0 and sl <= 0 and dca <= 0:
+				orders.erase(sid)
+				ex["orders"] = orders
+				return "撤销 %s 的全部条件委托" % sname
+			orders[sid] = {"takeProfit": tp, "stopLoss": sl, "dca": dca}
+			ex["orders"] = orders
+			var parts: Array = []
+			if tp > 0: parts.append("止盈 %d" % tp)
+			if sl > 0: parts.append("止损 %d" % sl)
+			if dca > 0: parts.append("每月定投 %d 股" % dca)
+			return "设置 %s 月末委托：%s" % [sname, "、".join(parts)]
+		"MARGIN_LOAN":
+			if E.get_stock_exchange_level(s) <= 0:
+				return _error("须先建成并投产「黑铁交易所」")
+			if not _count(a.get("amount")) or int(a.amount) <= 0:
+				return _error("金额无效")
+			var amt := int(a.amount)
+			var ex := E.get_exchange(s)
+			var debt := int(ex.get("marginDebt", 0))
+			match str(a.get("mode", "")):
+				"borrow":
+					var room := E.margin_capacity(s)
+					if amt > room:
+						return _error("以持仓作押最多还可融资 %d 金（负债上限为持仓市值的 %d%%）" % [room, C.MARGIN_LTV_PCT])
+					ex["marginDebt"] = debt + amt
+					s.resources.gold += amt
+					return "以股票持仓作押融资 %d 金（负债 %d 金，月息 %s%%）" % [amt, debt + amt, str(E.margin_interest_pct(s))]
+				"repay":
+					if amt > debt:
+						return _error("融资负债仅 %d 金" % debt)
+					if not _pay(s, {"gold": amt}):
+						return _error("国库金币不足")
+					ex["marginDebt"] = debt - amt
+					return "偿还融资 %d 金（余债 %d 金）" % [amt, debt - amt]
+			return _error("融资方式无效")
 		"REQUEST_LEVERAGE":
 			if E.get_stock_exchange_level(s) <= 0:
 				return _error("须先建成并投产「黑铁交易所」")
@@ -1273,17 +1337,25 @@ static func _act(s,a):
 				return _error("行业无效")
 			if s.companies.any(func(c): return str(c.sector) == sector):
 				return _error("该行业已有我方公司")
-			if not _pay(s, {"gold": C.COMPANY_FOUND_COST}):
-				return _error("国库金币不足")
+			var ban_until := int(E.get_exchange(s).get("creditBanUntil", 0))
+			if int(s.turn) < ban_until:
+				return _error("旗下公司破产，交易所信用受损，还需 %d 个月方可再创办公司" % (ban_until - int(s.turn)))
+			var co_cap := E.get_company_cap(s)
+			if s.companies.size() >= co_cap:
+				return _error("当前爵位最多经营 %d 家公司，晋爵后可再创办" % co_cap)
+			var found_cost := E.company_found_cost(s, sector)
+			if not _pay(s, {"gold": found_cost}):
+				return _error("国库金币不足（需 %d 金）" % found_cost)
 			var sec: Dictionary = C.COMPANY_SECTORS[sector]
 			var cname: String = _name(str(a.get("name", "")), "%s%s公司" % [str(s.manorName), str(sec.name)])
 			var co := {"id":"co-" + sector,"sector":sector,"name":cname,"foundedTurn":int(s.turn),"listed":false,
-				"publicPct":0,"price":1,"prevPrice":1,"changePct":0,"history":[],"profit":0}
+				"publicPct":0,"capital":found_cost,"fundedLevels":E.company_sector_levels(s, sector),"price":1,"prevPrice":1,"changePct":0,"history":[],"profit":0,
+				"payoutPct":100,"quarterProfit":0,"foreignHolders":{}}
 			co.price = E.company_fair_price(s, co)
 			co.prevPrice = co.price
 			co.profit = E.company_profit(s, co)
 			s.companies.append(co)
-			return "创办%s（%s行业，耗 %d 金）" % [cname, str(sec.name), C.COMPANY_FOUND_COST]
+			return "创办%s（%s行业，按产业规模出资 %d 金）" % [cname, str(sec.name), found_cost]
 		"IPO_COMPANY":
 			var co = C.lookup(s.companies, str(a.get("companyId", "")))
 			if co.is_empty():
@@ -1292,12 +1364,32 @@ static func _act(s,a):
 				return _error("该公司已上市")
 			if not _count(a.get("pct")) or not (int(a.pct) in C.COMPANY_IPO_PCTS):
 				return _error("上市出售比例无效")
+			var co_age := E.company_age_months(s, co)
+			if co_age < C.COMPANY_IPO_MIN_MONTHS:
+				return _error("须经营满 %d 个月、有盈利记录方可上市（还差 %d 个月）" % [C.COMPANY_IPO_MIN_MONTHS, C.COMPANY_IPO_MIN_MONTHS - co_age])
+			if E.company_profit(s, co) <= 0:
+				return _error("公司仍在亏损，无法上市")
 			var pct := int(a.pct)
 			var raise := roundi(float(pct * int(co.price)) * float(100 - C.COMPANY_FEE_PCT) / 10000.0)
 			s.resources.gold += raise
 			co.listed = true
 			co.publicPct = pct
 			return "%s挂牌上市，出售 %d%% 股份募得 %d 金" % [str(co.name), pct, raise]
+		"EXPAND_COMPANY":
+			var co = C.lookup(s.companies, str(a.get("companyId", "")))
+			if co.is_empty():
+				return _error("公司不存在")
+			var add_lv := E.company_unfunded_levels(s, co)
+			if add_lv <= 0:
+				return _error("本行业没有尚未注资的新建筑等级")
+			var total_in := C.COMPANY_FOUND_COST_PER_LEVEL * add_lv
+			var pub_pct := int(co.get("publicPct", 0))
+			var own_in := roundi(float(total_in) * float(100 - pub_pct) / 100.0)
+			if not _pay(s, {"gold": own_in}):
+				return _error("国库金币不足（需 %d 金）" % own_in)
+			co.capital = int(co.get("capital", C.COMPANY_FOUND_COST)) + total_in
+			co.fundedLevels = E.company_sector_levels(s, str(co.sector))
+			return "%s增资扩产，并入 %d 级新产业（你出资 %d 金%s）" % [str(co.name), add_lv, own_in, "，公众股东按持股认缴其余" if pub_pct > 0 else ""]
 		"TRADE_COMPANY":
 			var co = C.lookup(s.companies, str(a.get("companyId", "")))
 			if co.is_empty() or not bool(co.listed):
@@ -1314,6 +1406,7 @@ static func _act(s,a):
 					return _error("国库金币不足")
 				co.publicPct = int(co.publicPct) - pct
 				co.price = maxi(1, roundi(float(co.price) * (1.0 + 0.01 * pct)))
+				_trim_foreign_holders(co)
 				if int(co.publicPct) == 0:
 					co.listed = false
 					return "全数回购%s股份（耗 %d 金），公司退市转为私营" % [str(co.name), cost]
@@ -1327,6 +1420,14 @@ static func _act(s,a):
 				co.price = maxi(1, roundi(float(co.price) * (1.0 - 0.01 * pct)))
 				return "增发%s %d%% 股份（得 %d 金）" % [str(co.name), pct, gain]
 			return _error("交易方式无效")
+		"SET_COMPANY_PAYOUT":
+			var co = C.lookup(s.companies, str(a.get("companyId", "")))
+			if co.is_empty():
+				return _error("公司不存在")
+			if not _count(a.get("pct")) or not (int(a.pct) in C.COMPANY_PAYOUT_OPTIONS):
+				return _error("分红比例无效")
+			co.payoutPct = int(a.pct)
+			return "%s分红政策调整为派发税后利润的 %d%%，其余留存扩充净资产" % [str(co.name), int(a.pct)]
 		"SET_AUTO_TRADE":
 			var res_key := str(a.get("resource", ""))
 			if not (res_key in C.TRADABLE_RESOURCES):
@@ -1879,8 +1980,10 @@ static func _month(s):
 	for note in crisis:
 		ledger.actionsTaken.append(str(note))
 	s.lastWorldMoves = (crisis + envoy_reports + world_moves + war_notes.news).slice(0, 6)
-	E.step_stocks_month(s, ledger)
-	E.step_companies_month(s)
+	for note in E.step_stocks_month(s, ledger):
+		ledger.actionsTaken.append(str(note))
+	for note in E.step_companies_month(s, ledger):
+		ledger.actionsTaken.append(str(note))
 	if s.get("taxPolicy") is Dictionary and bool(s.taxPolicy.get("warTax", false)):
 		var still_at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
 		if not still_at_war:
@@ -2053,6 +2156,29 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 				else:
 					hist.append(st["prevPrice"])
 				st["history"] = hist
+	var ex_def := C.default_exchange()
+	if not (s.get("exchange") is Dictionary):
+		s["exchange"] = ex_def
+	else:
+		var exs: Dictionary = s.exchange
+		exs["sentiment"] = clampi(int(exs.get("sentiment", 0)), -100, 100)
+		for k in ["crashCooldown", "creditBanUntil", "marginDebt"]:
+			exs[k] = maxi(0, int(exs.get(k, 0)))
+		var ords := {}
+		if exs.get("orders") is Dictionary:
+			for sid in C.STOCK_ORDER:
+				var o: Variant = (exs.orders as Dictionary).get(sid)
+				if o is Dictionary:
+					ords[sid] = {"takeProfit": maxi(0, int(o.get("takeProfit", 0))), "stopLoss": maxi(0, int(o.get("stopLoss", 0))),
+						"dca": clampi(int(o.get("dca", 0)), 0, C.STOCK_MAX_SHARES)}
+		exs["orders"] = ords
+		for k in ["monthTrades", "lastMonthTrades"]:
+			var mt := {}
+			if exs.get(k) is Dictionary:
+				for sid in C.STOCK_ORDER:
+					if (exs[k] as Dictionary).has(sid):
+						mt[sid] = int((exs[k] as Dictionary)[sid])
+			exs[k] = mt
 	if not (s.get("companies") is Array):
 		s["companies"] = []
 	else:
@@ -2074,8 +2200,15 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 						hist.append(maxi(1, int(v)))
 			cos.append({"id":"co-" + sec_id,"sector":sec_id,"name":str(c.get("name", "")),"foundedTurn":int(c.get("foundedTurn", 1)),
 				"listed":bool(c.get("listed", false)) and pub > 0,"publicPct":pub if bool(c.get("listed", false)) else 0,
+				"capital":maxi(1, int(c.get("capital", C.COMPANY_FOUND_COST))),
+				"fundedLevels":maxi(0, int(c.get("fundedLevels", E.company_sector_levels(s, sec_id)))),
 				"price":maxi(1, int(c.get("price", 1))),"prevPrice":maxi(1, int(c.get("prevPrice", 1))),
-				"changePct":int(c.get("changePct", 0)),"history":hist,"profit":maxi(0, int(c.get("profit", 0)))})
+				"changePct":int(c.get("changePct", 0)),"history":hist,"profit":int(c.get("profit", 0)),
+				"payoutPct":int(c.get("payoutPct", 100)) if int(c.get("payoutPct", 100)) in C.COMPANY_PAYOUT_OPTIONS else 100,
+				"quarterProfit":int(c.get("quarterProfit", 0)),"foreignHolders":_clean_holders(c.get("foreignHolders", {}))})
+			if c.has("reportedProfit"):
+				cos[cos.size() - 1]["reportedProfit"] = int(c.reportedProfit)
+			_trim_foreign_holders(cos[cos.size() - 1])
 		s["companies"] = cos
 	if not (s.get("taxPolicy") is Dictionary):
 		s["taxPolicy"] = C.default_tax_policy()

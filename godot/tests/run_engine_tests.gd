@@ -120,7 +120,7 @@ func _month(s):
 func _replay():
 	# SHA-256 of sorted compact JSON accumulated monthly (industry chain baseline: raw ore, smelting, mana refining, worker and tool upkeep).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "11b4b66a965603bfec0f713062c9940086e1e82e66a2b0503d2257fd6da91015"
+	var expected = "753532f128b225e40783d7b7498499bea673d6cc6e8852ac6d1e3b4adcb246a3"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -329,7 +329,7 @@ func _economy():
 	_check(E.get_market_equilibrium(mkt_s.merged({"season":"winter"},true),"food") > E.get_market_equilibrium(mkt_s.merged({"season":"autumn"},true),"food"),"winter food eq > autumn")
 	var gb = mkt_s.previewLedger.goldBreakdown
 	var gb_inc_sum = int(gb.income.territory) + int(gb.income.buildings) + int(gb.income.industry) + int(gb.income.tradePacts) + int(gb.income.tribute)
-	var gb_exp_sum = int(gb.expenses.buildings) + int(gb.expenses.officers) + int(gb.expenses.army) + int(gb.expenses.admin)
+	var gb_exp_sum = int(gb.expenses.buildings) + int(gb.expenses.officers) + int(gb.expenses.army) + int(gb.expenses.admin) + int(gb.expenses.interest)
 	_check(gb_inc_sum == int(mkt_s.previewLedger.income.gold) and gb_exp_sum == int(mkt_s.previewLedger.consumption.gold),"goldBreakdown sums match ledger")
 	var tp_s = _rich()
 	for i in 5:
@@ -374,25 +374,107 @@ func _economy():
 	_active(co_s,"stock_exchange")
 	_fail(co_s,{"type":"FOUND_COMPANY","sector":"bogus"})
 	var co_g0 = int(co_s.resources.gold)
+	var pre_led = E.compute_preview_ledger(co_s)
+	var co_cost = E.company_found_cost(co_s, "grain")
+	_check(co_cost == C.COMPANY_FOUND_COST + C.COMPANY_FOUND_COST_PER_LEVEL * E.company_sector_levels(co_s, "grain") and co_cost > C.COMPANY_FOUND_COST,"found cost scales with sector buildings")
 	co_s = _run(co_s,{"type":"FOUND_COMPANY","sector":"grain","name":"丰禾商号"})
 	_fail(co_s,{"type":"FOUND_COMPANY","sector":"grain"})
+	_fail(co_s,{"type":"FOUND_COMPANY","sector":"trade"})
+	var cap_s = co_s.duplicate(true)
+	cap_s.stage = "emperor"
+	cap_s = _run(cap_s,{"type":"FOUND_COMPANY","sector":"trade"})
+	cap_s = _run(cap_s,{"type":"FOUND_COMPANY","sector":"mining"})
+	_fail(cap_s,{"type":"FOUND_COMPANY","sector":"arms"})
 	var co = co_s.companies[0]
-	_check(int(co_s.resources.gold) == co_g0 - C.COMPANY_FOUND_COST and co.name == "丰禾商号" and not co.listed and E.company_profit(co_s, co) > 0,"found company")
+	var co_fin = E.company_finance(co_s, co)
+	_check(int(co_s.resources.gold) == co_g0 - co_cost and int(co.capital) == co_cost and co.name == "丰禾商号" and not co.listed and int(co_fin.fundedLevels) > 0,"found company")
 	var co_led = E.compute_preview_ledger(co_s)
-	_check(int(co_led.goldBreakdown.income.companies) == E.company_profit(co_s, co),"private company keeps full profit")
+	_check(int(co_fin.tax) == roundi(float(maxi(0, int(co_fin.profit))) * C.COMPANY_TAX_PCT / 100.0) and int(co_fin.netProfit) == int(co_fin.profit) - int(co_fin.tax),"corporate tax on positive profit")
+	_check(int(co_led.goldBreakdown.income.companies) == maxi(0, int(co_fin.netProfit)) + int(co_fin.tax),"private company pays tax + full net profit, losses stay inside company")
+	_check(int(co_fin.transferUpkeep) > 0 and int(pre_led.goldBreakdown.expenses.buildings) - int(co_led.goldBreakdown.expenses.buildings) == int(co_fin.transferUpkeep),"company takes over sector upkeep instead of double counting")
+	_check(int(co_fin.rampPct) < 100 and int(E.company_finance(co_s, co, {}, true).premium) > int(co_fin.premium),"new company ramps up commercial revenue")
+	var bk_s = co_s.duplicate(true)
+	bk_s.companies[0].capital = 1
+	bk_s.stocks.grain_guild.price = int(C.STOCK_DEFS.grain_guild.minPrice)
+	bk_s.pendingEvent = null
+	bk_s = _month(bk_s)
+	_check(bk_s.companies.is_empty() and int(bk_s.exchange.creditBanUntil) > int(bk_s.turn),"loss-making company goes bankrupt when net assets run out, exchange credit banned")
+	_fail(bk_s,{"type":"FOUND_COMPANY","sector":"grain"})
+	_fail(co_s,{"type":"EXPAND_COMPANY","companyId":co.id})
+	co_s.companies[0].fundedLevels = int(co_s.companies[0].fundedLevels) - 1
+	var exp_g0 = int(co_s.resources.gold)
+	co_s = _run(co_s,{"type":"EXPAND_COMPANY","companyId":co.id})
+	co = co_s.companies[0]
+	_check(int(co_s.resources.gold) == exp_g0 - C.COMPANY_FOUND_COST_PER_LEVEL and int(co.capital) == co_cost + C.COMPANY_FOUND_COST_PER_LEVEL and int(co.fundedLevels) == E.company_sector_levels(co_s, "grain"),"capital increase merges new sector levels")
+	co_s.companies[0].capital = co_cost
+	co = co_s.companies[0]
+	_check(int(co.price) == co_cost,"new company valued at paid-in capital only")
+	_fail(co_s,{"type":"IPO_COMPANY","companyId":co.id,"pct":25})
+	co_s.companies[0].foundedTurn = int(co_s.turn) - C.COMPANY_IPO_MIN_MONTHS
+	co = co_s.companies[0]
+	_check(E.company_fair_price(co_s, co) == co_cost + int(E.company_finance(co_s, co).netProfit) * C.COMPANY_PE_RAMP_PER_MONTH * C.COMPANY_IPO_MIN_MONTHS,"company valuation grows with operating months")
+	var pay_s = co_s.duplicate(true)
+	_fail(pay_s,{"type":"SET_COMPANY_PAYOUT","companyId":co.id,"pct":33})
+	pay_s = _run(pay_s,{"type":"SET_COMPANY_PAYOUT","companyId":co.id,"pct":0})
+	var pay_fin = E.company_finance(pay_s, pay_s.companies[0])
+	_check(int(pay_fin.netProfit) > 0 and int(E.compute_preview_ledger(pay_s).goldBreakdown.income.companies) == int(pay_fin.tax),"zero payout keeps only corporate tax in treasury")
+	var pay_cap0 = int(pay_s.companies[0].capital)
+	pay_s.pendingEvent = null
+	pay_s = _month(pay_s)
+	_check(int(pay_s.companies[0].capital) > pay_cap0,"retained earnings grow net assets")
+	co.price = E.company_fair_price(co_s, co)
 	_fail(co_s,{"type":"IPO_COMPANY","companyId":co.id,"pct":60})
 	_fail(co_s,{"type":"TRADE_COMPANY","companyId":co.id,"mode":"sell","pct":5})
 	var ipo_g0 = int(co_s.resources.gold)
 	co_s = _run(co_s,{"type":"IPO_COMPANY","companyId":co.id,"pct":25})
 	co = co_s.companies[0]
 	_check(co.listed and int(co.publicPct) == 25 and int(co_s.resources.gold) > ipo_g0,"IPO raises gold")
-	_check(int(E.compute_preview_ledger(co_s).goldBreakdown.income.companies) == roundi(E.company_profit(co_s, co) * 0.75),"listed company shares profit with public")
+	var lst_fin = E.company_finance(co_s, co)
+	_check(int(E.compute_preview_ledger(co_s).goldBreakdown.income.companies) == roundi(float(int(lst_fin.netProfit)) * 0.75) + int(lst_fin.tax),"listed company shares net profit with public")
 	_fail(co_s,{"type":"TRADE_COMPANY","companyId":co.id,"mode":"sell","pct":30})
 	co_s.pendingEvent = null
+	co_s.month = 6
+	co_s.season = "summer"
+	co_s.companies[0].reportedProfit = 0
+	co_s.companies[0].foreignHolders = {"fritz": 10}
+	_at_war(co_s,"fritz")
 	co_s = _month(co_s)
+	var co_notes: Array = co_s.chronicles[0].ledger.actionsTaken
 	_check(co_s.companies[0].history.size() == 1,"company price history recorded")
+	_check(co_notes.any(func(n): return "季报超预期" in str(n)) and co_s.companies[0].has("reportedProfit") and int(co_s.companies[0].quarterProfit) == 0,"quarterly report beats expectation")
+	_check(not co_s.companies[0].foreignHolders.has("fritz") and co_notes.any(func(n): return "撤资" in str(n)),"foreign holder dumps shares at war")
+	co_s.companies[0].foreignHolders = {str(co_s.factions[1].id): 10}
 	co_s = _run(co_s,{"type":"TRADE_COMPANY","companyId":co.id,"mode":"buyback","pct":25})
-	_check(not co_s.companies[0].listed and int(co_s.companies[0].publicPct) == 0,"full buyback delists company")
+	_check(not co_s.companies[0].listed and int(co_s.companies[0].publicPct) == 0 and co_s.companies[0].foreignHolders.is_empty(),"full buyback delists company and clears foreign stakes")
+	# 股市深化：市场情绪、条件委托、融资强平、内幕交易成交记录
+	var sm_s = _rich()
+	_active(sm_s,"market")
+	_active(sm_s,"stock_exchange")
+	sm_s = _run(sm_s,{"type":"TRADE_STOCK","stockId":"grain_guild","mode":"buy","shares":40})
+	_check(int(sm_s.exchange.monthTrades.grain_guild) == 40,"manual trade recorded for insider review")
+	var gp = int(sm_s.stocks.grain_guild.price)
+	_fail(sm_s,{"type":"SET_STOCK_ORDER","stockId":"grain_guild","takeProfit":gp,"stopLoss":0,"dca":0})
+	sm_s = _run(sm_s,{"type":"SET_STOCK_ORDER","stockId":"grain_guild","takeProfit":0,"stopLoss":gp - 1,"dca":0})
+	sm_s = _run(sm_s,{"type":"SET_STOCK_ORDER","stockId":"iron_mining","takeProfit":0,"stopLoss":0,"dca":5})
+	sm_s.exchange.orders.grain_guild.stopLoss = int(C.STOCK_DEFS.grain_guild.maxPrice)
+	var room = E.margin_capacity(sm_s)
+	_fail(sm_s,{"type":"MARGIN_LOAN","mode":"borrow","amount":room + 1})
+	var mg0 = int(sm_s.resources.gold)
+	sm_s = _run(sm_s,{"type":"MARGIN_LOAN","mode":"borrow","amount":room})
+	_check(int(sm_s.resources.gold) == mg0 + room and int(sm_s.previewLedger.goldBreakdown.expenses.interest) == E.margin_interest(sm_s),"margin loan adds gold and monthly interest")
+	sm_s = _run(sm_s,{"type":"MARGIN_LOAN","mode":"repay","amount":room})
+	_check(int(sm_s.exchange.marginDebt) == 0,"margin repaid")
+	sm_s = _run(sm_s,{"type":"TRADE_STOCK","stockId":"maritime_trade","mode":"buy","shares":60})
+	sm_s.exchange.marginDebt = E.stock_holdings_value(sm_s)
+	var debt0 = int(sm_s.exchange.marginDebt)
+	sm_s.pendingEvent = null
+	sm_s = _month(sm_s)
+	var sentv = int(sm_s.exchange.sentiment)
+	_check(sentv >= -100 and sentv <= 100,"market sentiment tracked")
+	_check(int(sm_s.stocks.grain_guild.shares) == 0 and not sm_s.exchange.orders.has("grain_guild"),"stop-loss order sells holding at month end")
+	_check((sm_s.chronicles[0].ledger.actionsTaken as Array).any(func(x): return "定投买入" in str(x)) and sm_s.exchange.orders.has("iron_mining"),"monthly DCA order buys shares and stays active")
+	_check(int(sm_s.exchange.marginDebt) < debt0 and int(sm_s.stocks.maritime_trade.shares) < 60,"margin call force-liquidates holdings")
+	_check(int(sm_s.exchange.lastMonthTrades.grain_guild) == 40 and sm_s.exchange.monthTrades.is_empty(),"insider review window rolls monthly")
 	ex_s.month = 6
 	ex_s.season = "summer"
 	ex_s.stocks.iron_arms.dividendEligible = true
@@ -2409,4 +2491,4 @@ func _saves():
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
 	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and int(leg_loaded.legions[0].domesticMovesLeft) == 0 and int(leg_loaded.legions[0].roadMovesLeft) == 0 and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
 	_check(leg_loaded is Dictionary and leg_loaded.companies == [] and leg_loaded.autoTrades == {} and leg_loaded.factions[0].vassalContract == C.default_vassal_contract(),"legacy save missing companies/autoTrades/vassalContract")
-	return actions.size()==43
+	return actions.size()==47

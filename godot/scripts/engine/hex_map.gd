@@ -154,21 +154,47 @@ static func compute_player_vision(state: Dictionary) -> Dictionary:
 		var sr := maxi(1, int(sc.get("visionRadius", C.SCOUT_VISION_RADIUS)))
 		sources.append({"hex": schex, "radius": sr, "pierce": sr})
 
-	for h_var in hexes:
-		var h: Dictionary = h_var
+	# 常规视野只覆盖 7/19/37 个轴坐标，不必将每个来源和全图逐一比较。
+	# 同一坐标上的多个来源合并为两位标记：1 为可见，2 为可穿透遮蔽。
+	var marks := {}
+	for src: Dictionary in sources:
+		var radius := int(src.radius)
+		var pierce_radius := int(src.pierce)
+		var outer := maxi(radius, pierce_radius)
+		var center: Dictionary = src.hex
+		if outer > 32 or 1 + 3 * outer * (outer + 1) > hexes.size():
+			# 保存/模组可能给出非标准半径；回退到扫描一次地图以限制工作量。
+			for h: Dictionary in hexes:
+				var distance := hex_distance(h, center)
+				var flags := (1 if distance <= radius else 0) | (2 if distance <= pierce_radius else 0)
+				if flags:
+					var hid := str(h.get("id", ""))
+					marks[hid] = int(marks.get(hid, 0)) | flags
+			continue
+		var cq := int(center.q)
+		var cr := int(center.r)
+		for dq in range(-outer, outer + 1):
+			var min_dr := maxi(-outer, -dq - outer)
+			var max_dr := mini(outer, -dq + outer)
+			for dr in range(min_dr, max_dr + 1):
+				var hid := hex_id(cq + dq, cr + dr)
+				if not hex_by_id.has(hid):
+					continue
+				var distance := maxi(absi(dq), maxi(absi(dr), absi(dq + dr)))
+				var flags := (1 if distance <= radius else 0) | (2 if distance <= pierce_radius else 0)
+				marks[hid] = int(marks.get(hid, 0)) | flags
+
+	# 保留原有地图顺序与遮蔽判定，不改变确定性回放。
+	for h: Dictionary in hexes:
 		var hid := str(h.get("id", ""))
-		for src in sources:
-			var dist := hex_distance(h, src.hex)
-			if dist <= int(src.radius):
-				visible[hid] = true
-			if dist <= int(src.pierce):
-				pierced[hid] = true
-		if visible.has(hid):
-			var owner := str(h.get("ownerId", "")) if h.get("ownerId", null) != null else ""
-			if owner != "player" and str(h.get("terrain", "")) in COVER_TERRAINS and not pierced.has(hid):
-				visible.erase(hid)
+		var flags := int(marks.get(hid, 0))
+		if flags & 2:
+			pierced[hid] = true
+		if flags & 1 and (flags & 2 or h.get("ownerId", null) == "player" or str(h.get("terrain", "")) not in COVER_TERRAINS):
+			visible[hid] = true
 
 	return {"visible": visible, "pierced": pierced}
+
 
 static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String:
 	var hid := str(hex.get("id", ""))
@@ -890,19 +916,21 @@ static func _pick_separated_hex(
 static func generate_world_hexes(race: String, manor_name: String, world_size: String = "medium") -> Dictionary:
 	return generate_seeded(race, manor_name, {"rngState": 42}, world_size)
 
-static func generate_seeded(_race, manor_name, random, world_size: String = "medium") -> Dictionary:
+static func generate_seeded(_race, manor_name, random, world_size: String = "medium", ai_faction_cap: int = 0) -> Dictionary:
 	var size_def: Dictionary = C.WORLD_SIZE_DEFS.get(world_size, C.WORLD_SIZE_DEFS["medium"])
-	var cols := int(size_def.get("cols", MAP_COLS))
-	var rows := int(size_def.get("rows", MAP_ROWS))
+	var radius := int(size_def.radius)
+	var cols := 2 * radius + 1
+	var rows := cols
 	var target_factions := int(size_def.get("factions", 8))
+	if ai_faction_cap > 0:
+		target_factions = clampi(ai_faction_cap, 3, target_factions)
 	var target_islands := int(size_def.get("islands", 2))
 
 	var tiles: Array = []
 	var by_id := {}
 	var coord_of := {}
-	for r in rows:
-		for x in cols:
-			var q := x - (r >> 1)
+	for r in range(-radius, radius + 1):
+		for q in range(maxi(-radius, -r - radius), mini(radius, -r + radius) + 1):
 			var hid := hex_id(q, r)
 			var h := {
 				"id": hid, "q": q, "r": r, "zone": "ocean", "nodeType": "none",
@@ -911,7 +939,7 @@ static func generate_seeded(_race, manor_name, random, world_size: String = "med
 			}
 			tiles.append(h)
 			by_id[hid] = h
-			coord_of[hid] = Vector2i(x, r)
+			coord_of[hid] = Vector2i(q + (r >> 1) + radius, r + radius)
 
 	# 1. 随机大陆轮廓（纯确定性平滑噪声 + 随机大陆中心）
 	var elev_seed := floori(C.roll(random) * 1000000.0) + 17
@@ -925,12 +953,13 @@ static func generate_seeded(_race, manor_name, random, world_size: String = "med
 
 	var elev_scores: Array = []
 	var elev_map := {}
+	var board_center := {"q": 0, "r": 0}
 	for h_var in tiles:
 		var h: Dictionary = h_var
 		var xy: Vector2i = coord_of[str(h.id)]
 		var x := xy.x
 		var r := xy.y
-		if x == 0 or x == cols - 1 or r == 0 or r == rows - 1:
+		if hex_distance(h, board_center) >= radius:
 			continue
 		var nx := float(x) / float(cols - 1)
 		var ny := float(r) / float(rows - 1)
@@ -938,7 +967,7 @@ static func generate_seeded(_race, manor_name, random, world_size: String = "med
 		var d_s := Vector2((nx - lobe_s_x) * 1.15, (ny - lobe_s_y) * 1.35).length()
 		var d_c := Vector2((nx - lobe_c_x) * 1.30, (ny - lobe_c_y) * 1.50).length()
 		var lobe_val := maxf(maxf(1.0 - d_n * 1.45, 1.0 - d_s * 1.45), 0.92 - d_c * 1.65)
-		var edge_d := minf(minf(nx, 1.0 - nx), minf(ny, 1.0 - ny))
+		var edge_d := float(radius - hex_distance(h, board_center)) / float(radius * 2)
 		var edge_pen := clampf((0.10 - edge_d) * 3.2, 0.0, 0.45)
 		var noise_v := _fbm(nx * 5.2, ny * 5.2, elev_seed)
 		var score := lobe_val * 0.62 + noise_v * 0.52 - edge_pen
@@ -1000,8 +1029,7 @@ static func generate_seeded(_race, manor_name, random, world_size: String = "med
 			var hid := str(h.id)
 			if is_land.has(hid):
 				continue
-			var xy: Vector2i = coord_of[hid]
-			if xy.x <= 2 or xy.x >= cols - 3 or xy.y <= 2 or xy.y >= rows - 3:
+			if hex_distance(h, board_center) > radius - 2:
 				continue
 			var near_land := false
 			for other_var in is_land.keys():
@@ -1034,10 +1062,9 @@ static func generate_seeded(_race, manor_name, random, world_size: String = "med
 					var nb_id := str(nb_id_v)
 					if is_land.has(nb_id) or not by_id.has(nb_id):
 						continue
-					var nxy: Vector2i = coord_of[nb_id]
-					if nxy.x <= 1 or nxy.x >= cols - 2 or nxy.y <= 1 or nxy.y >= rows - 2:
-						continue
 					var nbh: Dictionary = by_id[nb_id]
+					if hex_distance(nbh, board_center) >= radius:
+						continue
 					var touches_other := false
 					for nb2_v in get_neighbor_ids(int(nbh.q), int(nbh.r)):
 						var nb2 := str(nb2_v)
@@ -1139,8 +1166,7 @@ static func generate_seeded(_race, manor_name, random, world_size: String = "med
 	var fallback_pool: Array = []
 	for mh_var in mainland_hexes:
 		var mh: Dictionary = mh_var
-		var mxy: Vector2i = coord_of[str(mh.id)]
-		if mxy.y < 3 or mxy.y > rows - 4:
+		if hex_distance(mh, board_center) > radius - 3:
 			continue
 		var nb_land := 0
 		for nid_v in get_neighbor_ids(int(mh.q), int(mh.r)):
@@ -1339,6 +1365,7 @@ static func generate_seeded(_race, manor_name, random, world_size: String = "med
 		"secondHexId": str(village.id),
 		"factionCapitals": capitals,
 		"worldSize": world_size,
+		"radius": radius,
 		"cols": cols,
 		"rows": rows,
 	}

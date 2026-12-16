@@ -24,18 +24,38 @@ var _polishing_ids: Dictionary = {}
 
 var _title_screen: TitleScreen
 var _desk_root: VBoxContainer
+var _desk_body: HBoxContainer
+var _desk_center: MarginContainer
+var _map_hud_active := false
+var _map_insets_pending := false
+var _display_density_pending := false
+var _hud_original_panels: Dictionary = {}
+var _hud_glass_panels: Dictionary = {}
 var _top_bar: TopBar
 var _nav_rail: PanelContainer
 var _nav_buttons_box: VBoxContainer
 var _nav_summary_box: VBoxContainer
 var _nav_advice_box: VBoxContainer
+var _nav_advice_divider: HSeparator
+var _nav_summary_divider: HSeparator
 var _hex_map_view: HexMapView
 var _territory_panel: TerritoryPanel
 var _exchange_panel: ExchangePanel
 var _military_panel: MilitaryPanel
 var _empire_panel: EmpirePanel
-var _right_rail: VBoxContainer
-var _right_rail_user_pref: int = 0
+var _right_rail: TabContainer
+var _right_stack: VBoxContainer
+var _right_header: PanelContainer
+var _right_reports: VBoxContainer
+var _right_reports_empty: Label
+var _right_details: VBoxContainer
+var _right_armies: VBoxContainer
+const RIGHT_TAB_DETAILS := 0
+const RIGHT_TAB_ARMIES := 1
+const RIGHT_TAB_REPORTS := 2
+var _right_map_tab := RIGHT_TAB_DETAILS
+var _switching_right_tab := false
+var _sidebar_prefs: Dictionary = {}
 var _intel_panel: IntelligencePanel
 var _chronicle_panel: ChroniclePanel
 var _modals: GameModals
@@ -50,9 +70,11 @@ var _skip_end_month_info_reminders: bool = false
 func _ready() -> void:
 	_user_settings = UserSettings.new()
 	_settings_data = _user_settings.load_settings()
+	_sidebar_prefs = UserSettings.sanitize_sidebars(_settings_data.get("sidebars"))
 	IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
 	theme = IronTheme.build_theme()
 	UserSettings.apply_display_settings(get_window(), _settings_data)
+	get_window().size_changed.connect(_queue_display_density)
 
 	_audio_manager = AudioManager.new()
 	add_child(_audio_manager)
@@ -66,6 +88,7 @@ func _ready() -> void:
 
 	_apply_active_mod_overrides()
 	_build_root_layout()
+	_apply_sidebar_content()
 	_apply_responsive_layout()
 	_modals.set_mod_apply_summary(_active_mod_summary)
 	_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
@@ -97,6 +120,7 @@ func _build_root_layout() -> void:
 	# 2. 战略指挥台
 	_desk_root = VBoxContainer.new()
 	_desk_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_desk_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_desk_root.add_theme_constant_override("separation", 0)
 	add_child(_desk_root)
 
@@ -104,10 +128,13 @@ func _build_root_layout() -> void:
 	_top_bar.end_month_requested.connect(_on_end_month_requested)
 	_top_bar.open_settings_requested.connect(func() -> void: _open_settings("saves"))
 	_top_bar.tutorial_requested.connect(_on_toggle_tutorial)
+	_top_bar.toggle_left_rail_requested.connect(_on_toggle_left_rail)
 	_top_bar.toggle_right_rail_requested.connect(_on_toggle_right_rail)
 	_desk_root.add_child(_top_bar)
 
-	var desk_body := HBoxContainer.new()
+	_desk_body = HBoxContainer.new()
+	var desk_body := _desk_body
+	desk_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	desk_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	desk_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	desk_body.add_theme_constant_override("separation", 0)
@@ -118,17 +145,20 @@ func _build_root_layout() -> void:
 	_nav_rail.custom_minimum_size = Vector2(182, 0)
 	_nav_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_nav_rail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 0, 1, 8, 10))
-	desk_body.add_child(_nav_rail)
+	_left_slide_slot = _sidebar_slot(_nav_rail, true)
+	desk_body.add_child(_left_slide_slot)
 
 	var nav_v := VBoxContainer.new()
 	nav_v.add_theme_constant_override("separation", 10)
 	_nav_rail.add_child(nav_v)
+	nav_v.add_child(_make_sidebar_controls(true))
 
 	_nav_buttons_box = VBoxContainer.new()
 	_nav_buttons_box.add_theme_constant_override("separation", 5)
 	nav_v.add_child(_nav_buttons_box)
 
-	nav_v.add_child(HSeparator.new())
+	_nav_advice_divider = HSeparator.new()
+	nav_v.add_child(_nav_advice_divider)
 
 	# 本月建议：把推进下月前的提醒常驻出来，告诉玩家下一步点哪里
 	_nav_advice_box = VBoxContainer.new()
@@ -139,14 +169,17 @@ func _build_root_layout() -> void:
 	nav_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	nav_v.add_child(nav_sp)
 
-	nav_v.add_child(HSeparator.new())
+	_nav_summary_divider = HSeparator.new()
+	nav_v.add_child(_nav_summary_divider)
 
 	_nav_summary_box = VBoxContainer.new()
 	_nav_summary_box.add_theme_constant_override("separation", 5)
 	nav_v.add_child(_nav_summary_box)
 
 	# 中央主工作区
-	var center_margin := MarginContainer.new()
+	_desk_center = MarginContainer.new()
+	var center_margin := _desk_center
+	center_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	center_margin.add_theme_constant_override("margin_left", 10)
@@ -156,14 +189,24 @@ func _build_root_layout() -> void:
 	desk_body.add_child(center_margin)
 
 	_hex_map_view = HexMapView.new()
-	_hex_map_view.hex_selected.connect(func(hid: String) -> void: _selected_hex_id = hid)
+	_hex_map_view.hex_selected.connect(_on_map_hex_selected)
 	_hex_map_view.action_requested.connect(_dispatch_player_action)
 	_hex_map_view.jump_to_district.connect(func(did: String) -> void:
 		_selected_district_id = did
 		_set_active_tab("territory")
 	)
 	_hex_map_view.jump_to_military.connect(func() -> void: _set_active_tab("military"))
-	center_margin.add_child(_hex_map_view)
+	if _hex_map_view.has_method("set_hud_insets"):
+		# 地图与指挥台平级；鼠标经过 HUD 的空白容器时仍能操作底层地图。
+		_hex_map_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_hex_map_view)
+		move_child(_hex_map_view, _desk_root.get_index())
+		_hex_map_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_hex_map_view.hide()
+	else:
+		center_margin.add_child(_hex_map_view)
+
+	_hex_map_view.call("set_map_shortcuts", _settings_data.get("mapShortcuts", {}))
 
 	_territory_panel = TerritoryPanel.new()
 	_territory_panel.action_requested.connect(_dispatch_player_action)
@@ -193,12 +236,43 @@ func _build_root_layout() -> void:
 	_empire_panel.action_requested.connect(_dispatch_player_action)
 	center_margin.add_child(_empire_panel)
 
-	# 右侧栏：情报官军情（上）+ 皇家史官编年史（下）
-	_right_rail = VBoxContainer.new()
-	_right_rail.custom_minimum_size = Vector2(308, 0)
+	# 地块、军团编队和情报使用同一个右栏。
+	_right_stack = VBoxContainer.new()
+	_right_stack.custom_minimum_size = Vector2(308, 0)
+	_right_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_right_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right_stack.add_theme_constant_override("separation", 5)
+	_right_slide_slot = _sidebar_slot(_right_stack, false)
+	desk_body.add_child(_right_slide_slot)
+	_left_edge_button = _make_edge_button(true)
+	_right_edge_button = _make_edge_button(false)
+	_right_header = PanelContainer.new()
+	_right_header.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 7, 5))
+	_right_header.add_child(_make_sidebar_controls(false))
+	_right_stack.add_child(_right_header)
+	_right_rail = TabContainer.new()
+	_right_rail.mouse_filter = Control.MOUSE_FILTER_STOP
 	_right_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right_rail.add_theme_constant_override("separation", 8)
-	desk_body.add_child(_right_rail)
+	_right_rail.add_theme_stylebox_override("panel", IronTheme.make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 4, 0, 0, 0))
+	_right_rail.add_theme_stylebox_override("tabbar_background", IronTheme.make_box(Color(0.045, 0.08, 0.11, 0.76), Color(0.32, 0.47, 0.52, 0.65), 5, 1, 4, 3))
+	_right_rail.add_theme_stylebox_override("tab_selected", IronTheme.make_box(Color(0.16, 0.20, 0.21, 0.91), IronTheme.BRONZE_BORDER, 4, 1, 6, 6))
+	_right_rail.add_theme_stylebox_override("tab_unselected", IronTheme.make_box(Color(0.065, 0.10, 0.13, 0.64), IronTheme.BORDER, 4, 1, 6, 6))
+	_right_stack.add_child(_right_rail)
+	_right_details = VBoxContainer.new()
+	_right_details.name = "地块详情"
+	_right_details.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_right_rail.add_child(_right_details)
+	_hex_map_view.attach_details_to(_right_details)
+	_right_armies = VBoxContainer.new()
+	_right_armies.name = "军团编队"
+	_right_armies.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_right_rail.add_child(_right_armies)
+	_hex_map_view.call("attach_legions_to", _right_armies)
+	_right_reports = VBoxContainer.new()
+	_right_reports.name = "军情与编年"
+	_right_reports.add_theme_constant_override("separation", 8)
+	_right_rail.add_child(_right_reports)
+	_right_rail.tab_changed.connect(_on_right_tab_changed)
 
 	_intel_panel = IntelligencePanel.new()
 	_intel_panel.locate_requested.connect(_on_intel_locate)
@@ -207,11 +281,20 @@ func _build_root_layout() -> void:
 		if _tutorial_guide != null and _game_state != null:
 			_tutorial_guide.on_action_succeeded("VIEW_BATTLE_REPORT", _game_state as Dictionary, _active_tab)
 	)
-	_right_rail.add_child(_intel_panel)
+	_right_reports.add_child(_intel_panel)
 
 	_chronicle_panel = ChroniclePanel.new()
 	_chronicle_panel.polish_entry_requested.connect(_on_manual_polish_entry)
-	_right_rail.add_child(_chronicle_panel)
+	_right_reports.add_child(_chronicle_panel)
+	_right_reports_empty = IronTheme.make_label("军情与编年史已隐藏，可用右栏「设置」恢复。", 12, IronTheme.INK_SECONDARY, false, true)
+	_right_reports.add_child(_right_reports_empty)
+
+	_top_bar.resized.connect(_queue_map_hud_insets)
+	_top_bar.resized.connect(_position_sidebar_edges)
+	_nav_rail.resized.connect(_queue_map_hud_insets)
+	_nav_rail.visibility_changed.connect(_queue_map_hud_insets)
+	_right_stack.resized.connect(_queue_map_hud_insets)
+	_right_stack.visibility_changed.connect(_queue_map_hud_insets)
 
 	# 3. 新手教程引导浮层（位于指挥台之上、弹窗之下）
 	_tutorial_guide = TutorialGuide.new()
@@ -264,6 +347,7 @@ func _build_root_layout() -> void:
 		var behavior := Control.FOCUS_BEHAVIOR_DISABLED if _modals.visible else Control.FOCUS_BEHAVIOR_INHERITED
 		_title_screen.focus_behavior_recursive = behavior
 		_desk_root.focus_behavior_recursive = behavior
+		_hex_map_view.focus_behavior_recursive = behavior
 		if _tutorial_guide != null:
 			_tutorial_guide.set_suppressed(_modals.visible)
 	)
@@ -344,6 +428,8 @@ func _sync_screen_visibility() -> void:
 	var in_game := _game_state != null
 	_title_screen.visible = not in_game
 	_desk_root.visible = in_game
+	if not in_game:
+		_set_map_hud_visible(false)
 	if in_game:
 		_refresh_desk(true)
 		if _audio_manager != null and _game_state is Dictionary:
@@ -370,7 +456,7 @@ func _refresh_desk(force_map_fit: bool) -> void:
 	_top_bar.update_view(st, ai_enabled)
 	_rebuild_nav_rail(st)
 
-	_hex_map_view.visible = _active_tab == "map"
+	_set_map_hud_visible(_active_tab == "map")
 	_territory_panel.visible = _active_tab == "territory"
 	_exchange_panel.visible = _active_tab == "exchange"
 	_military_panel.visible = _active_tab == "military"
@@ -409,6 +495,107 @@ func _refresh_desk(force_map_fit: bool) -> void:
 
 	if _tutorial_guide != null:
 		_tutorial_guide.sync_state(st, _active_tab)
+
+
+func _set_map_hud_visible(show_map: bool) -> void:
+	if _hex_map_view == null:
+		return
+	_hex_map_view.visible = show_map
+	_sync_right_tabs(show_map)
+	var floating := show_map and _hex_map_view.get_parent() == self
+	if _map_hud_active != floating:
+		_map_hud_active = floating
+		var gap := 7 if floating else 0
+		_desk_root.offset_left = gap
+		_desk_root.offset_top = gap
+		_desk_root.offset_right = -gap
+		_desk_root.offset_bottom = -gap
+		_desk_root.add_theme_constant_override("separation", gap)
+		_desk_body.add_theme_constant_override("separation", gap)
+		_style_map_hud_panel(_top_bar, 0.76)
+		_style_map_hud_panel(_nav_rail, 0.74)
+		_style_map_hud_panel(_right_header, 0.76)
+		_style_map_hud_panel(_intel_panel, 0.80)
+		_style_map_hud_panel(_chronicle_panel, 0.80)
+	_position_sidebar_edges()
+	if floating:
+		_queue_map_hud_insets()
+
+
+func _on_map_hex_selected(hid: String) -> void:
+	_selected_hex_id = hid
+	# 在编队时定位军团或选图格不抢走编队页，方便连续调度。
+	if _active_tab == "map" and _right_map_tab != RIGHT_TAB_ARMIES and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
+		_right_rail.current_tab = RIGHT_TAB_DETAILS
+
+
+func _on_right_tab_changed(tab: int) -> void:
+	if not _switching_right_tab and _active_tab == "map":
+		_right_map_tab = tab
+
+
+func _sync_right_tabs(show_map: bool) -> void:
+	if _right_rail == null:
+		return
+	_switching_right_tab = true
+	var details_available := show_map and bool(_sidebar_prefs.get("rightDetails", true))
+	var armies_available := show_map and bool(_sidebar_prefs.get("rightArmies", true))
+	var selected := _right_map_tab if show_map else RIGHT_TAB_REPORTS
+	if (selected == RIGHT_TAB_DETAILS and not details_available) or (selected == RIGHT_TAB_ARMIES and not armies_available):
+		selected = RIGHT_TAB_DETAILS if details_available else (RIGHT_TAB_ARMIES if armies_available else RIGHT_TAB_REPORTS)
+	_right_rail.set_tab_hidden(RIGHT_TAB_DETAILS, not details_available)
+	_right_rail.set_tab_hidden(RIGHT_TAB_ARMIES, not armies_available)
+	_right_rail.tabs_visible = details_available or armies_available
+	_right_rail.current_tab = selected
+	if show_map:
+		_right_map_tab = selected
+	_switching_right_tab = false
+
+
+func _style_map_hud_panel(panel: PanelContainer, opacity: float) -> void:
+	if not _hud_original_panels.has(panel):
+		var original := panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if original == null:
+			return
+		_hud_original_panels[panel] = original
+		var glass := original.duplicate() as StyleBoxFlat
+		var tint := original.bg_color.lerp(Color("#111e28"), 0.60)
+		tint.a = opacity
+		glass.bg_color = tint
+		glass.border_color = Color(0.39, 0.53, 0.58, 0.62)
+		glass.set_corner_radius_all(5)
+		glass.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
+		glass.shadow_size = 5
+		glass.shadow_offset = Vector2(0.0, 3.0)
+		_hud_glass_panels[panel] = glass
+	var selected: StyleBox = _hud_glass_panels[panel] if _map_hud_active else _hud_original_panels[panel]
+	panel.add_theme_stylebox_override("panel", selected)
+
+
+func _queue_map_hud_insets() -> void:
+	if not _map_hud_active or _map_insets_pending:
+		return
+	_map_insets_pending = true
+	_sync_map_hud_insets.call_deferred()
+
+
+func _sync_map_hud_insets() -> void:
+	_map_insets_pending = false
+	if not _map_hud_active or not _hex_map_view.is_visible_in_tree():
+		return
+	var map_rect := _hex_map_view.get_global_rect()
+	if map_rect.size.x <= 0.0 or map_rect.size.y <= 0.0:
+		return
+	var gutter := 7.0
+	var left := gutter
+	if _left_slide_slot.is_visible_in_tree():
+		left = maxf(gutter, _left_slide_slot.get_global_rect().end.x - map_rect.position.x + gutter)
+	var top := maxf(gutter, _top_bar.get_global_rect().end.y - map_rect.position.y + gutter)
+	var right := gutter
+	if _right_slide_slot.is_visible_in_tree():
+		right = maxf(gutter, map_rect.end.x - _right_slide_slot.get_global_rect().position.x + gutter)
+	# 这些是控件与镜头的安全区，不是画布裁边。
+	_hex_map_view.call("set_hud_insets", left, top, right, gutter)
 
 
 func _rebuild_nav_rail(st: Dictionary) -> void:
@@ -806,22 +993,50 @@ func _open_settings(tab: String) -> void:
 	_modals.show_settings(tab, _game_state, saves, _ai_chronicler.config, _settings_data, _ai_chronicler.get_security_meta())
 
 
-func _on_user_settings_saved(next_cfg: Dictionary) -> void:
-	var res := _user_settings.save_settings(next_cfg)
-	if not bool(res.get("ok", false)):
-		_push_toast("error", "写入显示与视听设置失败：%s" % str(res.get("error", "")))
+func _queue_display_density() -> void:
+	if _display_density_pending:
 		return
-	_settings_data = res["settings"]
-	IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
-	theme = IronTheme.build_theme()
-	UserSettings.apply_display_settings(get_window(), _settings_data)
-	IronTheme.apply_font_size_recursive(self)
-	_apply_responsive_layout()
+	_display_density_pending = true
+	_update_display_density.call_deferred()
+
+
+func _update_display_density() -> void:
+	_display_density_pending = false
+	if is_inside_tree():
+		UserSettings.apply_display_scale(get_window(), _settings_data)
+
+
+func _on_user_settings_saved(next_cfg: Dictionary) -> void:
+	var full_cfg := next_cfg.duplicate(true)
+	full_cfg["sidebars"] = _sidebar_prefs.duplicate(true)
+	var res := _user_settings.save_settings(full_cfg)
+	if not bool(res.get("ok", false)):
+		_push_toast("error", "写入游戏设置失败：%s" % str(res.get("error", "")))
+		return
+	var saved: Dictionary = res["settings"]
+	var window_changed := false
+	for key in ["windowMode", "resolution"]:
+		window_changed = window_changed or saved.get(key) != _settings_data.get(key)
+	var density_changed: bool = saved.get("uiScale") != _settings_data.get("uiScale") or saved.get("autoUiScale") != _settings_data.get("autoUiScale")
+	var font_changed: bool = saved.get("fontSize") != _settings_data.get("fontSize")
+	_settings_data = saved
+	_hex_map_view.call("set_map_shortcuts", _settings_data.get("mapShortcuts", {}))
+	if font_changed:
+		IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
+		theme = IronTheme.build_theme()
+		IronTheme.apply_font_size_recursive(self)
+		_title_screen.refresh_opening_fonts()
+	if window_changed:
+		UserSettings.apply_display_settings(get_window(), _settings_data)
+	elif density_changed:
+		UserSettings.apply_display_scale(get_window(), _settings_data)
+	if window_changed or density_changed or font_changed:
+		_apply_responsive_layout()
 	if _audio_manager != null:
 		_audio_manager.apply_settings(_settings_data)
 	if _game_state != null:
 		_refresh_desk(false)
-	_push_toast("success", "显示与视听设置已保存并生效。")
+	_push_toast("success", "游戏设置已保存并生效。")
 
 
 func _play_action_sfx(
@@ -1002,11 +1217,197 @@ func _notification(what: int) -> void:
 		_apply_responsive_layout()
 
 
-func _on_toggle_right_rail() -> void:
-	if _right_rail == null:
+var _left_slide_slot: Control
+var _right_slide_slot: Control
+var _left_edge_button: Button
+var _right_edge_button: Button
+var _slide_targets: Dictionary = {}
+var _slide_tweens: Dictionary = {}
+
+func _sidebar_slot(rail: Control, left: bool) -> Control:
+	var slot := Control.new()
+	slot.clip_contents = true
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	slot.add_child(rail)
+	rail.anchor_bottom = 1.0
+	slot.resized.connect(func() -> void:
+		if left:
+			var width := rail.size.x
+			rail.offset_left = slot.size.x - width
+			rail.offset_right = slot.size.x
+		_queue_map_hud_insets()
+	)
+	return slot
+
+
+func _make_edge_button(left: bool) -> Button:
+	var button := Button.new()
+	button.text = "›" if left else "‹"
+	button.tooltip_text = "展开左侧栏" if left else "展开右侧栏"
+	IronTheme.style_button(button, "steel", true)
+	add_child(button)
+	button.hide()
+	button.pressed.connect(_on_toggle_left_rail if left else _on_toggle_right_rail)
+	return button
+
+
+func _sidebar_slide_width(width: float, slot: Control) -> void:
+	slot.custom_minimum_size.x = width
+
+
+func _slide_sidebar(slot: Control, rail: Control, opened: bool, left: bool) -> void:
+	var width := rail.get_combined_minimum_size().x
+	rail.offset_left = slot.size.x - width if left else 0.0
+	rail.offset_right = rail.offset_left + width
+	var target := width if opened else 0.0
+	if is_equal_approx(float(_slide_targets.get(slot, -1)), target):
 		return
-	_right_rail_user_pref = -1 if _right_rail.visible else 1
+	var initial := not _slide_targets.has(slot)
+	_slide_targets[slot] = target
+	var prior: Tween = _slide_tweens.get(slot)
+	if prior != null and prior.is_valid():
+		prior.kill()
+	var edge := _left_edge_button if left else _right_edge_button
+	edge.hide()
+	if initial or not _desk_root.is_visible_in_tree():
+		slot.custom_minimum_size.x = target
+		slot.visible = opened
+		rail.visible = opened
+		_position_sidebar_edges()
+		return
+	slot.show()
+	rail.show()
+	var motion := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_slide_tweens[slot] = motion
+	motion.tween_method(_sidebar_slide_width.bind(slot), slot.custom_minimum_size.x, target, 0.24)
+	motion.tween_callback(func() -> void:
+		rail.visible = opened
+		slot.visible = opened
+		_position_sidebar_edges()
+		_queue_map_hud_insets()
+	)
+
+
+func _position_sidebar_edges() -> void:
+	if _left_edge_button == null or _right_edge_button == null:
+		return
+	var y := _top_bar.position.y + _top_bar.size.y + 102.0
+	_left_edge_button.position = Vector2(3.0, y)
+	_right_edge_button.position = Vector2(size.x - _right_edge_button.size.x - 3.0, y)
+	_left_edge_button.visible = _map_hud_active and not _left_slide_slot.visible
+	_right_edge_button.visible = _map_hud_active and not _right_slide_slot.visible
+
+
+func _make_sidebar_controls(for_left: bool) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	var title := IronTheme.make_label("总览" if for_left else "战役侧栏", 11, IronTheme.INK_SECONDARY, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title)
+	var options := MenuButton.new()
+	options.name = "SidebarSettings"
+	options.text = "设置"
+	options.tooltip_text = "设置左侧显示项目和宽度" if for_left else "设置右侧显示项目和宽度"
+	IronTheme.style_button(options, "ghost", true)
+	options.about_to_popup.connect(_fill_sidebar_menu.bind(options, for_left))
+	options.get_popup().id_pressed.connect(_on_sidebar_menu_item.bind(for_left))
+	row.add_child(options)
+	var collapse := Button.new()
+	collapse.name = "HideSidebar"
+	collapse.text = "收起"
+	collapse.tooltip_text = "收起左侧栏；用顶栏「左栏」恢复" if for_left else "收起右侧栏；用顶栏「右栏」恢复"
+	IronTheme.style_button(collapse, "ghost", true)
+	if for_left:
+		collapse.pressed.connect(_on_toggle_left_rail)
+	else:
+		collapse.pressed.connect(_on_toggle_right_rail)
+	row.add_child(collapse)
+	return row
+
+
+func _fill_sidebar_menu(source: MenuButton, for_left: bool) -> void:
+	var popup := source.get_popup()
+	popup.clear()
+	if for_left:
+		_add_sidebar_option(popup, 1, "本月建议", "leftAdvice")
+		_add_sidebar_option(popup, 2, "领主简报", "leftSummary")
+		_add_sidebar_option(popup, 3, "紧凑宽度", "leftCompact")
+	else:
+		_add_sidebar_option(popup, 1, "地块详情", "rightDetails")
+		_add_sidebar_option(popup, 2, "情报官军情", "rightIntel")
+		_add_sidebar_option(popup, 3, "皇家史官编年史", "rightChronicle")
+		_add_sidebar_option(popup, 4, "紧凑宽度", "rightCompact")
+		_add_sidebar_option(popup, 5, "军团编队", "rightArmies")
+		popup.add_separator()
+		popup.add_item("按窗口宽度自动显示", 8)
+	popup.add_separator()
+	popup.add_item("恢复此栏默认设置", 9)
+
+
+func _add_sidebar_option(popup: PopupMenu, id: int, label: String, key: String) -> void:
+	popup.add_check_item(label, id)
+	popup.set_item_checked(popup.get_item_index(id), bool(_sidebar_prefs.get(key, false)))
+
+
+func _on_sidebar_menu_item(id: int, for_left: bool) -> void:
+	var keys := ["leftAdvice", "leftSummary", "leftCompact"] if for_left else ["rightDetails", "rightIntel", "rightChronicle", "rightCompact", "rightArmies"]
+	if id == 9:
+		var defaults := UserSettings.sanitize_sidebars({})
+		for key: String in keys:
+			_sidebar_prefs[key] = defaults[key]
+		if for_left:
+			_sidebar_prefs["leftVisible"] = true
+		else:
+			_sidebar_prefs["rightMode"] = "auto"
+	elif id == 8 and not for_left:
+		_sidebar_prefs["rightMode"] = "auto"
+	elif id >= 1 and id <= keys.size():
+		var key: String = keys[id - 1]
+		_sidebar_prefs[key] = not bool(_sidebar_prefs.get(key, false))
+	else:
+		return
+	_save_sidebar_prefs()
+
+
+func _apply_sidebar_content() -> void:
+	if _nav_advice_box == null or _intel_panel == null:
+		return
+	var show_advice := bool(_sidebar_prefs.get("leftAdvice", true))
+	var show_summary := bool(_sidebar_prefs.get("leftSummary", true))
+	_nav_advice_box.visible = show_advice
+	_nav_advice_divider.visible = show_advice
+	_nav_summary_box.visible = show_summary
+	_nav_summary_divider.visible = show_summary
+	_intel_panel.visible = bool(_sidebar_prefs.get("rightIntel", true))
+	_chronicle_panel.visible = bool(_sidebar_prefs.get("rightChronicle", true))
+	_right_reports_empty.visible = not _intel_panel.visible and not _chronicle_panel.visible
+	_sync_right_tabs(_game_state != null and _active_tab == "map")
+
+
+func _save_sidebar_prefs() -> void:
+	_sidebar_prefs = UserSettings.sanitize_sidebars(_sidebar_prefs)
+	_apply_sidebar_content()
 	_apply_responsive_layout()
+	var next := _settings_data.duplicate(true)
+	next["sidebars"] = _sidebar_prefs.duplicate(true)
+	var result := _user_settings.save_settings(next)
+	if bool(result.get("ok", false)):
+		_settings_data = result.settings
+	else:
+		_push_toast("error", "侧栏设置未能保存，但本次游戏已生效。")
+
+
+func _on_toggle_left_rail() -> void:
+	_sidebar_prefs["leftVisible"] = not bool(_sidebar_prefs.get("leftVisible", true))
+	_save_sidebar_prefs()
+
+
+func _on_toggle_right_rail() -> void:
+	if _right_stack == null:
+		return
+	_sidebar_prefs["rightMode"] = "hide" if float(_slide_targets.get(_right_slide_slot, 0.0)) > 0.0 else "show"
+	_save_sidebar_prefs()
 
 
 func _apply_responsive_layout() -> void:
@@ -1017,21 +1418,21 @@ func _apply_responsive_layout() -> void:
 		w = get_viewport_rect().size.x
 	if w <= 0.0:
 		return
-	if w >= 1340.0:
-		_nav_rail.custom_minimum_size = Vector2(182, 0)
-		_right_rail.custom_minimum_size = Vector2(308, 0)
-	elif w >= 1120.0:
-		_nav_rail.custom_minimum_size = Vector2(158, 0)
-		_right_rail.custom_minimum_size = Vector2(252, 0)
-	else:
-		_nav_rail.custom_minimum_size = Vector2(144, 0)
-		_right_rail.custom_minimum_size = Vector2(236, 0)
+	var standard_left := 182.0 if w >= 1340.0 else (158.0 if w >= 1120.0 else 144.0)
+	var standard_right := 308.0 if w >= 1340.0 else (252.0 if w >= 1120.0 else 236.0)
+	_nav_rail.custom_minimum_size = Vector2(132.0 if bool(_sidebar_prefs.get("leftCompact", false)) else standard_left, 0)
+	_right_stack.custom_minimum_size = Vector2(224.0 if bool(_sidebar_prefs.get("rightCompact", false)) else standard_right, 0)
 
-	var auto_show := w >= 1120.0
-	var show_right := auto_show if _right_rail_user_pref == 0 else (_right_rail_user_pref > 0)
-	_right_rail.visible = show_right
+	var right_mode := str(_sidebar_prefs.get("rightMode", "auto"))
+	var show_right := right_mode == "show" or (right_mode == "auto" and w >= 1120.0)
+	var show_left := bool(_sidebar_prefs.get("leftVisible", true))
+	_slide_sidebar(_left_slide_slot, _nav_rail, show_left, true)
+	_slide_sidebar(_right_slide_slot, _right_stack, show_right, false)
+	_position_sidebar_edges()
+	_top_bar.set_left_rail_open(show_left)
 	_top_bar.set_right_rail_open(show_right)
 	_top_bar.set_compact_mode(w < 1240.0)
+	_queue_map_hud_insets()
 
 
 func _on_toggle_tutorial() -> void:
@@ -1049,7 +1450,7 @@ func _resolve_tutorial_target(target_key: String) -> Control:
 		"tutorial_btn":
 			return _top_bar.get_tutorial_button()
 		"map_workspace":
-			return _hex_map_view
+			return _desk_center if _map_hud_active else _hex_map_view
 		"territory_workspace":
 			return _territory_panel
 		"exchange_workspace":
@@ -1059,7 +1460,7 @@ func _resolve_tutorial_target(target_key: String) -> Control:
 		"empire_workspace":
 			return _empire_panel
 		"intel_panel":
-			return _intel_panel
+			return _intel_panel if _intel_panel.is_visible_in_tree() else _right_rail
 		_:
 			if target_key.begins_with("nav_"):
 				var tab_id := target_key.substr(4)

@@ -1,0 +1,192 @@
+extends SceneTree
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func run() -> void:
+	if not check("black-iron-regional-test-" in ProjectSettings.globalize_path("user://"), "Use a fresh isolated APPDATA directory for the regional and unit UI test."): return
+	var scene := load("res://scenes/main.tscn") as PackedScene
+	if not check(scene != null, "Could not load the game scene"): return
+	var game := scene.instantiate()
+	if not check(game.get_script() != null, "Could not load the game script"):
+		game.free()
+		return
+	root.add_child(game)
+	# The scene applies display preferences on ready. Set the target size afterwards.
+	root.position = Vector2i(-30000, -30000)
+	root.size = Vector2i(2048, 1152)
+	await frames()
+	var title: Control = game.get("_title_screen")
+	title.call("_switch_page", true)
+	await frames()
+	(title.get("_seed_input") as LineEdit).text = "75"
+	(title.get("_tutorial_check") as CheckBox).button_pressed = false
+	title.call("_refresh_opening_preview")
+	await frames()
+	title.call("_on_start_pressed")
+	await frames(20)
+	var state: Variant = game.get("_game_state")
+	var view: Control = game.get("_hex_map_view")
+	if not check(state is Dictionary and view.is_visible_in_tree(), "Campaign did not launch"): return
+	if not check(root.size == Vector2i(2048, 1152), "Expected the 2048×1152 reference viewport, got %s" % str(root.size)): return
+	var canvas: Control = view.get("_canvas")
+	var manor: Dictionary = HexMapEngine.find_hex(state.hexes, str(state.districts[0].hexId))
+	var focus: Rect2 = canvas.call("focus_rect")
+	var zoom := float(canvas.get("zoom_level"))
+	var wide := focus.size.x / (zoom * 31.0 * sqrt(3.0))
+	if not check(absf(wide - 5.55) < 0.06 and zoom > 2.45, "Unexpected regional framing: %.3f tiles at %.3f zoom" % [wide, zoom]): return
+	if not check((canvas.call("world_to_screen", world(manor)) as Vector2).distance_to(focus.get_center()) < 1.0, "Manor not centered"): return
+	var points: Array = canvas.get("visible_hexes")
+	if not check(points.size() == 37 and points.any(func(h): return not focus.has_point(canvas.call("world_to_screen", world(h)))), "Local edges should be cropped"): return
+	if not shot("黑铁领主_地区地图近景.png"): return
+	key(KEY_PAGEUP)
+	if not check(float(canvas.get("zoom_level")) > zoom, "Regional zoom hit cap"): return
+	key(KEY_PAGEDOWN)
+	if not check(is_equal_approx(float(canvas.get("zoom_level")), zoom), "PgDn failed"): return
+	key(KEY_PAGEUP)
+	key(KEY_HOME)
+	if not check(is_equal_approx(float(canvas.get("zoom_level")), zoom), "Home failed"): return
+	(view.get("_btn_world") as Button).pressed.emit()
+	await frames()
+	var radius := int(state.get("worldRadius", 0))
+	var tiles: Array = canvas.get("visible_hexes")
+	var outline: PackedVector2Array = canvas.call("_world_board_outline")
+	focus = canvas.call("focus_rect")
+	if not check(radius > 0 and tiles.size() == 1 + 3 * radius * (radius + 1) and world_fit(canvas, tiles.size(), false), "Invalid hex world radius, tile count, or framing"): return
+	if not check(outline.size() == 6 and (canvas.call("world_to_screen", Vector2.ZERO) as Vector2).distance_to(focus.get_center()) < 0.1, "World outline is not a centered hexagon"): return
+	for corner in outline:
+		if not check(focus.grow(0.5).has_point(corner), "World outline clipped at %s (focus %s, radius %d)" % [str(corner), str(focus), radius]): return
+	var edges := 0
+	var edge_tile: Dictionary = {}
+	var seen: Dictionary = {}
+	for tile: Dictionary in tiles:
+		var q := int(tile.q)
+		var r := int(tile.r)
+		var distance := maxi(absi(q), maxi(absi(r), absi(q + r)))
+		if not check(distance <= radius and not seen.has(Vector2i(q, r)), "World includes a square corner or duplicate"): return
+		seen[Vector2i(q,r)] = true
+		if distance == radius:
+			edges += 1
+			if q == radius and r == 0: edge_tile = tile
+	if not check(edges == 6 * radius and not edge_tile.is_empty(), "Hex perimeter is incomplete"): return
+	if not shot("黑铁领主_六边形世界地图.png"): return
+	click(canvas.global_position + (canvas.call("world_to_screen", world(edge_tile)) as Vector2))
+	await frames()
+	if not check(view.get("_selected_hex_id") == str(edge_tile.id), "Could not select outermost tile"): return
+	# Absence of worldRadius on old saves results in zero here. Check its prior fit path.
+	canvas.set("world_board_radius", 0)
+	canvas.call("fit_to_visible")
+	if not check((canvas.call("_world_board_outline") as PackedVector2Array).is_empty() and world_fit(canvas, tiles.size(), true), "Legacy world outline or fit changed"): return
+	canvas.set("world_board_radius", radius)
+	canvas.call("fit_to_visible")
+	print("Hex world radius %d, %d tiles, %d perimeter tiles; six unclipped outline corners and legacy fallback passed." % [radius, tiles.size(), edges])
+	for i in 40: key(KEY_PAGEUP)
+	if not check(is_equal_approx(float(canvas.get("zoom_level")), 2.45), "World zoom cap changed"): return
+	(view.get("_btn_regional") as Button).pressed.emit()
+	root.size = Vector2i(1600, 570)
+	await frames()
+	key(KEY_HOME)
+	focus = canvas.call("focus_rect")
+	var short := focus.size.y / (float(canvas.get("zoom_level")) * 62.0)
+	if not check(short >= 2.29, "Short viewport vertical floor missing: %.3f" % short): return
+	root.size = Vector2i(2048, 1152)
+	await frames()
+	key(KEY_HOME)
+	var rail: TabContainer = game.get("_right_rail")
+	var roster: Control = game.get("_right_armies")
+	rail.current_tab = rail.get_tab_idx_from_control(roster)
+	await frames()
+	var infantry := find(roster, "UnitCount_light_infantry") as Button
+	var archer := find(roster, "UnitCount_archer") as Button
+	if not check(open(infantry) and open(archer), "Unit count buttons not visible"): return
+	click(infantry.get_global_rect().get_center())
+	await frames()
+	var popup := find(view, "UnitReferencePopup")
+	if not check(valid_reference(popup), "Infantry click did not open its unit reference"): return
+	var infantry_name := (find(popup, "UnitReferenceName") as Label).text
+	if not shot("黑铁领主_兵种图鉴.png"): return
+	var close := find(popup, "UnitReferenceClose") as Button
+	if not check(open(close), "Reference lacks close button"): return
+	click(close.get_global_rect().get_center())
+	await frames()
+	if not check(not open(find(view, "UnitReferencePopup")), "Close button failed"): return
+	click(archer.get_global_rect().get_center())
+	await frames()
+	popup = find(view, "UnitReferencePopup")
+	if not check(valid_reference(popup) and (find(popup, "UnitReferenceName") as Label).text != infantry_name, "Archer click did not open a distinct reference"): return
+	key(KEY_ESCAPE)
+	await frames()
+	if not check(not open(find(view, "UnitReferencePopup")), "Esc failed"): return
+	click(archer.get_global_rect().get_center())
+	await frames()
+	if not check(open(find(view, "UnitReferencePopup")), "Archer reference could not reopen"): return
+	click(Vector2(22, 20))
+	await frames()
+	if not check(not open(find(view, "UnitReferencePopup")), "Outside click failed"): return
+	print("Regional %.2f hexes across; short height %.2f hexes; world fit/cap; two unit references and three dismissals passed." % [wide, short])
+	quit(0)
+
+func world(h: Dictionary) -> Vector2:
+	return Vector2(32.0 * sqrt(3.0) * (float(h.q) + float(h.r) * 0.5), float(h.r) * 48.0)
+
+func world_fit(canvas: Control, count: int, legacy: bool) -> bool:
+	var tiles: Array = canvas.get("visible_hexes")
+	if tiles.size() != count: return false
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	for h: Dictionary in tiles:
+		low = low.min(world(h))
+		high = high.max(world(h))
+	var span := (high - low + Vector2.ONE * 102.4).max(Vector2.ONE * 100.0)
+	var f: Rect2 = canvas.call("focus_rect")
+	var fit := minf(f.size.x / span.x, f.size.y / span.y)
+	var full := minf(canvas.size.x / span.x, canvas.size.y / span.y)
+	return absf(clampf(maxf(fit, minf(full * 1.1, fit * 1.68)) if legacy else fit, 0.25, 2.3) - float(canvas.get("zoom_level"))) < 0.001
+
+func find(node: Node, n: String) -> Node:
+	return node.find_child(n, true, false)
+
+func open(node: Node) -> bool:
+	return is_instance_valid(node) and (node as Control).is_visible_in_tree()
+
+func valid_reference(node: Node) -> bool:
+	if not open(node): return false
+	var heading := find(node, "UnitReferenceName") as Label
+	var role := find(node, "UnitReferenceRole") as Label
+	var stats := find(node, "UnitReferenceStats")
+	return heading != null and not heading.text.is_empty() and role != null and not role.text.is_empty() and stats != null and not stats.find_children("*", "Label", true, false).is_empty()
+
+func key(code: Key) -> void:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.pressed = true
+	root.push_input(e, true)
+
+func click(p: Vector2) -> void:
+	var move := InputEventMouseMotion.new()
+	move.position = p
+	move.global_position = p
+	root.push_input(move, true)
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.position = p
+		e.global_position = p
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		root.push_input(e, true)
+
+func frames(n: int = 8) -> void:
+	for i in n: await process_frame
+
+func shot(name: String) -> bool:
+	var path := OS.get_environment("BLACK_IRON_REGIONAL_ART")
+	if path.is_empty(): return true
+	RenderingServer.force_draw()
+	var image := root.get_texture().get_image()
+	return check(image != null and not image.is_empty() and image.save_png(path.path_join(name)) == OK, "Could not save " + name)
+
+func check(ok: bool, why: String) -> bool:
+	if not ok:
+		push_error(why)
+		quit(1)
+	return ok

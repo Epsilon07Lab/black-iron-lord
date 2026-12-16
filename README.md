@@ -11,9 +11,9 @@
 ## 核心特性
 
 - **原生桌面体验**：基于 Godot 4.7.2-stable（GDScript）构建，支持导出单文件 Windows `.exe`，零浏览器与运行环境依赖。
-- **双层六边形地图**：20×24 双大陆与群岛蜂窝地图，支持平移缩放、地区/世界视图切换与 13 类资源点互动。
+- **双层六边形地图**：新开局有四档六边形世界棋盘，旧档保留原地图。全窗战役地图支持地区近景、世界全览、补给着色和自定义地图按键。
 - **月度大战略与经济**：1 回合 = 1 个月（四季影响耕种与补给），无 AP 限制；含 13 项资源加工贸易与单区块 6 槽 18 种可拆改建筑。
-- **六维军团与动态势力**：8 大兵种克制体系与将领委任，8 大 NPC 势力每回合在地图上自主扩张、调兵与交战。
+- **军团与动态势力**：支持兵种资料、联军编组、改名、自动补员与将领委任；开局可调初始 AI 势力上限和国库难度。
 - **五阶段帝国治理**：`庄园领主 → 地方领主 → 大公/公爵 → 国王 → 皇帝`，称帝后解锁枢密院、总督自治、臣属国、帝国法令与霸权外交。
 - **离线史官与可选润色**：默认纯离线零费用运行，可选接入任意 OpenAI 兼容接口生成战报，异常时自动回退离线模板。
 
@@ -52,6 +52,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 - 开发者交接：[HANDOFF.md](./HANDOFF.md)
 - 路线图：[docs/ROADMAP.md](./docs/ROADMAP.md)
 - Mod 制作：[docs/MODDING.md](./docs/MODDING.md)
+- 性能测量：[docs/PERFORMANCE.md](./docs/PERFORMANCE.md)
 - 隐私与安全：[PRIVACY.md](./PRIVACY.md) · [SECURITY.md](./SECURITY.md)
 - 问题反馈：[提交 Issue](https://github.com/Epsilon07Lab/black-iron-lord/issues)
 

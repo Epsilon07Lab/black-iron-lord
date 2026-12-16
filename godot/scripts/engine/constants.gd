@@ -256,6 +256,15 @@ const _BASE_UNIT_DEFS: Dictionary = {
 	"steam_airship": {"type":"steam_airship","name":"黑铁蒸汽飞艇","domain":"air","attack":13,"defense":7,"mobility":2,"upkeepGold":1.10,"upkeepFood":0.20,"upkeepMagic":0.10,"recruitCost":{"gold":14,"metal":3,"weapons":2,"tools":1},"counters":["heavy_armor","heavy_infantry","spearman"],"counteredBy":["griffin_rider","mage","archer"],"requiredBuilding":"workshop","requiredStage":"duke"}
 }
 
+# 种族兵种变体：按所属势力的种族覆盖同一兵种键的数值、维护、招募成本与克制（不新增存档键）。
+# 狮鹫槽位即四族专属空军；archeryScaled 为真时攻击吃种族弓术倍率。各族惧怕弓弩兵与魔法兵不变。
+const _BASE_RACE_UNIT_VARIANTS: Dictionary = {
+	"human": {"griffin_rider": {"name":"狮鹫骑兵","attack":8,"defense":6,"upkeepGold":1.0,"upkeepFood":0.35,"upkeepMagic":0.25,"recruitCost":{"gold":18,"food":2,"magicMaterials":3},"counters":["griffin_rider","steam_airship","cavalry","light_infantry"],"archeryScaled":false}},
+	"elf": {"griffin_rider": {"name":"月影风隼","attack":7,"defense":4,"upkeepGold":0.9,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":16,"food":2,"magicMaterials":3},"counters":["mage","steam_airship","light_infantry"],"archeryScaled":true}},
+	"giant": {"griffin_rider": {"name":"雪鸮猎骑","attack":9,"defense":6,"upkeepGold":1.0,"upkeepFood":0.6,"upkeepMagic":0.25,"recruitCost":{"gold":20,"food":4,"magicMaterials":3},"counters":["heavy_infantry","spearman","light_infantry"],"archeryScaled":false}},
+	"undead": {"griffin_rider": {"name":"幽魂蝠骑","attack":6,"defense":4,"upkeepGold":0.6,"upkeepFood":0.35,"upkeepMagic":0.15,"recruitCost":{"gold":12,"magicMaterials":3},"counters":["cavalry","spearman","light_infantry"],"archeryScaled":false}}
+}
+
 const _BASE_TERRAIN_UNIT_MODIFIERS: Dictionary = {
 	"plains": {"cavalry": 1.25},
 	"farmland": {"cavalry": 1.25},
@@ -510,6 +519,7 @@ static var RACE_MODIFIERS: Dictionary = _BASE_RACE_MODIFIERS.duplicate(true)
 static var BUILDING_DEFS: Dictionary = _BASE_BUILDING_DEFS.duplicate(true)
 static var NODE_YIELDS: Dictionary = _BASE_NODE_YIELDS.duplicate(true)
 static var UNIT_DEFS: Dictionary = _BASE_UNIT_DEFS.duplicate(true)
+static var RACE_UNIT_VARIANTS: Dictionary = _BASE_RACE_UNIT_VARIANTS.duplicate(true)
 static var TERRAIN_UNIT_MODIFIERS: Dictionary = _BASE_TERRAIN_UNIT_MODIFIERS.duplicate(true)
 static var STAGE_DEFS: Dictionary = _BASE_STAGE_DEFS.duplicate(true)
 static var TAX_LEVELS: Dictionary = _BASE_TAX_LEVELS.duplicate(true)
@@ -528,6 +538,14 @@ static func empty_units() -> Dictionary:
 	var units = {}
 	for k in UNIT_TYPES: units[k] = 0
 	return units
+
+# 按种族取兵种定义：有种族变体时返回合并后的副本，否则返回 UNIT_DEFS 原条目（只读）；未知兵种返回空字典
+static func unit_def(unit_type: String, race: String = "") -> Dictionary:
+	var base: Dictionary = UNIT_DEFS.get(unit_type, {})
+	var variant: Dictionary = (RACE_UNIT_VARIANTS.get(race, {}) as Dictionary).get(unit_type, {})
+	if base.is_empty() or variant.is_empty():
+		return base
+	return base.merged(variant, true)
 
 static func default_market() -> Dictionary:
 	var m := {}
@@ -583,6 +601,7 @@ static func reset_balance_overrides() -> void:
 	BUILDING_DEFS = _BASE_BUILDING_DEFS.duplicate(true)
 	NODE_YIELDS = _BASE_NODE_YIELDS.duplicate(true)
 	UNIT_DEFS = _BASE_UNIT_DEFS.duplicate(true)
+	RACE_UNIT_VARIANTS = _BASE_RACE_UNIT_VARIANTS.duplicate(true)
 	TERRAIN_UNIT_MODIFIERS = _BASE_TERRAIN_UNIT_MODIFIERS.duplicate(true)
 	STAGE_DEFS = _BASE_STAGE_DEFS.duplicate(true)
 	TAX_LEVELS = _BASE_TAX_LEVELS.duplicate(true)
@@ -660,6 +679,11 @@ static func _clamp_balance_tables() -> void:
 		ud["attack"] = maxi(1, int(ud.get("attack", 1)))
 		ud["defense"] = maxi(1, int(ud.get("defense", 1)))
 		ud["mobility"] = maxi(1, int(ud.get("mobility", 1)))
+	for rk in RACE_UNIT_VARIANTS.keys():
+		for vk in (RACE_UNIT_VARIANTS[rk] as Dictionary).keys():
+			var vd: Dictionary = RACE_UNIT_VARIANTS[rk][vk]
+			vd["attack"] = maxi(1, int(vd.get("attack", 1)))
+			vd["defense"] = maxi(1, int(vd.get("defense", 1)))
 
 
 static func apply_balance_overrides(balance: Dictionary) -> Dictionary:
@@ -682,6 +706,8 @@ static func apply_balance_overrides(balance: Dictionary) -> Dictionary:
 		"NODE_YIELDS": NODE_YIELDS,
 		"unitDefs": UNIT_DEFS,
 		"UNIT_DEFS": UNIT_DEFS,
+		"raceUnitVariants": RACE_UNIT_VARIANTS,
+		"RACE_UNIT_VARIANTS": RACE_UNIT_VARIANTS,
 		"terrainUnitModifiers": TERRAIN_UNIT_MODIFIERS,
 		"TERRAIN_UNIT_MODIFIERS": TERRAIN_UNIT_MODIFIERS,
 		"stageDefs": STAGE_DEFS,

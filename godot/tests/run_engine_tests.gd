@@ -1613,6 +1613,27 @@ func _air_force():
 	_check(int(combat_res.attackerAirSuperiorityPct) == 10 and int(combat_res.airshipSiegeBreakPct) > 0, "combat records air superiority and airship siege break")
 	var arch_units := C.empty_units().merged({"archer": 30}, true)
 	_check(float(M.counter_summary(arch_units, air_units).attackerMult) > 1.0, "archers counter air units")
+
+	# 3b. 四族专属空军：狮鹫槽位按种族取名称、数值与克制，精灵攻击吃弓术，各族仍惧弓弩与魔法
+	_check(str(C.unit_def("griffin_rider", "elf").name) == "月影风隼" and C.unit_def("griffin_rider", "raiders") == C.UNIT_DEFS.griffin_rider, "race air variant names and fallback")
+	for race_k in ["human", "elf", "giant", "undead"]:
+		_check(C.unit_def("griffin_rider", race_k).counteredBy == ["archer", "mage"] and int(C.unit_def("griffin_rider", race_k).mobility) == 4, "%s air keeps archer/mage weakness and mobility" % race_k)
+	var cs_air := M.counter_summary(air_units, air_units, "human", "undead")
+	_check(float(cs_air.attackerMult) > 1.0 and is_equal_approx(float(cs_air.defenderMult), 1.0), "human griffins counter enemy air, undead bats do not")
+	var hi_units := C.empty_units().merged({"heavy_infantry": 20}, true)
+	_check(float(M.counter_summary(air_units, hi_units, "giant").attackerMult) > float(M.counter_summary(air_units, hi_units, "human").attackerMult), "giant snow owls counter heavy infantry")
+	var elf_s: Dictionary = s.duplicate(true)
+	elf_s.race = "elf"
+	_check(int(M.recalculate_legion(air_leg, elf_s).attack) == roundi(20 * 7 * float(C.RACE_MODIFIERS.elf.archery)), "elf moon hawks scale attack with race archery")
+	var und_s: Dictionary = s.duplicate(true)
+	und_s.race = "undead"
+	var und_gold := int(und_s.resources.gold)
+	und_s = _run(und_s, {"type": "RECRUIT_UNITS", "unitType": "griffin_rider", "count": 10, "legionId": "private"})
+	_check(und_gold - int(und_s.resources.gold) == 120, "undead bat riders recruit at race variant cost")
+	C.apply_balance_overrides({"raceUnitVariants": {"elf": {"griffin_rider": {"attack": 10}}}})
+	_check(int(C.unit_def("griffin_rider", "elf").attack) == 10, "mod overrides race unit variants")
+	C.reset_balance_overrides()
+	_check(int(C.unit_def("griffin_rider", "elf").attack) == 7, "reset restores race unit variants")
 	var air_mods: Array = F._battle_modifiers({"terrain": "mountain", "nodeType": "fortress", "garrisonPower": 0}, 0, false, att_ship.units, def_garrison.units, combat_res, false)
 	var mod_txt := "\n".join(L.modifier_lines({"modifiers": air_mods}))
 	_check("制空权" in mod_txt and "黑铁飞艇高空轰炸" in mod_txt, "battle report lore includes air superiority and airship bombardment")

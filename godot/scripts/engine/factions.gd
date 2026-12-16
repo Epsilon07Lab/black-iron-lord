@@ -223,7 +223,7 @@ static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = 
 	if att_org_pct <= -1:
 		mods.append({"key":"attackerOrg","value":att_org_pct})
 	if not def_units.is_empty():
-		var cs = M.counter_summary(att_units,def_units)
+		var cs = M.counter_summary(att_units,def_units,str(battle.get("attackerRace","")),str(battle.get("defenderRace","")))
 		var att_pct = roundi((float(battle.get("attackerCounterMult",1.0))-1.0)*100.0)
 		if att_pct >= 1:
 			mods.append({"key":"attackerCounter","value":att_pct,"pairs":cs.attackerPairs})
@@ -413,6 +413,7 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 			won_all = false
 			break
 		var att_ctx := M.build_joint_attacker(alive_attackers, s, alchemy, target)
+		att_ctx["race"] = _owner_race(s, str((alive_attackers[0] as Dictionary).get("ownerId", "player")))
 		var defense := {}
 		if enemy:
 			defense = enemy.duplicate()

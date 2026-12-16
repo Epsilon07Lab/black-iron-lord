@@ -77,7 +77,7 @@ func _unit_display_name(unit_type: String) -> String:
 	if unit_type == "special":
 		return str((WorldLore.RACE_LORE.get(race_key, {}) as Dictionary).get("specialUnitName", "种族近卫"))
 	if unit_type == "griffin_rider":
-		return str(WorldLore.RACE_AIR_UNIT_NAMES.get(race_key, "狮鹫骑兵"))
+		return str(GameConstants.unit_def(unit_type, race_key).get("name", "狮鹫骑兵"))
 	var ulore: Dictionary = WorldLore.UNIT_LORE.get(unit_type, {})
 	if ulore.has("name"):
 		return str(ulore["name"])
@@ -648,8 +648,10 @@ func _make_legion_card(
 
 		for utype_var in GameConstants.UNIT_TYPES:
 			var utype := str(utype_var)
-			var udef: Dictionary = GameConstants.UNIT_DEFS.get(utype, {})
+			var udef: Dictionary = GameConstants.unit_def(utype, str(_state.get("race", "human")))
 			var ulore: Dictionary = WorldLore.UNIT_LORE.get(utype, {})
+			if utype == "griffin_rider":
+				ulore = ulore.merged(WorldLore.RACE_AIR_UNIT_LORE.get(str(_state.get("race", "human")), {}), true)
 			var count := int(units_map.get(utype, 0))
 			var req_stage := str(udef.get("requiredStage", "manor_lord"))
 			var req_bldg := str(udef.get("requiredBuilding", "manor_hall"))
@@ -671,6 +673,8 @@ func _make_legion_card(
 			row.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 4))
 			row.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.tooltip_text = _unit_detail_tooltip(utype, udef)
+			if ulore.has("trait"):
+				row.tooltip_text += "\n特性：%s" % str(ulore["trait"])
 			var rh := HBoxContainer.new()
 			rh.add_theme_constant_override("separation", 6)
 			row.add_child(rh)

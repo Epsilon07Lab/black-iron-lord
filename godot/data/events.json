@@ -1,0 +1,3079 @@
+[
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 15,
+            "tools": 2
+          },
+          "hint": "花 15 金与 2 套工具，换一季踏实粮仓",
+          "id": "invest_seed",
+          "label": "拨付良种与农具，全力春耕",
+          "outcome": {
+            "moraleDelta": 2,
+            "orderDelta": 2,
+            "resourceDelta": {
+              "food": 30
+            },
+            "summaryText": "新犁翻开的黑土一望无际，农妇们把良种撒进垄沟，连田埂上的孩子都学会了数秧。"
+          }
+        },
+        {
+          "hint": "不费金库，但领民要出力气",
+          "id": "mobilize_peasants",
+          "label": "征发青壮，亲耕督农",
+          "outcome": {
+            "moraleDelta": 1,
+            "orderDelta": -1,
+            "resourceDelta": {
+              "food": 18
+            },
+            "summaryText": "领主亲自扶犁走过田头，青壮们咬紧牙关抢完了播种，只是夜里多了几声抱怨。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 10
+          },
+          "hint": "少收口粮，换草药与长久地力",
+          "id": "expand_herb_plot",
+          "label": "改种草药与豆菽，养地备荒",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "food": 8,
+              "herbs": 6
+            },
+            "summaryText": "庄园东侧的坡地改成了草药畦，豆菽的根瘤悄悄把贫田养得松软。"
+          }
+        }
+      ],
+      "description": "残雪顺着田垄退去，庄园与附庸村庄的黑土在春雨里泛出油亮光泽。农官捧着种子册子来请示：是拨钱置办良种农具，还是征发青壮抢抓农时？",
+      "id": "evt_spring_sowing",
+      "seasonTag": "春耕",
+      "title": "初春开犁"
+    },
+    "minTurn": 2,
+    "pool": "regular",
+    "repeatable": true,
+    "season": "spring"
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20,
+            "wood": 10
+          },
+          "hint": "花 20 金与 10 方木材，换此后多年稳产",
+          "id": "dig_canal",
+          "label": "兴工开挖引水渠",
+          "outcome": {
+            "orderDelta": 2,
+            "resourceDelta": {
+              "food": 28
+            },
+            "summaryText": "新渠引来的河水漫过稻田，龟裂的田垄重新泛起青色，连下游村庄也来道谢。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 25
+          },
+          "hint": "花 25 金应急提水，快是快，却不留家底",
+          "id": "rent_waterwheels",
+          "label": "向商会租借水车",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "food": 22
+            },
+            "summaryText": "几架包铁水车吱呀转了一月，硬是把最缺水的高田从旱情里抢了回来。"
+          }
+        },
+        {
+          "hint": "听天由命，民心的弦绷得很紧",
+          "id": "wait_for_rain",
+          "label": "设坛祈雨，压缩用水",
+          "outcome": {
+            "moraleDelta": -1,
+            "orderDelta": -2,
+            "resourceDelta": {
+              "food": 8
+            },
+            "summaryText": "祭司在晒裂的田头念了三天祷文，云层只肯落下几场毛毛雨，人心也跟着发干。"
+          }
+        }
+      ],
+      "description": "梅雨刚过又连日曝晒，河渠水位一天低过一天，稻田边缘裂开细纹。邻村来借水车，庄园的工匠则提议趁旱修渠、把水引进高处田垄。",
+      "id": "evt_summer_irrigation",
+      "seasonTag": "水利",
+      "title": "盛夏抗旱"
+    },
+    "minTurn": 4,
+    "pool": "regular",
+    "repeatable": true,
+    "season": "summer"
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 10
+          },
+          "hint": "花 10 金请人修仓，把丰年攥在手里",
+          "id": "store_grain",
+          "label": "晾晒入仓，充实军粮",
+          "outcome": {
+            "orderDelta": 2,
+            "resourceDelta": {
+              "food": 45
+            },
+            "summaryText": "新谷在晒场上铺成金色海浪，修葺一新的仓廪被填得严丝合缝。"
+          }
+        },
+        {
+          "cost": {
+            "food": 20
+          },
+          "hint": "出 20 石新粮，换回 50 金现钱",
+          "id": "sell_grain",
+          "label": "开仓粜粮，落袋为安",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "gold": 50
+            },
+            "summaryText": "粮车排着长队驶出庄门，金库添了分量，庄里的气氛也轻快起来。"
+          }
+        },
+        {
+          "cost": {
+            "food": 10,
+            "gold": 10
+          },
+          "hint": "花 10 金与 10 石粮，换治安、士气与声望",
+          "id": "harvest_festival",
+          "label": "设秋收宴与祭典，与民同庆",
+          "outcome": {
+            "moraleDelta": 3,
+            "orderDelta": 4,
+            "reputationDelta": 3,
+            "summaryText": "篝火在谷场烧到半夜，麦酒香气顺着官道飘出很远，连邻邦商旅都记住了庄园的名字。"
+          }
+        }
+      ],
+      "description": "今年雨水匀停，麦穗压弯了田埂，谷仓堆到了梁顶。各地粮商却趁机压价，庄园里有人主张趁丰年储粮，也有人劝领主开仓粜粮换金。",
+      "id": "evt_autumn_harvest",
+      "seasonTag": "秋收",
+      "title": "金秋丰年"
+    },
+    "minTurn": 5,
+    "pool": "regular",
+    "repeatable": true,
+    "season": "autumn"
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "food": 25,
+            "wood": 10
+          },
+          "hint": "出 25 石粮与 10 方木，换领民熬过寒冬",
+          "id": "open_granary",
+          "label": "开仓赈济、发放柴炭",
+          "outcome": {
+            "moraleDelta": 3,
+            "orderDelta": 4,
+            "reputationDelta": 3,
+            "summaryText": "热粥与炭火送进每一户塌屋，雪停时庄园门口多了几串脚印，那是来道谢的村民。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金雇工，让粮车与矿车重新上路",
+          "id": "clear_roads",
+          "label": "雇人清雪，抢通商道",
+          "outcome": {
+            "orderDelta": 2,
+            "resourceDelta": {
+              "food": 10
+            },
+            "summaryText": "清雪队喊着号子把官道掘开，滞留在岭外的粮车终于碾着残雪进了庄园。"
+          }
+        },
+        {
+          "hint": "省下钱粮，但村舍与人心都会受损",
+          "id": "hunker_down",
+          "label": "闭门自守，各自熬冬",
+          "outcome": {
+            "civiliansDelta": -3,
+            "moraleDelta": -2,
+            "orderDelta": -2,
+            "summaryText": "庄门紧闭了一整个雪季，冻塌的屋角与心头的怨气一起埋进了融雪里。"
+          }
+        }
+      ],
+      "description": "朔风卷着鹅毛大雪压塌了几间村舍，通往矿场的官道被齐腰深雪埋住。村庄长老踏雪来求援，军需官则提醒：粮仓与柴薪都要撑到开春。",
+      "id": "evt_winter_snowstorm",
+      "seasonTag": "雪灾",
+      "title": "严冬雪灾"
+    },
+    "minTurn": 3,
+    "pool": "regular",
+    "repeatable": true,
+    "season": "winter"
+  },
+  {
+    "event": {
+      "category": "military",
+      "choices": [
+        {
+          "cost": {
+            "gold": 45
+          },
+          "hint": "花 45 金换 40 石军粮，稳军心也稳边关",
+          "id": "buy_grain",
+          "label": "持金购粮，急调邻镇余粮",
+          "outcome": {
+            "moraleDelta": 2,
+            "resourceDelta": {
+              "food": 40
+            },
+            "summaryText": "满载粮袋的车队顶着寒风驶入营门，伙房重新升起白汽，哨兵们的脸色暖了回来。"
+          }
+        },
+        {
+          "hint": "不花钱，但领民的脸色不会好看",
+          "id": "requisition_grain",
+          "label": "向村庄征发军粮",
+          "outcome": {
+            "moraleDelta": 1,
+            "orderDelta": -2,
+            "resourceDelta": {
+              "food": 25
+            },
+            "summaryText": "军士挨户收粮，村庄的粮缸见了底，军营的灶台却重新冒起了炊烟。"
+          }
+        },
+        {
+          "hint": "保住仓廪，军心却要打折",
+          "id": "halve_ration",
+          "label": "削减军团口粮，勒紧腰带",
+          "outcome": {
+            "moraleDelta": -4,
+            "orderDelta": -1,
+            "summaryText": "士兵们把干粮掰成两半，寒风里的抱怨从营帐一直传到领主耳中。"
+          }
+        }
+      ],
+      "description": "严冬行军补给倍增，军需官捧着空空如也的粮册站在阶下：军团存粮只够半月，若再落一场大雪，哨卡与出征部队都要断炊。",
+      "id": "evt_winter_army_food",
+      "seasonTag": "军需",
+      "title": "军粮告急"
+    },
+    "minTurn": 5,
+    "pool": "regular",
+    "repeatable": true,
+    "season": "winter"
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20,
+            "tools": 2
+          },
+          "hint": "花 20 金与 2 套工具，换大批金属与石料",
+          "id": "dig_deep_vein",
+          "label": "加派矿工、架设绞盘深挖",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "metal": 24,
+              "stone": 8
+            },
+            "summaryText": "绞盘吱呀作响，一筐筐暗红矿石被拖出矿口，铁匠铺的炉火连夜旺了三分。"
+          }
+        },
+        {
+          "cost": {
+            "stone": 10,
+            "wood": 15
+          },
+          "hint": "费 15 方木与 10 方石，收益稍薄却少生祸端",
+          "id": "brace_tunnel",
+          "label": "先加固矿道，稳妥开采",
+          "outcome": {
+            "resourceDelta": {
+              "metal": 16,
+              "stone": 12
+            },
+            "summaryText": "粗壮坑木撑住了新矿道，矿工们安心挥镐，塌方与伤亡都被挡在了外面。"
+          }
+        },
+        {
+          "hint": "不冒矿难风险，换一笔现钱与商会人情",
+          "id": "sell_claim",
+          "label": "把矿脉消息卖给商会",
+          "outcome": {
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gold": 40
+            },
+            "summaryText": "商会派来的勘察员围着矿口转了三圈，留下一袋定金与一句体面的承诺。"
+          }
+        }
+      ],
+      "description": "铁矿场矿道深处传来清脆凿击回声，老矿工举着矿灯说碰上了少见的富矿脉。矿壁泛着暗红金属光泽，可越往深处，塌方与积水的隐患也越重。",
+      "id": "evt_iron_mine_deep_vein",
+      "seasonTag": "矿务",
+      "title": "铁矿场深层富脉"
+    },
+    "minTurn": 3,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "tools": 2
+          },
+          "hint": "出 2 套工具，换一笔干净利落的金库进项",
+          "id": "mine_placer",
+          "label": "组织矿工正式采金",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "gold": 55
+            },
+            "summaryText": "矿工们用溜槽淘出成袋砂金，熔炉里的金锭在黄昏时映红了整间库房。"
+          }
+        },
+        {
+          "hint": "细水长流，也借机招揽流民",
+          "id": "tax_gold_panners",
+          "label": "放民淘金，按成抽税",
+          "outcome": {
+            "civiliansDelta": 4,
+            "orderDelta": -1,
+            "resourceDelta": {
+              "gold": 30
+            },
+            "summaryText": "溪边挤满了淘金客，税吏的账本记个不停，只是夜里多了些争抢地界的口角。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 15
+          },
+          "hint": "花 15 金布防，保住金脉不外流",
+          "id": "guard_secret",
+          "label": "封锁矿场，秘而不宣",
+          "outcome": {
+            "orderDelta": 2,
+            "resourceDelta": {
+              "gold": 25
+            },
+            "summaryText": "民兵在溪口立起拒马，淘金客们骂骂咧咧散去，矿山重新安静下来。"
+          }
+        }
+      ],
+      "description": "一场山洪冲开了金矿场下游的旧河床，晨光下溪底闪着一大片细碎金光。消息像长了翅膀，附近村镇的淘金客已经扛着木盘往这边赶来。",
+      "id": "evt_gold_mine_placer",
+      "seasonTag": "金脉",
+      "title": "金矿场的砂金潮"
+    },
+    "minTurn": 6,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 15
+          },
+          "hint": "花 15 金请公证人，换银矿与金属双收",
+          "id": "arbitrate_silver",
+          "label": "公断分润，兼收银铁之利",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gold": 30,
+              "metal": 10
+            },
+            "summaryText": "领主亲自坐堂算清每一笔工钱，矿工与村民各自领了文书，银锭与铁料一同入库。"
+          }
+        },
+        {
+          "hint": "不花钱压住场面，但怨气会记在心里",
+          "id": "suppress_miners",
+          "label": "派兵弹压，强行定份",
+          "outcome": {
+            "moraleDelta": -2,
+            "orderDelta": -2,
+            "resourceDelta": {
+              "gold": 20
+            },
+            "summaryText": "矿场暂时安静了，可矿工们收工后总爱聚在酒馆角落，低声数落领主的名字。"
+          }
+        },
+        {
+          "hint": "省心收租，顺便换些宝石商货",
+          "id": "lease_silver_mine",
+          "label": "将矿场租给商会包销",
+          "outcome": {
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gems": 1,
+              "gold": 25
+            },
+            "summaryText": "地精商会的账房在矿口搭起木棚，银锭装上卡车，留下一份齐整的租金。"
+          }
+        }
+      ],
+      "description": "银矿场本月出银颇丰，矿工们却因工钱分成与邻村争地闹得不可开交。地精商会的人也凑了过来，表示愿意整租矿场、包销银锭。",
+      "id": "evt_silver_mine_dispute",
+      "seasonTag": "银矿",
+      "title": "银矿场的分润之争"
+    },
+    "minTurn": 5,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "tools": 2
+          },
+          "hint": "出 2 套工具，换一批珍贵魔法材料",
+          "id": "full_harvest",
+          "label": "趁晶簇未散，全力采集",
+          "outcome": {
+            "orderDelta": -1,
+            "resourceDelta": {
+              "magicMaterials": 14
+            },
+            "summaryText": "矿工戴着厚皮手套把晶簇一块块撬下，蓝光在箩筐里堆成小山，矿道里却隐隐发寒。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 25
+          },
+          "hint": "花 25 金布设镇纹，少采一些却更安稳",
+          "id": "seal_arcane",
+          "label": "请法师封存晶脉，稳步采掘",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "magicMaterials": 8
+            },
+            "summaryText": "法师沿着矿壁刻下稳定符文，蓝光收敛成一条温顺的脉络，矿脉不再狂躁。"
+          }
+        },
+        {
+          "cost": {
+            "magicMaterials": 2
+          },
+          "hint": "出 2 份魔材换 40 金与工具，也换共和国人情",
+          "id": "sell_fritz_sample",
+          "label": "把魔晶样本卖给弗利茨工坊",
+          "outcome": {
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "gold": 40,
+              "tools": 1
+            },
+            "summaryText": "弗利茨的采买代表捧着晶簇样本连声称奇，留下的金币与工具都盖着共和国徽记。"
+          }
+        }
+      ],
+      "description": "魔晶矿深处的矿壁一夜之间生出成片湛蓝晶簇，冷光把矿道照得如同月夜。随行法师说这是魔能潮汐外溢的良机，也可能是矿脉不稳的征兆。",
+      "id": "evt_mana_crystal_flux",
+      "seasonTag": "魔晶",
+      "title": "魔晶矿的蓝光异动"
+    },
+    "minTurn": 7,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金雇工收割熏制，换宝石与金币",
+          "id": "trade_spice_cash",
+          "label": "现银交易，整批出货",
+          "outcome": {
+            "resourceDelta": {
+              "gems": 8,
+              "gold": 25
+            },
+            "summaryText": "一船香料在码头上过了秤，银币与宝石叮当落进钱箱，海风里都是辛香。"
+          }
+        },
+        {
+          "cost": {
+            "tools": 2,
+            "wood": 10
+          },
+          "hint": "出 2 套工具与 10 方木搭蒸坊，赚得更厚",
+          "id": "local_refine_spice",
+          "label": "本地精炼，留利庄园",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "gems": 12,
+              "gold": 10
+            },
+            "summaryText": "新搭的蒸坊冒出腾腾白汽，精炼香脂装进锡罐，价钱比粗货翻了不止一倍。"
+          }
+        },
+        {
+          "hint": "不花本钱，换一笔罚没金与秩序",
+          "id": "seize_smuggled_spice",
+          "label": "严查走私，没入私货",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gold": 15
+            },
+            "summaryText": "巡逻队在礁石后截下一船无税私货，罚没的金币入库，海商也知道了庄园的规矩。"
+          }
+        }
+      ],
+      "description": "香料庄园里豆蔻与香脂成熟，安纳拉香料贸易联盟的商船顺着暖风靠岸。船长捻着胡须开价，既愿现银收购，也愿用宝石与精炼器具易货。",
+      "id": "evt_spice_estate_caravan",
+      "seasonTag": "香料",
+      "title": "香料庄园的远洋商船"
+    },
+    "minTurn": 9,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "metal": 16,
+            "wood": 10
+          },
+          "hint": "投 16 金属与 10 方木，换 8 批武器",
+          "id": "full_furnace",
+          "label": "增开炉膛，赶制军械",
+          "outcome": {
+            "moraleDelta": 2,
+            "resourceDelta": {
+              "weapons": 8
+            },
+            "summaryText": "炉膛齐齐点燃，铁锤声从清晨响到深夜，一批批枪管与刀刃被码上军械架。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 25,
+            "metal": 8
+          },
+          "hint": "花 25 金与 8 金属，换精良武器与工具",
+          "id": "master_temper",
+          "label": "延请老师傅改良淬火",
+          "outcome": {
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "tools": 2,
+              "weapons": 6
+            },
+            "summaryText": "新淬出的钢刃泛着青蓝寒光，试斩的草席断成两截，围观工匠齐声喝彩。"
+          }
+        },
+        {
+          "cost": {
+            "metal": 8
+          },
+          "hint": "出 8 金属，换工具与粮食",
+          "id": "forge_plowshares",
+          "label": "转产农具与铁锅，安抚乡里",
+          "outcome": {
+            "orderDelta": 2,
+            "resourceDelta": {
+              "food": 8,
+              "tools": 5
+            },
+            "summaryText": "炉火改打犁铧与铁锅，田间与灶台都添了新家伙，村庄里传出久违的笑声。"
+          }
+        }
+      ],
+      "description": "锻造厂新换的风箱鼓得炉火雪白，匠师们围着铁砧请命：是增开炉膛、趁势多打兵器，还是精研淬火手艺，或者转产农具安抚乡里？",
+      "id": "evt_forge_weapon_surge",
+      "seasonTag": "锻造",
+      "title": "锻造厂的炉火"
+    },
+    "minTurn": 5,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 30,
+            "herbs": 8
+          },
+          "hint": "花 30 金与 8 捆草药，换魔材与草药突破",
+          "id": "fund_research",
+          "label": "投入重本，钻研新萃取法",
+          "outcome": {
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "herbs": 6,
+              "magicMaterials": 8
+            },
+            "summaryText": "新的萃取法让药釜连出三炉好料，药师们把配比誊进羊皮册，视若珍宝。"
+          }
+        },
+        {
+          "cost": {
+            "herbs": 10
+          },
+          "hint": "出 10 捆草药，换治安、士气与诊金",
+          "id": "healing_tonic",
+          "label": "熬制伤药与防疫汤剂",
+          "outcome": {
+            "moraleDelta": 2,
+            "orderDelta": 3,
+            "resourceDelta": {
+              "gold": 20
+            },
+            "summaryText": "药香从炼金室一路飘到村口，伤患与老人都领到了热腾腾的汤剂，庄里久违地没了呻吟。"
+          }
+        },
+        {
+          "cost": {
+            "herbs": 8,
+            "magicMaterials": 4
+          },
+          "hint": "出 8 草药与 4 魔材，换军团士气与工具",
+          "id": "army_elixir",
+          "label": "调配军中提神药剂",
+          "outcome": {
+            "moraleDelta": 4,
+            "resourceDelta": {
+              "tools": 2
+            },
+            "summaryText": "小瓶药剂发到各营，夜哨与急行军时再没人打瞌睡，军需官说这比一箱酒还管用。"
+          }
+        }
+      ],
+      "description": "炼金室的药釜里忽然浮起一层银绿莹光，年轻药师惊呼提纯成功。是继续投入珍材钻研新方，还是先把成药送到病患与军中？",
+      "id": "evt_alchemy_breakthrough",
+      "seasonTag": "炼金",
+      "title": "炼金室的银绿莹光"
+    },
+    "minTurn": 7,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "hint": "细水长流：收一笔商税，也让本地商路活络起来",
+          "id": "open_trade",
+          "label": "开放关市，抽税互易",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gold": 25,
+              "tools": 2
+            },
+            "summaryText": "地精车队留下关税与几箱工具，庄园市集久违地热闹了一回。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 45
+          },
+          "hint": "掏 45 金换工具、武器与魔材，短期肉痛、仓廪渐实",
+          "id": "buy_supplies",
+          "label": "重金吃下工械与军需",
+          "outcome": {
+            "moraleDelta": 2,
+            "resourceDelta": {
+              "magicMaterials": 2,
+              "tools": 4,
+              "weapons": 4
+            },
+            "summaryText": "铁皮棚车卸下成箱器械与枪管，地精掂着金币满意离去。"
+          }
+        },
+        {
+          "hint": "不沾外族商队的是非，维持旧日秩序",
+          "id": "refuse_caravan",
+          "label": "以治安为由逐出官道",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": -1,
+            "summaryText": "关卡的拒马拦下了车队，庄园少了一笔横财，也少了外事纠葛。"
+          }
+        }
+      ],
+      "description": "一队挂着铜齿轮旗的地精商队碾过庄园官道，铁皮棚车冒着白汽。领队称车上有赫利阿城的工具、枪械零件与魔材，只收硬通货，也接受生意人式的讨价还价。",
+      "id": "evt_goblin_caravan",
+      "seasonTag": "商旅",
+      "title": "地精商队的铁皮车队"
+    },
+    "minTurn": 2,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "metal": 6,
+            "wood": 12
+          },
+          "hint": "投 12 方木与 6 金属，换工具与金币",
+          "id": "take_tool_order",
+          "label": "接单赶工，先收定金",
+          "outcome": {
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gold": 30,
+              "tools": 6
+            },
+            "summaryText": "刨花与铁屑堆满了工坊角落，新工具装箱贴上徽记，定金的钱袋也沉甸甸的。"
+          }
+        },
+        {
+          "cost": {
+            "metal": 4,
+            "wood": 8
+          },
+          "hint": "少赚一笔钱，让庄园采集更顺手",
+          "id": "keep_tools_local",
+          "label": "留作自用，先喂饱自家矿林",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "tools": 5
+            },
+            "summaryText": "新工具直接发到矿场与林场，斧刃与铁镐翻飞，领民的干活动作利落了许多。"
+          }
+        },
+        {
+          "hint": "保住人手，把心思留给田垄",
+          "id": "decline_tool_order",
+          "label": "婉拒订单，不误农时",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": 1,
+            "summaryText": "掌柜客气地回绝了急单，工匠们得以按时回家抢收，田里没耽误一垄庄稼。"
+          }
+        }
+      ],
+      "description": "弗利茨商会与邻近矿场同时送来订单，都要一批结实耐用的铁制工具。工坊的木料与金属只够赶一边，掌柜请你定夺。",
+      "id": "evt_workshop_tool_order",
+      "seasonTag": "工坊",
+      "title": "工坊的工具订单"
+    },
+    "minTurn": 4,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "military",
+      "choices": [
+        {
+          "hint": "需至少 30 兵力；胜则连本带利追回，威震四野",
+          "id": "pursue_bandits",
+          "label": "派兵追击，夺回货物",
+          "outcome": {
+            "moraleDelta": 3,
+            "orderDelta": 3,
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "gold": 25,
+              "weapons": 2
+            },
+            "summaryText": "追兵在暮色里咬住劫匪的尾巴，被劫货物大半夺回，匪首的步枪挂上了庄园门柱。"
+          },
+          "requiresMinArmySize": 30
+        },
+        {
+          "cost": {
+            "gold": 25
+          },
+          "hint": "花 25 金消灾，货物只回来一小半",
+          "id": "pay_bandit_ransom",
+          "label": "付赎金赎回人货",
+          "outcome": {
+            "moraleDelta": -1,
+            "orderDelta": 1,
+            "summaryText": "赎金装进麻袋送进林子，车夫们带着半车残货平安归来，庄园里却都憋着一口气。"
+          }
+        },
+        {
+          "cost": {
+            "wood": 10
+          },
+          "hint": "出 10 方木设路障，先稳住防线与人心",
+          "id": "fortify_watch",
+          "label": "加固哨卡，张榜缉凶",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 1,
+            "summaryText": "官道两侧立起原木哨卡，火把彻夜不熄，过往商旅总算敢在庄园投宿了。"
+          }
+        }
+      ],
+      "description": "黄昏时分，庄园的商队在青石坳遭到一伙蒙面劫匪伏击，车夫死伤数人，货物被劫走大半。逃回的伙计说，匪徒用的竟是制式栓动步枪。",
+      "id": "evt_border_bandits",
+      "seasonTag": "边患",
+      "title": "边境盗匪的烽烟"
+    },
+    "minTurn": 3,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "hint": "需至少 20 兵力；遗物与魔材就在门后，守卫从不讲情面",
+          "id": "explore_ruins",
+          "label": "派小队下探遗迹",
+          "outcome": {
+            "moraleDelta": 2,
+            "reputationDelta": 4,
+            "resourceDelta": {
+              "gold": 20,
+              "magicMaterials": 4,
+              "relics": 2
+            },
+            "storyFlag": "flag:ruin_delved",
+            "summaryText": "石门后的甬道布满机关，小队踏过残骸，带回两件圣加兰遗物与一箱魔晶碎片。"
+          },
+          "requiresMinArmySize": 20
+        },
+        {
+          "cost": {
+            "gold": 35
+          },
+          "hint": "花 35 金买通暗道，少流血也少些险",
+          "id": "hire_ruin_guides",
+          "label": "重金聘隐秘学者与向导",
+          "outcome": {
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "magicMaterials": 2,
+              "relics": 1
+            },
+            "storyFlag": "flag:sage_guided",
+            "summaryText": "向导带着小队绕开最凶险的守卫，从侧室取出遗物与魔材，学者们的渡鸦衔走了拓片。"
+          }
+        },
+        {
+          "hint": "稳妥持重，免生祸端",
+          "id": "seal_ruins",
+          "label": "以石封门、设岗看守",
+          "outcome": {
+            "orderDelta": 2,
+            "summaryText": "巨石重新盖住裂口，蓝光沉入黑暗，岗哨的火把在荒丘上亮了一夜。"
+          }
+        }
+      ],
+      "description": "暴雨冲开了北麓荒丘的土层，露出一道刻满加兰语符文的石门。石缝里透出微弱蓝光，也透出某种被惊扰的、古老而冰冷的呼吸。",
+      "id": "evt_ancient_ruins",
+      "seasonTag": "遗迹",
+      "title": "荒丘下的圣加兰遗迹"
+    },
+    "minTurn": 6,
+    "pool": "regular"
+  },
+  {
+    "event": {
+      "category": "politics",
+      "choices": [
+        {
+          "cost": {
+            "gold": 30
+          },
+          "hint": "花 30 金安家置甲，得一员知兵之将",
+          "id": "welcome_general",
+          "label": "备酒接风，授以军职",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "在北方边军服役十余年的老校尉，因不愿参与克扣军粮的勾当而解甲。他带着一柄缺口长剑与半卷军阵图，愿在新的旗帜下重新列阵。",
+              "command": 7,
+              "diplomacy": 4,
+              "hireCostGold": 95,
+              "id": "evt_char_karl_ironoath",
+              "injuredMonthsLeft": 0,
+              "name": "卡尔·铁誓",
+              "race": "human",
+              "role": "general",
+              "stewardship": 4,
+              "title": "雪原来的老兵",
+              "trait": "老兵之誓：临阵不乱，擅以少兵守险与夜袭",
+              "upkeepGold": 10
+            },
+            "moraleDelta": 2,
+            "reputationDelta": 3,
+            "summaryText": "老兵在军旗下单膝跪地，接过庄园徽章，校场上的口令声从此多了一分铁味。"
+          }
+        },
+        {
+          "hint": "需至少 20 兵力；当面验过斤两再收归麾下",
+          "id": "test_general",
+          "label": "设校场比试，以武定去留",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "在北方边军服役十余年的老校尉，因不愿参与克扣军粮的勾当而解甲。他带着一柄缺口长剑与半卷军阵图，愿在新的旗帜下重新列阵。",
+              "command": 7,
+              "diplomacy": 4,
+              "hireCostGold": 95,
+              "id": "evt_char_karl_ironoath",
+              "injuredMonthsLeft": 0,
+              "name": "卡尔·铁誓",
+              "race": "human",
+              "role": "general",
+              "stewardship": 4,
+              "title": "雪原来的老兵",
+              "trait": "老兵之誓：临阵不乱，擅以少兵守险与夜袭",
+              "upkeepGold": 10
+            },
+            "moraleDelta": 4,
+            "orderDelta": 1,
+            "summaryText": "老兵以一敌三仍稳稳站定，收剑入鞘时只说了一句“愿听调遣”，营中无不心服。"
+          },
+          "requiresMinArmySize": 20
+        },
+        {
+          "hint": "不惹旧军是非，也算全了一份体面",
+          "id": "send_away_general",
+          "label": "赠以盘缠，礼送出境",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": 1,
+            "summaryText": "一袋干粮与几枚金币送走了雪夜来客，那串马蹄印很快被新雪盖住。"
+          }
+        }
+      ],
+      "description": "风雪夜里，一名披旧军氅的汉子单骑来到庄门前，解下佩剑放在阶上。他自称北方边军旧尉，因不愿克扣军粮而解甲，愿在新的旗帜下效死力。",
+      "id": "evt_general_loyalty",
+      "seasonTag": "将领",
+      "title": "雪夜投奔的老兵"
+    },
+    "minTurn": 8,
+    "pool": "regular"
+  },
+  {
+    "event": {
+      "category": "military",
+      "choices": [
+        {
+          "cost": {
+            "gold": 30
+          },
+          "hint": "花 30 金换安稳，刺客未必落网",
+          "id": "tighten_guard",
+          "label": "全宅戒严、彻查内奸",
+          "outcome": {
+            "assassinationRisk": 0.04,
+            "orderDelta": 3,
+            "reputationDelta": 2,
+            "summaryText": "书房换上新锁，廊柱后添了暗哨，庄园的空气绷紧了一整个寒冬。"
+          }
+        },
+        {
+          "hint": "以身作饵或能揪出幕后主使，但匕首不认主角光环",
+          "id": "bait_assassin",
+          "label": "将计就计、亲设诱饵",
+          "outcome": {
+            "assassinationRisk": 0.22,
+            "orderDelta": 2,
+            "reputationDelta": 4,
+            "storyFlag": "flag:witch_baited",
+            "summaryText": "夜宴的灯烛按旧例点亮，领主坐在明处，暗处的弓弦也悄悄上紧。"
+          }
+        },
+        {
+          "hint": "宁可错杀，也不留后患；人心会记住血迹",
+          "id": "purge_nobles",
+          "label": "借机清洗可疑贵族",
+          "outcome": {
+            "assassinationRisk": 0.1,
+            "orderDelta": -4,
+            "reputationDelta": -5,
+            "resourceDelta": {
+              "gold": 25
+            },
+            "summaryText": "几户旧族一夜之间换了门楣，抄没的钱财入库，庄园里的目光却更冷了。"
+          }
+        }
+      ],
+      "description": "夜宴散后，卫兵在领主书房的窗台发现一枚刻着魔女家徽的银针，针尖淬着无味的黑液。账房同时失踪了一名抄写员——有人已经把刀递到了你的鼻尖前。",
+      "id": "evt_assassination_plot",
+      "seasonTag": "刺客",
+      "title": "廊柱后的匕首"
+    },
+    "minTurn": 10,
+    "pool": "regular"
+  },
+  {
+    "event": {
+      "category": "military",
+      "choices": [
+        {
+          "cost": {
+            "food": 10,
+            "gold": 40
+          },
+          "hint": "花 40 金与 10 石粮，换一群肯替你挡刀的亡命徒",
+          "id": "pay_bonus",
+          "label": "补发军饷并加一顿酒肉",
+          "outcome": {
+            "moraleDelta": 4,
+            "orderDelta": 2,
+            "summaryText": "金币与麦酒一起摆上长桌，营地里的刀重新插回了刀鞘。"
+          }
+        },
+        {
+          "hint": "需至少 40 兵力；压得住便立威，压不住便是哗变",
+          "id": "quell_mercs",
+          "label": "以庄园卫队列阵弹压",
+          "outcome": {
+            "moraleDelta": 2,
+            "orderDelta": 2,
+            "resourceDelta": {
+              "gold": 15
+            },
+            "summaryText": "卫队列阵围住营地，鼓噪声在枪口下渐渐低了下去，佣兵队长交出几箱抵账的旧械。"
+          },
+          "requiresMinArmySize": 40
+        },
+        {
+          "hint": "把账推到下一场胜仗，短期无碍、军心打折",
+          "id": "promise_spoils",
+          "label": "许以战利品分成、延后支付",
+          "outcome": {
+            "moraleDelta": -2,
+            "orderDelta": -1,
+            "resourceDelta": {
+              "gold": 15
+            },
+            "summaryText": "佣兵队长签下分成字据，刀是收起了，眼底的算计却没散。"
+          }
+        }
+      ],
+      "description": "驻扎在庄园外营地的佣兵们把刀插在桌上，鼓噪着要补发拖欠的军饷。佣兵队长倒是客气，只说弟兄们把命押在这里，总不能连麦酒都赊账。",
+      "id": "evt_mercenary_unpaid",
+      "seasonTag": "佣兵",
+      "title": "佣兵营地的欠饷鼓噪"
+    },
+    "minTurn": 7,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "politics",
+      "choices": [
+        {
+          "cost": {
+            "gold": 25
+          },
+          "hint": "花 25 金置办居所，得一员通晓列国礼制的能臣",
+          "id": "shelter_noble",
+          "label": "收留并授以政务",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "弗利茨帝党余波中被夺去封地的男爵，熟知列国宫廷礼数与税制。他在雨夜叩门，只求一处可施展抱负的领地，也带来一叠尚未失效的旧日名帖。",
+              "command": 5,
+              "diplomacy": 8,
+              "hireCostGold": 120,
+              "id": "evt_char_cedric_greyrose",
+              "injuredMonthsLeft": 0,
+              "name": "塞德里克·灰蔷薇",
+              "race": "human",
+              "role": "steward",
+              "stewardship": 7,
+              "title": "流亡男爵",
+              "trait": "旧族名帖：外交周旋与地方治理皆通，擅在诸侯间斡旋",
+              "upkeepGold": 10
+            },
+            "orderDelta": 1,
+            "reputationDelta": 4,
+            "storyFlag": "flag:cedric_sheltered",
+            "summaryText": "流亡男爵在书房里展开旧日名帖，庄园从此多了一双看得懂列国宫廷的眼睛。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 10
+          },
+          "hint": "花 10 金，不结怨也不惹祸",
+          "id": "send_away_noble",
+          "label": "赠以盘缠，礼送出境",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": 2,
+            "summaryText": "一袋干粮与几枚金币送走了流亡者，雨夜里那串脚印渐渐没入官道。"
+          }
+        },
+        {
+          "hint": "赏金与好感唾手可得，只是江湖会记住这场交易",
+          "id": "hand_over_noble",
+          "label": "扣押献予邻国换赏",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": -4,
+            "resourceDelta": {
+              "gold": 35
+            },
+            "summaryText": "密探带走年轻人，留下赏金与一句意味深长的道谢，庄园的厅堂却安静得有些冷。"
+          }
+        }
+      ],
+      "description": "一个满身泥水的年轻人自称弗利茨帝党余波中失势的男爵，带着半枚裂开的家族印戒投奔庄园。他愿以治政之才换一块立足之地，但邻国的密探或许正沿着他的脚印追来。",
+      "id": "evt_exiled_noble",
+      "seasonTag": "流亡",
+      "title": "雨夜叩门的流亡贵族"
+    },
+    "minTurn": 6,
+    "pool": "regular"
+  },
+  {
+    "event": {
+      "category": "politics",
+      "choices": [
+        {
+          "hint": "借修道院之眼盯住邪教，代价是给出一块清净地",
+          "id": "allow_monastery",
+          "label": "准其在庄内置点",
+          "outcome": {
+            "moraleDelta": 2,
+            "orderDelta": 3,
+            "reputationDelta": 4,
+            "storyFlag": "flag:dusk_sanctuary",
+            "summaryText": "灰袍客在庄园东角搭起石龛，诵经声与钟声让领民夜里睡得更安稳。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 15
+          },
+          "hint": "花 15 金摸清来路，免得引狼入室",
+          "id": "investigate_monastery",
+          "label": "先查底细再作打算",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 2,
+            "summaryText": "密探回报修道院印信属实，灰袍客们经查证后暂宿庄外驿亭，静候领主回音。"
+          }
+        },
+        {
+          "hint": "领地事务不容外人插手，只是少了一双预警的眼睛",
+          "id": "decline_monastery",
+          "label": "婉言谢绝、礼送出境",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": -1,
+            "storyFlag": "flag:dusk_declined",
+            "summaryText": "苦修士们行礼离去，庄园保住了清净，也错过了修道院的善意。"
+          }
+        }
+      ],
+      "description": "几名身披灰袍的苦修士在庄园门前静立半日，不饮不食。领头的骑士长递上修道院印信，请求在此设一处清修点，为领民祷告，也愿为庄园铲除邪祟。",
+      "id": "evt_dusk_monastery",
+      "seasonTag": "教团",
+      "title": "黄昏修道院的灰袍客"
+    },
+    "minTurn": 4,
+    "pool": "regular",
+    "repeatable": true
+  },
+  {
+    "event": {
+      "category": "politics",
+      "choices": [
+        {
+          "hint": "需至少 30 兵力；趁其未成气候连根拔起",
+          "id": "purge_cult",
+          "label": "联合乡勇围剿谷仓",
+          "outcome": {
+            "moraleDelta": 2,
+            "orderDelta": 4,
+            "reputationDelta": 6,
+            "resourceDelta": {
+              "gold": 15,
+              "relics": 1
+            },
+            "storyFlag": "flag:cult_purged",
+            "summaryText": "谷仓的火光映红夜空，邪教祭坛被砸毁，血祭的器皿里滚出一件古旧圣物。"
+          },
+          "requiresMinArmySize": 30
+        },
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金布探，暂时容忍邪教渗入换取情报",
+          "id": "watch_cult",
+          "label": "放长线、顺藤摸瓜",
+          "outcome": {
+            "orderDelta": -1,
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "magicMaterials": 3
+            },
+            "storyFlag": "flag:cult_watched",
+            "summaryText": "密探沿着蒙面人的脚印摸到一串名字与几箱邪术材料，只是村里的井水还不能放心喝。"
+          }
+        },
+        {
+          "cost": {
+            "food": 10,
+            "gold": 20
+          },
+          "hint": "花 20 金与 10 石粮稳妥除患，线索也就此断绝",
+          "id": "seal_well",
+          "label": "封井迁民、请祭司净化",
+          "outcome": {
+            "moraleDelta": 1,
+            "orderDelta": 3,
+            "reputationDelta": 2,
+            "summaryText": "新井掘在村东，旧井被石灰与祷文封死，铁腥味渐渐散去。"
+          }
+        }
+      ],
+      "description": "村中水井一夜之间泛起淡淡铁腥，井壁被人刻下倒悬的五指符记——那是拜血教献给湮灭之神的暗号。夜里，总有蒙面人在废弃谷仓进出。",
+      "id": "evt_blood_cult",
+      "seasonTag": "邪教",
+      "title": "井底的血色刻痕"
+    },
+    "minTurn": 8,
+    "pool": "regular"
+  },
+  {
+    "event": {
+      "category": "diplomacy",
+      "choices": [
+        {
+          "cost": {
+            "food": 15,
+            "gold": 30
+          },
+          "hint": "花 30 金与 15 石粮办会，换声望与秩序",
+          "id": "convene_council",
+          "label": "设议事席，与诸侯共定商税",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 6,
+            "resourceDelta": {
+              "gems": 2
+            },
+            "summaryText": "议事厅里烛火通明，诸侯们在一纸盟约上按下印戒，地方商路从此有了明文规矩。"
+          }
+        },
+        {
+          "hint": "需至少 80 兵力；不费金库，却要诸侯服软",
+          "id": "show_force",
+          "label": "陈兵边界，以军威压服诸侯",
+          "outcome": {
+            "moraleDelta": 3,
+            "orderDelta": 3,
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "gold": 20
+            },
+            "summaryText": "军团在校场列阵操演，诸侯使者看完演武后客气了许多，贡金也按时送到了庄门。"
+          },
+          "requiresMinArmySize": 80
+        },
+        {
+          "cost": {
+            "gold": 45
+          },
+          "hint": "花 45 金结交关键几家，不惊动旁人",
+          "id": "bribe_lords",
+          "label": "私下馈礼，分化诸侯联盟",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": 4,
+            "summaryText": "几份厚礼送进了男爵与市长的书房，联名请愿书上的名字随后少了小半。"
+          }
+        }
+      ],
+      "description": "你已位列地方领主，周边男爵、自治市与矿场主联名递来请愿书：要求厘定边界、共议商税，并试探你是否有资格坐上地方议事席。",
+      "id": "evt_regional_petition",
+      "seasonTag": "诸侯",
+      "title": "地方诸侯的联名请愿"
+    },
+    "minStage": "regional_lord",
+    "minTurn": 8,
+    "pool": "regular"
+  },
+  {
+    "event": {
+      "category": "diplomacy",
+      "choices": [
+        {
+          "cost": {
+            "food": 25,
+            "gems": 2,
+            "gold": 50
+          },
+          "hint": "花 50 金、25 石粮与 2 颗宝石，换声望与遗物",
+          "id": "host_feast",
+          "label": "大摆会盟宴，厚待列国使节",
+          "outcome": {
+            "orderDelta": 3,
+            "reputationDelta": 8,
+            "resourceDelta": {
+              "relics": 1
+            },
+            "summaryText": "长桌从厅内摆到广场，列国使节在酒香中签下通好文书，临别还留下了一件贺礼。"
+          }
+        },
+        {
+          "cost": {
+            "gems": 3,
+            "gold": 35
+          },
+          "hint": "花 35 金与 3 颗宝石置办聘礼，换长久声望",
+          "id": "marriage_alliance",
+          "label": "以联姻结盟，稳固侧翼",
+          "outcome": {
+            "moraleDelta": 2,
+            "reputationDelta": 7,
+            "summaryText": "联姻的车队插着两国旗帜驶过边关，边境市集重新开张，盟友的旗帜也与你的并排升起。"
+          }
+        },
+        {
+          "hint": "需至少 120 兵力；诸侯会低头，名声要打折",
+          "id": "iron_hand",
+          "label": "陈兵会盟厅外，以铁腕定座次",
+          "outcome": {
+            "orderDelta": 3,
+            "reputationDelta": -2,
+            "resourceDelta": {
+              "gold": 30
+            },
+            "summaryText": "重甲卫队列在阶下，诸侯们的争辩声低了下去，贡金与顺服一同摆上了案头。"
+          },
+          "requiresMinArmySize": 120
+        }
+      ],
+      "description": "你已晋位大公，麾下多座城镇与要塞的旗帜在会盟厅外猎猎作响。邻国使节与附庸诸侯齐聚一堂，有人求联姻，有人求封地，也有人冷眼旁观你的兵威。",
+      "id": "evt_duke_feudal_council",
+      "seasonTag": "会盟",
+      "title": "大公领的诸侯会盟"
+    },
+    "minStage": "duke",
+    "minTurn": 14,
+    "pool": "regular"
+  },
+  {
+    "event": {
+      "category": "diplomacy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 60,
+            "relics": 1
+          },
+          "hint": "花 60 金与 1 件遗物，换声望与宝石商货",
+          "id": "grand_diplomacy",
+          "label": "以国礼昭告列强，广结邦交",
+          "outcome": {
+            "orderDelta": 3,
+            "reputationDelta": 10,
+            "resourceDelta": {
+              "gems": 4
+            },
+            "summaryText": "王宫钟声连鸣九响，列强使节在盟约上依次落印，新王国的名字被郑重写进诸国舆图。"
+          }
+        },
+        {
+          "cost": {
+            "gems": 2
+          },
+          "hint": "出 2 颗宝石换 70 金与工具，先富起来",
+          "id": "trade_pact",
+          "label": "先签通商条约，以利相交",
+          "outcome": {
+            "reputationDelta": 5,
+            "resourceDelta": {
+              "gold": 70,
+              "tools": 2
+            },
+            "summaryText": "关税文书签毕，第一批跨族商队当晚便驶入王都，金币与货物在市场上流转起来。"
+          }
+        },
+        {
+          "hint": "不花本钱，声望却有损",
+          "id": "closed_court",
+          "label": "闭门自守，只收边境关税",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": -2,
+            "resourceDelta": {
+              "gold": 20
+            },
+            "summaryText": "王宫只开了侧门迎客，列强使节悻悻而去，边境税卡倒是一分不少地收足了钱。"
+          }
+        }
+      ],
+      "description": "你已正式称王，王宫前的石阶落满各国使节的马车。北陆四强与南陆王国都派来了使者，要与你厘定国界、通商口岸与盟约文书。",
+      "id": "evt_king_recognition",
+      "seasonTag": "邦交",
+      "title": "列强使节云集王宫"
+    },
+    "minStage": "king",
+    "minTurn": 20,
+    "pool": "regular"
+  },
+  {
+    "event": {
+      "category": "empire",
+      "choices": [
+        {
+          "cost": {
+            "gold": 40
+          },
+          "hint": "花 40 金设官署，换秩序、声望与贡赋",
+          "id": "grant_autonomy",
+          "label": "准予适度自治，换总督效忠",
+          "outcome": {
+            "orderDelta": 3,
+            "reputationDelta": 4,
+            "resourceDelta": {
+              "gold": 25
+            },
+            "summaryText": "总督们领了帝国印绶与自治宪章，边地税赋顺着新设的驿站源源不断送入帝库。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 25
+          },
+          "hint": "花 25 金派钦差，把税权牢牢攥回枢密院",
+          "id": "centralize_imperial",
+          "label": "中央集权，遣钦差查账",
+          "outcome": {
+            "orderDelta": -1,
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gold": 40
+            },
+            "summaryText": "钦差的马车碾过边地官道，几本藏了私账的册子被抄回帝都，地方上多了几分敬畏。"
+          }
+        },
+        {
+          "cost": {
+            "food": 10,
+            "gold": 30
+          },
+          "hint": "花 30 金与 10 石粮，换取上下相安",
+          "id": "compromise_charter",
+          "label": "颁布折中宪章，划定权责",
+          "outcome": {
+            "orderDelta": 4,
+            "reputationDelta": 5,
+            "resourceDelta": {
+              "tools": 2
+            },
+            "summaryText": "总督与枢密院各退半步，盖章的新宪章贴遍边城，帝国的行政第一次真正落了地。"
+          }
+        }
+      ],
+      "description": "帝国初立，边地诸区总督联名递上请愿书：要求明确自治权限、税赋分成与地方军团调遣之权。他们口称效忠，却也提醒帝国：广土之上，靠王都一纸诏令管不过来。",
+      "id": "evt_empire_governor_autonomy",
+      "seasonTag": "帝国·总督",
+      "title": "总督自治请愿"
+    },
+    "minTurn": 30,
+    "pool": "regular",
+    "requiresEmpire": true
+  },
+  {
+    "event": {
+      "category": "empire",
+      "choices": [
+        {
+          "hint": "需至少 100 兵力镇场；贡赋丰厚，属国心生怨言",
+          "id": "levy_full_tribute",
+          "label": "严令如数纳贡，以充帝国府库",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": -2,
+            "resourceDelta": {
+              "food": 20,
+              "gold": 60
+            },
+            "summaryText": "帝国使者当庭宣读贡额，臣属国使团面色难看却不敢反驳，金币与粮车如数入库。"
+          },
+          "requiresMinArmySize": 100
+        },
+        {
+          "hint": "少收一笔钱，换来声望、秩序与宝石",
+          "id": "reduce_tribute",
+          "label": "减免岁贡，换取属国归心",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 6,
+            "resourceDelta": {
+              "gems": 2
+            },
+            "summaryText": "减贡诏书一下，属国使团感激涕零，主动献上族中珍藏的宝石，边关也安稳了许多。"
+          }
+        },
+        {
+          "cost": {
+            "food": 20
+          },
+          "hint": "出 20 石粮，换属国的金属与金币",
+          "id": "barter_grain_iron",
+          "label": "以粮易铁，各取所需",
+          "outcome": {
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "gold": 25,
+              "metal": 20
+            },
+            "summaryText": "帝国的粮车驶入属国，换回一车车寒铁与税金，双方都觉得这桩买卖做得体面。"
+          }
+        }
+      ],
+      "description": "臣属国的使团捧着礼盒入朝，却在岁贡数额上反复试探。有的请求以粮铁折抵金币，有的暗示减贡可以换取更稳固的忠诚——帝国要的是钱粮，还是听话的藩篱？",
+      "id": "evt_empire_vassal_tribute",
+      "seasonTag": "帝国·纳贡",
+      "title": "臣属国的岁贡博弈"
+    },
+    "minTurn": 30,
+    "pool": "regular",
+    "repeatable": true,
+    "requiresEmpire": true
+  },
+  {
+    "event": {
+      "category": "empire",
+      "choices": [
+        {
+          "cost": {
+            "gold": 35,
+            "weapons": 2
+          },
+          "hint": "花 35 金与 2 批武器，换士气与军费收入",
+          "id": "back_military_party",
+          "label": "支持军政派，扩编帝国军团",
+          "outcome": {
+            "moraleDelta": 3,
+            "orderDelta": 1,
+            "resourceDelta": {
+              "gold": 30
+            },
+            "summaryText": "枢密院的军令印连夜发往各军团，军械库的炉火又旺了一截，将士们高呼帝国万岁。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 30,
+            "tools": 2
+          },
+          "hint": "花 30 金与 2 套工具，换粮食与民心",
+          "id": "back_civil_party",
+          "label": "支持民政派，劝课农桑",
+          "outcome": {
+            "orderDelta": 3,
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "food": 35
+            },
+            "summaryText": "垦荒与水利的诏令颁行诸省，新翻的田垄一直铺到天际，帝国粮仓渐渐丰实。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金设宴调和，换稳固朝局",
+          "id": "arbitrate_council",
+          "label": "居中裁决，两派各领一半经费",
+          "outcome": {
+            "moraleDelta": 2,
+            "orderDelta": 2,
+            "reputationDelta": 3,
+            "summaryText": "皇帝在长桌两端各放下一杯酒，两派大臣碰杯言和，枢密院重新运转如常。"
+          }
+        }
+      ],
+      "description": "枢密院的长桌旁，军政两派为“继续东征”还是“先修内政”争得面红耳赤。财政大臣捧着账册沉默不语，所有人都在等皇帝陛下的一句定夺。",
+      "id": "evt_empire_privy_council",
+      "seasonTag": "帝国·枢密",
+      "title": "帝国枢密院的派系之争"
+    },
+    "minTurn": 30,
+    "pool": "regular",
+    "repeatable": true,
+    "requiresEmpire": true
+  },
+  {
+    "event": {
+      "category": "empire",
+      "choices": [
+        {
+          "cost": {
+            "food": 20,
+            "gold": 45
+          },
+          "hint": "花 45 金与 20 石粮，换声望、士气与武器",
+          "id": "grand_triumph",
+          "label": "举行盛大凯旋式，与民同庆",
+          "outcome": {
+            "moraleDelta": 5,
+            "orderDelta": 2,
+            "reputationDelta": 7,
+            "resourceDelta": {
+              "weapons": 2
+            },
+            "summaryText": "凯旋门下花雨纷飞，军团踏着整齐步伐走过广场，帝国的威名顺着商道传遍四方。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 35
+          },
+          "hint": "花 35 金，换军心与工匠手艺",
+          "id": "reward_veterans",
+          "label": "厚赏老兵，抚恤阵亡者家属",
+          "outcome": {
+            "moraleDelta": 4,
+            "orderDelta": 2,
+            "resourceDelta": {
+              "tools": 2
+            },
+            "summaryText": "阵亡者名册被郑重刻上纪念碑，老兵们领到赏金与酒肉，军营里传唱着帝国的军歌。"
+          }
+        },
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金安置，换粮食与人口增长",
+          "id": "settle_legion",
+          "label": "解甲归田，屯垦帝国边地",
+          "outcome": {
+            "civiliansDelta": 6,
+            "orderDelta": 3,
+            "resourceDelta": {
+              "food": 25
+            },
+            "summaryText": "卸下铁甲的老兵在边地立起新村，犁铧翻开黑土，帝国的疆域多了几缕炊烟。"
+          }
+        }
+      ],
+      "description": "帝国军团得胜归来，铁甲与战旗从城门一直铺到广场，俘获的军旗在三军阵前猎猎作响。军团长请旨：这场凯旋该如何犒赏，才能既振军威、又不伤民力？",
+      "id": "evt_empire_legion_triumph",
+      "seasonTag": "帝国·凯旋",
+      "title": "帝国军团的凯旋式"
+    },
+    "minTurn": 30,
+    "pool": "regular",
+    "repeatable": true,
+    "requiresEmpire": true
+  },
+  {
+    "event": {
+      "category": "empire",
+      "choices": [
+        {
+          "cost": {
+            "gold": 60,
+            "relics": 2
+          },
+          "hint": "花 60 金与 2 件遗物，换声望、士气与金库",
+          "id": "claim_hegemony",
+          "label": "以帝国之威昭告天下，正位霸权",
+          "outcome": {
+            "moraleDelta": 4,
+            "orderDelta": 2,
+            "reputationDelta": 10,
+            "resourceDelta": {
+              "gold": 50
+            },
+            "summaryText": "帝国使节捧着古代遗物出使列国，旧秩序的盟约在铁与火面前松动，霸权之旗高高升起。"
+          }
+        },
+        {
+          "hint": "需至少 200 兵力；以军威扫平暗流",
+          "id": "crush_old_order",
+          "label": "先发制人，清剿旧秩序密探",
+          "outcome": {
+            "moraleDelta": 3,
+            "orderDelta": 3,
+            "reputationDelta": 4,
+            "resourceDelta": {
+              "weapons": 3
+            },
+            "summaryText": "帝国军团连夜拔除数处密探据点，缴获的军械堆满广场，列强使节的态度骤然恭顺。"
+          },
+          "requiresMinArmySize": 200
+        },
+        {
+          "cost": {
+            "gems": 3,
+            "gold": 45
+          },
+          "hint": "花 45 金与 3 颗宝石，稳住列强再图后计",
+          "id": "offer_peace_cup",
+          "label": "以金帛与宝石换取暂时安宁",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 6,
+            "summaryText": "和平的酒杯在列强使馆间传递，边境的烽火暂时熄了，帝国赢得了整军经武的宝贵时日。"
+          }
+        }
+      ],
+      "description": "帝国霸业如日中天，异象却接连而至：北陆列强的密使频繁往来，南陆猩红裂谷的红雾再度翻涌，星象师则称旧秩序的守护者正在暗中结盟。史官知道，这是霸权前夜最后的考验。",
+      "id": "evt_empire_hegemony_omen",
+      "seasonTag": "帝国·霸权",
+      "title": "世界霸权的危机征兆"
+    },
+    "minTurn": 35,
+    "pool": "regular",
+    "requiresEmpire": true
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "requiresAnyRosterId": [
+          "tavern_general_walter",
+          "tavern_general_orlando",
+          "evt_char_cedric_greyrose"
+        ]
+      },
+      {
+        "requiresSeenAny": [
+          "flag:cedric_sheltered"
+        ]
+      }
+    ],
+    "event": {
+      "category": "politics",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金买通酒馆眼线，顺藤摸清旧约残卷",
+          "id": "ring_investigate",
+          "label": "暗中查访半戒源头",
+          "outcome": {
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "relics": 1
+            },
+            "storyFlag": "flag:ring_investigated",
+            "summaryText": "眼线从旧驿站墙缝里摸出一卷烧剩半页的所罗门兵符，随卷还压着一枚古旧印戒。"
+          }
+        },
+        {
+          "hint": "需至少 30 兵力；擒下铁血十字会的耳目",
+          "id": "ring_hunt_cross",
+          "label": "派卫队伏击盯梢者",
+          "outcome": {
+            "moraleDelta": 2,
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gold": 15,
+              "weapons": 2
+            },
+            "storyFlag": "flag:ring_hunted",
+            "summaryText": "夜哨在林道截住三名黑袍人，搜出的铁制十字徽章与弗利茨制式短铳令人心惊。"
+          },
+          "requiresMinArmySize": 30
+        },
+        {
+          "hint": "不担干系，顺便收一笔封口费",
+          "id": "ring_sell_rumor",
+          "label": "装作不知，任消息流向黑市",
+          "outcome": {
+            "reputationDelta": -2,
+            "resourceDelta": {
+              "gold": 25
+            },
+            "storyFlag": "flag:ring_sold",
+            "summaryText": "消息在黑市转了几手便沉入水底，酒馆掌柜悄悄送来一袋无名金币。"
+          }
+        }
+      ],
+      "description": "深夜校对名册时，烛火照出两枚几乎相同的裂戒印痕——一端刻着所罗门古军阵纹，另一端沾着弗利茨旧帝党的火漆残屑。随从低声禀报，近来有戴无徽兜帽的人在庄外酒馆打听这枚半戒的去向。",
+      "id": "hid_split_ring_whisper",
+      "seasonTag": "旧闻",
+      "title": "裂戒低语"
+    },
+    "minTurn": 10,
+    "pool": "hidden"
+  },
+  {
+    "event": {
+      "category": "military",
+      "choices": [
+        {
+          "cost": {
+            "gold": 25
+          },
+          "hint": "花 25 金请匠师拆解改铸，不留邪祀痕迹",
+          "id": "foundry_seal",
+          "label": "拆毁邪徽、净化炉膛重铸",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "metal": 14,
+              "weapons": 4
+            },
+            "storyFlag": "flag:foundry_sealed",
+            "summaryText": "邪徽被铁锤敲碎回炉，重铸出的黑铁锭与枪管干净利落地入了领地军械库。"
+          }
+        },
+        {
+          "cost": {
+            "metal": 10
+          },
+          "hint": "出 10 金属试炉，换更多抑魔武器与工具",
+          "id": "foundry_reclaim",
+          "label": "保留炉膛秘法，秘密量产",
+          "outcome": {
+            "moraleDelta": 2,
+            "reputationDelta": -1,
+            "resourceDelta": {
+              "tools": 3,
+              "weapons": 7
+            },
+            "storyFlag": "flag:foundry_reclaimed",
+            "summaryText": "炉火在夜半重燃，出炉的枪管泛着冷青微光，只是老匠师再不肯让学徒靠近炉底。"
+          }
+        },
+        {
+          "hint": "不动炉膛，稳妥收拢散落铁料",
+          "id": "foundry_pact",
+          "label": "封存现场，上报旧账留档",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "metal": 8
+            },
+            "storyFlag": "flag:foundry_pact",
+            "summaryText": "石板重新压住无名炉膛，散落外头的铁料收归官库，一切仿佛从未被惊动。"
+          }
+        }
+      ],
+      "description": "矿工与铁匠在旧渣堆下掘出一座被封死的无名炉膛，炉壁铸着铁血十字会的倒刺徽记，里头仍堆着未及运走的抑魔黑铁锭与一箱刻有圣加兰编号的枪管。",
+      "id": "hid_iron_cross_foundry",
+      "seasonTag": "秘档",
+      "title": "无名炉膛"
+    },
+    "minTurn": 16,
+    "pool": "hidden",
+    "requiresAnyBuilding": [
+      "forge",
+      "iron_mine"
+    ],
+    "requiresSeenAll": [
+      "hid_split_ring_whisper"
+    ]
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "minStage": "regional_lord"
+      },
+      {
+        "requiresMinRelics": 2
+      }
+    ],
+    "event": {
+      "category": "diplomacy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 50
+          },
+          "hint": "花 50 金置办军仪，招揽旧帝国守戒名将洛兰·断钥",
+          "id": "solomon_reforge",
+          "label": "重铸守戒之誓，迎残旗入列",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "守卫圣加兰十二契约戒军阵残章的最后传人，曾见证弗利茨帝党覆灭。他将断损的锁钥挂在剑柄之上，誓言只效忠能守住新秩序而不堕入邪祭的领主。",
+              "command": 8,
+              "diplomacy": 7,
+              "hireCostGold": 160,
+              "id": "hid_char_loran_brokenkey",
+              "injuredMonthsLeft": 0,
+              "name": "洛兰·断钥",
+              "race": "human",
+              "role": "general",
+              "stewardship": 8,
+              "title": "十二戒守夜人",
+              "trait": "守戒旧律：治军严明兼通内政，最擅以重步与枪阵破邪",
+              "upkeepGold": 13
+            },
+            "moraleDelta": 4,
+            "reputationDelta": 6,
+            "resourceDelta": {
+              "relics": 1
+            },
+            "storyFlag": "flag:chain_ring_true",
+            "summaryText": "独臂骑士单膝跪地，将残章与断钥呈上案头，军营夜半的鼓点从此多了一分古意。"
+          }
+        },
+        {
+          "hint": "立威定心，不教过往幽魂羁绊黑铁新邦",
+          "id": "solomon_burn",
+          "label": "当众焚毁残章，斩断旧约纠葛",
+          "outcome": {
+            "moraleDelta": 2,
+            "orderDelta": 3,
+            "reputationDelta": 2,
+            "storyFlag": "flag:chain_ring_burned",
+            "summaryText": "残章在铜盆里化作灰烬，骑士沉默良久，行礼后消失在黎明前的薄雾中。"
+          }
+        },
+        {
+          "hint": "不留包袱，换回一笔厚金",
+          "id": "solomon_trade",
+          "label": "录抄副本后，将原件转卖藏家",
+          "outcome": {
+            "reputationDelta": -3,
+            "resourceDelta": {
+              "gold": 65
+            },
+            "storyFlag": "flag:chain_ring_sold",
+            "summaryText": "匿名藏家的马车在夜色里悄悄驶离，留下的金箱沉得压弯了车轴。"
+          }
+        }
+      ],
+      "description": "月蚀之夜，一位肩披旧帝国残旗的独臂骑士叩响内庭石门。他捧来圣加兰十二契约戒的最后几页军阵残章，只问你愿否接过所罗门氏散落四方的旧誓——或干脆将这段不合时宜的旧史付之一炬。",
+      "id": "hid_solomon_oath",
+      "seasonTag": "旧约",
+      "title": "十二戒残章"
+    },
+    "minTurn": 24,
+    "pool": "hidden",
+    "requiresSeenAll": [
+      "hid_iron_cross_foundry"
+    ]
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "requiresMinHerbs": 4
+      },
+      {
+        "requiresAnyBuilding": [
+          "alchemy_lab",
+          "tavern"
+        ]
+      }
+    ],
+    "event": {
+      "category": "politics",
+      "choices": [
+        {
+          "cost": {
+            "gold": 15
+          },
+          "hint": "花 15 金遣使密报，赢取修道院与正统势力敬重",
+          "id": "witch_report_dusk",
+          "label": "将密笺封送黄昏修道院",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 5,
+            "storyFlag": "flag:witch_betrayed",
+            "summaryText": "修道院的灰袍使者连夜取走密笺，临别留下一枚刻着净世钟徽的银符。"
+          }
+        },
+        {
+          "cost": {
+            "herbs": 4
+          },
+          "hint": "出 4 捆草药试药，走钢丝般换取炼金收益",
+          "id": "witch_limited_deal",
+          "label": "仅换取草药秘方，严禁血祭过境",
+          "outcome": {
+            "orderDelta": -1,
+            "resourceDelta": {
+              "gold": 25,
+              "magicMaterials": 4
+            },
+            "storyFlag": "flag:witch_deal",
+            "summaryText": "信使在暗巷换走药材，留下几瓶莹绿萃取液与一句“别问太多”的忠告。"
+          }
+        },
+        {
+          "hint": "获重金与魔材，但黄昏修道院的骑士长绝不会容忍此事",
+          "id": "witch_dark_pact",
+          "label": "暗允暗桩借道，收下禁术重利",
+          "outcome": {
+            "orderDelta": -3,
+            "removeCharacterId": "tavern_general_sebastian",
+            "reputationDelta": -6,
+            "resourceDelta": {
+              "gold": 60,
+              "magicMaterials": 6
+            },
+            "storyFlag": "flag:dark_pact",
+            "summaryText": "暗门在子夜悄然开启，成箱金锭与魔材抬入地窖，领地里的低语却一夜多了起来。"
+          }
+        }
+      ],
+      "description": "一封用苦艾墨水书写的密笺夹在药草筐底送到书房，落款是魔女家族的银针暗徽：她们愿与你交换几份古艾格斯秘方与南陆情报，前提是你对某批经由领地暗道南下的“货物”睁一只眼闭一只眼。",
+      "id": "hid_witch_needle_letter",
+      "seasonTag": "暗流",
+      "title": "银针密笺"
+    },
+    "minTurn": 12,
+    "pool": "hidden",
+    "requiresSeenAny": [
+      "evt_blood_cult",
+      "evt_assassination_plot"
+    ]
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "requiresSeenAny": [
+          "evt_dusk_monastery"
+        ]
+      },
+      {
+        "requiresAnyRosterId": [
+          "tavern_priest_scarlet",
+          "tavern_general_sebastian"
+        ]
+      }
+    ],
+    "event": {
+      "category": "politics",
+      "choices": [
+        {
+          "cost": {
+            "gold": 30
+          },
+          "hint": "花 30 金配合审讯，换声望与治安大涨",
+          "id": "dusk_ally_purge",
+          "label": "倾力协防，公开清查领内暗桩",
+          "outcome": {
+            "moraleDelta": 2,
+            "orderDelta": 4,
+            "reputationDelta": 5,
+            "storyFlag": "flag:dusk_allied",
+            "summaryText": "灰袍客与领地卫队彻夜巡查，几处伪装成粮仓的暗点被一举拔除。"
+          }
+        },
+        {
+          "hint": "不交出治权，稳住诸侯体面",
+          "id": "dusk_keep_sovereignty",
+          "label": "婉拒越权审讯，由领地法司自查",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 2,
+            "storyFlag": "flag:dusk_secular",
+            "summaryText": "巡察使冷着脸收起圣徽，只留下一份嫌疑名单便策马离去。"
+          }
+        },
+        {
+          "hint": "借机攫取财货，名声将蒙上阴影",
+          "id": "dusk_seize_records",
+          "label": "扣留巡察卷宗，反手清洗异己",
+          "outcome": {
+            "orderDelta": -2,
+            "reputationDelta": -4,
+            "resourceDelta": {
+              "gold": 35
+            },
+            "storyFlag": "flag:dusk_seized",
+            "summaryText": "几箱审讯卷宗被锁进领主书房，抄没的资财入库，修道院从此不再遣使。"
+          }
+        }
+      ],
+      "description": "黄昏修道院的巡察使连夜抵临，在庄园偏厅摆开灰布圣徽：他们追查的倒悬五指邪教据点已迁入你辖境边缘，要求领地交出全部涉案密探名录，并协防即将到来的清剿。",
+      "id": "hid_dusk_vigil_trial",
+      "seasonTag": "审讯",
+      "title": "灰袍夜审"
+    },
+    "minTurn": 18,
+    "pool": "hidden",
+    "requiresSeenAll": [
+      "hid_witch_needle_letter"
+    ]
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "minStage": "duke"
+      },
+      {
+        "requiresAnyBuilding": [
+          "arcane_spire",
+          "royal_palace"
+        ]
+      }
+    ],
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "hint": "需至少 110 兵力；以三军炮火彻底埋葬邪祀",
+          "id": "eclipse_iron_purge",
+          "label": "挥师强攻，铁血踏平血祭坛",
+          "outcome": {
+            "moraleDelta": 4,
+            "orderDelta": 5,
+            "reputationDelta": 8,
+            "resourceDelta": {
+              "gold": 30,
+              "relics": 2
+            },
+            "storyFlag": "flag:chain_cult_purged",
+            "summaryText": "黑铁步枪齐射撕裂了红雾，祭坛在轰鸣中坍塌，遗骸里掘出两件古旧圣物。"
+          },
+          "requiresMinArmySize": 110
+        },
+        {
+          "cost": {
+            "gold": 40,
+            "herbs": 10
+          },
+          "hint": "花 40 金与 10 捆草药，获隐秘内政奇才薇拉·夜针",
+          "id": "eclipse_witch_invert",
+          "label": "借魔女秘药逆转阵纹，收编夜针",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "脱离拜血教疯狂血祭的魔女家族旁支学者，精通古艾格斯药理与暗网账目。她随身只带三枚银针与半册禁药方，替领主理顺财税的同时，也替领地挡住地下暗流。",
+              "command": 3,
+              "diplomacy": 8,
+              "hireCostGold": 150,
+              "id": "hid_char_vera_nightneedle",
+              "injuredMonthsLeft": 0,
+              "name": "薇拉·夜针",
+              "race": "human",
+              "role": "steward",
+              "stewardship": 9,
+              "title": "逆纹魔女执事",
+              "trait": "夜针密算：精于财政与暗线情报，能化地下黑市为税源",
+              "upkeepGold": 11
+            },
+            "orderDelta": 1,
+            "reputationDelta": -2,
+            "resourceDelta": {
+              "magicMaterials": 6
+            },
+            "storyFlag": "flag:chain_cult_witch",
+            "summaryText": "苦艾与银针落入阵眼，红雾倒卷熄灭；薇拉收起药囊，平静地向你行了一礼。"
+          }
+        },
+        {
+          "hint": "不冒奇险，护住领民安稳",
+          "id": "eclipse_seal_tunnel",
+          "label": "炸塌井道，将祭坛永封地底",
+          "outcome": {
+            "orderDelta": 3,
+            "reputationDelta": 3,
+            "storyFlag": "flag:chain_cult_sealed",
+            "summaryText": "巨石与泥浆封死了整条旧井，红雾渐渐散去，只是夜里偶有风声从岩缝传出。"
+          }
+        }
+      ],
+      "description": "旧矿道深处的倒悬五指祭坛终究被点亮，猩红雾气顺着井口向上翻涌。拜血教祭司试图以古艾格斯血祭唤醒地底沉眠的残响，而一名自称夜针的魔女使者却悄然现身，声称能替你反夺这座阵眼。",
+      "id": "hid_five_fingers_eclipse",
+      "seasonTag": "邪祟",
+      "title": "五指蚀月"
+    },
+    "minTurn": 26,
+    "pool": "hidden",
+    "requiresSeenAll": [
+      "hid_dusk_vigil_trial"
+    ]
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "requiresAnyExploredRuin": true
+      },
+      {
+        "requiresMinRelics": 2
+      },
+      {
+        "requiresAnyRosterId": [
+          "tavern_steward_elena"
+        ]
+      }
+    ],
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金核对碑文，换魔材与声望",
+          "id": "raven_verify",
+          "label": "拨款请隐秘学者逐字译校",
+          "outcome": {
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "magicMaterials": 4
+            },
+            "storyFlag": "flag:sage_verified",
+            "summaryText": "学者译出碑角一行小字：“凡以黑铁镇魔者，须记铁下仍有门。”"
+          }
+        },
+        {
+          "cost": {
+            "magicMaterials": 1
+          },
+          "hint": "出 1 份魔材作信物，换遗物与知识线索",
+          "id": "raven_invite",
+          "label": "沿渡鸦来路邀隐秘贤者入席",
+          "outcome": {
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "relics": 1
+            },
+            "storyFlag": "flag:sage_invited",
+            "summaryText": "三日后驿站多了一口无名木箱，里头放着一件圣加兰测绘仪与半卷矿脉图。"
+          }
+        },
+        {
+          "hint": "免得矿工惶恐，保住井下秩序",
+          "id": "raven_suppress",
+          "label": "焚毁拓片，禁谈地底异闻",
+          "outcome": {
+            "orderDelta": 2,
+            "storyFlag": "flag:sage_suppressed",
+            "summaryText": "拓片化作飞灰，矿场照常敲响晨钟，领民不再议论岩层里的怪字。"
+          }
+        }
+      ],
+      "description": "一只脚环刻着加兰数字的灰羽渡鸦连续三夜停在主楼窗台，留下一卷用炭粉拓下的地底碑文：上面并列刻着圣加兰王徽、古加兰镇钉，以及今日铁矿脉深处常见的结晶纹路。",
+      "id": "hid_raven_rubbing",
+      "seasonTag": "遗刻",
+      "title": "渡鸦衔来的拓片"
+    },
+    "minTurn": 11,
+    "pool": "hidden"
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 30,
+            "metal": 8
+          },
+          "hint": "花 30 金与 8 金属加固矿柱，稳住地脉",
+          "id": "iron_balance",
+          "label": "依古法留柱停采，改炼节制之铁",
+          "outcome": {
+            "orderDelta": 3,
+            "reputationDelta": 4,
+            "resourceDelta": {
+              "magicMaterials": 6,
+              "tools": 2
+            },
+            "storyFlag": "flag:iron_balanced",
+            "summaryText": "匠师按古图保留了十二根镇脉铁柱，炉火收敛而醇厚，高塔杂音骤减。"
+          }
+        },
+        {
+          "hint": "地脉代价留给后人，眼前只要黑铁与军械",
+          "id": "iron_supremacy",
+          "label": "无视旧戒，全速开炉铸兵",
+          "outcome": {
+            "moraleDelta": 2,
+            "reputationDelta": -2,
+            "resourceDelta": {
+              "metal": 16,
+              "weapons": 6
+            },
+            "storyFlag": "flag:iron_supremacy",
+            "summaryText": "鼓风炉昼夜轰鸣，成批黑铁与武器堆满库房，只是矿井深处的风声愈发潮湿。"
+          }
+        },
+        {
+          "hint": "秘而不宣，留待日后决断",
+          "id": "iron_archive",
+          "label": "密录成册，暂锁入书房暗匣",
+          "outcome": {
+            "orderDelta": 1,
+            "resourceDelta": {
+              "magicMaterials": 3
+            },
+            "storyFlag": "flag:iron_archived",
+            "summaryText": "测绘记录被锁进铜匣，唯有领主与少数亲信知晓炉火背后的分量。"
+          }
+        }
+      ],
+      "description": "锻造炉火达到峰值那夜，高塔魔晶仪与铁矿井同时发出低沉共鸣。学者们终于确证了一个被列强刻意掩盖的事实：所谓“抑魔黑铁”，原是圣加兰黄昏时镇压古艾格斯裂隙的封印余烬——每多采一锭黑铁，地底的锁扣便松动一分。",
+      "id": "hid_black_iron_echo",
+      "seasonTag": "秘矿",
+      "title": "黑铁的回声"
+    },
+    "minTurn": 19,
+    "pool": "hidden",
+    "requiresAllBuildingGroups": [
+      [
+        "forge",
+        "iron_mine"
+      ],
+      [
+        "arcane_spire",
+        "alchemy_lab"
+      ]
+    ],
+    "requiresSeenAll": [
+      "hid_raven_rubbing"
+    ]
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "requiresMinRelics": 3
+      },
+      {
+        "minStage": "duke"
+      }
+    ],
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "cost": {
+            "gold": 40
+          },
+          "hint": "花 40 金设秘阁藏卷，换遗物、魔材与大贤者敬重",
+          "id": "archive_reveal",
+          "label": "立约守护真相，与贤者共修新纪史册",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 7,
+            "resourceDelta": {
+              "magicMaterials": 8,
+              "relics": 1
+            },
+            "storyFlag": "flag:chain_sage_revealed",
+            "summaryText": "密阁灯火通宵未熄，第四纪元之前的断代终于接上，渡鸦衔着新令飞向诸城。"
+          }
+        },
+        {
+          "hint": "收下银钥与少量资材，不公开震动天下",
+          "id": "archive_guard",
+          "label": "封存银钥，仅作危机备忘",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "gold": 25,
+              "magicMaterials": 4
+            },
+            "storyFlag": "flag:chain_sage_guarded",
+            "summaryText": "银钥沉入领主印匣底层，贤者密使点头离去，留下一句“望君慎用”。"
+          }
+        },
+        {
+          "hint": "绝不向旧纪元幽灵低头，以军工与秩序立国",
+          "id": "archive_forged",
+          "label": "熔毁旧钥，宣布黑铁时代唯人定胜天",
+          "outcome": {
+            "moraleDelta": 3,
+            "reputationDelta": 1,
+            "resourceDelta": {
+              "tools": 3,
+              "weapons": 4
+            },
+            "storyFlag": "flag:chain_sage_forged",
+            "summaryText": "银钥在锻炉中化为一缕青烟，工匠与士兵欢呼雀跃，密使则再未出现。"
+          }
+        }
+      ],
+      "description": "隐秘贤者议会的密使深夜现身，将一枚刻着无名星图的银钥放在案头：圣加兰黄昏的真正记录、十二契约戒的去向与黑铁地脉的阈值图谱皆封存于此，他们愿视你的取舍而定去留。",
+      "id": "hid_hidden_archive_key",
+      "seasonTag": "秘档",
+      "title": "灰袍的托付"
+    },
+    "minTurn": 28,
+    "pool": "hidden",
+    "requiresSeenAll": [
+      "hid_black_iron_echo"
+    ]
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "requiresMinOwnedHexes": 6
+      },
+      {
+        "minStage": "regional_lord"
+      },
+      {
+        "requiresAnyRace": [
+          "giant",
+          "undead",
+          "elf"
+        ]
+      },
+      {
+        "requiresAnyRosterId": [
+          "tavern_engineer_borin",
+          "tavern_priest_oswin"
+        ]
+      }
+    ],
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金修缮古碑，换诸族敬意与治安",
+          "id": "stele_honor",
+          "label": "重立界碑，传抄南北迁徙古史",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 5,
+            "storyFlag": "flag:stele_honored",
+            "summaryText": "苔藓被洗净后，过往的巨人佣兵与人类商旅都在碑前驻足片刻，行了一个古老的抚胸礼。"
+          }
+        },
+        {
+          "cost": {
+            "tools": 1
+          },
+          "hint": "出 1 套工具拓印，换宝石与金币商利",
+          "id": "stele_map",
+          "label": "按碑背古道重绘商路图",
+          "outcome": {
+            "reputationDelta": 2,
+            "resourceDelta": {
+              "gems": 3,
+              "gold": 25
+            },
+            "storyFlag": "flag:stele_mapped",
+            "summaryText": "碑背藏着三条避开沼泽与暗礁的古商道，商会很快据此开辟了新货线。"
+          }
+        },
+        {
+          "hint": "不认陈年旧界，落袋几锭寒铁",
+          "id": "stele_raze",
+          "label": "推倒旧碑，熔铁改铸界桩",
+          "outcome": {
+            "reputationDelta": -2,
+            "resourceDelta": {
+              "metal": 10
+            },
+            "storyFlag": "flag:stele_razed",
+            "summaryText": "界碑被绳索拉倒拖回工坊，化作了十锭成色上佳的寒铁。"
+          }
+        }
+      ],
+      "description": "商队与测绘卒在旧界道旁扶起一座半埋的寒铁界碑，上面以巨人卢恩与亡灵古字并刻着「霜迁与灰约」：长冬血战后，巨人王庭南迁高地、人类商帮接管凯里亚旧港、诺瑟理亡灵北徙地峡——皆是为了绕开云端与裂谷划下的禁线。",
+      "id": "hid_frost_migration_stele",
+      "seasonTag": "古史",
+      "title": "霜迁古碑"
+    },
+    "minTurn": 14,
+    "pool": "hidden"
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "minStage": "king"
+      },
+      {
+        "requiresAnyZoneOwned": [
+          "south_continent",
+          "central_isthmus"
+        ]
+      },
+      {
+        "requiresSeenAny": [
+          "hid_iron_cross_foundry",
+          "hid_dusk_vigil_trial",
+          "hid_black_iron_echo"
+        ]
+      }
+    ],
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "cost": {
+            "gold": 25,
+            "herbs": 8
+          },
+          "hint": "花 25 金与 8 捆草药，护住领地治安与军心",
+          "id": "rift_ward",
+          "label": "熬制苦艾汤剂并设结界护民",
+          "outcome": {
+            "moraleDelta": 3,
+            "orderDelta": 4,
+            "reputationDelta": 4,
+            "storyFlag": "flag:rift_warded",
+            "summaryText": "苦艾烟柱在各村升起，法师塔的微光把红雾挡在城墙之外，领民安然无恙。"
+          }
+        },
+        {
+          "hint": "无须破费，换魔材却苦了边境商旅",
+          "id": "rift_harvest",
+          "label": "趁雾收集结晶尘埃，封关自守",
+          "outcome": {
+            "orderDelta": -1,
+            "resourceDelta": {
+              "magicMaterials": 6
+            },
+            "storyFlag": "flag:rift_blockaded",
+            "summaryText": "高塔收集器凝出几罐赤蓝杂晶，关卡紧闭半月后，红雾终于随北风退去。"
+          }
+        },
+        {
+          "cost": {
+            "food": 15
+          },
+          "hint": "出 15 石粮赈济，换人口与声望",
+          "id": "rift_shelter",
+          "label": "开仓接纳南来避雾流民",
+          "outcome": {
+            "civiliansDelta": 8,
+            "orderDelta": 1,
+            "reputationDelta": 5,
+            "storyFlag": "flag:rift_sheltered",
+            "summaryText": "南来的商旅与流民在庄园外搭起棚屋，领地多了八户熟稔南陆风土的人家。"
+          }
+        }
+      ],
+      "description": "南风连吹七日，天际隐约泛起一层铁锈般的猩红薄雾——那是南大陆猩红裂谷千年一度的潮汐异动。药师警告红雾伤肺蚀魂，边军却发现雾中竟裹着古艾格斯时期的魔能尘埃。",
+      "id": "hid_crimson_rift_fog",
+      "seasonTag": "异象",
+      "title": "裂谷红雾北飘"
+    },
+    "minTurn": 25,
+    "pool": "hidden"
+  },
+  {
+    "anyConditionGroup": [
+      {
+        "requiresEmpire": true
+      },
+      {
+        "minStage": "king",
+        "requiresMinRelics": 4
+      }
+    ],
+    "event": {
+      "category": "empire",
+      "choices": [
+        {
+          "cost": {
+            "gold": 50,
+            "relics": 2
+          },
+          "hint": "献 2 件遗物与 50 金，换龙族观礼与天下威望",
+          "id": "dragon_covenant",
+          "label": "以古代遗物为聘，重续白银灰约",
+          "outcome": {
+            "moraleDelta": 5,
+            "reputationDelta": 12,
+            "resourceDelta": {
+              "gems": 6,
+              "magicMaterials": 8
+            },
+            "storyFlag": "flag:chain_dragon_covenant",
+            "summaryText": "龙裔使节收下遗物，在帝国舆图上落下银印；巨龙振翼穿云而去，列强使馆彻夜灯明。"
+          }
+        },
+        {
+          "hint": "不向云端低头，军心大振却震动四方",
+          "id": "dragon_iron_reply",
+          "label": "以黑铁礼炮相送，宣告地上秩序由地上定",
+          "outcome": {
+            "moraleDelta": 6,
+            "orderDelta": 2,
+            "reputationDelta": 4,
+            "storyFlag": "flag:chain_dragon_iron",
+            "summaryText": "三排黑铁重炮齐鸣致礼，使节冷笑收回银卷，巨龙在云层深处留下一声低沉龙吟。"
+          }
+        },
+        {
+          "hint": "以礼相待，换一段珍贵的云端密录",
+          "id": "dragon_ask_truth",
+          "label": "设茶礼问询圣加兰黄昏与裂谷旧事",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 6,
+            "resourceDelta": {
+              "relics": 1
+            },
+            "storyFlag": "flag:chain_dragon_truth",
+            "summaryText": "使节叹息一声，道出圣加兰当年封谷之战的半段真相，并留下一枚龙鳞刻符。"
+          }
+        }
+      ],
+      "description": "苍穹骤暗，一头翼展如城墙的银鳞巨龙掠过王都钟楼，却未降下吐息，只在广场石阶放下一位披星图长袍的龙裔使节。对方带来天空之城利维希德的口谕：白银灰约已近百年未曾重续，云端正观望黑铁新主将把世界带向何处。",
+      "id": "hid_livihid_envoy",
+      "seasonTag": "云使",
+      "title": "利维希德的云端使节"
+    },
+    "minTurn": 34,
+    "pool": "hidden",
+    "requiresSeenAll": [
+      "hid_crimson_rift_fog"
+    ]
+  },
+  {
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金设宴接风，得阿普希娅效忠（初火灯影：治安+2、人口增长+15%、全军月复士气+3）",
+          "id": "welcome_apxia_feast",
+          "label": "设星火宾礼相迎，邀阿普希娅入幕",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "初火铸世匠师 APXS 之女，有着如初雪般垂落的大波浪白发与红宝石般灵动的赤瞳，颈间常佩父亲赠予的黑铁星徽。她好奇而温柔地穿行于领地街巷与炉火之间，所至之处民心安泰。",
+              "command": 8,
+              "diplomacy": 10,
+              "hireCostGold": 110,
+              "id": "egg_char_apxia",
+              "injuredMonthsLeft": 0,
+              "name": "阿普希娅",
+              "race": "human",
+              "role": "steward",
+              "stewardship": 10,
+              "title": "初火白发赤瞳少女",
+              "trait": "初火灯影：在册时全领治安+2、人口增长+15%、全军月复士气+3",
+              "upkeepGold": 8
+            },
+            "moraleDelta": 4,
+            "resourceDelta": {
+              "relics": 1
+            },
+            "storyFlag": "flag:egg_apxia",
+            "summaryText": "星火灯盏在主厅点亮，白发赤瞳的少女提着裙摆行了一礼，APXS 则留下一块初火历法铜板悄然远行。"
+          }
+        },
+        {
+          "hint": "不费金库，邀阿普希娅入幕效忠（初火灯影：治安+2、人口增长+15%、全军月复士气+3）",
+          "id": "welcome_apxia_tea",
+          "label": "炉火茶叙挽留，请阿普希娅常驻内庭",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "初火铸世匠师 APXS 之女，有着如初雪般垂落的大波浪白发与红宝石般灵动的赤瞳，颈间常佩父亲赠予的黑铁星徽。她好奇而温柔地穿行于领地街巷与炉火之间，所至之处民心安泰。",
+              "command": 8,
+              "diplomacy": 10,
+              "hireCostGold": 110,
+              "id": "egg_char_apxia",
+              "injuredMonthsLeft": 0,
+              "name": "阿普希娅",
+              "race": "human",
+              "role": "steward",
+              "stewardship": 10,
+              "title": "初火白发赤瞳少女",
+              "trait": "初火灯影：在册时全领治安+2、人口增长+15%、全军月复士气+3",
+              "upkeepGold": 8
+            },
+            "orderDelta": 2,
+            "storyFlag": "flag:egg_apxia",
+            "summaryText": "炉火边几盏清茶叙罢，APXS 微笑挥别，阿普希娅则兴致勃勃地接过了内庭的星徽钥匙。"
+          }
+        },
+        {
+          "hint": "婉拒留驻，获金币、遗物与声望",
+          "id": "accept_apxs_tablet",
+          "label": "收下初火历法铜板，目送父女继续游历",
+          "outcome": {
+            "reputationDelta": 4,
+            "resourceDelta": {
+              "gold": 35,
+              "relics": 1
+            },
+            "storyFlag": "flag:egg_apxs_met",
+            "summaryText": "黑铁星徽马车渐行渐远，阿普希娅从车窗探出大波浪白发朝城垛挥了挥手，案头留下温热的初火铜板。"
+          }
+        }
+      ],
+      "description": "暮色中一辆悬着黑铁星徽的马车停在领主府阶前。沉静的初火铸世匠师 APXS 携爱女阿普希娅步下车阶——少女一头如初雪般垂落的大波浪白发随晚风轻扬，一双似焰般清亮的赤瞳好奇地打量着城垛与炉火。APXS 递上刻着最初历法的黑铁铜板，笑言世界炉火已燃，往后史册归你执笔，只望让女儿阿普希娅留在此处赏一赏人间烟火。",
+      "id": "egg_apxs_apxia_starlight",
+      "seasonTag": "秘客",
+      "title": "初火铸者与白发红瞳的少女"
+    },
+    "nameTriggers": [
+      "apxs",
+      "阿普希娅",
+      "阿普"
+    ],
+    "naturalConditions": {
+      "anyConditionGroup": [
+        {
+          "requiresAnyBuilding": [
+            "tavern",
+            "council_hall"
+          ]
+        },
+        {
+          "requiresMinOwnedHexes": 4
+        },
+        {
+          "requiresMinRelics": 1
+        }
+      ],
+      "minTurn": 7
+    },
+    "pool": "easter_egg"
+  },
+  {
+    "event": {
+      "category": "diplomacy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金设席，招揽 Aleketr（外交赠礼+8、商约+25%金；统兵法/特兵攻+20%且魔耗-30%）",
+          "id": "recruit_aleketr_feast",
+          "label": "置办观龙席位，延请 Aleketr 入幕",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "背着单筒望远镜与三册《利维希德龙裔风物志》游历北陆的怪才，毕生心愿是亲眼见一位角弯如新月、尾带银鳞的云端龙娘使节。为了攒观龙旅费，他练就了冠绝一时的高阶外交与法术军团指挥手腕。",
+              "command": 9,
+              "diplomacy": 10,
+              "hireCostGold": 120,
+              "id": "egg_char_aleketr",
+              "injuredMonthsLeft": 0,
+              "name": "Aleketr",
+              "race": "human",
+              "role": "general",
+              "stewardship": 6,
+              "title": "云端龙裔鉴赏家",
+              "trait": "云端龙威：在册外交赠礼+8好感、商约+25%金；统兵法/特兵攻+20%(见龙使+30%)且魔耗-30%",
+              "upkeepGold": 9
+            },
+            "reputationDelta": 4,
+            "resourceDelta": {
+              "gems": 1
+            },
+            "storyFlag": "flag:egg_aleketr",
+            "summaryText": "Aleketr 激动地合上龙裔考据手册，当即应允效忠，只求将来云端使节降临时能站前排。"
+          }
+        },
+        {
+          "hint": "不费金库，招揽 Aleketr 入幕",
+          "id": "recruit_aleketr_invite",
+          "label": "以诚相邀，约定他日共迎云端龙使",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "背着单筒望远镜与三册《利维希德龙裔风物志》游历北陆的怪才，毕生心愿是亲眼见一位角弯如新月、尾带银鳞的云端龙娘使节。为了攒观龙旅费，他练就了冠绝一时的高阶外交与法术军团指挥手腕。",
+              "command": 9,
+              "diplomacy": 10,
+              "hireCostGold": 120,
+              "id": "egg_char_aleketr",
+              "injuredMonthsLeft": 0,
+              "name": "Aleketr",
+              "race": "human",
+              "role": "general",
+              "stewardship": 6,
+              "title": "云端龙裔鉴赏家",
+              "trait": "云端龙威：在册外交赠礼+8好感、商约+25%金；统兵法/特兵攻+20%(见龙使+30%)且魔耗-30%",
+              "upkeepGold": 9
+            },
+            "storyFlag": "flag:egg_aleketr",
+            "summaryText": "听到领地有朝一日或许能招来利维希德使节，Aleketr 眼睛一亮，拎着望远镜便随你回了营。"
+          }
+        },
+        {
+          "hint": "礼送奇客，换声望与治安",
+          "id": "toast_aleketr",
+          "label": "请饮一杯麦酒，听完三百页龙娘考据",
+          "outcome": {
+            "orderDelta": 1,
+            "reputationDelta": 3,
+            "storyFlag": "flag:egg_aleketr_met",
+            "summaryText": "Aleketr 眉飞色舞地讲完三百页龙角美学，心满意足地背起望远镜奔赴下一座高塔。"
+          }
+        }
+      ],
+      "description": "酒馆屋顶坐着一名背单筒望远镜、怀抱三册《利维希德龙裔风物志》的奇客 Aleketr。他毕生心愿便是亲眼见一位「角弯如新月、尾带银鳞、最好还会用龙威训人的云端龙娘使节」；为攒观龙旅费，他倒在南北列国间练出了一身顶级的外交与统兵本事。",
+      "id": "egg_aleketr_dragon_watcher",
+      "seasonTag": "奇客",
+      "title": "仰望云海的观龙客"
+    },
+    "nameTriggers": [
+      "aleketr"
+    ],
+    "naturalConditions": {
+      "anyConditionGroup": [
+        {
+          "requiresAnyBuilding": [
+            "tavern",
+            "arcane_spire"
+          ]
+        },
+        {
+          "requiresMinRelics": 1
+        },
+        {
+          "requiresSeenAny": [
+            "hid_livihid_envoy"
+          ]
+        }
+      ],
+      "minTurn": 6
+    },
+    "pool": "easter_egg"
+  },
+  {
+    "event": {
+      "category": "economy",
+      "choices": [
+        {
+          "cost": {
+            "gold": 25
+          },
+          "hint": "花 25 金添置器材，招揽御桑天陌上（工期-1月、工业产出+20%、建筑维护-20%）",
+          "id": "recruit_yusang_lab",
+          "label": "拨付工坊与魔晶配额，聘为多灵构装执政官",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "端着冷麦酒、眼下带着淡淡青影的工坊奇才，常年同时驱策「反重力（Antigravity）」「克劳德（Claude）」「法典机（Codex）」三尊自律炼金使魔并行赶工。他自己专职批审蓝图，只盼魔能额度撑到天亮。",
+              "command": 6,
+              "diplomacy": 8,
+              "hireCostGold": 130,
+              "id": "egg_char_yusang",
+              "injuredMonthsLeft": 0,
+              "name": "御桑天陌上",
+              "race": "human",
+              "role": "engineer",
+              "stewardship": 10,
+              "title": "多灵构装执政官",
+              "trait": "三使魔并行：在册时全领施工工期额外-1月、工业产出+20%、建筑维护费-20%",
+              "upkeepGold": 10
+            },
+            "resourceDelta": {
+              "magicMaterials": 2,
+              "tools": 4
+            },
+            "storyFlag": "flag:egg_yusang",
+            "summaryText": "三尊使魔齐刷刷在工坊排开阵势，反重力定下排期，克劳德起草账目，法典机当晚便改好了炉膛铭文。"
+          }
+        },
+        {
+          "hint": "不费金库，招揽御桑天陌上",
+          "id": "recruit_yusang_coffee",
+          "label": "只备一壶浓麦酒，请他带着三尊使魔入幕",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "端着冷麦酒、眼下带着淡淡青影的工坊奇才，常年同时驱策「反重力（Antigravity）」「克劳德（Claude）」「法典机（Codex）」三尊自律炼金使魔并行赶工。他自己专职批审蓝图，只盼魔能额度撑到天亮。",
+              "command": 6,
+              "diplomacy": 8,
+              "hireCostGold": 130,
+              "id": "egg_char_yusang",
+              "injuredMonthsLeft": 0,
+              "name": "御桑天陌上",
+              "race": "human",
+              "role": "engineer",
+              "stewardship": 10,
+              "title": "多灵构装执政官",
+              "trait": "三使魔并行：在册时全领施工工期额外-1月、工业产出+20%、建筑维护费-20%",
+              "upkeepGold": 10
+            },
+            "storyFlag": "flag:egg_yusang",
+            "summaryText": "御桑天陌上接过麦酒长舒一口气，拍拍身旁三尊嗡嗡作响的使魔，正式入驻领地工坊。"
+          }
+        },
+        {
+          "hint": "收下工具与金币，不强留奇客",
+          "id": "borrow_yusang_blueprint",
+          "label": "向三尊构装体讨教几页工坊蓝图后作别",
+          "outcome": {
+            "resourceDelta": {
+              "gold": 20,
+              "tools": 2
+            },
+            "storyFlag": "flag:egg_yusang_met",
+            "summaryText": "克劳德唰唰誊出三页工坊省料图样，法典机顺手修好了工坊门轴，一行人随后赶往下一座城邦。"
+          }
+        }
+      ],
+      "description": "工坊角落里，端着冷麦酒、眼下挂着淡淡青影的怪才御桑天陌上从不亲手敲一颗铆钉，而是同时驱策三尊自律炼金使魔通宵干活——凌空统筹全局的黄铜球仪「反重力（Antigravity）」、伏案精修长卷公文的银羽笔偶「克劳德（Claude）」、连夜改写城防与锻炉底层铭文的齿轮铁匣「法典机（Codex）」。他本人则专职批审蓝图，顺便祈祷今晚魔能额度别见底。",
+      "id": "egg_yusang_three_agents",
+      "seasonTag": "巧匠",
+      "title": "三尊自律使魔的主人"
+    },
+    "nameTriggers": [
+      "御桑天陌上",
+      "御桑",
+      "yusang"
+    ],
+    "naturalConditions": {
+      "minTurn": 5,
+      "requiresAnyBuilding": [
+        "workshop",
+        "forge",
+        "tavern"
+      ]
+    },
+    "pool": "easter_egg"
+  },
+  {
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "cost": {
+            "gold": 20
+          },
+          "hint": "花 20 金设哨，招揽 suethekitten（木/药+25%；统兵机动+1、无视严冬减速、视野3格）",
+          "id": "recruit_suethekitten_feast",
+          "label": "颁布护狐林令并备足烤鱼干，聘为雪野斥候长",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "腰间常揣烤鱼干、银梳与画满蓬松白尾的《北陆雪狐图鉴》，立誓踏遍双大陆寻访九尾白狐。哪怕兵临城下，只要林缘掠过一抹雪白狐尾也会先掏出画本；营帐外总蹲着几只被喂得圆滚滚的雪狐替他放哨探路。",
+              "command": 9,
+              "diplomacy": 8,
+              "hireCostGold": 110,
+              "id": "egg_char_suethekitten",
+              "injuredMonthsLeft": 0,
+              "name": "suethekitten",
+              "race": "human",
+              "role": "general",
+              "stewardship": 7,
+              "title": "雪尾寻狐客",
+              "trait": "霜狐斥候：在册时木/草药采集+25%；统兵机动+1、无视严冬减速、探索视野扩至3格",
+              "upkeepGold": 8
+            },
+            "orderDelta": 2,
+            "resourceDelta": {
+              "herbs": 6
+            },
+            "storyFlag": "flag:egg_suethekitten",
+            "summaryText": "护狐手谕盖下印章，suethekitten 心满意足地领了烤鱼干，三只白狐也跟着溜进了军营。"
+          }
+        },
+        {
+          "hint": "不费金库，招揽 suethekitten 入幕",
+          "id": "recruit_suethekitten_free",
+          "label": "许他在林间自由寻狐，邀他兼领边哨",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "腰间常揣烤鱼干、银梳与画满蓬松白尾的《北陆雪狐图鉴》，立誓踏遍双大陆寻访九尾白狐。哪怕兵临城下，只要林缘掠过一抹雪白狐尾也会先掏出画本；营帐外总蹲着几只被喂得圆滚滚的雪狐替他放哨探路。",
+              "command": 9,
+              "diplomacy": 8,
+              "hireCostGold": 110,
+              "id": "egg_char_suethekitten",
+              "injuredMonthsLeft": 0,
+              "name": "suethekitten",
+              "race": "human",
+              "role": "general",
+              "stewardship": 7,
+              "title": "雪尾寻狐客",
+              "trait": "霜狐斥候：在册时木/草药采集+25%；统兵机动+1、无视严冬减速、探索视野扩至3格",
+              "upkeepGold": 8
+            },
+            "storyFlag": "flag:egg_suethekitten",
+            "summaryText": "suethekitten 听闻领地林深雪静，当即签下斥候文书，兴冲冲地往树冠最密处去了。"
+          }
+        },
+        {
+          "hint": "收下木材、草药与治安增益",
+          "id": "grant_fox_shelter",
+          "label": "准建喂狐木棚，换取林道暗图后道别",
+          "outcome": {
+            "orderDelta": 2,
+            "resourceDelta": {
+              "herbs": 4,
+              "wood": 15
+            },
+            "storyFlag": "flag:egg_suethekitten_met",
+            "summaryText": "林边多了一座放着干鱼的小木棚，suethekitten 留下详尽的密林草图，继续追着雪地脚印北行。"
+          }
+        }
+      ],
+      "description": "薄雪初歇，巡林卒在密林古树下遇见一位蹲着用烤鱼干和银梳哄着三只圆滚滚雪白狐狸的旅人 suethekitten。他怀里揣着画满蓬松白尾的《北陆雪狐图鉴》，为追一只传说中的九尾白狐一路循脚印来到庄园外，顺手画下整片林区的斥候暗道，只求一张在林里合法投喂白狐的手谕。",
+      "id": "egg_suethekitten_white_fox",
+      "seasonTag": "雪踪",
+      "title": "寻访雪狐的林间行者"
+    },
+    "nameTriggers": [
+      "suethekitten",
+      "白狐"
+    ],
+    "naturalConditions": {
+      "anyConditionGroup": [
+        {
+          "requiresAnyBuilding": [
+            "lumber_camp",
+            "archery_range",
+            "tavern"
+          ]
+        },
+        {
+          "minTurn": 8,
+          "requiresAnySeason": [
+            "winter"
+          ]
+        }
+      ],
+      "minTurn": 6
+    },
+    "pool": "easter_egg"
+  }
+]

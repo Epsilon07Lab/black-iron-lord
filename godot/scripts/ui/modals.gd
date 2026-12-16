@@ -21,6 +21,8 @@ signal sfx_test_requested()
 signal settings_closed()
 signal end_month_confirmed(skip_info: bool)
 signal end_month_jump_requested(tab_id: String)
+signal mods_changed()
+signal ai_key_cleared()
 
 const EVENT_CATEGORY_META: Dictionary = {
 	"economy": { "label": "经济与商贸", "variant": "bronze" },
@@ -44,6 +46,7 @@ var _manager: RefCounted
 var _mod_scroll: ScrollContainer
 var _mod_message := ""
 var _mod_failed := false
+var _mod_apply_summary: Dictionary = {}
 var _scrim: ColorRect
 var _center: CenterContainer
 var _host_box: PanelContainer
@@ -58,6 +61,7 @@ var _settings_tab: String = "saves"
 var _settings_game: Variant = null
 var _saves: Array = []
 var _ai_draft: Dictionary = {}
+var _ai_security_meta: Dictionary = {}
 var _show_api_key: bool = false
 var _ai_testing: bool = false
 var _ai_test_result: Variant = null
@@ -128,7 +132,7 @@ func hide_ending() -> void:
 	_render_active()
 
 
-func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary, user_settings: Dictionary = {}) -> void:
+func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary, user_settings: Dictionary = {}, ai_security_meta: Dictionary = {}) -> void:
 	_settings_open = true
 	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
 	if _settings_game != null:
@@ -137,11 +141,19 @@ func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_
 		_settings_tab = initial_tab if initial_tab in ["display", "ai"] else "display"
 	_saves = saves
 	_ai_draft = ai_config.duplicate(true)
+	_ai_security_meta = ai_security_meta.duplicate(true)
 	_ai_testing = false
 	_ai_test_result = null
 	_user_settings_saved = UserSettings.sanitize_settings(user_settings)
 	_user_settings_draft = _user_settings_saved.duplicate(true)
 	_render_active()
+
+
+func refresh_ai_state(ai_config: Dictionary, ai_security_meta: Dictionary) -> void:
+	_ai_draft = ai_config.duplicate(true)
+	_ai_security_meta = ai_security_meta.duplicate(true)
+	if _settings_open and _settings_tab == "ai":
+		_render_active()
 
 
 func refresh_saves(saves: Array) -> void:
@@ -680,6 +692,14 @@ func _build_ai_tab(body: VBoxContainer) -> void:
 		_render_active()
 	)
 	key_row.add_child(btn_eye)
+	var btn_clear_key := Button.new()
+	btn_clear_key.text = "清除"
+	IronTheme.style_button(btn_clear_key, "danger", true)
+	btn_clear_key.pressed.connect(func() -> void:
+		_ai_draft["apiKey"] = ""
+		ai_key_cleared.emit()
+	)
+	key_row.add_child(btn_clear_key)
 	key_col.add_child(key_row)
 	mid_grid.add_child(key_col)
 
@@ -692,6 +712,47 @@ func _build_ai_tab(body: VBoxContainer) -> void:
 	mod_in.text_changed.connect(func(t: String) -> void: _ai_draft["model"] = t)
 	mod_col.add_child(mod_in)
 	mid_grid.add_child(mod_col)
+
+	var sec_col := VBoxContainer.new()
+	sec_col.add_theme_constant_override("separation", 4)
+	sec_col.add_child(IronTheme.make_label("API Key 存储安全方式（严禁明文写入 ai_config.json）", 12, IronTheme.INK_SECONDARY))
+	var mode_opt := OptionButton.new()
+	mode_opt.add_item("仅本次会话保存（推荐，不落盘，退出即清除）", 0)
+	var os_supported := bool(_ai_security_meta.get("osProtectedSupported", false))
+	if os_supported:
+		mode_opt.add_item("本机系统加密保存（Windows DPAPI，仅当前用户可解密）", 1)
+	var cur_mode := str(_ai_draft.get("keyStorageMode", "session"))
+	mode_opt.selected = 1 if (os_supported and cur_mode == "os_protected") else 0
+	mode_opt.item_selected.connect(func(idx: int) -> void:
+		_ai_draft["keyStorageMode"] = "os_protected" if (os_supported and idx == 1) else "session"
+	)
+	sec_col.add_child(mode_opt)
+
+	var src := str(_ai_security_meta.get("apiKeySource", "none"))
+	var migrated := bool(_ai_security_meta.get("migratedLegacyPlaintext", false))
+	var sec_note := "当前状态：未填写密钥（支持设置环境变量 BLACK_IRON_LORD_AI_API_KEY）。"
+	var sec_bg := IronTheme.BG_ELEVATED
+	var sec_bd := IronTheme.BORDER_STRONG
+	var sec_fg := IronTheme.INK_SECONDARY
+	if migrated:
+		sec_note = "安全迁移提示：已自动从旧版 ai_config.json 中清除明文 API Key，当前密钥仅在本次会话内存中有效。"
+		sec_bg = IronTheme.MOSS_SUBTLE
+		sec_bd = IronTheme.MOSS_BORDER
+		sec_fg = IronTheme.MOSS_BRIGHT
+	elif src == "os_protected":
+		sec_note = "当前状态：密钥已通过 Windows DPAPI（CurrentUser）加密隔离存放于 user://ai_key.dpapi。"
+		sec_bg = IronTheme.MOSS_SUBTLE
+		sec_bd = IronTheme.MOSS_BORDER
+		sec_fg = IronTheme.MOSS_BRIGHT
+	elif src == "env":
+		sec_note = "当前状态：密钥来自系统环境变量 BLACK_IRON_LORD_AI_API_KEY（不落盘）。"
+	elif src == "session":
+		sec_note = "当前状态：密钥仅存于本次会话内存，关闭游戏后自动清除，不会写入磁盘。"
+	var sec_box := PanelContainer.new()
+	sec_box.add_theme_stylebox_override("panel", IronTheme.make_box(sec_bg, sec_bd, 4, 1, 10, 6))
+	sec_box.add_child(IronTheme.make_label(sec_note, 11, sec_fg, false, true))
+	sec_col.add_child(sec_box)
+	body.add_child(sec_col)
 
 	body.add_child(IronTheme.make_label("史官文风备注", 12, IronTheme.INK_SECONDARY))
 	var style_in := TextEdit.new()
@@ -1069,10 +1130,18 @@ func _mod_button(row: Container, caption: String, action: Callable, style := "de
 	return button
 
 
+func set_mod_apply_summary(summary: Dictionary) -> void:
+	_mod_apply_summary = summary.duplicate(true)
+	if _mods_open:
+		_render_active()
+
+
 func _mod_action(method: String, args: Array, success: String) -> void:
 	var result: Dictionary = _manager.callv(method,args)
 	_mod_failed = not result.get("ok",false)
 	_mod_message = str(result.get("error","操作失败")) if _mod_failed else success
+	if not _mod_failed:
+		mods_changed.emit()
 	var offset := _mod_scroll.scroll_vertical
 	_render_active()
 	_mod_scroll.set_deferred("scroll_vertical",offset)
@@ -1098,6 +1167,11 @@ func _build_mods() -> void:
 	root.add_child(head)
 	head.add_child(IronTheme.make_label("模组管理器",21,IronTheme.BRONZE_BRIGHT,true))
 	head.add_child(IronTheme.make_badge("已启用 %d / %d" % [active.get("activeModIds",[]).size(),mods.size()],"bronze"))
+	var b_cnt := (_mod_apply_summary.get("balanceKeys", []) as Array).size()
+	var e_cnt := int(_mod_apply_summary.get("eventsApplied", 0)) + int(_mod_apply_summary.get("eventsReplaced", 0))
+	var l_cnt := (_mod_apply_summary.get("loreKeys", []) as Array).size()
+	if b_cnt + e_cnt + l_cnt > 0:
+		head.add_child(IronTheme.make_badge("已生效：数值 %d · 事件 %d · 文案 %d" % [b_cnt, e_cnt, l_cnt], "moss"))
 	head.add_spacer(false)
 	_mod_button(head,"关闭",_close_mods,"ghost").grab_focus()
 	var bar := HBoxContainer.new()
@@ -1106,8 +1180,9 @@ func _build_mods() -> void:
 	_mod_button(bar,"打开 Mod 目录",_open_mod_dir).disabled = _manager == null
 	_mod_button(bar,"生成示例 Mod",_mod_action.bind("create_sample_mod",[],"示例已生成，请在列表中查看。"),"primary").disabled = _manager == null
 	_mod_button(bar,"重新扫描",func():
-		_mod_message = "已重新扫描本地目录。"
+		_mod_message = "已重新扫描本地目录并同步覆盖。"
 		_mod_failed = false
+		mods_changed.emit()
 		_render_active()
 	)
 	if not _mod_message.is_empty():
@@ -1124,6 +1199,8 @@ func _build_mods() -> void:
 	_mod_scroll.add_child(list)
 	for warning in active.get("warnings",[]):
 		list.add_child(IronTheme.make_label("覆盖文件警告 · "+str(warning),13,IronTheme.RUST_BRIGHT,false,true))
+	for apply_warn in _mod_apply_summary.get("applyWarnings", []):
+		list.add_child(IronTheme.make_label("覆盖应用警告 · " + str(apply_warn), 13, IronTheme.RUST_BRIGHT, false, true))
 	if mods.is_empty():
 		list.alignment = BoxContainer.ALIGNMENT_CENTER
 		var empty := IronTheme.make_label("尚未发现模组" if _manager else "模组服务尚未就绪",19,IronTheme.BRONZE_BRIGHT,true)

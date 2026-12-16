@@ -34,11 +34,11 @@ const STAGE_ORDER: Array = [
 	"emperor"
 ]
 
-const SEASON_EFFECTS: Dictionary = {
-	"spring": {"name":"春","foodMult":1.15,"buildSpeedBonus":0,"tradeMult":1,"mobilityPenalty":0,"supplyCostMult":1,"summary":"耕种兴作，粮食增加15%"},
-	"summer": {"name":"夏","foodMult":1.1,"buildSpeedBonus":0,"tradeMult":1.05,"mobilityPenalty":0,"supplyCostMult":1,"summary":"盛夏畅行，贸易增加5%"},
-	"autumn": {"name":"秋","foodMult":1.35,"buildSpeedBonus":0,"tradeMult":1.15,"mobilityPenalty":0,"supplyCostMult":1,"summary":"秋收丰稔，粮食增加35%，贸易增加15%"},
-	"winter": {"name":"冬","foodMult":0.65,"buildSpeedBonus":0,"tradeMult":1,"mobilityPenalty":1,"supplyCostMult":1.35,"summary":"严冬难战，机动减少1，补给增加35%"}
+const _BASE_SEASON_EFFECTS: Dictionary = {
+	"spring": {"name":"春","foodMult":1.15,"buildSpeedBonus":0,"tradeMult":1.0,"mobilityPenalty":0,"supplyCostMult":1.0,"summary":"耕种兴作，粮食增加15%"},
+	"summer": {"name":"夏","foodMult":1.1,"buildSpeedBonus":0,"tradeMult":1.05,"mobilityPenalty":0,"supplyCostMult":1.0,"summary":"盛夏畅行，贸易增加5%"},
+	"autumn": {"name":"秋","foodMult":1.35,"buildSpeedBonus":0,"tradeMult":1.15,"mobilityPenalty":0,"supplyCostMult":1.0,"summary":"秋收丰稔，粮食增加35%，贸易增加15%"},
+	"winter": {"name":"冬","foodMult":0.65,"buildSpeedBonus":0,"tradeMult":1.0,"mobilityPenalty":1,"supplyCostMult":1.35,"summary":"严冬难战，机动减少1，补给增加35%"}
 }
 
 const EMPTY_RESOURCES: Dictionary = {
@@ -55,7 +55,21 @@ const EMPTY_RESOURCES: Dictionary = {
 	"relics": 0
 }
 
-const RESOURCE_MARKET_PRICES: Dictionary = {
+const _BASE_STARTING_RESOURCES: Dictionary = {
+	"gold": 260,
+	"food": 180,
+	"wood": 100,
+	"stone": 80,
+	"metal": 32,
+	"gems": 6,
+	"magicMaterials": 16,
+	"herbs": 20,
+	"tools": 4,
+	"weapons": 20,
+	"relics": 0
+}
+
+const _BASE_RESOURCE_MARKET_PRICES: Dictionary = {
 	"gold": 1,
 	"food": 2,
 	"wood": 3,
@@ -95,11 +109,11 @@ const MARKET_IMPACT_PER_10: Dictionary = {
 	"gems": 8
 }
 
-const RACE_MODIFIERS: Dictionary = {
-	"human": {"trade":1.2,"forest":1,"mining":1,"attack":1,"defense":1,"archery":1,"magic":1,"food":1,"pay":1,"forcedMarchCost":25,"orgRecovery":30},
-	"elf": {"trade":1,"forest":1.3,"mining":0.9,"attack":1,"defense":0.92,"archery":1.3,"magic":1.25,"food":1,"pay":1,"forcedMarchCost":30,"orgRecovery":25},
-	"giant": {"trade":0.9,"forest":1,"mining":1.4,"attack":1.45,"defense":1.45,"archery":0.9,"magic":0.85,"food":1.4,"pay":1,"forcedMarchCost":45,"orgRecovery":20},
-	"undead": {"trade":0.85,"forest":1,"mining":1,"attack":0.9,"defense":0.9,"archery":0.95,"magic":1.1,"food":0,"pay":0.6,"forcedMarchCost":20,"orgRecovery":18}
+const _BASE_RACE_MODIFIERS: Dictionary = {
+	"human": {"trade":1.2,"forest":1.0,"mining":1.0,"attack":1.0,"defense":1.0,"archery":1.0,"magic":1.0,"food":1.0,"pay":1.0,"forcedMarchCost":25,"orgRecovery":30},
+	"elf": {"trade":1.0,"forest":1.3,"mining":0.9,"attack":1.0,"defense":0.92,"archery":1.3,"magic":1.25,"food":1.0,"pay":1.0,"forcedMarchCost":30,"orgRecovery":25},
+	"giant": {"trade":0.9,"forest":1.0,"mining":1.4,"attack":1.45,"defense":1.45,"archery":0.9,"magic":0.85,"food":1.4,"pay":1.0,"forcedMarchCost":45,"orgRecovery":20},
+	"undead": {"trade":0.85,"forest":1.0,"mining":1.0,"attack":0.9,"defense":0.9,"archery":0.95,"magic":1.1,"food":0.0,"pay":0.6,"forcedMarchCost":20,"orgRecovery":18}
 }
 
 const RACE_TERRAIN_MODIFIERS: Dictionary = {
@@ -129,7 +143,7 @@ const HOUSING_LEVELS: Array = [
 	{"cap":120,"growth":14}
 ]
 
-const BUILDING_DEFS: Dictionary = {
+const _BASE_BUILDING_DEFS: Dictionary = {
 	"farm": {"type":"farm","category":"economy","name":"农场","cost":{"gold":20,"wood":10,"stone":4},"produces":{"food":40},"shortEffect":"受季节影响产粮","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"lumber_camp": {"type":"lumber_camp","category":"economy","name":"伐木场","cost":{"gold":20,"wood":6},"produces":{"wood":18,"herbs":2},"shortEffect":"采木与草药","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"quarry": {"type":"quarry","category":"economy","name":"采石场","cost":{"gold":24,"wood":12},"produces":{"stone":16},"shortEffect":"开采石料","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
@@ -152,7 +166,7 @@ const BUILDING_DEFS: Dictionary = {
 	"imperial_senate": {"type":"imperial_senate","category":"politics","name":"帝国枢密院","cost":{"gold":300,"wood":60,"stone":80,"metal":30},"produces":{"gold":60},"shortEffect":"减免辽阔疆域的行政开支","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"emperor","requiresEmpire":true,"uniquePerDistrict":true}
 }
 
-const NODE_YIELDS: Dictionary = {
+const _BASE_NODE_YIELDS: Dictionary = {
 	"none": {"name":"荒野","yields":{},"baseGarrison":0,"canExpandDistrict":false},
 	"manor_seat": {"name":"庄园","yields":{"gold":14,"wood":6,"stone":5},"baseGarrison":0,"canExpandDistrict":true},
 	"village": {"name":"村庄","yields":{"food":24,"gold":6},"baseGarrison":12,"canExpandDistrict":true},
@@ -170,7 +184,7 @@ const NODE_YIELDS: Dictionary = {
 	"city": {"name":"王都","yields":{"gold":38,"food":22,"gems":2},"baseGarrison":80,"canExpandDistrict":true}
 }
 
-const UNIT_DEFS: Dictionary = {
+const _BASE_UNIT_DEFS: Dictionary = {
 	"light_infantry": {"type":"light_infantry","name":"轻步兵","attack":3,"defense":3,"mobility":3,"upkeepGold":0.2,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":2,"food":1},"counters":["spearman"],"counteredBy":["heavy_infantry","archer"],"requiredBuilding":"manor_hall","requiredStage":"manor_lord"},
 	"heavy_infantry": {"type":"heavy_infantry","name":"重步兵","attack":5,"defense":6,"mobility":2,"upkeepGold":0.35,"upkeepFood":0.25,"upkeepMagic":0,"recruitCost":{"gold":4,"weapons":1},"counters":["light_infantry","archer"],"counteredBy":["heavy_armor","mage"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
 	"spearman": {"type":"spearman","name":"枪兵","attack":3,"defense":5,"mobility":2,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["cavalry","special"],"counteredBy":["light_infantry","archer"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
@@ -181,7 +195,7 @@ const UNIT_DEFS: Dictionary = {
 	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["heavy_armor","mage"],"counteredBy":["spearman","archer"],"requiredBuilding":"arcane_spire","requiredStage":"duke"}
 }
 
-const TERRAIN_UNIT_MODIFIERS: Dictionary = {
+const _BASE_TERRAIN_UNIT_MODIFIERS: Dictionary = {
 	"plains": {"cavalry": 1.25},
 	"forest": {"light_infantry": 1.20, "archer": 1.20, "cavalry": 0.70, "heavy_armor": 0.85},
 	"hills": {"archer": 1.20, "spearman": 1.15, "heavy_infantry": 1.10, "cavalry": 0.80},
@@ -201,7 +215,7 @@ const TERRAIN_PURSUIT_MULT: Dictionary = {
 	"swamp": 0.0
 }
 
-const STAGE_DEFS: Dictionary = {
+const _BASE_STAGE_DEFS: Dictionary = {
 	"manor_lord": {"id":"manor_lord","title":"庄园领主","order":1,"maxLegions":2,"maxDistricts":3,"nextRequirements":{"minHexes":4,"minDistricts":3,"minGoldIncome":0,"minArmySize":60}},
 	"regional_lord": {"id":"regional_lord","title":"地方领主","order":2,"maxLegions":4,"maxDistricts":5,"nextRequirements":{"minHexes":8,"minDistricts":4,"minGoldIncome":0,"minArmySize":160,"requiredBuilding":"council_hall"}},
 	"duke": {"id":"duke","title":"大公","order":3,"maxLegions":6,"maxDistricts":7,"nextRequirements":{"minHexes":14,"minDistricts":6,"minGoldIncome":0,"minArmySize":320,"requiredBuilding":"royal_palace","minReputation":10}},
@@ -268,12 +282,24 @@ const COMPANY_FEE_PCT: int = 5
 
 const TAX_LEVEL_ORDER: Array = ["low", "normal", "high", "extortion"]
 
-const TAX_LEVELS: Dictionary = {
+const _BASE_TAX_LEVELS: Dictionary = {
 	"low": {"id":"low","name":"轻徭薄赋","taxMult":0.80,"orderDelta":3,"growthMult":1.10,"vassalLoyaltyDelta":0,"summary":"税收 -20%，治安 +3/月，人口增长 +10%"},
 	"normal": {"id":"normal","name":"常规税率","taxMult":1.00,"orderDelta":0,"growthMult":1.00,"vassalLoyaltyDelta":0,"summary":"标准赋税与民心平衡"},
 	"high": {"id":"high","name":"重税征敛","taxMult":1.25,"orderDelta":-3,"growthMult":0.90,"vassalLoyaltyDelta":0,"summary":"税收 +25%，治安 -3/月，人口增长 -10%"},
 	"extortion": {"id":"extortion","name":"苛捐杂税","taxMult":1.50,"orderDelta":-6,"growthMult":0.75,"vassalLoyaltyDelta":-1,"summary":"税收 +50%，治安 -6/月，增长 -25%，臣属忠诚 -1/月"}
 }
+
+static var SEASON_EFFECTS: Dictionary = _BASE_SEASON_EFFECTS.duplicate(true)
+static var STARTING_RESOURCES: Dictionary = _BASE_STARTING_RESOURCES.duplicate(true)
+static var RESOURCE_MARKET_PRICES: Dictionary = _BASE_RESOURCE_MARKET_PRICES.duplicate(true)
+static var RACE_MODIFIERS: Dictionary = _BASE_RACE_MODIFIERS.duplicate(true)
+static var BUILDING_DEFS: Dictionary = _BASE_BUILDING_DEFS.duplicate(true)
+static var NODE_YIELDS: Dictionary = _BASE_NODE_YIELDS.duplicate(true)
+static var UNIT_DEFS: Dictionary = _BASE_UNIT_DEFS.duplicate(true)
+static var TERRAIN_UNIT_MODIFIERS: Dictionary = _BASE_TERRAIN_UNIT_MODIFIERS.duplicate(true)
+static var STAGE_DEFS: Dictionary = _BASE_STAGE_DEFS.duplicate(true)
+static var TAX_LEVELS: Dictionary = _BASE_TAX_LEVELS.duplicate(true)
+
 
 static func get_season_by_month(month: int) -> String:
 	if month < 1 or month > 12: return ""
@@ -323,3 +349,136 @@ static func lookup(items: Array, value, key = "id") -> Dictionary:
 	for item in items:
 		if item[key] == value: return item
 	return {}
+
+
+static func reset_balance_overrides() -> void:
+	SEASON_EFFECTS = _BASE_SEASON_EFFECTS.duplicate(true)
+	STARTING_RESOURCES = _BASE_STARTING_RESOURCES.duplicate(true)
+	RESOURCE_MARKET_PRICES = _BASE_RESOURCE_MARKET_PRICES.duplicate(true)
+	RACE_MODIFIERS = _BASE_RACE_MODIFIERS.duplicate(true)
+	BUILDING_DEFS = _BASE_BUILDING_DEFS.duplicate(true)
+	NODE_YIELDS = _BASE_NODE_YIELDS.duplicate(true)
+	UNIT_DEFS = _BASE_UNIT_DEFS.duplicate(true)
+	TERRAIN_UNIT_MODIFIERS = _BASE_TERRAIN_UNIT_MODIFIERS.duplicate(true)
+	STAGE_DEFS = _BASE_STAGE_DEFS.duplicate(true)
+	TAX_LEVELS = _BASE_TAX_LEVELS.duplicate(true)
+
+
+static func _merge_balance_dict(
+	target: Dictionary,
+	incoming: Dictionary,
+	path: String,
+	warnings: Array,
+	allow_new_numeric_keys: bool = false
+) -> bool:
+	var changed := false
+	for k in incoming.keys():
+		var key_str := str(k)
+		var val: Variant = incoming[k]
+		if not target.has(key_str):
+			if allow_new_numeric_keys:
+				if typeof(val) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(val)):
+					target[key_str] = int(val) if typeof(val) == TYPE_INT else float(val)
+					changed = true
+				else:
+					warnings.append("balance.%s.%s 必须是数字，已跳过" % [path, key_str])
+			else:
+				warnings.append("balance.%s 含未知字段 %s，已跳过" % [path, key_str])
+			continue
+
+		var cur: Variant = target[key_str]
+		var cur_t := typeof(cur)
+		var val_t := typeof(val)
+		if cur_t == TYPE_DICTIONARY:
+			if val_t != TYPE_DICTIONARY:
+				warnings.append("balance.%s.%s 必须是对象，已跳过" % [path, key_str])
+				continue
+			var allow_sub := key_str in ["cost", "produces", "consumes", "yields", "recruitCost"] or path == "terrainUnitModifiers"
+			if _merge_balance_dict(cur as Dictionary, val as Dictionary, "%s.%s" % [path, key_str], warnings, allow_sub):
+				changed = true
+		elif cur_t == TYPE_INT:
+			if val_t in [TYPE_INT, TYPE_FLOAT] and is_finite(float(val)):
+				target[key_str] = int(round(float(val)))
+				changed = true
+			else:
+				warnings.append("balance.%s.%s 必须是整数，已跳过" % [path, key_str])
+		elif cur_t == TYPE_FLOAT:
+			if val_t in [TYPE_INT, TYPE_FLOAT] and is_finite(float(val)):
+				target[key_str] = float(val)
+				changed = true
+			else:
+				warnings.append("balance.%s.%s 必须是数字，已跳过" % [path, key_str])
+		elif cur_t == val_t:
+			target[key_str] = val.duplicate(true) if val is Array else val
+			changed = true
+		else:
+			warnings.append("balance.%s.%s 类型不匹配，已跳过" % [path, key_str])
+	return changed
+
+
+static func _clamp_balance_tables() -> void:
+	for k in STARTING_RESOURCES.keys():
+		STARTING_RESOURCES[k] = maxi(0, int(STARTING_RESOURCES[k]))
+	for k in RESOURCE_MARKET_PRICES.keys():
+		RESOURCE_MARKET_PRICES[k] = maxi(0, int(RESOURCE_MARKET_PRICES[k]))
+	for sk in SEASON_EFFECTS.keys():
+		var se: Dictionary = SEASON_EFFECTS[sk]
+		se["foodMult"] = maxf(0.05, float(se.get("foodMult", 1.0)))
+		se["tradeMult"] = maxf(0.05, float(se.get("tradeMult", 1.0)))
+		se["supplyCostMult"] = maxf(0.05, float(se.get("supplyCostMult", 1.0)))
+		se["mobilityPenalty"] = maxi(0, int(se.get("mobilityPenalty", 0)))
+	for bk in BUILDING_DEFS.keys():
+		var bd: Dictionary = BUILDING_DEFS[bk]
+		bd["months"] = maxi(1, int(bd.get("months", 1)))
+		bd["upkeepGold"] = maxi(0, int(bd.get("upkeepGold", 0)))
+	for uk in UNIT_DEFS.keys():
+		var ud: Dictionary = UNIT_DEFS[uk]
+		ud["attack"] = maxi(1, int(ud.get("attack", 1)))
+		ud["defense"] = maxi(1, int(ud.get("defense", 1)))
+		ud["mobility"] = maxi(1, int(ud.get("mobility", 1)))
+
+
+static func apply_balance_overrides(balance: Dictionary) -> Dictionary:
+	reset_balance_overrides()
+	if balance.is_empty():
+		return { "appliedKeys": [], "warnings": [] }
+
+	var key_map: Dictionary = {
+		"resourceMarketPrices": RESOURCE_MARKET_PRICES,
+		"RESOURCE_MARKET_PRICES": RESOURCE_MARKET_PRICES,
+		"startingResources": STARTING_RESOURCES,
+		"STARTING_RESOURCES": STARTING_RESOURCES,
+		"seasonEffects": SEASON_EFFECTS,
+		"SEASON_EFFECTS": SEASON_EFFECTS,
+		"raceModifiers": RACE_MODIFIERS,
+		"RACE_MODIFIERS": RACE_MODIFIERS,
+		"buildingDefs": BUILDING_DEFS,
+		"BUILDING_DEFS": BUILDING_DEFS,
+		"nodeYields": NODE_YIELDS,
+		"NODE_YIELDS": NODE_YIELDS,
+		"unitDefs": UNIT_DEFS,
+		"UNIT_DEFS": UNIT_DEFS,
+		"terrainUnitModifiers": TERRAIN_UNIT_MODIFIERS,
+		"TERRAIN_UNIT_MODIFIERS": TERRAIN_UNIT_MODIFIERS,
+		"stageDefs": STAGE_DEFS,
+		"STAGE_DEFS": STAGE_DEFS,
+		"taxLevels": TAX_LEVELS,
+		"TAX_LEVELS": TAX_LEVELS,
+	}
+	var applied_keys: Array = []
+	var warnings: Array = []
+	for raw_k in balance.keys():
+		var k_str := str(raw_k)
+		if not key_map.has(k_str):
+			warnings.append("balance.%s 为不支持的覆盖键，已跳过" % k_str)
+			continue
+		var incoming_v: Variant = balance[raw_k]
+		if typeof(incoming_v) != TYPE_DICTIONARY:
+			warnings.append("balance.%s 必须是 JSON 对象，已跳过" % k_str)
+			continue
+		var target_dict: Dictionary = key_map[k_str]
+		if _merge_balance_dict(target_dict, incoming_v as Dictionary, k_str, warnings, false):
+			if not applied_keys.has(k_str):
+				applied_keys.append(k_str)
+	_clamp_balance_tables()
+	return { "appliedKeys": applied_keys, "warnings": warnings }

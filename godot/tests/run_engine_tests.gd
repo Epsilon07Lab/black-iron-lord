@@ -7,16 +7,18 @@ const E = preload("res://scripts/engine/economy.gd")
 const M = preload("res://scripts/engine/military.gd")
 const F = preload("res://scripts/engine/factions.gd")
 const Events = preload("res://scripts/content/events_data.gd")
+const Lore = preload("res://scripts/content/world_lore.gd")
 const History = preload("res://scripts/content/chronicle_templates.gd")
 const L = preload("res://scripts/content/battle_report_lore.gd")
 const P = preload("res://scripts/engine/action_preview.gd")
+const AiService = preload("res://scripts/services/ai_chronicler.gd")
 var checks = 0
 var failures = 0
 var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -1140,6 +1142,139 @@ func _joint_and_march():
 	_check(int(dist_test[0].light_infantry) + int(dist_test[1].light_infantry) == 11,"distribute_joint_losses conserves exact casualty sum")
 	_check("多向夹击" in "\n".join(L.modifier_lines(jrep.engagements[0])),"flankBonus lore wording")
 	return true
+
+func _data_and_mods():
+	# 1. 内置 events.json 加载校验
+	Events.reset_mod_overrides()
+	var reg := Events.get_event_library()
+	var hid := Events.get_hidden_event_library()
+	var egg := Events.get_easter_egg_event_library()
+	_check(reg.size() == 30 and hid.size() >= 10 and egg.size() >= 4, "events.json loads all 3 pools")
+	var first_min_turn: Variant = (reg[0] as Dictionary).get("minTurn", 0)
+	_check(typeof(first_min_turn) == TYPE_INT or typeof((reg[0] as Dictionary).get("event", {}).get("choices", [])[0].get("effects", {}).get("gold", 0)) == TYPE_INT, "events.json numbers normalized to int")
+
+	# 2. balance 覆盖生效与无损还原
+	var b_res := C.apply_balance_overrides({
+		"startingResources": {"gold": 1250},
+		"resourceMarketPrices": {"food": 9},
+		"seasonEffects": {"winter": {"foodMult": 0.9}},
+		"unknownKey": {"x": 1},
+		"startingResourcesBad": "bad",
+	})
+	_check(b_res.appliedKeys.has("startingResources") and b_res.appliedKeys.has("resourceMarketPrices") and b_res.appliedKeys.has("seasonEffects"), "balance override keys applied")
+	_check(b_res.warnings.size() >= 1, "balance override invalid keys produce warnings")
+	_check(int(C.RESOURCE_MARKET_PRICES.food) == 9 and is_equal_approx(float(C.SEASON_EFFECTS.winter.foodMult), 0.9), "balance constants updated")
+	var mod_game: Dictionary = _game()
+	_check(int(mod_game.resources.gold) == 1250, "startingResources override affects create_new_game")
+	C.reset_balance_overrides()
+	_check(int(C.RESOURCE_MARKET_PRICES.food) == 2 and int(C.STARTING_RESOURCES.gold) == 260, "reset_balance_overrides restores vanilla")
+
+	# 3. events 覆盖（追加 + 同 id 替换 + 简写兼容 + 坏项跳过）与无损还原
+	var e_res := Events.apply_mod_overrides([
+		{"id": "mod_short_evt", "title": "边陲异象", "body": "简写事件测试"},
+		{"pool": "regular", "minTurn": 2, "event": {"id": "evt_spring_sowing", "category": "economy", "title": "改写春耕", "seasonTag": "春", "description": "覆盖原事件", "choices": [{"id": "ok", "label": "继续", "hint": "", "effects": {}, "chronicle": "ok"}]}},
+		{"id": "bad_missing_title"},
+	])
+	_check(int(e_res.applied) == 1 and int(e_res.replaced) == 1 and e_res.warnings.size() == 1, "events override add/replace/warn")
+	var mod_reg := Events.get_event_library()
+	_check(mod_reg.size() == 31 and str((mod_reg[0] as Dictionary).event.title) == "改写春耕", "events pool reflects replacement and append")
+	Events.reset_mod_overrides()
+	_check(Events.get_event_library().size() == 30 and str((Events.get_event_library()[0] as Dictionary).event.title) == "初春开犁", "reset_mod_overrides restores vanilla")
+
+	# 4. lore 覆盖（camelCase + monthLabels 整型键转换 + 坏类型容错）与无损还原
+	var orig_human_name := str(Lore.RACE_LORE.human.name)
+	var orig_m3 := str(Lore.MONTH_LABELS[3])
+	var l_res := Lore.apply_lore_overrides({
+		"raceLore": {"human": {"name": "铁民"}},
+		"monthLabels": {"3": "三月·Mod春"},
+		"SEASON_LABELS": {"spring": "Mod春"},
+		"badLoreKey": 123,
+	})
+	_check(l_res.appliedKeys.size() == 3 and l_res.warnings.size() == 1, "lore override applied and warned")
+	_check(str(Lore.RACE_LORE.human.name) == "铁民" and str(Lore.MONTH_LABELS[3]) == "三月·Mod春" and str(Lore.SEASON_LABELS.spring) == "Mod春", "lore values updated")
+	Lore.reset_lore_overrides()
+	_check(str(Lore.RACE_LORE.human.name) == orig_human_name and str(Lore.MONTH_LABELS[3]) == orig_m3, "reset_lore_overrides restores vanilla")
+	return true
+
+
+func _ai_key_security():
+	var test_cfg_path := "user://_test_ai_config.json"
+	var test_dpapi_path := "user://_test_ai_key.dpapi"
+	var abs_cfg := ProjectSettings.globalize_path(test_cfg_path)
+	var abs_dpapi := ProjectSettings.globalize_path(test_dpapi_path)
+	if FileAccess.file_exists(abs_cfg):
+		DirAccess.remove_absolute(abs_cfg)
+	if FileAccess.file_exists(abs_dpapi):
+		DirAccess.remove_absolute(abs_dpapi)
+
+	# 1. session 模式：内存保留，磁盘绝不含 apiKey 或密钥原文
+	var ai := AiService.new()
+	ai.config_path = test_cfg_path
+	ai.dpapi_key_path = test_dpapi_path
+	var dummy_key := "sk-test-session-only-987654"
+	var saved := ai.save_config({
+		"enabled": true,
+		"baseUrl": "https://api.deepseek.com/v1",
+		"apiKey": dummy_key,
+		"model": "deepseek-chat",
+		"styleNote": "test",
+		"keyStorageMode": "session",
+	})
+	_check(str(saved.get("apiKey", "")) == dummy_key and str(ai.api_key_source) == "session", "session mode keeps key in memory")
+	var disk_text := FileAccess.get_file_as_string(abs_cfg)
+	_check(not disk_text.contains("apiKey") and not disk_text.contains(dummy_key), "session mode never writes apiKey to disk")
+	_check(not FileAccess.file_exists(abs_dpapi), "session mode creates no dpapi file")
+	ai.free()
+
+	# 2. 旧版明文自动迁移清除
+	var f := FileAccess.open(abs_cfg, FileAccess.WRITE)
+	f.store_string(JSON.stringify({
+		"enabled": true,
+		"baseUrl": "https://api.deepseek.com/v1",
+		"apiKey": "sk-legacy-plaintext-111",
+		"model": "deepseek-chat",
+	}))
+	f.close()
+	var ai_mig := AiService.new()
+	ai_mig.config_path = test_cfg_path
+	ai_mig.dpapi_key_path = test_dpapi_path
+	var loaded_mig := ai_mig.load_config()
+	_check(str(loaded_mig.get("apiKey", "")) == "sk-legacy-plaintext-111" and ai_mig.migrated_legacy_plaintext, "legacy plaintext imported to session memory")
+	var scrubbed_text := FileAccess.get_file_as_string(abs_cfg)
+	_check(not scrubbed_text.contains("apiKey") and not scrubbed_text.contains("sk-legacy-plaintext-111"), "legacy plaintext scrubbed from disk")
+	ai_mig.free()
+
+	# 3. Windows DPAPI 隔离保存与清除
+	if AiService.is_os_protected_supported():
+		var ai_dpapi := AiService.new()
+		ai_dpapi.config_path = test_cfg_path
+		ai_dpapi.dpapi_key_path = test_dpapi_path
+		var dpapi_secret := "sk-dpapi-isolated-secret-42"
+		var dpapi_saved := ai_dpapi.save_config({
+			"enabled": true,
+			"baseUrl": "https://api.deepseek.com/v1",
+			"apiKey": dpapi_secret,
+			"model": "deepseek-chat",
+			"keyStorageMode": "os_protected",
+		})
+		_check(str(dpapi_saved.get("keyStorageMode", "")) == "os_protected" and FileAccess.file_exists(abs_dpapi), "dpapi file written")
+		_check(not FileAccess.get_file_as_string(abs_cfg).contains(dpapi_secret) and not FileAccess.get_file_as_string(abs_dpapi).contains(dpapi_secret), "dpapi secret not stored in plaintext")
+		var ai_reload := AiService.new()
+		ai_reload.config_path = test_cfg_path
+		ai_reload.dpapi_key_path = test_dpapi_path
+		var reloaded := ai_reload.load_config()
+		_check(str(reloaded.get("apiKey", "")) == dpapi_secret and str(ai_reload.api_key_source) == "os_protected", "dpapi reloads secret cleanly")
+		ai_reload.clear_api_key()
+		_check(str(ai_reload.config.get("apiKey", "")).is_empty() and not FileAccess.file_exists(abs_dpapi), "clear_api_key removes memory and dpapi file")
+		ai_dpapi.free()
+		ai_reload.free()
+
+	if FileAccess.file_exists(abs_cfg):
+		DirAccess.remove_absolute(abs_cfg)
+	if FileAccess.file_exists(abs_dpapi):
+		DirAccess.remove_absolute(abs_dpapi)
+	return true
+
 
 func _saves():
 	var s = _game()

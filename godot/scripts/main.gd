@@ -8,6 +8,7 @@ extends Control
 
 const MOD_SCRIPT := "res://scripts/services/mod_manager.gd"
 var _mods: RefCounted
+var _active_mod_summary: Dictionary = {}
 var _save_manager: SaveManager
 var _ai_chronicler: AiChronicler
 var _user_settings: UserSettings
@@ -60,7 +61,9 @@ func _ready() -> void:
 	_ai_chronicler.chronicle_polished.connect(_on_ai_chronicle_polished)
 	_ai_chronicler.connection_tested.connect(_on_ai_connection_tested)
 
+	_apply_active_mod_overrides()
 	_build_root_layout()
+	_modals.set_mod_apply_summary(_active_mod_summary)
 	_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_refresh_saves()
 	_sync_screen_visibility()
@@ -81,7 +84,10 @@ func _build_root_layout() -> void:
 	_title_screen.load_save_requested.connect(_on_load_from_slot, CONNECT_DEFERRED)
 	_title_screen.delete_save_requested.connect(_on_delete_slot, CONNECT_DEFERRED)
 	_title_screen.open_ai_settings_requested.connect(func() -> void: _open_settings("display"))
-	_title_screen.open_mods_requested.connect(func(): _modals.show_mods(_get_mod_manager))
+	_title_screen.open_mods_requested.connect(func():
+		_apply_active_mod_overrides()
+		_modals.show_mods(_get_mod_manager)
+	)
 	add_child(_title_screen)
 
 	# 2. 战略指挥台
@@ -225,6 +231,7 @@ func _build_root_layout() -> void:
 	_modals.return_to_title_requested.connect(_on_return_to_title)
 	_modals.start_fresh_campaign_requested.connect(_on_start_fresh_campaign)
 	_modals.ai_config_saved.connect(_on_ai_config_saved)
+	_modals.ai_key_cleared.connect(_on_ai_key_cleared)
 	_modals.ai_connection_test_requested.connect(func(cfg: Dictionary) -> void: _ai_chronicler.test_connection(cfg))
 	_modals.user_settings_previewed.connect(func(cfg: Dictionary) -> void:
 		if _audio_manager != null:
@@ -242,6 +249,7 @@ func _build_root_layout() -> void:
 	_modals.end_month_jump_requested.connect(func(tab_id: String) -> void:
 		_set_active_tab(tab_id)
 	)
+	_modals.mods_changed.connect(_on_mods_changed)
 	_modals.visibility_changed.connect(func():
 		var behavior := Control.FOCUS_BEHAVIOR_DISABLED if _modals.visible else Control.FOCUS_BEHAVIOR_INHERITED
 		_title_screen.focus_behavior_recursive = behavior
@@ -534,20 +542,83 @@ func _get_mod_manager() -> RefCounted:
 	return _mods
 
 
+func _apply_active_mod_overrides() -> Dictionary:
+	var manager := _get_mod_manager()
+	if manager == null:
+		GameConstants.reset_balance_overrides()
+		EventsData.reset_mod_overrides()
+		WorldLore.reset_lore_overrides()
+		_active_mod_summary = {
+			"available": false,
+			"activeModIds": [],
+			"balanceKeys": [],
+			"eventsApplied": 0,
+			"eventsReplaced": 0,
+			"loreKeys": [],
+			"collectWarnings": [],
+			"applyWarnings": [],
+		}
+		if _modals != null:
+			_modals.set_mod_apply_summary(_active_mod_summary)
+		return _active_mod_summary
+
+	var overrides_v: Variant = manager.call("collect_active_overrides")
+	var overrides: Dictionary = overrides_v if overrides_v is Dictionary else {}
+	var balance_res: Dictionary = GameConstants.apply_balance_overrides(overrides.get("balance", {}) as Dictionary)
+	var events_res: Dictionary = EventsData.apply_mod_overrides(overrides.get("events", []) as Array)
+	var lore_res: Dictionary = WorldLore.apply_lore_overrides(overrides.get("lore", {}) as Dictionary)
+
+	var apply_warnings: Array = []
+	apply_warnings.append_array(balance_res.get("warnings", []) as Array)
+	apply_warnings.append_array(events_res.get("warnings", []) as Array)
+	apply_warnings.append_array(lore_res.get("warnings", []) as Array)
+
+	_active_mod_summary = {
+		"available": true,
+		"activeModIds": (overrides.get("activeModIds", []) as Array).duplicate(),
+		"balanceKeys": (balance_res.get("appliedKeys", []) as Array).duplicate(),
+		"eventsApplied": int(events_res.get("applied", 0)),
+		"eventsReplaced": int(events_res.get("replaced", 0)),
+		"loreKeys": (lore_res.get("appliedKeys", []) as Array).duplicate(),
+		"collectWarnings": (overrides.get("warnings", []) as Array).duplicate(),
+		"applyWarnings": apply_warnings,
+	}
+	if _modals != null:
+		_modals.set_mod_apply_summary(_active_mod_summary)
+	return _active_mod_summary
+
+
+func _on_mods_changed() -> void:
+	var summary := _apply_active_mod_overrides()
+	if _game_state != null:
+		_refresh_desk(false)
+	var mod_count := (summary.get("activeModIds", []) as Array).size()
+	var warn_count := (summary.get("collectWarnings", []) as Array).size() + (summary.get("applyWarnings", []) as Array).size()
+	if warn_count > 0:
+		_push_toast("info", "Mod 覆盖已重新加载（启用 %d 个，%d 条警告）。" % [mod_count, warn_count])
+	else:
+		_push_toast("success", "Mod 覆盖已实时生效（当前启用 %d 个）。" % mod_count)
+
+
 func _on_start_game(config: Dictionary) -> void:
 	_ai_chronicler.bump_session_epoch()
 	_polishing_ids.clear()
 	_last_config = config.duplicate(true)
 	_skip_end_month_info_reminders = false
 
-	var manager := _get_mod_manager()
+	var mod_summary := _apply_active_mod_overrides()
 	var mod_status := "Mod 服务暂不可用"
-	if manager != null:
-		var overrides: Variant = manager.call("collect_active_overrides")
-		if overrides is Dictionary and overrides.get("activeModIds") is Array:
-			mod_status = "已启用 %d 个 Mod" % overrides.activeModIds.size()
-			if overrides.get("warnings") is Array and not overrides.warnings.is_empty():
-				mod_status += "，%d 条警告，请查看模组管理器" % overrides.warnings.size()
+	if bool(mod_summary.get("available", false)):
+		var active_ids: Array = mod_summary.get("activeModIds", [])
+		var warn_total := (mod_summary.get("collectWarnings", []) as Array).size() + (mod_summary.get("applyWarnings", []) as Array).size()
+		mod_status = "已启用 %d 个 Mod" % active_ids.size()
+		if active_ids.size() > 0:
+			var b_cnt := (mod_summary.get("balanceKeys", []) as Array).size()
+			var e_cnt := int(mod_summary.get("eventsApplied", 0)) + int(mod_summary.get("eventsReplaced", 0))
+			var l_cnt := (mod_summary.get("loreKeys", []) as Array).size()
+			mod_status += "（生效 数值%d/事件%d/文案%d）" % [b_cnt, e_cnt, l_cnt]
+		if warn_total > 0:
+			mod_status += "，%d 条警告，请查看模组管理器" % warn_total
 
 	var enable_tutorial := bool(config.get("enableTutorial", _tutorial_guide.should_auto_start() if _tutorial_guide != null else true))
 	var engine_config := config.duplicate(true)
@@ -715,7 +786,7 @@ func _on_ai_connection_tested(ok: bool, message: String) -> void:
 
 func _open_settings(tab: String) -> void:
 	var saves := _save_manager.list_save_slots() if _game_state != null else []
-	_modals.show_settings(tab, _game_state, saves, _ai_chronicler.config, _settings_data)
+	_modals.show_settings(tab, _game_state, saves, _ai_chronicler.config, _settings_data, _ai_chronicler.get_security_meta())
 
 
 func _on_user_settings_saved(next_cfg: Dictionary) -> void:
@@ -847,9 +918,22 @@ func _on_ai_config_saved(next_cfg: Dictionary) -> void:
 	if saved.is_empty():
 		_push_toast("error", "无法写入 AI 史官配置。")
 		return
-	_push_toast("success", "外部 AI 史官配置已保存并启用。" if bool(saved.get("enabled", false)) else "AI 史官配置已保存（当前为离线史官模式）。")
+	_modals.refresh_ai_state(_ai_chronicler.config, _ai_chronicler.get_security_meta())
+	if not _ai_chronicler.last_save_warning.is_empty():
+		_push_toast("info", _ai_chronicler.last_save_warning)
+	elif bool(saved.get("enabled", false)):
+		var mode_txt := "Windows DPAPI 加密保存" if str(saved.get("keyStorageMode", "session")) == "os_protected" else "仅本次会话内存有效"
+		_push_toast("success", "外部 AI 史官配置已保存并启用（API Key %s）。" % mode_txt)
+	else:
+		_push_toast("success", "AI 史官配置已保存（当前为离线史官模式）。")
 	if _game_state != null:
 		_refresh_desk(false)
+
+
+func _on_ai_key_cleared() -> void:
+	_ai_chronicler.clear_api_key()
+	_modals.refresh_ai_state(_ai_chronicler.config, _ai_chronicler.get_security_meta())
+	_push_toast("info", "已清除内存与本地隔离存储中的 API Key。")
 
 
 func _on_return_to_title() -> void:

@@ -143,7 +143,9 @@
 
 ### 4.2 `res://scripts/services/ai_chronicler.gd` -> `class_name AiChronicler extends Node`
 - 信号：`chronicle_polished(request_id: int, entry_id: String, result: Dictionary)`、`connection_tested(ok: bool, message: String)`
-- 配置持久化：`user://ai_config.json`（含 `enabled`, `baseUrl`, `apiKey`, `model`, `styleNote`）
+- 配置持久化：`user://ai_config.json` 仅保存非敏感字段（`enabled`, `baseUrl`, `model`, `styleNote`, `keyStorageMode`），**严禁写入明文 `apiKey`**
+- 密钥隔离策略：默认 `"session"`（仅本次会话内存有效，退出即清除）；Windows 可选 `"os_protected"`（通过 `OS.execute_with_pipe` 调用 Windows DPAPI `DataProtectionScope.CurrentUser` 加密存放至 `user://ai_key.dpapi`）；亦支持环境变量 `BLACK_IRON_LORD_AI_API_KEY` 兜底；读取旧版含明文 `apiKey` 的配置时自动导入本次会话内存并原子重写清除磁盘明文
+- 安全接口：`clear_api_key() -> Dictionary`、`get_security_meta() -> Dictionary`、`static func is_os_protected_supported() -> bool`
 - 内置 `HTTPRequest`（35 秒超时），仅允许 `http://` / `https://`，调用 `/chat/completions`，异常/超时/解析失败无缝降级回离线模板，并以 `session_epoch` + `request_id` 防止跨档/重开串档。
 
 ### 4.3 `res://scripts/services/mod_manager.gd` -> `class_name ModManager extends RefCounted`
@@ -158,6 +160,10 @@
   - `get_enabled_mods() -> Array`：返回所有 `valid == true` 且 `enabled == true` 的 Mod 字典数组
   - `create_sample_mod() -> Dictionary`：在 `user://mods/sample_iron_chronicle/` 生成完整可运行的示例 Mod（含 `mod.json`、`README.txt` 与可选 `balance_override.json`），返回 `{ "ok": bool, "path": String, "error": String, "mods": Array }`
   - `collect_active_overrides() -> Dictionary`：合并所有已启用且合法 Mod 的可选 JSON 覆盖文件（`lore_override.json` / `events_override.json` / `balance_override.json`），单个坏 JSON 仅记录在 `warnings` 中绝不崩溃，返回 `{ "lore": Dictionary, "events": Array, "balance": Dictionary, "activeModIds": Array, "warnings": Array }`
+- 运行时覆盖生效契约（`main.gd` 在启动、Mod 启停切换、开局时同步调用，可随时无损重置回原版基准）：
+  - `GameConstants.apply_balance_overrides(balance: Dictionary)` / `reset_balance_overrides()`：支持 `resourceMarketPrices`、`startingResources`、`seasonEffects`、`raceModifiers`、`buildingDefs`、`nodeYields`、`unitDefs`、`terrainUnitModifiers`、`stageDefs`、`taxLevels`（含类型校验、未知键告警与关键数值下限夹紧）。
+  - `EventsData` 与 `res://data/events.json`：内置 30 条常规 + 12 条隐藏 + 4 条彩蛋事件统一存放于 `res://data/events.json`（顶层 JSON 数组，每项含 `"pool": "regular"|"hidden"|"easter_egg"`）；`EventsData.apply_mod_overrides(events: Array)` / `reset_mod_overrides()` 同时兼容完整 `{ "pool"?, "event": { "id", "title", "choices", ... } }` 与简写 `{ "id", "title", "body"?, "choices"? }`，按 `event.id` 替换或追加到目标事件池。
+  - `WorldLore.apply_lore_overrides(lore: Dictionary)` / `reset_lore_overrides()`：支持 `raceLore`、`resourceLore`、`seasonLabels`、`monthLabels`、`stageLore`、`buildingCategoryLabels`、`continentLabels`、`terrainLabels`、`nodeLore`、`unitLore`、`relationLabels`、`factionLore`、`buildingLore`、`decreeLore`（同时兼容 UPPER_SNAKE_CASE）。
 
 ### 4.4 `res://scripts/services/user_settings.gd` -> `class_name UserSettings extends RefCounted`
 - 持久化路径：`user://user_settings.json`（`.tmp` + `DirAccess.rename_absolute` 原子写入）

@@ -6,7 +6,7 @@ extends RefCounted
 # 由 0.2.x 版本 1:1 移植（Godot 4.7.2-stable 标准版 GDScript）
 # ============================================================================
 
-const RACE_LORE: Dictionary = {
+const _BASE_RACE_LORE: Dictionary = {
   "human": {
     "id": "human",
     "name": "人类",
@@ -92,7 +92,7 @@ const RACE_LORE: Dictionary = {
   }
 }
 
-const RESOURCE_LORE: Dictionary = {
+const _BASE_RESOURCE_LORE: Dictionary = {
   "gold": {
     "name": "金币",
     "short": "金",
@@ -183,14 +183,14 @@ const RESOURCE_LORE: Dictionary = {
   }
 }
 
-const SEASON_LABELS: Dictionary = {
+const _BASE_SEASON_LABELS: Dictionary = {
   "spring": "春",
   "summer": "夏",
   "autumn": "秋",
   "winter": "冬"
 }
 
-const MONTH_LABELS: Dictionary = {
+const _BASE_MONTH_LABELS: Dictionary = {
 	1: "一月·凛冬",
 	2: "二月·残冬",
 	3: "三月·初春",
@@ -205,7 +205,7 @@ const MONTH_LABELS: Dictionary = {
 	12: "十二月·严冬"
 }
 
-const STAGE_LORE: Dictionary = {
+const _BASE_STAGE_LORE: Dictionary = {
   "manor_lord": {
     "title": "庄园领主",
     "badge": "I",
@@ -264,7 +264,7 @@ const STAGE_LORE: Dictionary = {
   }
 }
 
-const BUILDING_CATEGORY_LABELS: Dictionary = {
+const _BASE_BUILDING_CATEGORY_LABELS: Dictionary = {
   "economy": "经济",
   "industry": "工业",
   "civic": "民生",
@@ -272,7 +272,7 @@ const BUILDING_CATEGORY_LABELS: Dictionary = {
   "politics": "政治"
 }
 
-const CONTINENT_LABELS: Dictionary = {
+const _BASE_CONTINENT_LABELS: Dictionary = {
   "north_continent": "北大陆",
   "central_isthmus": "中部地峡",
   "south_continent": "南大陆",
@@ -280,7 +280,7 @@ const CONTINENT_LABELS: Dictionary = {
   "ocean": "五海"
 }
 
-const TERRAIN_LABELS: Dictionary = {
+const _BASE_TERRAIN_LABELS: Dictionary = {
   "ocean": "海洋",
   "plains": "平原",
   "forest": "森林",
@@ -291,7 +291,7 @@ const TERRAIN_LABELS: Dictionary = {
   "desert": "荒漠"
 }
 
-const NODE_LORE: Dictionary = {
+const _BASE_NODE_LORE: Dictionary = {
   "none": {
     "name": "无主荒野",
     "flavor": "未经勘明的荒野与海疆，无天然资源产出且不可开辟领地区块，却是行军纵深与战略缓冲的必经之地。"
@@ -354,7 +354,7 @@ const NODE_LORE: Dictionary = {
   }
 }
 
-const UNIT_LORE: Dictionary = {
+const _BASE_UNIT_LORE: Dictionary = {
   "light_infantry": {
     "name": "轻步兵",
     "role": "基础作战",
@@ -397,7 +397,7 @@ const UNIT_LORE: Dictionary = {
   }
 }
 
-const RELATION_LABELS: Dictionary = {
+const _BASE_RELATION_LABELS: Dictionary = {
   "hostile": "敌对",
   "tense": "紧张",
   "neutral": "中立",
@@ -406,7 +406,7 @@ const RELATION_LABELS: Dictionary = {
   "vassal": "臣属"
 }
 
-const FACTION_LORE: Dictionary = {
+const _BASE_FACTION_LORE: Dictionary = {
   "green": "以续亚秩序之塔建在圣加兰旧祭坛之上，宣称承继第四纪元正统，却对塔底封存的十二戒残卷讳莫如深。",
   "kyria": "巨人王庭南迁后由人类商帮接管的冰原旧港，沿用凯里亚旧名立国，仍以寒铁、毛皮与泰坦酿酒法连通南北商路。",
   "sylvan": "白银灰约唯一仍留存地面的缔约族裔，长老院借月坠湖水镜监视着北陆炉火与魔能潮汐的消长。",
@@ -419,7 +419,7 @@ const FACTION_LORE: Dictionary = {
   "aurelia": "雄踞南陆东南的古老黄金帝国，凭良港海贸、繁盛城邦与纵横外交维系南境秩序，与夜之国及泰坦王庭鼎足而立。"
 }
 
-const BUILDING_LORE: Dictionary = {
+const _BASE_BUILDING_LORE: Dictionary = {
   "farm": "黑土肥沃的庄园田垄，唯有春雪融尽时才会露出旧纪元埋下的石砌界桩。",
   "lumber_camp": "林间斧声终日不绝，老伐木工仍避开树皮上刻有精灵月纹的古木。",
   "quarry": "条石层层剥落，有时会切出带着圣加兰灰浆痕迹的古代地基。",
@@ -442,10 +442,132 @@ const BUILDING_LORE: Dictionary = {
   "imperial_senate": "帝国枢密院的铜穹顶下，五大法令的蜡印足以让双陆诸邦同时屏息。"
 }
 
-const DECREE_LORE: Dictionary = {
+const _BASE_DECREE_LORE: Dictionary = {
   "pax_cultivation": "效法圣加兰盛世初期的休养生息之约，让流民与耕犁先于刀剑扎根疆土。",
   "iron_mobilization": "以全境炉火与矿脉强催军备，代价是北陆地脉的魔晶潮汐加速沉降。",
   "mercantile_charter": "承袭百舌港七族互市旧章，让金币与商船替帝国先一步敲开列强关口。",
   "arcane_inquisition": "沿用圣加兰黄昏前夜的禁魔清查旧档——当年那道诏令未能阻止黄昏，却留下了最严酷的镇纹。",
   "vassal_levy": "以宗主之名重征属国岁贡与兵役，历代短命霸权往往皆折戟于这道令箭之后。"
 }
+
+static var RACE_LORE: Dictionary = _BASE_RACE_LORE.duplicate(true)
+static var RESOURCE_LORE: Dictionary = _BASE_RESOURCE_LORE.duplicate(true)
+static var SEASON_LABELS: Dictionary = _BASE_SEASON_LABELS.duplicate(true)
+static var MONTH_LABELS: Dictionary = _BASE_MONTH_LABELS.duplicate(true)
+static var STAGE_LORE: Dictionary = _BASE_STAGE_LORE.duplicate(true)
+static var BUILDING_CATEGORY_LABELS: Dictionary = _BASE_BUILDING_CATEGORY_LABELS.duplicate(true)
+static var CONTINENT_LABELS: Dictionary = _BASE_CONTINENT_LABELS.duplicate(true)
+static var TERRAIN_LABELS: Dictionary = _BASE_TERRAIN_LABELS.duplicate(true)
+static var NODE_LORE: Dictionary = _BASE_NODE_LORE.duplicate(true)
+static var UNIT_LORE: Dictionary = _BASE_UNIT_LORE.duplicate(true)
+static var RELATION_LABELS: Dictionary = _BASE_RELATION_LABELS.duplicate(true)
+static var FACTION_LORE: Dictionary = _BASE_FACTION_LORE.duplicate(true)
+static var BUILDING_LORE: Dictionary = _BASE_BUILDING_LORE.duplicate(true)
+static var DECREE_LORE: Dictionary = _BASE_DECREE_LORE.duplicate(true)
+
+
+static func reset_lore_overrides() -> void:
+	RACE_LORE = _BASE_RACE_LORE.duplicate(true)
+	RESOURCE_LORE = _BASE_RESOURCE_LORE.duplicate(true)
+	SEASON_LABELS = _BASE_SEASON_LABELS.duplicate(true)
+	MONTH_LABELS = _BASE_MONTH_LABELS.duplicate(true)
+	STAGE_LORE = _BASE_STAGE_LORE.duplicate(true)
+	BUILDING_CATEGORY_LABELS = _BASE_BUILDING_CATEGORY_LABELS.duplicate(true)
+	CONTINENT_LABELS = _BASE_CONTINENT_LABELS.duplicate(true)
+	TERRAIN_LABELS = _BASE_TERRAIN_LABELS.duplicate(true)
+	NODE_LORE = _BASE_NODE_LORE.duplicate(true)
+	UNIT_LORE = _BASE_UNIT_LORE.duplicate(true)
+	RELATION_LABELS = _BASE_RELATION_LABELS.duplicate(true)
+	FACTION_LORE = _BASE_FACTION_LORE.duplicate(true)
+	BUILDING_LORE = _BASE_BUILDING_LORE.duplicate(true)
+	DECREE_LORE = _BASE_DECREE_LORE.duplicate(true)
+
+
+static func _merge_lore_dict(
+	target: Dictionary,
+	incoming: Dictionary,
+	path: String,
+	warnings: Array,
+	int_keys: bool = false
+) -> bool:
+	var changed := false
+	for raw_k in incoming.keys():
+		var val: Variant = incoming[raw_k]
+		var target_key: Variant = raw_k
+		if int_keys:
+			var k_txt := str(raw_k).strip_edges()
+			if not k_txt.is_valid_int():
+				warnings.append("lore.%s 键 %s 必须是 1~12 的月份整数，已跳过" % [path, str(raw_k)])
+				continue
+			target_key = int(k_txt)
+		else:
+			target_key = str(raw_k)
+
+		if not target.has(target_key):
+			warnings.append("lore.%s 含未知字段 %s，已跳过" % [path, str(target_key)])
+			continue
+
+		var cur: Variant = target[target_key]
+		var cur_t := typeof(cur)
+		var val_t := typeof(val)
+		if cur_t == TYPE_DICTIONARY:
+			if val_t != TYPE_DICTIONARY:
+				warnings.append("lore.%s.%s 必须是对象，已跳过" % [path, str(target_key)])
+				continue
+			if _merge_lore_dict(cur as Dictionary, val as Dictionary, "%s.%s" % [path, str(target_key)], warnings, false):
+				changed = true
+		elif cur_t == TYPE_ARRAY:
+			if val_t != TYPE_ARRAY:
+				warnings.append("lore.%s.%s 必须是数组，已跳过" % [path, str(target_key)])
+				continue
+			var str_arr: Array = []
+			for item in (val as Array):
+				str_arr.append(str(item))
+			target[target_key] = str_arr
+			changed = true
+		elif cur_t == val_t:
+			target[target_key] = val
+			changed = true
+		else:
+			warnings.append("lore.%s.%s 类型不匹配，已跳过" % [path, str(target_key)])
+	return changed
+
+
+static func apply_lore_overrides(lore: Dictionary) -> Dictionary:
+	reset_lore_overrides()
+	if lore.is_empty():
+		return { "appliedKeys": [], "warnings": [] }
+
+	var key_map: Dictionary = {
+		"raceLore": RACE_LORE, "RACE_LORE": RACE_LORE,
+		"resourceLore": RESOURCE_LORE, "RESOURCE_LORE": RESOURCE_LORE,
+		"seasonLabels": SEASON_LABELS, "SEASON_LABELS": SEASON_LABELS,
+		"monthLabels": MONTH_LABELS, "MONTH_LABELS": MONTH_LABELS,
+		"stageLore": STAGE_LORE, "STAGE_LORE": STAGE_LORE,
+		"buildingCategoryLabels": BUILDING_CATEGORY_LABELS, "BUILDING_CATEGORY_LABELS": BUILDING_CATEGORY_LABELS,
+		"continentLabels": CONTINENT_LABELS, "CONTINENT_LABELS": CONTINENT_LABELS,
+		"terrainLabels": TERRAIN_LABELS, "TERRAIN_LABELS": TERRAIN_LABELS,
+		"nodeLore": NODE_LORE, "NODE_LORE": NODE_LORE,
+		"unitLore": UNIT_LORE, "UNIT_LORE": UNIT_LORE,
+		"relationLabels": RELATION_LABELS, "RELATION_LABELS": RELATION_LABELS,
+		"factionLore": FACTION_LORE, "FACTION_LORE": FACTION_LORE,
+		"buildingLore": BUILDING_LORE, "BUILDING_LORE": BUILDING_LORE,
+		"decreeLore": DECREE_LORE, "DECREE_LORE": DECREE_LORE,
+	}
+	var applied_keys: Array = []
+	var warnings: Array = []
+	for raw_k in lore.keys():
+		var k_str := str(raw_k)
+		if not key_map.has(k_str):
+			warnings.append("lore.%s 为不支持的覆盖键，已跳过" % k_str)
+			continue
+		var incoming_v: Variant = lore[raw_k]
+		if typeof(incoming_v) != TYPE_DICTIONARY:
+			warnings.append("lore.%s 必须是 JSON 对象，已跳过" % k_str)
+			continue
+		var target_dict: Dictionary = key_map[k_str]
+		var is_months := (k_str == "monthLabels" or k_str == "MONTH_LABELS")
+		if _merge_lore_dict(target_dict, incoming_v as Dictionary, k_str, warnings, is_months):
+			if not applied_keys.has(k_str):
+				applied_keys.append(k_str)
+	return { "appliedKeys": applied_keys, "warnings": warnings }

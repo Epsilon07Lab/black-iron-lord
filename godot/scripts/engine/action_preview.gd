@@ -206,6 +206,9 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 	var alchemy := int(bonuses.get("alchemy", 0)) > 0
 	var sim_army: Dictionary = M.stats(legion, state, alchemy)
 	sim_army["race"] = str(state.get("race", "human"))
+	var origin_hex := C.lookup(state.get("hexes", []), str(legion.get("hexId", "")))
+	if bool(legion.get("isEmbarked", false)) and str(origin_hex.get("terrain", "")) == "ocean":
+		sim_army["amphibious"] = true
 	var start_size := int(sim_army.get("size", 0))
 	var local := int(bonuses.defenseByHex.get(target_hex.id, 0)) if str(target_hex.get("ownerId", "")) == "player" else 0
 	var bonus := local + (60 if str(target_hex.get("nodeType", "")) == "fortress" else 0)
@@ -330,6 +333,9 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 		}
 
 	var mod_notes: Array[String] = []
+	var origin_hex_p := C.lookup(state.get("hexes", []), str(legion.get("hexId", "")))
+	if bool(legion.get("isEmbarked", false)) and str(origin_hex_p.get("terrain", "")) == "ocean" and not defenders.is_empty():
+		mod_notes.append("抢滩登陆 -10%")
 	var terrain := str(target_hex.get("terrain", "plains"))
 	var terrain_bonus := int(M.TERRAIN.get(terrain, 0))
 	if terrain_bonus > 0:
@@ -471,6 +477,179 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 		"modNotes": mod_notes,
 		"counterNotes": counter_notes,
 		"gains": gains,
+		"risks": risks,
+	}
+
+static func _simulate_joint_chain(state: Dictionary, att_base: Dictionary, target_hex: Dictionary, defenders: Array, att_roll: float, def_roll: float) -> Dictionary:
+	var sim_army: Dictionary = att_base.duplicate(true)
+	var start_size := int(sim_army.get("size", 0))
+	var bonuses: Dictionary = E.calculate_district_bonuses(state)
+	var local := int(bonuses.defenseByHex.get(target_hex.id, 0)) if str(target_hex.get("ownerId", "")) == "player" else 0
+	var bonus := local + (60 if str(target_hex.get("nodeType", "")) == "fortress" else 0)
+	var garrison := int(target_hex.get("garrisonPower", 0))
+	var won := true
+	var first_att_power := 0.0
+	var first_def_power := 0.0
+	var first := true
+	for enemy_var in defenders:
+		var defense := {}
+		if enemy_var != null:
+			var enemy: Dictionary = enemy_var
+			defense = enemy.duplicate(true)
+			defense["leadership"] = M.leadership(enemy, state)
+			defense["season"] = state.get("season", "spring")
+			var def_fac := C.lookup(state.get("factions", []), str(enemy.get("ownerId", "")))
+			defense["race"] = str(def_fac.get("race", "")) if not def_fac.is_empty() else ""
+		var toggle := {"idx": 0}
+		var roll_fn := func() -> float:
+			var val := att_roll if toggle["idx"] == 0 else def_roll
+			toggle["idx"] += 1
+			return val
+		var battle := M.resolve_combat(sim_army, defense, str(target_hex.get("terrain", "plains")), bonus + garrison, roll_fn)
+		if first:
+			first_att_power = float(battle.get("attackPower", 0.0))
+			first_def_power = float(battle.get("defensePower", 0.0))
+			first = false
+		M.apply_losses(sim_army, battle.attackerLosses, battle.attackerMoraleDelta)
+		garrison = 0
+		if not bool(battle.get("won", false)):
+			won = false
+			break
+	var loss_total := maxi(0, start_size - int(sim_army.get("size", 0)))
+	return {
+		"won": won,
+		"lossTotal": loss_total,
+		"wipeout": start_size > 0 and int(sim_army.get("size", 0)) <= 0,
+		"attackPower": roundi(first_att_power),
+		"defensePower": roundi(first_def_power),
+	}
+
+static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_hex_id: String) -> Dictionary:
+	var target_hex := C.lookup(state.get("hexes", []), target_hex_id)
+	if target_hex.is_empty() or str(target_hex.get("terrain", "")) == "ocean":
+		return {}
+	var seen := {}
+	var attackers: Array = []
+	var names: Array[String] = []
+	for lid_var in legion_ids:
+		var lid := str(lid_var)
+		if seen.has(lid):
+			continue
+		seen[lid] = true
+		var l := C.lookup(state.get("legions", []), lid)
+		if l.is_empty() or str(l.get("ownerId", "")) != "player":
+			continue
+		if int(l.get("size", 0)) <= 0 or int(l.get("movesLeft", 0)) <= 0:
+			continue
+		var lh := C.lookup(state.get("hexes", []), str(l.get("hexId", "")))
+		if lh.is_empty() or H.hex_distance(lh, target_hex) != 1:
+			continue
+		attackers.append(l)
+		names.append(str(l.get("name", lid)))
+		if attackers.size() >= C.JOINT_ATTACK_MAX_LEGIONS:
+			break
+	if attackers.size() < 2:
+		return {}
+	var bonuses: Dictionary = E.calculate_district_bonuses(state)
+	var alchemy := int(bonuses.get("alchemy", 0)) > 0
+	var joint := M.build_joint_attacker(attackers, state, alchemy, target_hex)
+	var flank_dirs := int(joint.get("flankDirs", 1))
+	var flank_pct := roundi(float(joint.get("flankBonus", 0.0)) * 100.0)
+	var owner_id = target_hex.get("ownerId", null)
+	var vision: Dictionary = H.compute_player_vision(state)
+	var vis_state := H.get_hex_visibility(target_hex, vision)
+	var enemy_faction := C.lookup(state.get("factions", []), owner_id)
+	var needs_war := not enemy_faction.is_empty() and not bool(enemy_faction.get("atWarWithPlayer", false))
+	var defenders: Array = state.get("legions", []).filter(func(l): return str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
+	var garrison := int(target_hex.get("garrisonPower", 0))
+	if defenders.is_empty() and garrison > 0:
+		defenders = [null]
+	var risks: Array[String] = []
+	if needs_war:
+		risks.append("须先向「%s」正式宣战方可进攻" % str(enemy_faction.get("name", "")))
+	if vis_state != "visible" and not (str(owner_id) == "player" and defenders.is_empty()):
+		risks.append("目标处于迷雾中，联合总攻仍将遭遇伏击（攻方攻击 -15%）")
+		return {
+			"kind": "fog",
+			"isJoint": true,
+			"flankDirs": flank_dirs,
+			"flankBonusPct": flank_pct,
+			"participatingNames": names,
+			"needsWarDeclaration": needs_war,
+			"winLabel": "联军敌情不明（迷雾伏击）",
+			"riskLevel": "high",
+			"modNotes": ["%d 支联军合击" % attackers.size()],
+			"counterNotes": [],
+			"gains": [],
+			"risks": risks,
+		}
+	var mod_notes: Array[String] = []
+	if flank_pct > 0:
+		mod_notes.append("%d路联军夹击 +%d%%" % [flank_dirs, flank_pct])
+	else:
+		mod_notes.append("%d支联军合击" % attackers.size())
+	if bool(joint.get("amphibious", false)) and not defenders.is_empty():
+		mod_notes.append("抢滩登陆 -10%")
+	var terrain := str(target_hex.get("terrain", "plains"))
+	var terrain_bonus := int(M.TERRAIN.get(terrain, 0))
+	if terrain_bonus > 0:
+		mod_notes.append("地形防御 +%d" % terrain_bonus)
+	if str(target_hex.get("nodeType", "")) == "fortress":
+		mod_notes.append("要塞工事 +60")
+	if garrison > 0:
+		mod_notes.append("地块守备 +%d" % garrison)
+	var att_syn := M.combined_arms_summary(joint.get("units", {}))
+	if int(att_syn.get("pct", 0)) > 0:
+		mod_notes.append("联军兵种协同 +%d%%" % int(att_syn.get("pct", 0)))
+	if defenders.is_empty():
+		return {
+			"kind": "occupation",
+			"isJoint": true,
+			"flankDirs": flank_dirs,
+			"flankBonusPct": flank_pct,
+			"participatingNames": names,
+			"needsWarDeclaration": needs_war,
+			"expectedAttackPower": int(joint.get("attack", 0)),
+			"expectedDefensePower": 0,
+			"lossMin": 0,
+			"lossExpected": 0,
+			"lossMax": 0,
+			"wipeoutRisk": false,
+			"winLabel": "联军无抵抗占领",
+			"riskLevel": "safe",
+			"modNotes": mod_notes,
+			"counterNotes": [],
+			"gains": [],
+			"risks": risks,
+		}
+	var best := _simulate_joint_chain(state, joint, target_hex, defenders, 1.0, 0.0)
+	var mid := _simulate_joint_chain(state, joint, target_hex, defenders, 0.5, 0.5)
+	var worst := _simulate_joint_chain(state, joint, target_hex, defenders, 0.0, 1.0)
+	var loss_min := mini(best.lossTotal, mini(mid.lossTotal, worst.lossTotal))
+	var loss_max := maxi(best.lossTotal, maxi(mid.lossTotal, worst.lossTotal))
+	var wipeout := bool(worst.wipeout)
+	if wipeout:
+		risks.append("极端不利波动下存在全军覆没风险")
+	var win_label := "胜算极大" if (bool(best.won) and bool(mid.won) and bool(worst.won)) else ("胜算占优（有波动）" if bool(mid.won) else ("胜负难料（偏劣）" if bool(best.won) else "难以取胜（高危）"))
+	var risk_level := "low" if (bool(best.won) and bool(mid.won) and bool(worst.won)) else ("medium" if bool(mid.won) else ("high" if bool(best.won) else "extreme"))
+	return {
+		"kind": "battle",
+		"isJoint": true,
+		"flankDirs": flank_dirs,
+		"flankBonusPct": flank_pct,
+		"participatingNames": names,
+		"needsWarDeclaration": needs_war,
+		"expectedAttackPower": int(mid.attackPower),
+		"expectedDefensePower": int(mid.defensePower),
+		"lossMin": loss_min,
+		"lossExpected": int(mid.lossTotal),
+		"lossMax": loss_max,
+		"wipeoutRisk": wipeout,
+		"winLabel": win_label,
+		"riskLevel": risk_level,
+		"modNotes": mod_notes,
+		"counterNotes": [],
+		"gains": [],
 		"risks": risks,
 	}
 
@@ -625,12 +804,15 @@ static func _resource_short(key: String) -> String:
 static func _terrain_label(terrain: String) -> String:
 	match terrain:
 		"plains": return "平原"
+		"farmland": return "农田"
 		"forest": return "森林"
 		"hills": return "丘陵"
+		"basin": return "盆地"
 		"mountain": return "山脉"
 		"swamp": return "沼泽"
 		"desert": return "荒漠"
 		"tundra": return "冻原"
+		"urban": return "城镇"
 		"ocean": return "海洋"
 		_: return terrain
 

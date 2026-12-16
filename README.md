@@ -6,7 +6,7 @@
 ![GDScript](https://img.shields.io/badge/GDScript-478cbf)
 ![MIT](https://img.shields.io/badge/license-MIT-green)
 
-> 当前版本：`0.6.1` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
+> 当前版本：`0.6.2` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
 
 ## 核心特性
 

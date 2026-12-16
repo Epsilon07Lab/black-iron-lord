@@ -143,7 +143,10 @@ var overrides := ModManager.new().collect_active_overrides()
 ]
 ```
 
-> 说明：V0.3.1 首先提供稳定的底层收集接口，`collect_active_overrides()` 由游戏层按版本需要接入具体玩法。
+> 说明：V0.6 起，`balance`、`events`、`lore` 覆盖会在**启动游戏、模组管理器启停切换、开局时**实时生效，停用后自动无损还原原版数据：
+> - `balance_override.json` 支持顶层键：`resourceMarketPrices`、`startingResources`、`seasonEffects`、`raceModifiers`、`buildingDefs`、`nodeYields`、`unitDefs`、`terrainUnitModifiers`、`stageDefs`、`taxLevels`（类型不匹配或未知键仅记警告并跳过）。
+> - `events_override.json` 同时兼容上方简写格式与 `godot/data/events.json` 同款完整格式（`{ "pool": "regular"|"hidden"|"easter_egg", "minTurn": 2, "event": { "id", "title", "choices": [...] } }`），若 `event.id` 与内置事件一致则替换原条目，否则追加到事件池。
+> - `lore_override.json` 支持顶层键：`raceLore`、`resourceLore`、`seasonLabels`、`monthLabels`（可用 `"1"`~`"12"` 覆盖月份名）、`stageLore`、`buildingCategoryLabels`、`continentLabels`、`terrainLabels`、`nodeLore`、`unitLore`、`relationLabels`、`factionLore`、`buildingLore`、`decreeLore`。
 
 ---
 

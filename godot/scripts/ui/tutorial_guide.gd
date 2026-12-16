@@ -41,10 +41,10 @@ const STEPS: Array[Dictionary] = [
 	{
 		"id": "map_march",
 		"badge": "地图开疆",
-		"title": "六边形地图与军团开疆",
-		"body": "在「六边形地图」中，左键点选地块，右键/中键（或左键拖拽）平移，滚轮缩放，顶部可切换「地区 / 世界」视野。选中我方军团相邻的绿框荒野或红框敌地，在右侧详情栏点击「行军进驻」或「发起攻占」。",
-		"objective": "在地图上选中相邻地块，指挥庄园卫队迈出第一步（行军或攻占）。",
-		"tip": "占领或交战后，右侧「情报官 · 本月军情」会即时刷新军情卡片；已占领地块可在详情栏开辟为 6 槽区块。",
+		"title": "兵棋位置、选中与行军开疆",
+		"body": "地图上以盾徽/舰船兵棋直接标出全部部队位置（默认未选中）。左键点击我方兵棋（或顶部军团栏）即可选中并显示绿/红可达范围；选中后悬停查看路线，右键目标格直接行军、跨月远征或发起攻占；左键点击无部队空白处（或按 Esc）即可取消选中。",
+		"objective": "左键选中我方庄园卫队兵棋，再右键相邻地块完成首次行军或攻占。",
+		"tip": "Shift+左键或勾选军团栏复选框可编组最多 3 支联军发起多向夹击总攻；按 Tab 快速选中下一支待命部队；无资源空白荒野不可开辟区块。",
 		"required_tab": "map",
 		"target_key": "map_workspace",
 		"optional": false,
@@ -66,7 +66,7 @@ const STEPS: Array[Dictionary] = [
 		"title": "领地建设与民生经济",
 		"body": "每座领地区块拥有 6 个建筑槽，可兴建 5 大类建筑、升至 3 级或拆除返还 50% 木/石/金属。民居提升人口与增长，农田/伐木场/采石场稳固经济，兵营与酒馆则是征兵和招贤的前置。",
 		"objective": "在「领地与建设」页签为庄园或村庄兴建/升级一座建筑。",
-		"tip": "亡灵领地无需口粮消耗，可优先建造兵营或伐木场；缺物资时可到「黑铁交易所」页签应急买卖，左栏「本月建议」会提示下一步。",
+		"tip": "沿海省份可建「贸易港」增幅海贸并组建舰队出海；亡灵领地无需口粮消耗，缺物资时可到「黑铁交易所」应急买卖。",
 		"required_tab": "territory",
 		"target_key": "territory_workspace",
 		"optional": false,
@@ -86,7 +86,7 @@ const STEPS: Array[Dictionary] = [
 		"id": "empire_diplomacy",
 		"badge": "外交晋升",
 		"title": "爵位进阶与列强外交",
-		"body": "在「外交与帝国」页签可追踪五阶段晋升（庄园领主→地方领主→大公→国王→皇帝）及 8 大列强动向。攻打他国领土前须先「宣战」；加冕称帝后不会结束游戏，而是开启枢密院、帝国法令、行省总督与世界霸权新纪元！",
+		"body": "在「外交与帝国」页签可追踪五阶段晋升（庄园领主→地方领主→大公→国王→皇帝）及 10 大列强与既有大帝国动向。攻打他国领土前须先「宣战」；加冕称帝后不会结束游戏，而是开启枢密院、帝国法令、行省总督与世界霸权新纪元！",
 		"objective": "前往「外交与帝国」页签，查看爵位晋升条件与列强外交关系。",
 		"tip": "赠礼改善关系后可缔结通商或同盟，降低多线受敌风险。",
 		"required_tab": "empire",
@@ -498,7 +498,7 @@ func _is_step_done(step: Dictionary) -> bool:
 		return true
 	match sid:
 		"map_march":
-			if bool(_completed_actions.get("MOVE_OR_ATTACK_LEGION", false)):
+			if bool(_completed_actions.get("MOVE_OR_ATTACK_LEGION", false)) or bool(_completed_actions.get("MARCH_LEGIONS", false)) or bool(_completed_actions.get("JOINT_ATTACK", false)):
 				return true
 			var owned := 0
 			for h_var in _state.get("hexes", []):

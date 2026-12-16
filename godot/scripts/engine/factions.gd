@@ -8,27 +8,77 @@ const E = preload("economy.gd")
 
 static func create_initial_factions(faction_capitals: Dictionary) -> Array:
 	var factions = []
+	var tier_treasury := {"empire": 320, "kingdom": 200, "duchy": 150, "lord": 120, "tribe": 120}
 	for seat in C.SEATS:
 		var friendly = seat[7] == "mercantile"
+		var tier := str(seat[5])
 		var f = {"id":seat[0],"name":seat[1],"shortName":seat[2],"color":seat[3],"race":seat[4],
-			"tier":seat[5],"leaderName":seat[6],"personality":seat[7],"capitalHexId":faction_capitals[seat[0]],
+			"tier":tier,"leaderName":seat[6],"personality":seat[7],"capitalHexId":faction_capitals[seat[0]],
 			"alive":true,"opinion":25 if friendly else (-25 if seat[0]=="death" else 0),
 			"atWarWithPlayer":false,"hasTradePact":false,"hasAlliance":false,"isVassalOfPlayer":false,
-			"vassalLoyalty":0,"tributeGold":0,"treasury":120,"powerRating":50,"lastMoveNote":"整备守军"}
+			"vassalLoyalty":0,"tributeGold":0,"treasury":int(tier_treasury.get(tier, 120)),"powerRating":50,"lastMoveNote":"整备守军"}
 		update_relation(f)
 		factions.append(f)
 	return factions
+
+static func _pick_guard_hex_id(f_id: String, capital_id: String, hexes: Array) -> String:
+	var best_id := capital_id
+	var best_dist := -1
+	var cap_h: Variant = H.find_hex(hexes, capital_id)
+	if cap_h == null:
+		return capital_id
+	for h_var in hexes:
+		var h: Dictionary = h_var
+		if str(h.get("ownerId", "")) == f_id and str(h.get("id", "")) != capital_id and str(h.get("terrain", "")) != "ocean":
+			var d := H.hex_distance(h, cap_h)
+			if d > best_dist:
+				best_dist = d
+				best_id = str(h.get("id", ""))
+	return best_id
 
 static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array:
 	var armies = []
 	var context = {"season":"spring","factions":factions,"roster":[]}
 	for f in factions:
 		if not H.find_hex(hexes,f.capitalHexId): continue
-		var army = M.new_legion("army-"+f.id,f.shortName+"卫队",f.id,f.capitalHexId,
-			{"light_infantry":30,"archer":10,"spearman":10})
-		army = M.recalculate_legion(army,context)
-		army.movesLeft = army.mobility
-		armies.append(army)
+		var tier := str(f.get("tier", "lord"))
+		if tier == "empire":
+			var main_army = M.new_legion("army-"+f.id,f.shortName+"禁卫军",f.id,f.capitalHexId,
+				{"heavy_infantry":40,"archer":25,"spearman":25,"cavalry":20},true)
+			main_army = M.recalculate_legion(main_army,context)
+			main_army.movesLeft = main_army.mobility
+			armies.append(main_army)
+			var guard_hex := _pick_guard_hex_id(str(f.id), str(f.capitalHexId), hexes)
+			var guard_army = M.new_legion("guard-"+f.id,f.shortName+"边防军",f.id,guard_hex,
+				{"light_infantry":35,"heavy_infantry":20,"archer":25})
+			guard_army = M.recalculate_legion(guard_army,context)
+			guard_army.movesLeft = guard_army.mobility
+			armies.append(guard_army)
+		elif tier == "kingdom":
+			var main_army = M.new_legion("army-"+f.id,f.shortName+"主力",f.id,f.capitalHexId,
+				{"light_infantry":30,"heavy_infantry":15,"archer":15,"spearman":15})
+			main_army = M.recalculate_legion(main_army,context)
+			main_army.movesLeft = main_army.mobility
+			armies.append(main_army)
+			var flank_hex := _pick_guard_hex_id(str(f.id), str(f.capitalHexId), hexes)
+			var flank_army = M.new_legion("flank-"+f.id,f.shortName+"游骑",f.id,flank_hex,
+				{"cavalry":15,"archer":15,"light_infantry":15})
+			flank_army = M.recalculate_legion(flank_army,context)
+			flank_army.movesLeft = flank_army.mobility
+			armies.append(flank_army)
+		elif tier == "duchy":
+			var army = M.new_legion("army-"+f.id,f.shortName+"常备军",f.id,f.capitalHexId,
+				{"light_infantry":35,"spearman":20,"archer":20})
+			army = M.recalculate_legion(army,context)
+			army.movesLeft = army.mobility
+			armies.append(army)
+		else:
+			var army = M.new_legion("army-"+f.id,f.shortName+"卫队",f.id,f.capitalHexId,
+				{"light_infantry":30,"archer":10,"spearman":10})
+			army = M.recalculate_legion(army,context)
+			army.movesLeft = army.mobility
+			armies.append(army)
+		f.powerRating = M.get_total_army_size({"legions": armies}, str(f.id))
 	return armies
 
 static func update_relation(f):
@@ -140,6 +190,16 @@ static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = 
 	if local: mods.append({"key":"localDefense","value":local})
 	if target.garrisonPower: mods.append({"key":"garrison","value":target.garrisonPower})
 	if ward_applied: mods.append({"key":"arcaneWard","value":1.2})
+	if int(battle.get("flankBonusPct", 0)) > 0:
+		mods.append({"key":"flankBonus","value":int(battle.get("flankBonusPct", 0)),"dirs":int(battle.get("flankDirs", 2))})
+	if int(battle.get("attackerAirSuperiorityPct", 0)) > 0:
+		mods.append({"key":"attackerAirSuperiority","value":int(battle.get("attackerAirSuperiorityPct", 10))})
+	if int(battle.get("defenderAirSuperiorityPct", 0)) > 0:
+		mods.append({"key":"defenderAirSuperiority","value":int(battle.get("defenderAirSuperiorityPct", 10))})
+	if int(battle.get("airshipSiegeBreakPct", 0)) > 0:
+		mods.append({"key":"airshipSiegeBreak","value":int(battle.get("airshipSiegeBreakPct", 0))})
+	if int(battle.get("amphibiousPenaltyPct", 0)) > 0:
+		mods.append({"key":"amphibious","value":int(battle.get("amphibiousPenaltyPct", 10))})
 	if ambushed:
 		var amb_pct := int(battle.get("ambushPenaltyPct", 15))
 		var amb_mod := {"key":"ambush","value":amb_pct}
@@ -215,7 +275,7 @@ static func _append_report(s,report):
 	if not s.get("battleReports",[]) is Array: s["battleReports"] = []
 	s.battleReports.append(report)
 
-static func invade(s,army,target,roll,ambushed: bool = false):
+static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = false):
 	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != army.ownerId and l.size)
 	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id,0) if target.ownerId == "player" else 0
 	var bonus = local + (60 if target.nodeType == "fortress" else 0)
@@ -237,6 +297,8 @@ static func invade(s,army,target,roll,ambushed: bool = false):
 			defense["ambush"] = true
 		var att_ctx = army.duplicate()
 		att_ctx["race"] = _owner_race(s, str(army.ownerId))
+		if amphibious and army.ownerId == "player":
+			att_ctx["amphibious"] = true
 		var att_units_before = _units_copy(army.units) if tracked else {}
 		var def_units_before = _units_copy(enemy.units) if (tracked and enemy) else {}
 		var entry = _new_defender_entry(s,target,enemy) if tracked else null
@@ -278,6 +340,174 @@ static func invade(s,army,target,roll,ambushed: bool = false):
 		_finalize_report(s,report,army,target)
 		_append_report(s,report)
 	return {"won":true,"summary":"；".join(reports)}
+
+static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, roll: Callable, ambushed: bool = false) -> Dictionary:
+	var alchemy: bool = E.calculate_district_bonuses(s).alchemy > 0
+	var joint_init := M.build_joint_attacker(attackers, s, alchemy, target)
+	var lead_id := str(joint_init.get("id", ""))
+	var lead_ref: Dictionary = attackers[0]
+	for a_var in attackers:
+		if str((a_var as Dictionary).get("id", "")) == lead_id:
+			lead_ref = a_var
+			break
+	var start_snapshots: Array = []
+	for a_var in attackers:
+		var l: Dictionary = a_var
+		start_snapshots.append({
+			"legionId": str(l.id),
+			"legionName": str(l.name),
+			"startUnits": _units_copy(l.units),
+			"startSize": M.size_of(l.units),
+			"moraleBefore": int(l.morale),
+		})
+	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != "player" and l.size)
+	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id, 0) if target.ownerId == "player" else 0
+	var bonus = local + (60 if target.nodeType == "fortress" else 0)
+	var reports: Array = []
+	if not defenders and (target.garrisonPower or local):
+		defenders.append(null)
+	var report := {
+		"id": _next_report_id(s),
+		"turn": int(s.turn),
+		"year": int(s.year),
+		"month": int(s.month),
+		"hexId": str(target.id),
+		"hexName": str(target.name),
+		"terrain": str(target.terrain),
+		"kind": "battle",
+		"playerInvolved": true,
+		"attacker": {
+			"ownerId": "player",
+			"ownerName": _owner_name(s, "player"),
+			"legionId": lead_id,
+			"legionName": str(joint_init.get("name", "联军")),
+			"isPlayer": true,
+			"isJoint": true,
+			"flankDirs": int(joint_init.get("flankDirs", 1)),
+			"flankBonusPct": roundi(float(joint_init.get("flankBonus", 0.0)) * 100.0),
+			"startUnits": _units_copy(joint_init.units),
+			"startSize": int(joint_init.size),
+			"losses": C.empty_units(),
+			"lossTotal": 0,
+			"moraleBefore": int(joint_init.morale),
+			"moraleAfter": int(joint_init.morale),
+			"moraleDelta": 0,
+			"survived": true,
+			"participatingLegions": [],
+		},
+		"defenders": [],
+		"engagements": [],
+		"attackerWon": false,
+		"occupied": false,
+		"ownerBefore": target.ownerId,
+		"ownerBeforeName": _owner_name(s, target.ownerId),
+		"ownerAfter": target.ownerId,
+		"ownerAfterName": _owner_name(s, target.ownerId),
+	}
+
+	var alive_attackers: Array = attackers.duplicate()
+	var won_all := true
+	for enemy in defenders:
+		if alive_attackers.is_empty():
+			won_all = false
+			break
+		var att_ctx := M.build_joint_attacker(alive_attackers, s, alchemy, target)
+		var defense := {}
+		if enemy:
+			defense = enemy.duplicate()
+			defense.leadership = M.leadership(enemy, s)
+			defense.season = s.season
+			defense["race"] = _owner_race(s, str(enemy.ownerId))
+		if ambushed:
+			defense["ambush"] = true
+		var att_units_before: Dictionary = _units_copy(att_ctx.units)
+		var def_units_before: Dictionary = _units_copy(enemy.units) if enemy else {}
+		var entry: Dictionary = _new_defender_entry(s, target, enemy)
+		var battle := M.resolve_combat(att_ctx, defense, target.terrain, bonus + target.garrisonPower, roll)
+		var mods: Array = _battle_modifiers(target, local, false, att_units_before, def_units_before, battle, ambushed)
+		reports.append(battle.summary)
+		var dist_losses := M.distribute_joint_losses(alive_attackers, battle.attackerLosses)
+		var next_alive: Array = []
+		for i in range(alive_attackers.size()):
+			var al: Dictionary = alive_attackers[i]
+			M.apply_losses(al, dist_losses[i], battle.attackerMoraleDelta)
+			if int(al.size) <= 0:
+				s.legions.erase(al)
+			else:
+				al.merge(M.recalculate_legion(al, s), true)
+				next_alive.append(al)
+		alive_attackers = next_alive
+		if enemy:
+			M.apply_losses(enemy, battle.defenderLosses, battle.defenderMoraleDelta)
+			if battle.won: _retreat(s, enemy, target)
+			else: enemy.merge(M.recalculate_legion(enemy, s), true)
+			if not enemy.size: s.legions.erase(enemy)
+		report.defenders.append(entry)
+		report.engagements.append(_new_engagement(enemy, battle, mods))
+		_finish_defender_entry(entry, enemy, battle)
+		if not battle.won:
+			won_all = false
+			break
+		target.garrisonPower = 0
+
+	if won_all and not alive_attackers.is_empty():
+		var advance_legion: Dictionary = alive_attackers[0]
+		if alive_attackers.has(lead_ref):
+			advance_legion = lead_ref
+		else:
+			var best_sz := -1
+			for al_var in alive_attackers:
+				var al: Dictionary = al_var
+				if int(al.size) > best_sz:
+					best_sz = int(al.size)
+					advance_legion = al
+		advance_legion.hexId = target.id
+		advance_legion["isEmbarked"] = false
+		var former = C.lookup(s.factions, target.ownerId)
+		target.ownerId = "player"
+		target.garrisonPower = 0
+		if former and former.capitalHexId == target.id:
+			var seat = C.lookup(s.hexes, former.id, "ownerId")
+			if seat: former.capitalHexId = seat.id
+			else: eliminate(s, former)
+		reports.append(str(joint_init.name) + "攻占" + str(target.name))
+
+	var total_losses := C.empty_units()
+	var total_loss_sum := 0
+	var part_list: Array = []
+	var weighted_after_morale := 0.0
+	var total_remain_size := 0
+	for i in range(attackers.size()):
+		var al: Dictionary = attackers[i]
+		var snap: Dictionary = start_snapshots[i]
+		var loss: Dictionary = _loss_since(snap.startUnits, al.units)
+		for k in C.UNIT_TYPES:
+			total_losses[k] = int(total_losses[k]) + int(loss.units[k])
+		total_loss_sum += int(loss.total)
+		var rem_sz := maxi(0, int(snap.startSize) - int(loss.total))
+		if rem_sz > 0:
+			weighted_after_morale += float(rem_sz) * float(al.morale)
+			total_remain_size += rem_sz
+		part_list.append({
+			"legionId": snap.legionId,
+			"legionName": snap.legionName,
+			"startSize": snap.startSize,
+			"lossTotal": loss.total,
+			"survived": rem_sz > 0,
+		})
+	report.attacker.losses = total_losses
+	report.attacker.lossTotal = total_loss_sum
+	report.attacker.survived = total_remain_size > 0
+	report.attacker.moraleAfter = roundi(weighted_after_morale / float(total_remain_size)) if total_remain_size > 0 else 0
+	report.attacker.moraleDelta = int(report.attacker.moraleAfter) - int(report.attacker.moraleBefore)
+	report.attacker.participatingLegions = part_list
+	report.attackerWon = report.engagements.all(func(e): return bool(e.won))
+	report.ownerAfter = target.ownerId
+	report.ownerAfterName = _owner_name(s, target.ownerId)
+	report.occupied = report.ownerBefore != report.ownerAfter
+	report.kind = "occupation" if report.defenders.is_empty() else "battle"
+	_append_report(s, report)
+	return {"won": won_all, "summary": "；".join(reports)}
 
 static func _neighbors(tiles):
 	var index = {}
@@ -626,6 +856,11 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 			f.treasury -= 60
 			s.legions.append(flank)
 			f_legions.append(flank)
+		if int(s.turn) >= 12 and f.tier == "empire" and f_legions.size() < 3 and int(f.treasury) >= 100:
+			var third = M.new_legion("third-"+f.id,f.shortName+"巡洋铁骑",f.id,f.capitalHexId,{"cavalry":15,"heavy_infantry":15,"archer":10})
+			f.treasury -= 70
+			s.legions.append(third)
+			f_legions.append(third)
 		var cap_per_legion = mini(360, 140 + count*14 + mini(100, int(s.turn)*2))
 		for army in f_legions:
 			var recruits = maxi(0,min(4+floori(roll_fn.call()*6),floori(f.treasury/2.0),cap_per_legion-army.size))

@@ -80,8 +80,22 @@ static func calculate_district_bonuses(s):
 		var tax = 1+skill*(2 if gov.get("policy") == "tax_focus" else 1)
 		var pop = 1+skill*(2 if gov.get("policy") == "growth_focus" else 1)
 		defense[h.id] = roundi(skill*(250 if gov.get("policy") == "frontier_defense" else 50))
+		var terrain_key := str(h.get("terrain", ""))
+		var t_econ: Dictionary = C.TERRAIN_ECON_BONUSES.get(terrain_key, {})
+		var t_food_mult := float(t_econ.get("foodMult", 1.0))
+		if t_econ.has("popGrowthBonus"):
+			growth += float(t_econ["popGrowthBonus"]) * pop
+		if t_econ.has("popCapBonus"):
+			capacity += int(t_econ["popCapBonus"])
+		if t_econ.has("goldBonus"):
+			var tg: float = float(t_econ["goldBonus"]) * float(tax)
+			income.gold += tg
+			territory_gold += tg
 		var g_before_terr := float(income.gold)
+		var f_before_terr := float(income.food)
 		_produce(s,income,C.NODE_YIELDS[h.nodeType].yields,1,tax,true)
+		if t_food_mult > 1.0:
+			income.food += (float(income.food) - f_before_terr) * (t_food_mult - 1.0)
 		territory_gold += float(income.gold) - g_before_terr
 		if h.nodeType in ["village","city"]:
 			capacity += 120 if h.nodeType == "city" else 60
@@ -100,7 +114,12 @@ static func calculate_district_bonuses(s):
 			if info.has("consumes"): factories.append({"info":info,"level":level,"tax":tax})
 			else:
 				var g_before_bldg := float(income.gold)
+				var f_before_bldg := float(income.food)
 				_produce(s,income,info.produces,level,tax,info.category == "economy")
+				if b.type == "farm" and t_food_mult > 1.0:
+					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
+				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
+					income.gold += 10 * level
 				building_gold += float(income.gold) - g_before_bldg
 	# Reserve raw materials batch by batch, using this month's harvest first.
 	var available = add_resources(s.resources.duplicate(),income)
@@ -131,6 +150,19 @@ static func calculate_district_bonuses(s):
 		"territoryGold":territory_gold,"buildingGold":building_gold,"industryGold":industry_gold,
 		"buildingUpkeepGold":building_upkeep_gold}
 
+static func get_total_trade_port_levels(state: Dictionary) -> int:
+	var total := 0
+	for d_var in state.get("districts", []):
+		if not (d_var is Dictionary):
+			continue
+		for b_var in (d_var as Dictionary).get("buildings", []):
+			if not (b_var is Dictionary):
+				continue
+			var b: Dictionary = b_var
+			if str(b.get("type", "")) == "trade_port":
+				total += int(b.get("activeLevel", 0))
+	return total
+
 static func get_market_depth_factor(state: Dictionary) -> float:
 	var pacts := 0
 	for f_var in state.get("factions", []):
@@ -139,7 +171,8 @@ static func get_market_depth_factor(state: Dictionary) -> float:
 		var f: Dictionary = f_var
 		if bool(f.get("alive", false)) and not bool(f.get("atWarWithPlayer", false)) and bool(f.get("hasTradePact", false)):
 			pacts += 1
-	return maxf(0.60, 1.0 - 0.10 * float(mini(4, pacts)))
+	var port_lv := mini(6, get_total_trade_port_levels(state))
+	return maxf(0.45, 1.0 - 0.10 * float(mini(4, pacts)) - 0.04 * float(port_lv))
 
 static func get_market_equilibrium(state: Dictionary, res_key: String) -> int:
 	var eq := 100
@@ -214,6 +247,7 @@ static func compute_trade_pact_details(state: Dictionary) -> Dictionary:
 	var decree := str((state.get("empire", {}) as Dictionary).get("activeDecree", ""))
 	var decree_mult := 1.25 if decree == "mercantile_charter" else 1.0
 	var aleketr_mult := 1.25 if _has_active_officer(state, "egg_char_aleketr") else 1.0
+	var port_mult := 1.0 + minf(0.48, float(get_total_trade_port_levels(state)) * 0.08)
 	var items: Array = []
 	var total := 0
 	var idx := 0
@@ -225,7 +259,7 @@ static func compute_trade_pact_details(state: Dictionary) -> Dictionary:
 			continue
 		idx += 1
 		var eff := 1.0 if idx <= 2 else (0.75 if idx <= 4 else 0.50)
-		var raw := 14.0 * season_mult * race_trade * decree_mult * aleketr_mult * eff
+		var raw := 14.0 * season_mult * race_trade * decree_mult * aleketr_mult * port_mult * eff
 		var g := roundi(raw)
 		total += g
 		items.append({
@@ -378,7 +412,7 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 			any_build = true
 			if "兵营" in a or "锻造厂" in a or "靶场" in a or "城墙" in a: built_military = true
 			if "农场" in a: built_farm = true
-			if "市场" in a or "黑铁交易所" in a: built_trade = true
+			if "市场" in a or "黑铁交易所" in a or "贸易港" in a: built_trade = true
 			if "法师塔" in a or "炼金室" in a: built_magic = true
 			if "矿场" in a or "采石场" in a or "工坊" in a: built_infra = true
 
@@ -465,6 +499,10 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 				if built_trade:
 					pct_delta += 6.0
 					reasons.append("兴建商市")
+				var port_lv_stock := get_total_trade_port_levels(state)
+				if port_lv_stock > 0:
+					pct_delta += minf(4.5, float(port_lv_stock) * 1.5)
+					reasons.append("贸易港海运畅旺")
 				if decree == "mercantile_charter":
 					pct_delta += 6.0
 					reasons.append("通商敕令")

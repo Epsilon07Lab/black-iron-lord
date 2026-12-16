@@ -25,14 +25,13 @@ const CATEGORY_ORDER: Array[String] = ["all", "economy", "industry", "civic", "m
 const BUILDING_ORDER: Array[String] = [
 	"farm", "lumber_camp", "quarry", "iron_mine",
 	"forge", "workshop", "alchemy_lab",
-	"housing", "tavern", "market", "stock_exchange",
+	"housing", "tavern", "market", "stock_exchange", "trade_port",
 	"barracks", "archery_range", "city_wall", "arcane_spire",
 	"manor_hall", "council_hall", "royal_palace", "imperial_senate",
 ]
 
 var _state: Dictionary = {}
 var _selected_district_id: String = ""
-var _catalog_open: bool = false
 var _show_locked: bool = false
 var _category_filter: String = "all"
 var _confirm_demolish_id: String = ""
@@ -212,6 +211,8 @@ func _rebuild() -> void:
 
 		var right_tools := HBoxContainer.new()
 		right_tools.add_theme_constant_override("separation", 6)
+		if typeof(linked_hex) == TYPE_DICTIONARY and HexMapEngine.is_coastal_hex(linked_hex as Dictionary, hexes):
+			right_tools.add_child(IronTheme.make_badge("沿海省份", "bronze"))
 		right_tools.add_child(IronTheme.make_badge("总督：%s" % gov_name, "steel"))
 		var btn_gov := Button.new()
 		btn_gov.text = "委任总督"
@@ -247,73 +248,63 @@ func _rebuild() -> void:
 
 		var empty_cnt := maxi(0, int(active_dist.get("maxBuildings", 6)) - b_arr.size())
 		for _i in range(empty_cnt):
-			var empty_btn := Button.new()
-			empty_btn.text = "+ 空建筑槽\n点击展开/定位下方蓝图兴建"
-			empty_btn.custom_minimum_size = Vector2(0, 118)
-			empty_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			IronTheme.style_button(empty_btn, "ghost", false)
-			empty_btn.add_theme_stylebox_override("normal", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER_STRONG, 5, 1, 8, 8))
-			empty_btn.pressed.connect(func() -> void:
-				_catalog_open = true
-				_rebuild()
-			)
-			slots_grid.add_child(empty_btn)
+			var empty_card := PanelContainer.new()
+			empty_card.custom_minimum_size = Vector2(0, 118)
+			empty_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			empty_card.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER_STRONG, 5, 1, 8, 8))
+			var empty_lbl := IronTheme.make_label("+ 空建筑槽\n可在下方建筑蓝图中选择兴建", 12, IronTheme.INK_MUTED, false, true)
+			empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			empty_card.add_child(empty_lbl)
+			slots_grid.add_child(empty_card)
 
 		_content.add_child(sec["panel"])
 
-		# 5. 五大类建筑目录
-		var toggle_btn := Button.new()
-		toggle_btn.text = "收起蓝图" if _catalog_open else "展开建筑蓝图"
-		IronTheme.style_button(toggle_btn, "default" if _catalog_open else "moss", true)
-		toggle_btn.pressed.connect(func() -> void:
-			_catalog_open = not _catalog_open
-			_rebuild()
-		)
-		var cat_sec := IronTheme.make_section("在「%s」兴建新建筑" % str(active_dist.get("name", "")), toggle_btn)
+		# 5. 五大类建筑目录（默认常驻展开）
+		var cat_sec := IronTheme.make_section("在「%s」兴建新建筑" % str(active_dist.get("name", "")))
 		var cat_body: VBoxContainer = cat_sec["body"]
-		if _catalog_open:
-			var filter_row := HFlowContainer.new()
-			filter_row.add_theme_constant_override("h_separation", 6)
-			filter_row.add_theme_constant_override("v_separation", 4)
-			for cat in CATEGORY_ORDER:
-				var fbtn := Button.new()
-				fbtn.text = "全部 %d 种建筑" % BUILDING_ORDER.size() if cat == "all" else str(WorldLore.BUILDING_CATEGORY_LABELS.get(cat, cat))
-				IronTheme.style_button(fbtn, "selected" if _category_filter == cat else "default", true)
-				fbtn.pressed.connect(func() -> void:
-					_category_filter = cat
-					_rebuild()
-				)
-				filter_row.add_child(fbtn)
-			cat_body.add_child(filter_row)
+		var filter_row := HFlowContainer.new()
+		filter_row.add_theme_constant_override("h_separation", 6)
+		filter_row.add_theme_constant_override("v_separation", 4)
+		for cat in CATEGORY_ORDER:
+			var fbtn := Button.new()
+			fbtn.text = "全部 %d 种建筑" % BUILDING_ORDER.size() if cat == "all" else str(WorldLore.BUILDING_CATEGORY_LABELS.get(cat, cat))
+			IronTheme.style_button(fbtn, "selected" if _category_filter == cat else "default", true)
+			fbtn.pressed.connect(func() -> void:
+				_category_filter = cat
+				_rebuild()
+			)
+			filter_row.add_child(fbtn)
+		cat_body.add_child(filter_row)
 
-			var catalog_grid := GridContainer.new()
-			catalog_grid.columns = 3
-			catalog_grid.add_theme_constant_override("h_separation", 8)
-			catalog_grid.add_theme_constant_override("v_separation", 8)
-			cat_body.add_child(catalog_grid)
+		var catalog_grid := GridContainer.new()
+		catalog_grid.columns = 3
+		catalog_grid.add_theme_constant_override("h_separation", 8)
+		catalog_grid.add_theme_constant_override("v_separation", 8)
+		cat_body.add_child(catalog_grid)
 
-			var hidden_locked := 0
-			for btype in BUILDING_ORDER:
-				if not GameConstants.BUILDING_DEFS.has(btype):
-					continue
-				var bdef: Dictionary = GameConstants.BUILDING_DEFS[btype]
-				if _category_filter != "all" and str(bdef.get("category", "")) != _category_filter:
-					continue
-				if not _show_locked and not _catalog_lock_reason(active_dist, bdef, built_types, current_stage_order).is_empty():
-					hidden_locked += 1
-					continue
-				catalog_grid.add_child(_make_catalog_card(active_dist, bdef, built_types, current_stage_order))
-			if catalog_grid.get_child_count() == 0:
-				cat_body.add_child(IronTheme.make_label("本区块暂无可建建筑（槽位已满或尚未解锁）。", 11, IronTheme.INK_MUTED, false, true))
-			if hidden_locked > 0 or _show_locked:
-				var lock_btn := Button.new()
-				lock_btn.text = "隐藏暂不可建的建筑" if _show_locked else "另有 %d 种建筑暂不可建，点击查看解锁条件" % hidden_locked
-				IronTheme.style_button(lock_btn, "ghost", true)
-				lock_btn.pressed.connect(func() -> void:
-					_show_locked = not _show_locked
-					_rebuild()
-				)
-				cat_body.add_child(lock_btn)
+		var hidden_locked := 0
+		for btype in BUILDING_ORDER:
+			if not GameConstants.BUILDING_DEFS.has(btype):
+				continue
+			var bdef: Dictionary = GameConstants.BUILDING_DEFS[btype]
+			if _category_filter != "all" and str(bdef.get("category", "")) != _category_filter:
+				continue
+			if not _show_locked and not _catalog_lock_reason(active_dist, bdef, built_types, current_stage_order).is_empty():
+				hidden_locked += 1
+				continue
+			catalog_grid.add_child(_make_catalog_card(active_dist, bdef, built_types, current_stage_order))
+		if catalog_grid.get_child_count() == 0:
+			cat_body.add_child(IronTheme.make_label("本区块暂无可建建筑（槽位已满或尚未解锁）。", 11, IronTheme.INK_MUTED, false, true))
+		if hidden_locked > 0 or _show_locked:
+			var lock_btn := Button.new()
+			lock_btn.text = "隐藏暂不可建的建筑" if _show_locked else "另有 %d 种建筑暂不可建，点击查看解锁条件" % hidden_locked
+			IronTheme.style_button(lock_btn, "ghost", true)
+			lock_btn.pressed.connect(func() -> void:
+				_show_locked = not _show_locked
+				_rebuild()
+			)
+			cat_body.add_child(lock_btn)
 
 		_content.add_child(cat_sec["panel"])
 
@@ -475,6 +466,10 @@ func _catalog_lock_reason(active_dist: Dictionary, bdef: Dictionary, built_types
 	var req_bldg := str(bdef.get("requiredBuilding", "")) if bdef.get("requiredBuilding", null) != null else ""
 	if not req_bldg.is_empty() and not built_types.has(req_bldg):
 		return "需前置：%s" % str((GameConstants.BUILDING_DEFS.get(req_bldg, {}) as Dictionary).get("name", req_bldg))
+	if bool(bdef.get("requiresCoastal", false)):
+		var dh: Variant = HexMapEngine.find_hex(_state.get("hexes", []), str(active_dist.get("hexId", "")))
+		if not (dh is Dictionary) or not HexMapEngine.is_coastal_hex(dh as Dictionary, _state.get("hexes", [])):
+			return "需沿海区块"
 	if bool(bdef.get("uniquePerDistrict", false)):
 		for b_var in active_dist.get("buildings", []):
 			if str((b_var as Dictionary).get("type", "")) == btype:

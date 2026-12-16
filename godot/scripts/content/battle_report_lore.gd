@@ -237,6 +237,16 @@ static func modifier_lines(engagement: Dictionary) -> Array:
 				out.append("地块守备：守方防御 +%s" % _fmt_num(value))
 			"arcaneWard":
 				out.append("秘法审判：守军获得法抗护盾 ×%s" % _fmt_num(value))
+			"flankBonus":
+				out.append("多向夹击（%d 路合围）：攻方有效攻击 +%d%%" % [int(m.get("dirs", 2)), int(round(float(value)))])
+			"attackerAirSuperiority":
+				out.append("攻方制空权优势：攻方有效攻击 +%d%%" % int(round(float(value))))
+			"defenderAirSuperiority":
+				out.append("守方制空权优势：守方有效防御 +%d%%" % int(round(float(value))))
+			"airshipSiegeBreak":
+				out.append("黑铁飞艇高空轰炸：削减守方城防与地形掩体 -%d%%" % int(round(float(value))))
+			"amphibious":
+				out.append("抢滩登陆：跨海强攻海岸，攻方有效攻击 -%d%%" % int(round(float(value))))
 			"ambush":
 				var amb_val := int(round(float(value)))
 				if amb_val >= 25 or bool(m.get("forcedMarch", false)):

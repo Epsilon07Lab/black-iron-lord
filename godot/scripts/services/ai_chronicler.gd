@@ -13,6 +13,11 @@ signal chronicle_polished(request_id: int, entry_id: String, result: Dictionary)
 signal connection_tested(ok: bool, message: String)
 
 const CONFIG_PATH := "user://ai_config.json"
+const DPAPI_KEY_PATH := "user://ai_key.dpapi"
+const ENV_API_KEY := "BLACK_IRON_LORD_AI_API_KEY"
+const DPAPI_ENTROPY := "BlackIronLord.AiChronicler.v1"
+const STORAGE_MODE_SESSION := "session"
+const STORAGE_MODE_OS_PROTECTED := "os_protected"
 const REQUEST_TIMEOUT_SEC := 35.0
 const TEST_TIMEOUT_SEC := 20.0
 
@@ -22,9 +27,15 @@ const DEFAULT_CONFIG: Dictionary = {
 	"apiKey": "",
 	"model": "deepseek-chat",
 	"styleNote": "严肃厚重的黑铁时代奇幻史官笔法，凝练克制，180~260字",
+	"keyStorageMode": STORAGE_MODE_SESSION,
 }
 
 var config: Dictionary = DEFAULT_CONFIG.duplicate()
+var config_path: String = CONFIG_PATH
+var dpapi_key_path: String = DPAPI_KEY_PATH
+var api_key_source: String = "none"
+var migrated_legacy_plaintext: bool = false
+var last_save_warning: String = ""
 var session_epoch: int = 1
 
 var _next_request_id: int = 1
@@ -38,6 +49,98 @@ func _ready() -> void:
 	load_config()
 
 
+static func is_os_protected_supported() -> bool:
+	return OS.get_name() == "Windows" and OS.has_method("execute_with_pipe")
+
+
+static func _to_abs_path(path: String) -> String:
+	if path.begins_with("res://") or path.begins_with("user://"):
+		return ProjectSettings.globalize_path(path)
+	return path
+
+
+static func _write_text_atomic(path: String, content: String) -> bool:
+	var abs_path := _to_abs_path(path)
+	var parent := abs_path.get_base_dir()
+	if not parent.is_empty() and not DirAccess.dir_exists_absolute(parent):
+		DirAccess.make_dir_recursive_absolute(parent)
+	var tmp_path := "%s.tmp" % abs_path
+	var file := FileAccess.open(tmp_path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(content)
+	file.flush()
+	file.close()
+	var err := DirAccess.rename_absolute(tmp_path, abs_path)
+	if err != OK:
+		if FileAccess.file_exists(abs_path):
+			DirAccess.remove_absolute(abs_path)
+			err = DirAccess.rename_absolute(tmp_path, abs_path)
+	if err != OK:
+		DirAccess.remove_absolute(tmp_path)
+		return false
+	return true
+
+
+static func _remove_file_if_exists(path: String) -> void:
+	var abs_path := _to_abs_path(path)
+	if FileAccess.file_exists(abs_path):
+		DirAccess.remove_absolute(abs_path)
+
+
+static func _dpapi_pipe(ps_cmd: String, input_line: String) -> Dictionary:
+	if not is_os_protected_supported():
+		return { "ok": false, "out": "" }
+	if "\n" in input_line or "\r" in input_line:
+		return { "ok": false, "out": "" }
+	var t0 := Time.get_ticks_msec()
+	var info: Dictionary = OS.execute_with_pipe(
+		"powershell.exe",
+		["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+		false
+	)
+	var stdio: FileAccess = info.get("stdio", null)
+	var pid: int = int(info.get("pid", -1))
+	if stdio == null or pid <= 0:
+		return { "ok": false, "out": "" }
+	stdio.store_string(input_line + "\n")
+	stdio.flush()
+	var out_line := ""
+	while OS.is_process_running(pid) or stdio.get_length() > 0:
+		var chunk := stdio.get_line()
+		if not chunk.is_empty():
+			out_line = chunk
+			break
+		if Time.get_ticks_msec() - t0 > 8000:
+			break
+		OS.delay_msec(10)
+	if OS.is_process_running(pid):
+		OS.kill(pid)
+	stdio.close()
+	var cleaned := out_line.strip_edges()
+	return { "ok": not cleaned.is_empty(), "out": cleaned }
+
+
+static func _dpapi_protect(plain: String) -> Dictionary:
+	var cmd := "Add-Type -AssemblyName System.Security; $s=[Console]::In.ReadLine(); $b=[Text.Encoding]::UTF8.GetBytes($s); $ent=[Text.Encoding]::UTF8.GetBytes('%s'); $e=[Security.Cryptography.ProtectedData]::Protect($b,$ent,[Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.WriteLine([Convert]::ToBase64String($e))" % DPAPI_ENTROPY
+	return _dpapi_pipe(cmd, plain)
+
+
+static func _dpapi_unprotect(b64_blob: String) -> Dictionary:
+	var cmd := "Add-Type -AssemblyName System.Security; $s=[Console]::In.ReadLine(); $b=[Convert]::FromBase64String($s); $ent=[Text.Encoding]::UTF8.GetBytes('%s'); $d=[Security.Cryptography.ProtectedData]::Unprotect($b,$ent,[Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.WriteLine([Text.Encoding]::UTF8.GetString($d))" % DPAPI_ENTROPY
+	return _dpapi_pipe(cmd, b64_blob.strip_edges())
+
+
+static func _disk_payload_from_config(cfg: Dictionary) -> Dictionary:
+	return {
+		"enabled": bool(cfg.get("enabled", false)),
+		"baseUrl": str(cfg.get("baseUrl", DEFAULT_CONFIG.baseUrl)),
+		"model": str(cfg.get("model", DEFAULT_CONFIG.model)),
+		"styleNote": str(cfg.get("styleNote", DEFAULT_CONFIG.styleNote)),
+		"keyStorageMode": str(cfg.get("keyStorageMode", STORAGE_MODE_SESSION)),
+	}
+
+
 static func normalize_config(raw: Variant) -> Dictionary:
 	var out := DEFAULT_CONFIG.duplicate()
 	if raw is Dictionary:
@@ -45,25 +148,111 @@ static func normalize_config(raw: Variant) -> Dictionary:
 			var value: Variant = raw.get(key)
 			if typeof(value) == typeof(DEFAULT_CONFIG[key]):
 				out[key] = value.strip_edges() if value is String else value
-		if not out.apiKey.is_empty() and not raw.get("baseUrl") is String:
+		var mode := str(out.get("keyStorageMode", STORAGE_MODE_SESSION))
+		if mode not in [STORAGE_MODE_SESSION, STORAGE_MODE_OS_PROTECTED]:
+			mode = STORAGE_MODE_SESSION
+		if mode == STORAGE_MODE_OS_PROTECTED and not is_os_protected_supported():
+			mode = STORAGE_MODE_SESSION
+		out["keyStorageMode"] = mode
+		if not out.apiKey.is_empty() and not (raw.get("baseUrl") is String):
 			out.baseUrl = ""
 	return out
 
 
 func load_config() -> Dictionary:
-	var file := FileAccess.open(CONFIG_PATH, FileAccess.READ)
-	var json := JSON.new()
-	config = normalize_config(json.data if file and json.parse(file.get_as_text()) == OK else null)
+	migrated_legacy_plaintext = false
+	api_key_source = "none"
+	var abs_cfg := _to_abs_path(config_path)
+	var parsed: Variant = null
+	if FileAccess.file_exists(abs_cfg):
+		var file := FileAccess.open(abs_cfg, FileAccess.READ)
+		if file != null:
+			var json := JSON.new()
+			if json.parse(file.get_as_text()) == OK:
+				parsed = json.data
+			file.close()
+
+	config = normalize_config(parsed)
+	var had_legacy_key := parsed is Dictionary and (parsed as Dictionary).has("apiKey")
+	if had_legacy_key:
+		var legacy_key := str(config.get("apiKey", "")).strip_edges()
+		config["keyStorageMode"] = STORAGE_MODE_SESSION
+		_write_text_atomic(config_path, JSON.stringify(_disk_payload_from_config(config), "  ") + "\n")
+		if not legacy_key.is_empty():
+			config["apiKey"] = legacy_key
+			migrated_legacy_plaintext = true
+			api_key_source = "migrated_session"
+			return config.duplicate()
+
+	if str(config.get("keyStorageMode", STORAGE_MODE_SESSION)) == STORAGE_MODE_OS_PROTECTED:
+		var abs_dpapi := _to_abs_path(dpapi_key_path)
+		if FileAccess.file_exists(abs_dpapi):
+			var kf := FileAccess.open(abs_dpapi, FileAccess.READ)
+			if kf != null:
+				var blob := kf.get_as_text().strip_edges()
+				kf.close()
+				if not blob.is_empty():
+					var dec := _dpapi_unprotect(blob)
+					if bool(dec.get("ok", false)):
+						config["apiKey"] = str(dec["out"])
+						api_key_source = "os_protected"
+
+	if str(config.get("apiKey", "")).is_empty():
+		var env_key := OS.get_environment(ENV_API_KEY).strip_edges()
+		if not env_key.is_empty():
+			config["apiKey"] = env_key
+			api_key_source = "env"
+
 	return config.duplicate()
 
 
 func save_config(next_cfg: Dictionary) -> Dictionary:
+	last_save_warning = ""
+	migrated_legacy_plaintext = false
 	var norm := normalize_config(next_cfg)
-	var file := FileAccess.open(CONFIG_PATH, FileAccess.WRITE)
-	if not file or not file.store_string(JSON.stringify(norm, "  ")):
+	var wanted_mode := str(next_cfg.get("keyStorageMode", norm.get("keyStorageMode", STORAGE_MODE_SESSION)))
+	if wanted_mode == STORAGE_MODE_OS_PROTECTED and not is_os_protected_supported():
+		norm["keyStorageMode"] = STORAGE_MODE_SESSION
+		last_save_warning = "当前系统不支持 Windows DPAPI 隔离保存，已自动切换为仅本次会话保存。"
+
+	var key_text := str(norm.get("apiKey", ""))
+	if str(norm.get("keyStorageMode", STORAGE_MODE_SESSION)) == STORAGE_MODE_OS_PROTECTED and not key_text.is_empty():
+		var enc := _dpapi_protect(key_text)
+		if bool(enc.get("ok", false)) and _write_text_atomic(dpapi_key_path, str(enc["out"]) + "\n"):
+			api_key_source = "os_protected"
+		else:
+			norm["keyStorageMode"] = STORAGE_MODE_SESSION
+			_remove_file_if_exists(dpapi_key_path)
+			api_key_source = "session"
+			last_save_warning = "Windows DPAPI 加密保存失败，为防止明文落盘已降级为仅本次会话保存。"
+	else:
+		_remove_file_if_exists(dpapi_key_path)
+		api_key_source = "session" if not key_text.is_empty() else "none"
+
+	if not _write_text_atomic(config_path, JSON.stringify(_disk_payload_from_config(norm), "  ") + "\n"):
 		return {}
 	config = norm
 	return config.duplicate()
+
+
+func clear_api_key() -> Dictionary:
+	var cleared := config.duplicate()
+	cleared["apiKey"] = ""
+	_remove_file_if_exists(dpapi_key_path)
+	migrated_legacy_plaintext = false
+	var saved := save_config(cleared)
+	api_key_source = "none"
+	return saved
+
+
+func get_security_meta() -> Dictionary:
+	return {
+		"keyStorageMode": str(config.get("keyStorageMode", STORAGE_MODE_SESSION)),
+		"apiKeySource": api_key_source,
+		"migratedLegacyPlaintext": migrated_legacy_plaintext,
+		"osProtectedSupported": is_os_protected_supported(),
+		"hasKey": not str(config.get("apiKey", "")).is_empty(),
+	}
 
 
 func bump_session_epoch() -> int:

@@ -2,7 +2,7 @@ class_name MilitaryEngine
 extends RefCounted
 
 const C = preload("constants.gd")
-const TERRAIN = {"mountain":40,"hills":15,"forest":10,"swamp":10,"tundra":5}
+const TERRAIN = {"mountain":40,"urban":25,"hills":15,"basin":15,"forest":10,"swamp":10,"tundra":5}
 
 const STAGE_FORCE_BASE: Dictionary = {
 	"manor_lord": 80,
@@ -24,6 +24,7 @@ const BUILDING_FORCE_BONUS: Dictionary = {
 
 static func new_legion(id,label,owner,tile,units,imperial=false):
 	return {"id":id,"name":label,"ownerId":owner,"hexId":tile,"isImperial":imperial,
+		"isEmbarked":false,"marchTargetHexId":null,
 		"units":C.empty_units().merged(units,true),"commanderId":null,"size":0,"attack":0,
 		"defense":0,"mobility":0,"movesLeft":0,"morale":80,"organization":100,"forcedMarch":false,
 		"upkeepGold":0,"upkeepFood":0,"upkeepMagic":0}
@@ -82,6 +83,29 @@ static func size_of(units):
 	for k in C.UNIT_TYPES: total += int(units.get(k,0))
 	return total
 
+static func is_air_unit(unit_type: String) -> bool:
+	return C.AIR_UNIT_TYPES.has(unit_type)
+
+static func _extract_units(legion_or_units: Dictionary) -> Dictionary:
+	if legion_or_units.has("units") and legion_or_units["units"] is Dictionary:
+		return legion_or_units["units"] as Dictionary
+	return legion_or_units
+
+static func air_unit_count(legion_or_units: Dictionary) -> int:
+	var u := _extract_units(legion_or_units)
+	var total := 0
+	for k in C.AIR_UNIT_TYPES:
+		total += int(u.get(str(k), 0))
+	return total
+
+static func has_air_units(legion_or_units: Dictionary) -> bool:
+	return air_unit_count(legion_or_units) > 0
+
+static func is_pure_air_legion(legion_or_units: Dictionary) -> bool:
+	var u := _extract_units(legion_or_units)
+	var total := int(size_of(u))
+	return total > 0 and air_unit_count(u) == total
+
 static func get_total_army_size(state: Dictionary, owner_id: String = "player") -> int:
 	var total = 0
 	for army in state.legions:
@@ -136,8 +160,14 @@ static func stats(army,state,alchemy):
 	result.size = size_of(army.units)
 	result.attack = roundi(attack*bonus*mods.attack*(1.12 if mobilized else 1.0))
 	result.defense = roundi(defense*bonus*mods.defense)
-	var mob_pen = 0 if sue_cmd else season.mobilityPenalty
-	result.mobility = (maxi(1,speed-mob_pen) + (1 if sue_cmd else 0)) if result.size else 0
+	var mob_pen = 0 if (sue_cmd or is_pure_air_legion(army)) else season.mobilityPenalty
+	var embarked := bool(army.get("isEmbarked", false))
+	result["isEmbarked"] = embarked
+	result["marchTargetHexId"] = army.get("marchTargetHexId", null)
+	if embarked:
+		result.mobility = (3 if state.season == "winter" else 4) if result.size else 0
+	else:
+		result.mobility = (maxi(1,speed-mob_pen) + (1 if sue_cmd else 0)) if result.size else 0
 	result["organization"] = clampi(int(army.get("organization", 100)), 0, 100)
 	result["forcedMarch"] = bool(army.get("forcedMarch", false))
 	var max_moves: int = result.mobility + (C.FORCED_MARCH_BONUS_MOVES if result["forcedMarch"] else 0)
@@ -188,6 +218,8 @@ static func terrain_unit_summary(units: Dictionary, terrain: String) -> Dictiona
 		if cnt <= 0:
 			continue
 		var m := float(mods.get(k, 1.0))
+		if is_air_unit(str(k)):
+			m = maxf(1.0, m)
 		weighted += float(cnt) * m
 		var u_pct := roundi((m - 1.0) * 100.0)
 		if u_pct > 0:
@@ -205,7 +237,7 @@ static func terrain_unit_summary(units: Dictionary, terrain: String) -> Dictiona
 static func get_unit_terrain_profile(unit_type: String) -> Dictionary:
 	var strong: Array = []
 	var weak: Array = []
-	for t in ["plains", "forest", "hills", "mountain", "swamp", "desert", "tundra"]:
+	for t in ["plains", "farmland", "forest", "hills", "basin", "mountain", "swamp", "desert", "tundra", "urban"]:
 		var mods: Dictionary = C.TERRAIN_UNIT_MODIFIERS.get(t, {})
 		if not mods.has(unit_type):
 			continue
@@ -251,7 +283,10 @@ static func counter_summary(attacker_units: Dictionary, defender_units: Dictiona
 		"attackerPairs":attacker_pairs,"defenderPairs":defender_pairs}
 
 static func _pursuit(units,speed,terrain = "plains"):
-	return float(units.get("cavalry",0))/float(maxi(1,size_of(units)))*float(speed)*0.07*float(C.TERRAIN_PURSUIT_MULT.get(terrain,1.0))
+	var sz := float(maxi(1, size_of(units)))
+	var cav_pursuit := float(units.get("cavalry",0)) / sz * float(speed) * 0.07 * float(C.TERRAIN_PURSUIT_MULT.get(terrain,1.0))
+	var air_pursuit := float(units.get("griffin_rider",0)) / sz * float(speed) * 0.06
+	return cav_pursuit + air_pursuit
 
 static func _losses(units,rate):
 	var losses = {}
@@ -278,10 +313,25 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var att_org := int(attacker.get("organization", 100))
 	var att_org_mult := org_combat_mult(att_org)
 	var att_forced := bool(attacker.get("forcedMarch", false))
+	var att_pure_air := is_pure_air_legion(a)
+	var att_has_air := has_air_units(a)
+	var def_has_air := has_air_units(b)
+	var att_air_sup := att_has_air and not def_has_air
+	var def_air_sup := def_has_air and not att_has_air
+	var amphibious := bool(attacker.get("amphibious", false)) and not att_pure_air and (size_of(b) > 0 or defender_bonus > 0.0)
+	var flank_bonus := clampf(float(attacker.get("flankBonus", 0.0)), 0.0, C.JOINT_FLANK_BONUS_MAX)
 	var ambushed = bool(defender.get("ambush",false))
 	var ambush_penalty := (C.FORCED_MARCH_AMBUSH_PENALTY if att_forced else 0.15) if ambushed else 0.0
+	if att_has_air and ambush_penalty > 0.0:
+		ambush_penalty *= 0.5
 	var attack = (0.7*attacker.attack+0.3*attacker.defense)*(0.5+attacker.morale/160.0)
 	attack *= att_adv * float(att_t.mult) * att_race_t * float(att_syn.mult) * att_org_mult
+	if att_air_sup:
+		attack *= (1.0 + C.AIR_SUPERIORITY_BONUS)
+	if flank_bonus > 0.0:
+		attack *= (1.0 + flank_bonus)
+	if amphibious:
+		attack *= (1.0 - C.AMPHIBIOUS_ATTACK_PENALTY)
 	if ambushed:
 		attack *= (1.0 - ambush_penalty)
 	attack *= 0.92+0.16*roll_fn.call()
@@ -306,7 +356,15 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var def_org_mult = org_combat_mult(int(defender.get("organization", 100))) if has_field_def else 1.0
 	var def_forced = has_field_def and bool(defender.get("forcedMarch", false))
 	var def_forced_mult = (1.0 - C.FORCED_MARCH_DEFENSE_PENALTY) if def_forced else 1.0
-	var defense = (strength*command*def_adv*float(def_t.mult)*def_race_t*float(def_syn.mult)*def_org_mult*def_forced_mult+defender_bonus+TERRAIN.get(terrain,0))*(0.92+0.16*roll_fn.call())
+	var def_air_mult := (1.0 + C.AIR_SUPERIORITY_BONUS) if def_air_sup else 1.0
+	var fort_def := float(defender_bonus) + float(TERRAIN.get(terrain, 0))
+	var airship_cnt := int(a.get("steam_airship", 0))
+	var siege_break_pct := 0
+	if airship_cnt > 0 and fort_def > 0.0 and size_of(a) > 0:
+		var break_ratio := minf(C.AIRSHIP_SIEGE_BREAK_MAX, 0.15 + 0.35 * float(airship_cnt) / float(maxi(1, size_of(a))))
+		fort_def *= (1.0 - break_ratio)
+		siege_break_pct = roundi(break_ratio * 100.0)
+	var defense = (strength*command*def_adv*float(def_t.mult)*def_race_t*float(def_syn.mult)*def_org_mult*def_forced_mult*def_air_mult+fort_def)*(0.92+0.16*roll_fn.call())
 	var won = attacker.size > 0 and attack > defense
 	var share = attack/maxf(1,attack+defense)
 	var att_pursuit = _pursuit(a,attacker.mobility,terrain)
@@ -321,6 +379,111 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 		"attackerRaceTerrainMult":att_race_t,"defenderRaceTerrainMult":def_race_t,
 		"attackerSynergyMult":float(att_syn.mult),"defenderSynergyMult":float(def_syn.mult),
 		"attackerOrgMult":att_org_mult,"defenderOrgMult":def_org_mult,
+		"attackerAirSuperiorityPct":roundi(C.AIR_SUPERIORITY_BONUS * 100.0) if att_air_sup else 0,
+		"defenderAirSuperiorityPct":roundi(C.AIR_SUPERIORITY_BONUS * 100.0) if def_air_sup else 0,
+		"airshipSiegeBreakPct":siege_break_pct,
+		"flankBonusPct":roundi(flank_bonus * 100.0),"flankDirs":int(attacker.get("flankDirs", 1)),
+		"amphibiousPenaltyPct":roundi(C.AMPHIBIOUS_ATTACK_PENALTY * 100.0) if amphibious else 0,
 		"ambushPenaltyPct":roundi(ambush_penalty * 100.0),"defenderForcedMarch":def_forced,
 		"attackerPursuit":att_pursuit,"defenderPursuit":def_pursuit,"ambush":ambushed,
 		"attackerMoraleDelta":8 if won else -18,"defenderMoraleDelta":-18 if won else 8,"summary":report}
+
+static func build_joint_attacker(legions: Array, state: Dictionary, alchemy: bool, _target_hex: Dictionary = {}) -> Dictionary:
+	var combined_units: Dictionary = C.empty_units()
+	var total_size := 0
+	var total_atk := 0
+	var total_def := 0
+	var min_mob := 99
+	var weighted_morale := 0.0
+	var weighted_org := 0.0
+	var origin_hex_ids := {}
+	var hex_by_id := {}
+	for h_var in state.get("hexes", []):
+		if h_var is Dictionary:
+			hex_by_id[str((h_var as Dictionary).get("id", ""))] = h_var
+	var all_amphibious := not legions.is_empty()
+	var lead: Dictionary = {}
+	var lead_size := -1
+	var any_forced := false
+	for l_var in legions:
+		if not (l_var is Dictionary):
+			continue
+		var st: Dictionary = stats(l_var as Dictionary, state, alchemy)
+		var sz := int(st.get("size", 0))
+		if sz <= 0:
+			continue
+		for k in C.UNIT_TYPES:
+			combined_units[k] = int(combined_units[k]) + int((st.get("units", {}) as Dictionary).get(k, 0))
+		total_size += sz
+		total_atk += int(st.get("attack", 0))
+		total_def += int(st.get("defense", 0))
+		min_mob = mini(min_mob, int(st.get("mobility", 1)))
+		weighted_morale += float(sz) * float(st.get("morale", 80))
+		weighted_org += float(sz) * float(st.get("organization", 100))
+		var ohid := str(st.get("hexId", ""))
+		origin_hex_ids[ohid] = true
+		var ohex: Dictionary = hex_by_id.get(ohid, {})
+		if not bool(st.get("isEmbarked", false)) or str(ohex.get("terrain", "")) != "ocean":
+			all_amphibious = false
+		if bool(st.get("forcedMarch", false)):
+			any_forced = true
+		if sz > lead_size:
+			lead_size = sz
+			lead = st
+	var flank_dirs := origin_hex_ids.size()
+	var flank_bonus := minf(C.JOINT_FLANK_BONUS_MAX, float(maxi(0, flank_dirs - 1)) * C.JOINT_FLANK_BONUS_PER_DIR)
+	var label := "%s等%d路联军" % [str(lead.get("name", "联军")), legions.size()] if legions.size() > 1 else str(lead.get("name", "联军"))
+	return {
+		"id": str(lead.get("id", "joint")),
+		"name": label,
+		"ownerId": "player",
+		"race": str(state.get("race", "human")),
+		"units": combined_units,
+		"size": total_size,
+		"attack": total_atk,
+		"defense": total_def,
+		"mobility": 0 if min_mob == 99 else min_mob,
+		"morale": roundi(weighted_morale / float(maxi(1, total_size))),
+		"organization": roundi(weighted_org / float(maxi(1, total_size))),
+		"forcedMarch": any_forced,
+		"amphibious": all_amphibious,
+		"flankDirs": flank_dirs,
+		"flankBonus": flank_bonus,
+	}
+
+static func distribute_joint_losses(legions: Array, total_losses: Dictionary) -> Array:
+	var out: Array = []
+	for _i in range(legions.size()):
+		out.append(C.empty_units())
+	if legions.is_empty():
+		return out
+	for k in C.UNIT_TYPES:
+		var sum_k := 0
+		for l_var in legions:
+			sum_k += int(((l_var as Dictionary).get("units", {}) as Dictionary).get(k, 0))
+		var target_lost := mini(sum_k, int(total_losses.get(k, 0)))
+		if target_lost <= 0 or sum_k <= 0:
+			continue
+		var remain := target_lost
+		var rems: Array = []
+		for i in range(legions.size()):
+			var cnt := int(((legions[i] as Dictionary).get("units", {}) as Dictionary).get(k, 0))
+			var exact := float(target_lost * cnt) / float(sum_k)
+			var base := mini(cnt, floori(exact))
+			out[i][k] = base
+			remain -= base
+			rems.append({"idx": i, "rem": exact - float(base), "cap": cnt - base})
+		rems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if not is_equal_approx(float(a.rem), float(b.rem)):
+				return float(a.rem) > float(b.rem)
+			return int(a.idx) < int(b.idx)
+		)
+		var r_i := 0
+		while remain > 0 and r_i < rems.size():
+			var item: Dictionary = rems[r_i]
+			r_i += 1
+			if int(item.cap) <= 0:
+				continue
+			out[int(item.idx)][k] = int(out[int(item.idx)][k]) + 1
+			remain -= 1
+	return out

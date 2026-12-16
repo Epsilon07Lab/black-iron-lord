@@ -61,9 +61,11 @@ func update_view(state: Dictionary) -> void:
 
 
 func _unit_display_name(unit_type: String) -> String:
+	var race_key := str(_state.get("race", "human"))
 	if unit_type == "special":
-		var race_key := str(_state.get("race", "human"))
 		return str((WorldLore.RACE_LORE.get(race_key, {}) as Dictionary).get("specialUnitName", "种族近卫"))
+	if unit_type == "griffin_rider":
+		return str(WorldLore.RACE_AIR_UNIT_NAMES.get(race_key, "狮鹫骑兵"))
 	var ulore: Dictionary = WorldLore.UNIT_LORE.get(unit_type, {})
 	if ulore.has("name"):
 		return str(ulore["name"])
@@ -398,6 +400,10 @@ func _make_legion_card(
 		head.add_child(IronTheme.make_badge("协同 +%d%%（%d兵种）" % [int(syn.get("pct", 0)), int(syn.get("activeTypes", 0))], "moss"))
 	elif int(leg.get("size", 0)) > 0:
 		head.add_child(IronTheme.make_badge("单兵种"))
+	if MilitaryEngine.is_pure_air_legion(leg):
+		head.add_child(IronTheme.make_badge("纯空编队 · 越山跨海", "steel"))
+	elif MilitaryEngine.has_air_units(leg):
+		head.add_child(IronTheme.make_badge("含空军 · 制空+10%", "steel"))
 
 	var loc_name := str((hex_by_id.get(lhex_id, {}) as Dictionary).get("name", lhex_id))
 	var btn_loc := Button.new()
@@ -518,6 +524,8 @@ func _make_legion_card(
 			nm.custom_minimum_size = Vector2(96, 0)
 			rh.add_child(nm)
 			rh.add_child(IronTheme.make_badge(str(ulore.get("role", ""))))
+			if str(udef.get("domain", "")) == "air":
+				rh.add_child(IronTheme.make_badge("空军 · 免地形罚", "steel"))
 			var cl := IronTheme.make_label("现编 %d 人" % count, 11, IronTheme.BRONZE_BRIGHT if count > 0 else IronTheme.INK_MUTED)
 			cl.custom_minimum_size = Vector2(70, 0)
 			rh.add_child(cl)

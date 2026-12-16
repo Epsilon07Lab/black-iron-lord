@@ -732,6 +732,7 @@ class HexCanvas extends Control:
 		var any_forced := false
 		var any_march := false
 		var any_imp := false
+		var any_air := false
 		var lead_legion: Dictionary = my_legions[0]
 		for l_var in my_legions:
 			var l: Dictionary = l_var
@@ -747,6 +748,8 @@ class HexCanvas extends Control:
 				any_march = true
 			if bool(l.get("isImperial", false)):
 				any_imp = true
+			if MilitaryEngine.is_pure_air_legion(l):
+				any_air = true
 			if sz > int(lead_legion.get("size", 0)):
 				lead_legion = l
 
@@ -766,14 +769,14 @@ class HexCanvas extends Control:
 		var bg_col := Color("#1f4e73") if is_sea else (Color("#40311d") if any_imp else Color("#2c251c"))
 		if total_size <= 0:
 			bg_col = Color("#1e2329")
-		var bd_col := Color("#8fd0f5") if is_sea else (Color("#f5cb73") if any_active else (IronTheme.BRONZE_BRIGHT if any_imp else IronTheme.BRONZE))
+		var bd_col := Color("#74c7ec") if (is_sea or any_air) else (Color("#f5cb73") if any_active else (IronTheme.BRONZE_BRIGHT if any_imp else IronTheme.BRONZE))
 		draw_rect(rect, bg_col, true)
 		draw_rect(rect, bd_col, false, 2.0 if any_active else 1.4)
 
 		# 左侧兵种图标（简化矢量）
 		var icon_c := rect.position + Vector2(8.0 * z, token_h * 0.5)
-		var icon_col := Color("#9ed4f5") if is_sea else IronTheme.BRONZE_BRIGHT
-		_draw_unit_type_glyph(lead_legion, is_sea, icon_c, 3.6 * z, icon_col)
+		var icon_col := Color("#9ed4f5") if (is_sea or any_air) else IronTheme.BRONZE_BRIGHT
+		_draw_unit_type_glyph(lead_legion, is_sea and not MilitaryEngine.is_pure_air_legion(lead_legion), icon_c, 3.6 * z, icon_col)
 
 		# 中间兵力数
 		var cnt_sz := clampi(int(round(10.0 * z)), 9, 14)
@@ -821,6 +824,10 @@ class HexCanvas extends Control:
 			"mage", "special":
 				var dia := PackedVector2Array([pos + Vector2(0, -s), pos + Vector2(s * 0.75, 0), pos + Vector2(0, s), pos + Vector2(-s * 0.75, 0)])
 				draw_colored_polygon(dia, Color("#b893e6") if best_type == "mage" else col)
+			"griffin_rider", "steam_airship":
+				draw_line(pos + Vector2(-s, -s * 0.35), pos, col, 1.5, true)
+				draw_line(pos, pos + Vector2(s, -s * 0.35), col, 1.5, true)
+				draw_line(pos, pos + Vector2(0, s * 0.7), col, 1.3, true)
 			_:
 				var shield := PackedVector2Array([pos + Vector2(-s * 0.65, -s * 0.75), pos + Vector2(s * 0.65, -s * 0.75), pos + Vector2(s * 0.55, s * 0.2), pos + Vector2(0, s * 0.85), pos + Vector2(-s * 0.55, s * 0.2)])
 				draw_colored_polygon(shield, col)
@@ -1598,6 +1605,10 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		var tag := ""
 		if bool(l.get("isEmbarked", false)):
 			tag += "⚓"
+		elif MilitaryEngine.is_pure_air_legion(l):
+			tag += "[空]"
+		elif MilitaryEngine.has_air_units(l):
+			tag += "[制空]"
 		if l.get("marchTargetHexId", null) != null:
 			tag += "»"
 		var btn := Button.new()
@@ -1832,14 +1843,15 @@ func _rebuild_drawer(
 
 	# 战略操作区
 	if terrain == "ocean":
-		if not active_legion.is_empty() and bool(active_legion.get("isEmbarked", false)):
+		if not active_legion.is_empty() and (bool(active_legion.get("isEmbarked", false)) or MilitaryEngine.is_pure_air_legion(active_legion)):
 			var leg_hid_o := str(active_legion.get("hexId", ""))
 			var leg_hex_o: Dictionary = hex_by_id.get(leg_hid_o, {})
 			var dist_o := HexMapEngine.hex_distance(leg_hex_o, selected_hex) if not leg_hex_o.is_empty() else 99
 			var can_sail := int(active_legion.get("size", 0)) > 0 and int(active_legion.get("movesLeft", 0)) > 0 and dist_o == 1
 			_drawer_body.add_child(HSeparator.new())
 			var btn_sail := Button.new()
-			btn_sail.text = "%s · 舰队航行" % str(active_legion.get("name", ""))
+			var is_air_fly := MilitaryEngine.is_pure_air_legion(active_legion)
+			btn_sail.text = "%s · %s" % [str(active_legion.get("name", "")), "空军飞越" if is_air_fly else "舰队航行"]
 			btn_sail.disabled = not can_sail
 			IronTheme.style_button(btn_sail, "primary", false)
 			var lid_o := str(active_legion.get("id", ""))

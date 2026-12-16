@@ -173,7 +173,7 @@ static func compute_player_vision(state: Dictionary) -> Dictionary:
 		if sue_active:
 			r = 3
 			pierce_r = 3
-		elif is_scout_legion(l, state):
+		elif is_scout_legion(l, state) or _has_air(l):
 			r = 2
 			pierce_r = 2
 		elif bool(l.get("isEmbarked", false)):
@@ -249,7 +249,27 @@ static func _is_hostile_hex(hex: Dictionary, hostile_hexes: Dictionary) -> bool:
 		return true
 	return int(hex.get("garrisonPower", 0)) > 0
 
+static func _has_air(legion: Dictionary) -> bool:
+	var units: Dictionary = legion.get("units", {}) if legion.get("units", {}) is Dictionary else {}
+	for k in C.AIR_UNIT_TYPES:
+		if int(units.get(str(k), 0)) > 0:
+			return true
+	return false
+
+static func _is_pure_air(legion: Dictionary) -> bool:
+	var units: Dictionary = legion.get("units", {}) if legion.get("units", {}) is Dictionary else {}
+	var total := 0
+	var air_cnt := 0
+	for k in C.UNIT_TYPES:
+		var cnt := int(units.get(str(k), 0))
+		total += cnt
+		if C.AIR_UNIT_TYPES.has(k):
+			air_cnt += cnt
+	return total > 0 and air_cnt == total
+
 static func get_step_move_cost(hex: Dictionary, legion: Dictionary = {}) -> int:
+	if _is_pure_air(legion):
+		return 1
 	var t := str(hex.get("terrain", "plains"))
 	if t == "ocean" and bool(legion.get("isEmbarked", false)):
 		return 1
@@ -276,7 +296,9 @@ static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id
 		return []
 	var target_h: Dictionary = hex_by_id[target_hex_id]
 	var embarked := bool(legion.get("isEmbarked", false))
-	if not embarked and str(target_h.get("terrain", "")) == "ocean":
+	var pure_air := _is_pure_air(legion)
+	var can_ocean := embarked or pure_air
+	if not can_ocean and str(target_h.get("terrain", "")) == "ocean":
 		return []
 	if _is_undeclared_faction_hex(target_h, faction_by_id):
 		return []
@@ -305,7 +327,7 @@ static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id
 			break
 		var cur_h: Dictionary = hex_by_id[cur_id]
 		var cur_is_land := str(cur_h.get("terrain", "")) != "ocean"
-		if embarked and cur_id != start_id and cur_is_land:
+		if embarked and not pure_air and cur_id != start_id and cur_is_land:
 			continue
 		for nb_id_var in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
 			var nb_id := str(nb_id_var)
@@ -314,7 +336,13 @@ static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id
 			var nb: Dictionary = hex_by_id[nb_id]
 			var is_ocean := str(nb.get("terrain", "")) == "ocean"
 			if nb_id != target_hex_id:
-				if embarked:
+				if pure_air:
+					if not is_ocean:
+						if _is_undeclared_faction_hex(nb, faction_by_id):
+							continue
+						if visible.has(nb_id) and _is_hostile_hex(nb, hostile_hexes):
+							continue
+				elif embarked:
 					if not is_ocean:
 						continue
 				else:
@@ -325,7 +353,7 @@ static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id
 					if visible.has(nb_id) and _is_hostile_hex(nb, hostile_hexes):
 						continue
 			else:
-				if not embarked and is_ocean:
+				if not can_ocean and is_ocean:
 					continue
 				if _is_undeclared_faction_hex(nb, faction_by_id):
 					continue
@@ -353,6 +381,8 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 	var max_steps := int(legion.get("movesLeft", 0))
 	var mob := maxi(1, int(legion.get("mobility", 1)))
 	var embarked := bool(legion.get("isEmbarked", false))
+	var pure_air := _is_pure_air(legion)
+	var can_ocean := embarked or pure_air
 	var ctx := _build_nav_context(state)
 	var hex_by_id: Dictionary = ctx.hexById
 	var faction_by_id: Dictionary = ctx.factionById
@@ -381,7 +411,7 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 			continue
 		var cur_h: Dictionary = hex_by_id[cur_id]
 		var cur_is_land := str(cur_h.get("terrain", "")) != "ocean"
-		if embarked and cur_id != start_id and cur_is_land:
+		if embarked and not pure_air and cur_id != start_id and cur_is_land:
 			continue
 		for nb_id_var in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
 			var nb_id := str(nb_id_var)
@@ -390,7 +420,7 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 			var nb: Dictionary = hex_by_id[nb_id]
 			var nb_ocean := str(nb.get("terrain", "")) == "ocean"
 			if nb_ocean:
-				if not embarked:
+				if not can_ocean:
 					continue
 				var next_d := best_val + 1
 				if next_d > max_steps:
@@ -415,7 +445,7 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 					if not dist_map.has(nb_id) or eff_d < int(dist_map[nb_id]):
 						dist_map[nb_id] = eff_d
 						move_ids[nb_id] = eff_d
-						if not embarked and not can_force_first:
+						if (pure_air or not embarked) and not can_force_first:
 							open_list.append(nb_id)
 	return {"move": move_ids, "attack": attack_ids}
 

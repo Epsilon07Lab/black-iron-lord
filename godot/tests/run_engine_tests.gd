@@ -18,7 +18,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -49,7 +49,7 @@ func _month(s):
 func _replay():
 	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 enlarged map + player companies baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "fd59c6ac4d0d83c7ca411bf22b40e8f9ac9b947b55845f9e43e1c3f383ee12bf"
+	var expected = "0aa0821bdfbe1c2300abde64a2b205bd732e91f9288d35ec449617839fcd2425"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -356,7 +356,7 @@ func _military():
 	var create = {"type":"CREATE_LEGION","name":"近卫","hexId":"3,3","isImperial":true}
 	_fail(s,create)
 	s = _empire()
-	for kind in ["barracks","archery_range","arcane_spire","tavern"]: _active(s,kind)
+	for kind in ["barracks","archery_range","arcane_spire","workshop","tavern"]: _active(s,kind)
 	s = _run(s,create)
 	var id = s.legions.back().id
 	for k in C.UNIT_TYPES:
@@ -365,7 +365,7 @@ func _military():
 		for target in C.UNIT_DEFS[k].counters: _check(k in C.UNIT_DEFS[target].counteredBy,k)
 		for foe in C.UNIT_DEFS[k].counteredBy: _check(k in C.UNIT_DEFS[foe].counters,k)
 	var army = s.legions.back()
-	_check(army.size==40 and army.mobility==1 and army.morale==80 and army.organization==100 and not army.forcedMarch and min(army.attack,army.defense,army.upkeepGold,army.upkeepFood,army.upkeepMagic)>0,"imperial")
+	_check(army.size==50 and army.mobility==1 and army.morale==80 and army.organization==100 and not army.forcedMarch and min(army.attack,army.defense,army.upkeepGold,army.upkeepFood,army.upkeepMagic)>0,"imperial")
 	_check(M.recalculate_legion(army,s.merged({"season":"winter"},true)).mobility==1,"winter speed")
 	var person = s.tavernCandidates[0].id
 	s = _run(s,{"type":"HIRE_CHARACTER","characterId":person})
@@ -373,7 +373,7 @@ func _military():
 	_check(s.legions.back().attack>army.attack,"command")
 	_fail(s,{"type":"ASSIGN_GOVERNOR","districtId":"manor","characterId":person})
 	s = _run(s,{"type":"DISBAND_UNITS","legionId":id,"unitType":"special","count":5})
-	_check(s.population.military==75,"disband")
+	_check(s.population.military==85,"disband")
 	var win = _fight(s,"spearman","cavalry",200)
 	_check(win.won and win.attackerMoraleDelta>0 and M.size_of(win.attackerLosses)>0,"counter")
 	_check(not _fight(s,"spearman","light_infantry",200).won and not _fight(s,"spearman","cavalry",200,80).won,"wall")
@@ -1216,6 +1216,69 @@ func _ck3_terrains_and_movement():
 	_check(reach_ha.move.has("4,3"), "reachable hexes includes adjacent mountain for full-mobility heavy armor")
 	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": "4,3"})
 	_check(ms.legions[0].hexId == "4,3" and int(ms.legions[0].movesLeft) == 0, "heavy armor enters mountain and ends moves")
+	return true
+
+
+func _air_force():
+	# 1. 空军招募门槛与种族风味、纯空免冬季减速
+	var s: Dictionary = _rich()
+	_fail(s, {"type": "RECRUIT_UNITS", "unitType": "griffin_rider", "count": 10, "legionId": "private"})
+	s.stage = "duke"
+	_active(s, "archery_range")
+	_active(s, "workshop")
+	s = _run(s, {"type": "RECRUIT_UNITS", "unitType": "griffin_rider", "count": 10, "legionId": "private"})
+	s = _run(s, {"type": "RECRUIT_UNITS", "unitType": "steam_airship", "count": 5, "legionId": "private"})
+	_check(M.has_air_units(s.legions[0]) and not M.is_pure_air_legion(s.legions[0]), "mixed army has air units")
+
+	var air_leg: Dictionary = M.new_legion("air1", "苍穹翼队", "player", "3,3", {"griffin_rider": 20})
+	air_leg = M.recalculate_legion(air_leg, s)
+	_check(M.is_pure_air_legion(air_leg) and int(air_leg.mobility) == 4, "pure air legion has full mobility")
+	var winter_s: Dictionary = s.duplicate(true)
+	winter_s.season = "winter"
+	var winter_air := M.recalculate_legion(air_leg, winter_s)
+	_check(int(winter_air.mobility) == 4, "pure air legion ignores winter mobility penalty")
+
+	# 2. 纯空军山脉/海洋移耗恒为 1，直接飞越海洋不触发登船/风暴，跨海存档往返
+	var m_hex: Dictionary = H.find_hex(s.hexes, "4,3")
+	m_hex.terrain = "mountain"
+	_check(H.get_step_move_cost(m_hex, air_leg) == 1, "pure air step move cost is 1 on mountain")
+	var coast_h: Dictionary = H.find_hex(s.hexes, "1,3")
+	var sea_nb_id := ""
+	for nb_id in H.get_neighbor_ids(int(coast_h.q), int(coast_h.r)):
+		var nbh = H.find_hex(s.hexes, str(nb_id))
+		if nbh != null and nbh.terrain == "ocean":
+			sea_nb_id = str(nb_id)
+			break
+	_check(not sea_nb_id.is_empty(), "coastal hex has ocean neighbor for air test")
+	s.legions.append(air_leg)
+	air_leg.hexId = "1,3"
+	air_leg.movesLeft = 4
+	s = _run(s, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "air1", "targetHexId": sea_nb_id})
+	var air_now := C.lookup(s.legions, "air1")
+	_check(air_now.hexId == sea_nb_id and not bool(air_now.isEmbarked) and int(air_now.movesLeft) == 3, "pure air flies over ocean without embark")
+	var air_saved = T.deserialize_game_state(T.serialize_game_state(s))
+	_check(air_saved == s, "pure air over ocean survives save roundtrip")
+
+	# 3. 战斗机制：空军免疫地形惩罚、制空权 +10%、飞艇轰炸破城削减城防、对空克制
+	var air_units := C.empty_units().merged({"griffin_rider": 20}, true)
+	_check(float(M.terrain_unit_summary(air_units, "mountain").mult) >= 1.0, "air units immune to terrain combat penalties")
+	var att_ship := M.recalculate_legion(M.new_legion("ship1", "黑铁舰队", "player", "3,3", {"steam_airship": 20, "griffin_rider": 10}), s)
+	var def_garrison := {"units": C.empty_units().merged({"heavy_infantry": 20}, true), "defense": 100, "attack": 60, "morale": 80, "leadership": 1.0, "season": "spring"}
+	var combat_res := M.resolve_combat(att_ship, def_garrison, "mountain", 60.0, func(): return 0.5)
+	_check(int(combat_res.attackerAirSuperiorityPct) == 10 and int(combat_res.airshipSiegeBreakPct) > 0, "combat records air superiority and airship siege break")
+	var arch_units := C.empty_units().merged({"archer": 30}, true)
+	_check(float(M.counter_summary(arch_units, air_units).attackerMult) > 1.0, "archers counter air units")
+	var air_mods: Array = F._battle_modifiers({"terrain": "mountain", "nodeType": "fortress", "garrisonPower": 0}, 0, false, att_ship.units, def_garrison.units, combat_res, false)
+	var mod_txt := "\n".join(L.modifier_lines({"modifiers": air_mods}))
+	_check("制空权" in mod_txt and "黑铁飞艇高空轰炸" in mod_txt, "battle report lore includes air superiority and airship bombardment")
+
+	# 4. 旧档缺失空军字段自动补 0 兼容
+	var raw_old = JSON.parse_string(T.serialize_game_state(_game()))
+	for l_var in raw_old.legions:
+		(l_var as Dictionary).units.erase("griffin_rider")
+		(l_var as Dictionary).units.erase("steam_airship")
+	var compat_loaded = T.deserialize_game_state(JSON.stringify(raw_old))
+	_check(compat_loaded is Dictionary and int(compat_loaded.legions[0].units.griffin_rider) == 0 and int(compat_loaded.legions[0].units.steam_airship) == 0, "legacy save missing air unit keys backfills 0")
 	return true
 
 

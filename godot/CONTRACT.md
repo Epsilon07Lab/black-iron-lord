@@ -60,7 +60,8 @@
 
 ### 3.1 `res://scripts/engine/constants.gd` -> `class_name GameConstants extends RefCounted`
 - `const RESOURCE_KEYS: Array` — 11 资源键顺序数组
-- `const UNIT_TYPES: Array` — 8 兵种键顺序数组
+- `const UNIT_TYPES: Array` — 10 兵种键顺序数组（8 陆军 + `griffin_rider` / `steam_airship` 2 空军）
+- `const AIR_UNIT_TYPES: Array`、`const AIR_SUPERIORITY_BONUS: float`、`const AIRSHIP_SIEGE_BREAK_MAX: float`
 - `const STAGE_ORDER: Array` — `["manor_lord", "regional_lord", "duke", "king", "emperor"]`
 - `const SEASON_EFFECTS: Dictionary` — 含 `name`, `foodMult`, `buildSpeedBonus`, `tradeMult`, `mobilityPenalty`, `supplyCostMult`, `summary`
 - `const RESOURCE_MARKET_PRICES: Dictionary`、`const TRADABLE_RESOURCES: Array`、`const MARKET_MIN_INDEX: int = 40`、`const MARKET_MAX_INDEX: int = 200`、`const MARKET_IMPACT_PER_10: Dictionary`
@@ -104,7 +105,7 @@
 - `static func get_legion_capacity(legion: Dictionary, state: Dictionary) -> int` — 单军团动态编制（常规 140 / 帝国 240 + 指挥官统率×15）
 - `static func get_force_limit(state: Dictionary) -> Dictionary` — 全军软上限与 125% 硬上限、超编维护倍率与治安惩罚
 - `static func recalculate_legion(legion: Dictionary, state: Dictionary) -> Dictionary` — 重算六维属性（`size`, `attack`, `defense`, `mobility`, `morale`, `organization`, `forcedMarch`, `upkeepGold`, `upkeepFood`, `upkeepMagic`）
-- `static func get_total_army_size(state: Dictionary, owner_id: String = "player") -> int`
+- `static func is_air_unit(unit_type: String) -> bool`、`static func air_unit_count(legion_or_units: Dictionary) -> int`、`static func has_air_units(legion_or_units: Dictionary) -> bool`、`static func is_pure_air_legion(legion_or_units: Dictionary) -> bool` — 空军编制与纯空判定
 - `static func terrain_unit_summary(units: Dictionary, terrain: String) -> Dictionary`、`static func get_unit_terrain_profile(unit_type: String) -> Dictionary`、`static func combined_arms_summary(units: Dictionary) -> Dictionary`
 - `static func org_combat_mult(org: int) -> float`、`static func race_terrain_mult(race: String, terrain: String) -> float`、`static func get_forced_march_org_cost(race: String) -> int`
 - `static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: String, defender_bonus: float, roll_fn: Callable) -> Dictionary`

@@ -23,8 +23,14 @@ const UNIT_TYPES: Array = [
 	"archer",
 	"heavy_armor",
 	"mage",
-	"special"
+	"special",
+	"griffin_rider",
+	"steam_airship"
 ]
+
+const AIR_UNIT_TYPES: Array = ["griffin_rider", "steam_airship"]
+const AIR_SUPERIORITY_BONUS: float = 0.10
+const AIRSHIP_SIEGE_BREAK_MAX: float = 0.35
 
 const STAGE_ORDER: Array = [
 	"manor_lord",
@@ -205,14 +211,16 @@ const _BASE_NODE_YIELDS: Dictionary = {
 }
 
 const _BASE_UNIT_DEFS: Dictionary = {
-	"light_infantry": {"type":"light_infantry","name":"轻步兵","attack":3,"defense":3,"mobility":3,"upkeepGold":0.2,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":2,"food":1},"counters":["spearman"],"counteredBy":["heavy_infantry","archer"],"requiredBuilding":"manor_hall","requiredStage":"manor_lord"},
-	"heavy_infantry": {"type":"heavy_infantry","name":"重步兵","attack":5,"defense":6,"mobility":2,"upkeepGold":0.35,"upkeepFood":0.25,"upkeepMagic":0,"recruitCost":{"gold":4,"weapons":1},"counters":["light_infantry","archer"],"counteredBy":["heavy_armor","mage"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
-	"spearman": {"type":"spearman","name":"枪兵","attack":3,"defense":5,"mobility":2,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["cavalry","special"],"counteredBy":["light_infantry","archer"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
-	"cavalry": {"type":"cavalry","name":"骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"recruitCost":{"gold":6,"weapons":1},"counters":["archer","mage"],"counteredBy":["spearman","heavy_armor"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
-	"archer": {"type":"archer","name":"弓弩兵","attack":5,"defense":2,"mobility":3,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["light_infantry","spearman","special"],"counteredBy":["heavy_infantry","cavalry"],"requiredBuilding":"archery_range","requiredStage":"manor_lord"},
-	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","cavalry"],"counteredBy":["mage","special"],"requiredBuilding":"barracks","requiredStage":"duke"},
-	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor","heavy_infantry"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
-	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["heavy_armor","mage"],"counteredBy":["spearman","archer"],"requiredBuilding":"arcane_spire","requiredStage":"duke"}
+	"light_infantry": {"type":"light_infantry","name":"轻步兵","attack":3,"defense":3,"mobility":3,"upkeepGold":0.2,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":2,"food":1},"counters":["spearman"],"counteredBy":["heavy_infantry","archer","griffin_rider"],"requiredBuilding":"manor_hall","requiredStage":"manor_lord"},
+	"heavy_infantry": {"type":"heavy_infantry","name":"重步兵","attack":5,"defense":6,"mobility":2,"upkeepGold":0.35,"upkeepFood":0.25,"upkeepMagic":0,"recruitCost":{"gold":4,"weapons":1},"counters":["light_infantry","archer"],"counteredBy":["heavy_armor","mage","steam_airship"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
+	"spearman": {"type":"spearman","name":"枪兵","attack":3,"defense":5,"mobility":2,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["cavalry","special"],"counteredBy":["light_infantry","archer","steam_airship"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
+	"cavalry": {"type":"cavalry","name":"骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"recruitCost":{"gold":6,"weapons":1},"counters":["archer","mage"],"counteredBy":["spearman","heavy_armor","griffin_rider"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
+	"archer": {"type":"archer","name":"弓弩兵","attack":5,"defense":2,"mobility":3,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["light_infantry","spearman","special","griffin_rider","steam_airship"],"counteredBy":["heavy_infantry","cavalry"],"requiredBuilding":"archery_range","requiredStage":"manor_lord"},
+	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","cavalry"],"counteredBy":["mage","special","steam_airship"],"requiredBuilding":"barracks","requiredStage":"duke"},
+	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor","heavy_infantry","griffin_rider","steam_airship"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
+	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["heavy_armor","mage"],"counteredBy":["spearman","archer"],"requiredBuilding":"arcane_spire","requiredStage":"duke"},
+	"griffin_rider": {"type":"griffin_rider","name":"狮鹫骑兵","domain":"air","attack":8,"defense":5,"mobility":4,"upkeepGold":0.65,"upkeepFood":0.35,"upkeepMagic":0.05,"recruitCost":{"gold":9,"food":2,"magicMaterials":1},"counters":["steam_airship","cavalry","light_infantry"],"counteredBy":["archer","mage"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
+	"steam_airship": {"type":"steam_airship","name":"黑铁蒸汽飞艇","domain":"air","attack":13,"defense":7,"mobility":2,"upkeepGold":1.10,"upkeepFood":0.20,"upkeepMagic":0.10,"recruitCost":{"gold":14,"metal":3,"weapons":2,"tools":1},"counters":["heavy_armor","heavy_infantry","spearman"],"counteredBy":["griffin_rider","mage","archer"],"requiredBuilding":"workshop","requiredStage":"duke"}
 }
 
 const _BASE_TERRAIN_UNIT_MODIFIERS: Dictionary = {

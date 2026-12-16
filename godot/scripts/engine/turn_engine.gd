@@ -275,7 +275,13 @@ static func _move(s,l,id):
 	if not l.size or l.movesLeft<=0: return _error("军团无人或机动不足")
 	if not origin or not h or H.hex_distance(origin,h)!=1: return _error("请选择相邻六边形格")
 	var embarked := bool(l.get("isEmbarked", false))
+	var pure_air := M.is_pure_air_legion(l)
 	if h.terrain == "ocean":
+		if pure_air:
+			l.movesLeft = maxi(0, int(l.movesLeft) - 1)
+			l.hexId = h.id
+			H.reveal(s.hexes, h, 2)
+			return "空军编队飞越%s" % h.name
 		if not embarked:
 			return _error("需先在贸易港组建舰队方可出海")
 		l.movesLeft -= 1
@@ -291,7 +297,7 @@ static func _move(s,l,id):
 	var pre_vision = H.compute_player_vision(s)
 	var has_hostile = h.ownerId != "player" or _has_hostile_legion(s, h.id)
 	var is_ambushed = has_hostile and not pre_vision.visible.has(h.id)
-	var from_sea := embarked and str(origin.get("terrain", "")) == "ocean"
+	var from_sea := embarked and not pure_air and str(origin.get("terrain", "")) == "ocean"
 	var was_raider_camp = h.ownerId == "raiders"
 	l.movesLeft = maxi(0, int(l.movesLeft) - step_cost)
 	var reveal_radius = 3 if l.get("commanderId") == "egg_char_suethekitten" and _has_active_officer(s, "egg_char_suethekitten") else 2
@@ -1140,6 +1146,11 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 				if not l.has("isEmbarked"): l["isEmbarked"] = false
 				if not l.has("marchTargetHexId") or (l.get("marchTargetHexId") != null and not (l.get("marchTargetHexId") is String)):
 					l["marchTargetHexId"] = null
+				if l.get("units") is Dictionary:
+					var u_dict: Dictionary = l["units"]
+					for uk in C.UNIT_TYPES:
+						if not u_dict.has(uk):
+							u_dict[uk] = 0
 	if not _valid_state(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 
@@ -1208,5 +1219,5 @@ static func _valid_state(s) -> bool:
 		if not l is Dictionary or not _counts(l.get("units"),C.UNIT_TYPES): return false
 		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale"]): return false
 		var h = tiles.get(l.get("hexId"))
-		if not h or (h.terrain=="ocean" and not bool(l.get("isEmbarked", false))): return false
+		if not h or (h.terrain=="ocean" and not bool(l.get("isEmbarked", false)) and not M.is_pure_air_legion(l)): return false
 	return true

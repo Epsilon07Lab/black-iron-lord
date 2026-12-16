@@ -192,6 +192,12 @@ static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = 
 	if ward_applied: mods.append({"key":"arcaneWard","value":1.2})
 	if int(battle.get("flankBonusPct", 0)) > 0:
 		mods.append({"key":"flankBonus","value":int(battle.get("flankBonusPct", 0)),"dirs":int(battle.get("flankDirs", 2))})
+	if int(battle.get("attackerAirSuperiorityPct", 0)) > 0:
+		mods.append({"key":"attackerAirSuperiority","value":int(battle.get("attackerAirSuperiorityPct", 10))})
+	if int(battle.get("defenderAirSuperiorityPct", 0)) > 0:
+		mods.append({"key":"defenderAirSuperiority","value":int(battle.get("defenderAirSuperiorityPct", 10))})
+	if int(battle.get("airshipSiegeBreakPct", 0)) > 0:
+		mods.append({"key":"airshipSiegeBreak","value":int(battle.get("airshipSiegeBreakPct", 0))})
 	if int(battle.get("amphibiousPenaltyPct", 0)) > 0:
 		mods.append({"key":"amphibious","value":int(battle.get("amphibiousPenaltyPct", 10))})
 	if ambushed:

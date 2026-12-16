@@ -411,7 +411,24 @@ const _BASE_UNIT_LORE: Dictionary = {
     "name": "特殊兵种",
     "role": "种族特色",
     "desc": "随种族血脉、法师塔/种族秘殿与爵位阶段解锁的王牌兵种，数量有限却足以左右战局；其编制与战吼仍保留着圣加兰旧约前的古制。"
+  },
+  "griffin_rider": {
+    "name": "狮鹫骑兵",
+    "role": "空中突击",
+    "desc": "驾驭驯化狮鹫与巨禽的高空奇袭兵种：纯空编队可无视山脉与海洋障碍直飞越境，战斗中免疫所有地形战力惩罚，但畏惧弓弩齐射与魔法对空。"
+  },
+  "steam_airship": {
+    "name": "黑铁蒸汽飞艇",
+    "role": "空中炮舰",
+    "desc": "弗利茨工坊与黑铁高炉催生的重型蒸汽浮空炮舰：高空轰炸可削减守军城防与地形掩体（最多 35%），重创重装方阵，但机动偏慢且怕空骑缠斗。"
   }
+}
+
+const RACE_AIR_UNIT_NAMES: Dictionary = {
+  "human": "狮鹫骑兵",
+  "elf": "月影风隼",
+  "giant": "雪鸮猎骑",
+  "undead": "幽魂蝠骑"
 }
 
 const _BASE_RELATION_LABELS: Dictionary = {

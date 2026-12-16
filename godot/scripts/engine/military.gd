@@ -24,7 +24,7 @@ const BUILDING_FORCE_BONUS: Dictionary = {
 
 static func new_legion(id,label,owner,tile,units,imperial=false):
 	return {"id":id,"name":label,"ownerId":owner,"hexId":tile,"isImperial":imperial,
-		"isEmbarked":false,
+		"isEmbarked":false,"marchTargetHexId":null,
 		"units":C.empty_units().merged(units,true),"commanderId":null,"size":0,"attack":0,
 		"defense":0,"mobility":0,"movesLeft":0,"morale":80,"organization":100,"forcedMarch":false,
 		"upkeepGold":0,"upkeepFood":0,"upkeepMagic":0}
@@ -140,6 +140,7 @@ static func stats(army,state,alchemy):
 	var mob_pen = 0 if sue_cmd else season.mobilityPenalty
 	var embarked := bool(army.get("isEmbarked", false))
 	result["isEmbarked"] = embarked
+	result["marchTargetHexId"] = army.get("marchTargetHexId", null)
 	if embarked:
 		result.mobility = (3 if state.season == "winter" else 4) if result.size else 0
 	else:
@@ -285,10 +286,13 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var att_org_mult := org_combat_mult(att_org)
 	var att_forced := bool(attacker.get("forcedMarch", false))
 	var amphibious := bool(attacker.get("amphibious", false)) and (size_of(b) > 0 or defender_bonus > 0.0)
+	var flank_bonus := clampf(float(attacker.get("flankBonus", 0.0)), 0.0, C.JOINT_FLANK_BONUS_MAX)
 	var ambushed = bool(defender.get("ambush",false))
 	var ambush_penalty := (C.FORCED_MARCH_AMBUSH_PENALTY if att_forced else 0.15) if ambushed else 0.0
 	var attack = (0.7*attacker.attack+0.3*attacker.defense)*(0.5+attacker.morale/160.0)
 	attack *= att_adv * float(att_t.mult) * att_race_t * float(att_syn.mult) * att_org_mult
+	if flank_bonus > 0.0:
+		attack *= (1.0 + flank_bonus)
 	if amphibious:
 		attack *= (1.0 - C.AMPHIBIOUS_ATTACK_PENALTY)
 	if ambushed:
@@ -330,7 +334,108 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 		"attackerRaceTerrainMult":att_race_t,"defenderRaceTerrainMult":def_race_t,
 		"attackerSynergyMult":float(att_syn.mult),"defenderSynergyMult":float(def_syn.mult),
 		"attackerOrgMult":att_org_mult,"defenderOrgMult":def_org_mult,
+		"flankBonusPct":roundi(flank_bonus * 100.0),"flankDirs":int(attacker.get("flankDirs", 1)),
 		"amphibiousPenaltyPct":roundi(C.AMPHIBIOUS_ATTACK_PENALTY * 100.0) if amphibious else 0,
 		"ambushPenaltyPct":roundi(ambush_penalty * 100.0),"defenderForcedMarch":def_forced,
 		"attackerPursuit":att_pursuit,"defenderPursuit":def_pursuit,"ambush":ambushed,
 		"attackerMoraleDelta":8 if won else -18,"defenderMoraleDelta":-18 if won else 8,"summary":report}
+
+static func build_joint_attacker(legions: Array, state: Dictionary, alchemy: bool, _target_hex: Dictionary = {}) -> Dictionary:
+	var combined_units: Dictionary = C.empty_units()
+	var total_size := 0
+	var total_atk := 0
+	var total_def := 0
+	var min_mob := 99
+	var weighted_morale := 0.0
+	var weighted_org := 0.0
+	var origin_hex_ids := {}
+	var hex_by_id := {}
+	for h_var in state.get("hexes", []):
+		if h_var is Dictionary:
+			hex_by_id[str((h_var as Dictionary).get("id", ""))] = h_var
+	var all_amphibious := not legions.is_empty()
+	var lead: Dictionary = {}
+	var lead_size := -1
+	var any_forced := false
+	for l_var in legions:
+		if not (l_var is Dictionary):
+			continue
+		var st: Dictionary = stats(l_var as Dictionary, state, alchemy)
+		var sz := int(st.get("size", 0))
+		if sz <= 0:
+			continue
+		for k in C.UNIT_TYPES:
+			combined_units[k] = int(combined_units[k]) + int((st.get("units", {}) as Dictionary).get(k, 0))
+		total_size += sz
+		total_atk += int(st.get("attack", 0))
+		total_def += int(st.get("defense", 0))
+		min_mob = mini(min_mob, int(st.get("mobility", 1)))
+		weighted_morale += float(sz) * float(st.get("morale", 80))
+		weighted_org += float(sz) * float(st.get("organization", 100))
+		var ohid := str(st.get("hexId", ""))
+		origin_hex_ids[ohid] = true
+		var ohex: Dictionary = hex_by_id.get(ohid, {})
+		if not bool(st.get("isEmbarked", false)) or str(ohex.get("terrain", "")) != "ocean":
+			all_amphibious = false
+		if bool(st.get("forcedMarch", false)):
+			any_forced = true
+		if sz > lead_size:
+			lead_size = sz
+			lead = st
+	var flank_dirs := origin_hex_ids.size()
+	var flank_bonus := minf(C.JOINT_FLANK_BONUS_MAX, float(maxi(0, flank_dirs - 1)) * C.JOINT_FLANK_BONUS_PER_DIR)
+	var label := "%s等%d路联军" % [str(lead.get("name", "联军")), legions.size()] if legions.size() > 1 else str(lead.get("name", "联军"))
+	return {
+		"id": str(lead.get("id", "joint")),
+		"name": label,
+		"ownerId": "player",
+		"race": str(state.get("race", "human")),
+		"units": combined_units,
+		"size": total_size,
+		"attack": total_atk,
+		"defense": total_def,
+		"mobility": 0 if min_mob == 99 else min_mob,
+		"morale": roundi(weighted_morale / float(maxi(1, total_size))),
+		"organization": roundi(weighted_org / float(maxi(1, total_size))),
+		"forcedMarch": any_forced,
+		"amphibious": all_amphibious,
+		"flankDirs": flank_dirs,
+		"flankBonus": flank_bonus,
+	}
+
+static func distribute_joint_losses(legions: Array, total_losses: Dictionary) -> Array:
+	var out: Array = []
+	for _i in range(legions.size()):
+		out.append(C.empty_units())
+	if legions.is_empty():
+		return out
+	for k in C.UNIT_TYPES:
+		var sum_k := 0
+		for l_var in legions:
+			sum_k += int(((l_var as Dictionary).get("units", {}) as Dictionary).get(k, 0))
+		var target_lost := mini(sum_k, int(total_losses.get(k, 0)))
+		if target_lost <= 0 or sum_k <= 0:
+			continue
+		var remain := target_lost
+		var rems: Array = []
+		for i in range(legions.size()):
+			var cnt := int(((legions[i] as Dictionary).get("units", {}) as Dictionary).get(k, 0))
+			var exact := float(target_lost * cnt) / float(sum_k)
+			var base := mini(cnt, floori(exact))
+			out[i][k] = base
+			remain -= base
+			rems.append({"idx": i, "rem": exact - float(base), "cap": cnt - base})
+		rems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if not is_equal_approx(float(a.rem), float(b.rem)):
+				return float(a.rem) > float(b.rem)
+			return int(a.idx) < int(b.idx)
+		)
+		var r_i := 0
+		while remain > 0 and r_i < rems.size():
+			var item: Dictionary = rems[r_i]
+			r_i += 1
+			if int(item.cap) <= 0:
+				continue
+			out[int(item.idx)][k] = int(out[int(item.idx)][k]) + 1
+			remain -= 1
+	return out

@@ -16,7 +16,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -47,7 +47,7 @@ func _month(s):
 func _replay():
 	# SHA-256 of sorted compact JSON accumulated monthly (0.5.2 enlarged map + player companies baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "a25a54e65039686f45a198c2ca2cb9acb1df6a1f5b921c408a971f2aa4573adb"
+	var expected = "54f657a0953e41ab5f807ff5a84be4f750072045239a899c23c0851c5330201b"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -1066,6 +1066,81 @@ func _maritime_and_empires():
 	_check(s.legions[0].hexId == "1,2" and s.legions[0].movesLeft == 0,"port transfer moves legion across sea")
 	return true
 
+func _joint_and_march():
+	# 1. 多步寻路与跨回合自动行军（遇安全格推进、跨月自动抵达、遇敌停下、取消行军）
+	var s = _rich()
+	s.stage = "regional_lord"
+	for h in s.hexes:
+		if h.id in ["4,3","5,3","6,3","7,3","8,3"]:
+			h.ownerId = "player"
+			h.garrisonPower = 0
+	s.legions[0].hexId = "3,3"
+	s.legions[0].movesLeft = 3
+	var path = H.find_march_path(s, s.legions[0], "8,3")
+	_check(path.size() == 5,"find_march_path returns 5-step route")
+	var reach = H.compute_reachable_hexes(s, s.legions[0])
+	_check(reach.move.has("6,3") and not reach.move.has("7,3"),"compute_reachable_hexes respects movesLeft=3")
+	s = _run(s, {"type":"MARCH_LEGIONS","legionIds":["private"],"targetHexId":"8,3"})
+	_check(s.legions[0].hexId == "6,3" and s.legions[0].marchTargetHexId == "8,3","march stops after 3 steps and schedules continuation")
+	var march_saved = T.deserialize_game_state(T.serialize_game_state(s))
+	_check(march_saved == s,"marchTargetHexId survives save roundtrip")
+	s.pendingEvent = null
+	s = _month(s)
+	_check(s.legions[0].hexId == "8,3" and s.legions[0].marchTargetHexId == null,"auto-march completes on next month")
+	# 取消行军指令
+	s.legions[0].movesLeft = 0
+	s = _run(s, {"type":"MARCH_LEGIONS","legionIds":["private"],"targetHexId":"3,3"})
+	_check(s.legions[0].marchTargetHexId == "3,3","queued march with 0 movesLeft")
+	s = _run(s, {"type":"CANCEL_MARCH","legionIds":["private"]})
+	_check(s.legions[0].marchTargetHexId == null,"CANCEL_MARCH clears marchTargetHexId")
+
+	# 2. 联军总攻：多向夹击加成、上限3支拦截、伤亡守恒分摊、主攻进驻侧翼留守与战报
+	var js = _empire()
+	H.find_hex(js.hexes, "4,2").ownerId = "player"
+	H.find_hex(js.hexes, "2,3").ownerId = "player"
+	H.find_hex(js.hexes, "3,4").ownerId = "player"
+	js = _run(js, {"type":"CREATE_LEGION","name":"二团","hexId":"4,2"})
+	js = _run(js, {"type":"CREATE_LEGION","name":"三团","hexId":"2,3"})
+	js = _run(js, {"type":"CREATE_LEGION","name":"四团","hexId":"3,4"})
+	js.legions[0].units = C.empty_units().merged({"heavy_infantry": 60}, true)
+	var l2 = C.lookup(js.legions, "二团", "name")
+	var l3 = C.lookup(js.legions, "三团", "name")
+	var l4 = C.lookup(js.legions, "四团", "name")
+	l2.units = C.empty_units().merged({"archer": 40}, true)
+	l3.units = C.empty_units().merged({"cavalry": 30}, true)
+	l4.units = C.empty_units().merged({"light_infantry": 20}, true)
+	for i in range(js.legions.size()):
+		if js.legions[i].ownerId == "player":
+			js.legions[i] = M.recalculate_legion(js.legions[i], js)
+			js.legions[i].movesLeft = js.legions[i].mobility
+	var target_h = H.find_hex(js.hexes, "3,2")
+	var green = C.lookup(js.factions, "green")
+	green.atWarWithPlayer = true
+	target_h.ownerId = "green"
+	target_h.garrisonPower = 0
+	H.find_hex(js.hexes, "4,3").ownerId = "player"
+	H.find_hex(js.hexes, "2,3").ownerId = "player"
+	H.find_hex(js.hexes, "3,4").ownerId = "player"
+	var jfoe = M.recalculate_legion(M.new_legion("jfoe","绿林主力","green","3,2",{"heavy_infantry":70}), js)
+	js.legions.append(jfoe)
+	# 4 支军团超出上限 3，须拒绝
+	_fail(js, {"type":"JOINT_ATTACK","legionIds":["private",l2.id,l3.id,l4.id],"targetHexId":"3,2"})
+	# 3 路夹击（3,3 / 4,3 / 2,3 均邻接 3,2）
+	var jprev = P.preview_joint_combat(js, ["private", l2.id, l3.id], "3,2")
+	_check(bool(jprev.get("isJoint", false)) and int(jprev.get("flankBonusPct", 0)) == 20,"preview_joint_combat shows 3-dir +20% flank bonus")
+	var jres = _run(js, {"type":"JOINT_ATTACK","legionIds":["private", l2.id, l3.id],"targetHexId":"3,2"})
+	var jrep = jres.battleReports[0]
+	_check(bool(jrep.attackerWon) and bool(jrep.attacker.get("isJoint", false)) and int(jrep.attacker.flankBonusPct) == 20,"joint attack wins with 20% flank bonus")
+	_check(jrep.attacker.participatingLegions.size() == 3,"joint battle report lists 3 participating legions")
+	var p_after = C.lookup(jres.legions, "private")
+	var l2_after = C.lookup(jres.legions, l2.id)
+	var l3_after = C.lookup(jres.legions, l3.id)
+	_check(p_after.hexId == "3,2" and l2_after.hexId == "4,2" and l3_after.hexId == "2,3","lead advances and flanks hold position")
+	var dist_test = M.distribute_joint_losses([{"units":{"light_infantry":30}},{"units":{"light_infantry":20}}], {"light_infantry":11})
+	_check(int(dist_test[0].light_infantry) + int(dist_test[1].light_infantry) == 11,"distribute_joint_losses conserves exact casualty sum")
+	_check("多向夹击" in "\n".join(L.modifier_lines(jrep.engagements[0])),"flankBonus lore wording")
+	return true
+
 func _saves():
 	var s = _game()
 	var raw = T.serialize_game_state(s)
@@ -1087,6 +1162,7 @@ func _saves():
 	leg_old.legions[0].erase("organization")
 	leg_old.legions[0].erase("forcedMarch")
 	leg_old.legions[0].erase("isEmbarked")
+	leg_old.legions[0].erase("marchTargetHexId")
 	leg_old.erase("market")
 	var hist_old = JSON.parse_string(raw)
 	hist_old.stocks.iron_arms.erase("history")
@@ -1096,6 +1172,6 @@ func _saves():
 	leg_old.erase("companies")
 	leg_old.erase("taxPolicy")
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
-	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
+	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
 	_check(leg_loaded is Dictionary and leg_loaded.companies == [],"legacy save missing companies")
-	return actions.size()==28
+	return actions.size()==31

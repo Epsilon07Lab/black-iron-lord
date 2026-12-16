@@ -118,6 +118,9 @@ const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20
 const FLEET_EMBARK_COST: Dictionary = {"gold": 20, "wood": 12}
 const PORT_TRANSFER_GOLD_COST: int = 10
 const AMPHIBIOUS_ATTACK_PENALTY: float = 0.10
+const JOINT_ATTACK_MAX_LEGIONS: int = 3
+const JOINT_FLANK_BONUS_PER_DIR: float = 0.10
+const JOINT_FLANK_BONUS_MAX: float = 0.20
 
 const HOUSING_LEVELS: Array = [
 	{"cap":0,"growth":0},

@@ -308,12 +308,188 @@ static func _move(s,l,id):
 	else: l.hexId = h.id
 	if embarked:
 		l["isEmbarked"] = false
+	l["marchTargetHexId"] = null
 	if h.nodeType=="ancient_ruin" and not h.get("ruinExplored"):
 		h.ruinExplored = true
 		s.resources.relics += 1
 		s.resources.magicMaterials += 6
 		report += "，发现古代遗物与魔法材料"
 	return report
+
+static func _march_legions(s: Dictionary, a: Dictionary) -> Variant:
+	var target_id := str(a.get("targetHexId", ""))
+	var target_h := C.lookup(s.hexes, target_id)
+	if target_h.is_empty():
+		return _error("目标地块不存在")
+	var raw_ids = a.get("legionIds", [])
+	if not (raw_ids is Array) or raw_ids.is_empty():
+		return _error("请先选择军团")
+	var seen := {}
+	var selected: Array = []
+	for lid_var in raw_ids:
+		var lid := str(lid_var)
+		if seen.has(lid):
+			continue
+		seen[lid] = true
+		var l := C.lookup(_armies(s), lid)
+		if not l.is_empty() and int(l.get("size", 0)) > 0:
+			selected.append(l)
+	if selected.is_empty():
+		return _error("所选军团尚无兵员")
+	var moved_any := false
+	var notes: Array[String] = []
+	for l_var in selected:
+		var l: Dictionary = l_var
+		l["marchTargetHexId"] = null
+		if str(l.get("hexId", "")) == target_id:
+			notes.append("%s已在目标格" % l.name)
+			continue
+		var path: Array = H.find_march_path(s, l, target_id)
+		if path.is_empty():
+			continue
+		moved_any = true
+		if int(l.get("movesLeft", 0)) <= 0:
+			l["marchTargetHexId"] = target_id
+			notes.append("%s已设定下月向%s行军" % [l.name, str(target_h.get("name", target_id))])
+			continue
+		var last_report := ""
+		var blocked := false
+		for step_var in path:
+			if int(l.get("movesLeft", 0)) <= 0 or int(l.get("size", 0)) <= 0:
+				break
+			var step_id := str(step_var)
+			var step_h := C.lookup(s.hexes, step_id)
+			var was_hostile: bool = step_h.ownerId != "player" or _has_hostile_legion(s, step_id)
+			var res: Variant = _move(s, l, step_id)
+			if res is Dictionary:
+				blocked = true
+				last_report = str(res.error)
+				break
+			last_report = str(res)
+			if was_hostile and step_id != target_id:
+				blocked = true
+				break
+			if int(l.get("size", 0)) <= 0:
+				blocked = true
+				break
+		if not blocked and int(l.get("size", 0)) > 0 and str(l.get("hexId", "")) != target_id:
+			l["marchTargetHexId"] = target_id
+			notes.append("%s行军中（下月继续前往%s）" % [l.name, str(target_h.get("name", target_id))])
+		elif not last_report.is_empty():
+			notes.append(last_report)
+	if not moved_any:
+		return _error("无可达行军路线或目标受阻")
+	return "；".join(notes)
+
+static func _cancel_march(s: Dictionary, a: Dictionary) -> Variant:
+	var ids: Array = []
+	if a.get("legionIds", []) is Array and not (a.get("legionIds", []) as Array).is_empty():
+		ids = a.get("legionIds", [])
+	elif a.has("legionId"):
+		ids = [a.get("legionId")]
+	var cleared := 0
+	for lid_var in ids:
+		var l := C.lookup(_armies(s), str(lid_var))
+		if not l.is_empty() and l.get("marchTargetHexId", null) != null:
+			l["marchTargetHexId"] = null
+			cleared += 1
+	if cleared <= 0:
+		return _error("所选军团当前无跨回合行军计划")
+	return "已取消 %d 支军团的行军计划" % cleared
+
+static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
+	var target_id := str(a.get("targetHexId", ""))
+	var h := C.lookup(s.hexes, target_id)
+	if h.is_empty() or str(h.get("terrain", "")) == "ocean":
+		return _error("请选择有效的陆地目标")
+	var enemy := C.lookup(s.factions, h.ownerId)
+	if not enemy.is_empty() and not bool(enemy.get("atWarWithPlayer", false)):
+		return _error("请先向该势力宣战")
+	var raw_ids = a.get("legionIds", [])
+	if not (raw_ids is Array):
+		return _error("请先选择参战军团")
+	var seen := {}
+	var attackers: Array = []
+	for lid_var in raw_ids:
+		var lid := str(lid_var)
+		if seen.has(lid):
+			continue
+		seen[lid] = true
+		var l := C.lookup(_armies(s), lid)
+		if l.is_empty():
+			return _error("参战军团不存在")
+		var lh := C.lookup(s.hexes, str(l.get("hexId", "")))
+		if int(l.get("size", 0)) <= 0 or int(l.get("movesLeft", 0)) <= 0:
+			return _error("%s兵力或机动不足，无法参战" % str(l.get("name", lid)))
+		if lh.is_empty() or H.hex_distance(lh, h) != 1:
+			return _error("%s未与目标格相邻，无法参与总攻" % str(l.get("name", lid)))
+		attackers.append(l)
+	if attackers.size() < 2:
+		return _error("联合总攻至少需要 2 支相邻军团")
+	if attackers.size() > C.JOINT_ATTACK_MAX_LEGIONS:
+		return _error("单次联合总攻最多投入 %d 支军团" % C.JOINT_ATTACK_MAX_LEGIONS)
+	var pre_vision := H.compute_player_vision(s)
+	var is_ambushed: bool = not pre_vision.visible.has(h.id)
+	var was_raider_camp := str(h.get("ownerId", "")) == "raiders"
+	for l_var in attackers:
+		var l: Dictionary = l_var
+		l.movesLeft = maxi(0, int(l.movesLeft) - 1)
+		l["marchTargetHexId"] = null
+	H.reveal(s.hexes, h, 2)
+	var battle := F.invade_joint(s, attackers, h, C.roll.bind(s), is_ambushed)
+	var report := str(battle.summary)
+	if bool(battle.won):
+		if was_raider_camp:
+			s.resources.gold += 25
+			s.reputation += 2
+			report += "，清剿游匪营寨缴获 25 金"
+		else:
+			s.reputation += 3 if not enemy.is_empty() else 1
+		if h.nodeType == "ancient_ruin" and not h.get("ruinExplored"):
+			h.ruinExplored = true
+			s.resources.relics += 1
+			s.resources.magicMaterials += 6
+			report += "，发现古代遗物与魔法材料"
+	return report
+
+static func _step_auto_marches(s: Dictionary) -> void:
+	if s.legions.all(func(l): return str(l.get("ownerId", "")) != "player" or l.get("marchTargetHexId", null) == null):
+		return
+	for l_var in _armies(s):
+		var l: Dictionary = l_var
+		var tgt_v: Variant = l.get("marchTargetHexId", null)
+		if tgt_v == null or int(l.get("size", 0)) <= 0:
+			continue
+		var target_id := str(tgt_v)
+		if target_id.is_empty() or str(l.get("hexId", "")) == target_id:
+			l["marchTargetHexId"] = null
+			continue
+		var path: Array = H.find_march_path(s, l, target_id)
+		if path.is_empty():
+			l["marchTargetHexId"] = null
+			s.turnActions.append("%s前往目标的航线/道路受阻，已暂停行军" % l.name)
+			continue
+		var halted_for_enemy := false
+		for step_var in path:
+			if int(l.get("movesLeft", 0)) <= 0:
+				break
+			var step_id := str(step_var)
+			var step_h := C.lookup(s.hexes, step_id)
+			var is_enemy_step: bool = step_h.is_empty() or (str(step_h.get("terrain", "")) != "ocean" and (step_h.get("ownerId", null) != "player" or int(step_h.get("garrisonPower", 0)) > 0 or _has_hostile_legion(s, step_id)))
+			if is_enemy_step:
+				l["marchTargetHexId"] = null
+				halted_for_enemy = true
+				s.turnActions.append("%s前方发现敌情或非己方领土，已在%s前停下" % [l.name, str(step_h.get("name", step_id))])
+				break
+			var res: Variant = _move(s, l, step_id)
+			if res is Dictionary:
+				l["marchTargetHexId"] = null
+				halted_for_enemy = true
+				break
+		if not halted_for_enemy and str(l.get("hexId", "")) == target_id:
+			l["marchTargetHexId"] = null
+			var th := C.lookup(s.hexes, target_id)
+			s.turnActions.append("%s已按计划抵达%s" % [l.name, str(th.get("name", target_id))])
 
 static func _army_action(s,a):
 	var l = C.lookup(_armies(s),a.get("legionId"))
@@ -498,6 +674,9 @@ static func _act(s,a):
 			s.legions.append(M.new_legion(_next_id("legion-",s.legions),label,"player",h.id,{},a.get("isImperial",false)))
 			return "组建"+label
 		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
+		"MARCH_LEGIONS": return _march_legions(s,a)
+		"CANCEL_MARCH": return _cancel_march(s,a)
+		"JOINT_ATTACK": return _joint_attack(s,a)
 		"HIRE_CHARACTER":
 			var c = C.lookup(s.tavernCandidates,id)
 			if not c or not E.has_building(s,"tavern"): return _error("须先建酒馆并选择在场人物")
@@ -810,6 +989,8 @@ static func _month(s):
 	E.step_market_month(s)
 	_tavern(s)
 	_refresh(s,true)
+	_step_auto_marches(s)
+	_refresh(s)
 	s.pendingEvent = Events.pick_month_event(s,C.roll.bind(s))
 	if not _eligible(s): s.pendingEvent = null
 
@@ -936,6 +1117,8 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 				if not l.has("organization"): l["organization"] = 100
 				if not l.has("forcedMarch"): l["forcedMarch"] = false
 				if not l.has("isEmbarked"): l["isEmbarked"] = false
+				if not l.has("marchTargetHexId") or (l.get("marchTargetHexId") != null and not (l.get("marchTargetHexId") is String)):
+					l["marchTargetHexId"] = null
 	if not _valid_state(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 

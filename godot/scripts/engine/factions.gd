@@ -190,6 +190,8 @@ static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = 
 	if local: mods.append({"key":"localDefense","value":local})
 	if target.garrisonPower: mods.append({"key":"garrison","value":target.garrisonPower})
 	if ward_applied: mods.append({"key":"arcaneWard","value":1.2})
+	if int(battle.get("flankBonusPct", 0)) > 0:
+		mods.append({"key":"flankBonus","value":int(battle.get("flankBonusPct", 0)),"dirs":int(battle.get("flankDirs", 2))})
 	if int(battle.get("amphibiousPenaltyPct", 0)) > 0:
 		mods.append({"key":"amphibious","value":int(battle.get("amphibiousPenaltyPct", 10))})
 	if ambushed:
@@ -332,6 +334,174 @@ static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = 
 		_finalize_report(s,report,army,target)
 		_append_report(s,report)
 	return {"won":true,"summary":"；".join(reports)}
+
+static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, roll: Callable, ambushed: bool = false) -> Dictionary:
+	var alchemy: bool = E.calculate_district_bonuses(s).alchemy > 0
+	var joint_init := M.build_joint_attacker(attackers, s, alchemy, target)
+	var lead_id := str(joint_init.get("id", ""))
+	var lead_ref: Dictionary = attackers[0]
+	for a_var in attackers:
+		if str((a_var as Dictionary).get("id", "")) == lead_id:
+			lead_ref = a_var
+			break
+	var start_snapshots: Array = []
+	for a_var in attackers:
+		var l: Dictionary = a_var
+		start_snapshots.append({
+			"legionId": str(l.id),
+			"legionName": str(l.name),
+			"startUnits": _units_copy(l.units),
+			"startSize": M.size_of(l.units),
+			"moraleBefore": int(l.morale),
+		})
+	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != "player" and l.size)
+	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id, 0) if target.ownerId == "player" else 0
+	var bonus = local + (60 if target.nodeType == "fortress" else 0)
+	var reports: Array = []
+	if not defenders and (target.garrisonPower or local):
+		defenders.append(null)
+	var report := {
+		"id": _next_report_id(s),
+		"turn": int(s.turn),
+		"year": int(s.year),
+		"month": int(s.month),
+		"hexId": str(target.id),
+		"hexName": str(target.name),
+		"terrain": str(target.terrain),
+		"kind": "battle",
+		"playerInvolved": true,
+		"attacker": {
+			"ownerId": "player",
+			"ownerName": _owner_name(s, "player"),
+			"legionId": lead_id,
+			"legionName": str(joint_init.get("name", "联军")),
+			"isPlayer": true,
+			"isJoint": true,
+			"flankDirs": int(joint_init.get("flankDirs", 1)),
+			"flankBonusPct": roundi(float(joint_init.get("flankBonus", 0.0)) * 100.0),
+			"startUnits": _units_copy(joint_init.units),
+			"startSize": int(joint_init.size),
+			"losses": C.empty_units(),
+			"lossTotal": 0,
+			"moraleBefore": int(joint_init.morale),
+			"moraleAfter": int(joint_init.morale),
+			"moraleDelta": 0,
+			"survived": true,
+			"participatingLegions": [],
+		},
+		"defenders": [],
+		"engagements": [],
+		"attackerWon": false,
+		"occupied": false,
+		"ownerBefore": target.ownerId,
+		"ownerBeforeName": _owner_name(s, target.ownerId),
+		"ownerAfter": target.ownerId,
+		"ownerAfterName": _owner_name(s, target.ownerId),
+	}
+
+	var alive_attackers: Array = attackers.duplicate()
+	var won_all := true
+	for enemy in defenders:
+		if alive_attackers.is_empty():
+			won_all = false
+			break
+		var att_ctx := M.build_joint_attacker(alive_attackers, s, alchemy, target)
+		var defense := {}
+		if enemy:
+			defense = enemy.duplicate()
+			defense.leadership = M.leadership(enemy, s)
+			defense.season = s.season
+			defense["race"] = _owner_race(s, str(enemy.ownerId))
+		if ambushed:
+			defense["ambush"] = true
+		var att_units_before: Dictionary = _units_copy(att_ctx.units)
+		var def_units_before: Dictionary = _units_copy(enemy.units) if enemy else {}
+		var entry: Dictionary = _new_defender_entry(s, target, enemy)
+		var battle := M.resolve_combat(att_ctx, defense, target.terrain, bonus + target.garrisonPower, roll)
+		var mods: Array = _battle_modifiers(target, local, false, att_units_before, def_units_before, battle, ambushed)
+		reports.append(battle.summary)
+		var dist_losses := M.distribute_joint_losses(alive_attackers, battle.attackerLosses)
+		var next_alive: Array = []
+		for i in range(alive_attackers.size()):
+			var al: Dictionary = alive_attackers[i]
+			M.apply_losses(al, dist_losses[i], battle.attackerMoraleDelta)
+			if int(al.size) <= 0:
+				s.legions.erase(al)
+			else:
+				al.merge(M.recalculate_legion(al, s), true)
+				next_alive.append(al)
+		alive_attackers = next_alive
+		if enemy:
+			M.apply_losses(enemy, battle.defenderLosses, battle.defenderMoraleDelta)
+			if battle.won: _retreat(s, enemy, target)
+			else: enemy.merge(M.recalculate_legion(enemy, s), true)
+			if not enemy.size: s.legions.erase(enemy)
+		report.defenders.append(entry)
+		report.engagements.append(_new_engagement(enemy, battle, mods))
+		_finish_defender_entry(entry, enemy, battle)
+		if not battle.won:
+			won_all = false
+			break
+		target.garrisonPower = 0
+
+	if won_all and not alive_attackers.is_empty():
+		var advance_legion: Dictionary = alive_attackers[0]
+		if alive_attackers.has(lead_ref):
+			advance_legion = lead_ref
+		else:
+			var best_sz := -1
+			for al_var in alive_attackers:
+				var al: Dictionary = al_var
+				if int(al.size) > best_sz:
+					best_sz = int(al.size)
+					advance_legion = al
+		advance_legion.hexId = target.id
+		advance_legion["isEmbarked"] = false
+		var former = C.lookup(s.factions, target.ownerId)
+		target.ownerId = "player"
+		target.garrisonPower = 0
+		if former and former.capitalHexId == target.id:
+			var seat = C.lookup(s.hexes, former.id, "ownerId")
+			if seat: former.capitalHexId = seat.id
+			else: eliminate(s, former)
+		reports.append(str(joint_init.name) + "攻占" + str(target.name))
+
+	var total_losses := C.empty_units()
+	var total_loss_sum := 0
+	var part_list: Array = []
+	var weighted_after_morale := 0.0
+	var total_remain_size := 0
+	for i in range(attackers.size()):
+		var al: Dictionary = attackers[i]
+		var snap: Dictionary = start_snapshots[i]
+		var loss: Dictionary = _loss_since(snap.startUnits, al.units)
+		for k in C.UNIT_TYPES:
+			total_losses[k] = int(total_losses[k]) + int(loss.units[k])
+		total_loss_sum += int(loss.total)
+		var rem_sz := maxi(0, int(snap.startSize) - int(loss.total))
+		if rem_sz > 0:
+			weighted_after_morale += float(rem_sz) * float(al.morale)
+			total_remain_size += rem_sz
+		part_list.append({
+			"legionId": snap.legionId,
+			"legionName": snap.legionName,
+			"startSize": snap.startSize,
+			"lossTotal": loss.total,
+			"survived": rem_sz > 0,
+		})
+	report.attacker.losses = total_losses
+	report.attacker.lossTotal = total_loss_sum
+	report.attacker.survived = total_remain_size > 0
+	report.attacker.moraleAfter = roundi(weighted_after_morale / float(total_remain_size)) if total_remain_size > 0 else 0
+	report.attacker.moraleDelta = int(report.attacker.moraleAfter) - int(report.attacker.moraleBefore)
+	report.attacker.participatingLegions = part_list
+	report.attackerWon = report.engagements.all(func(e): return bool(e.won))
+	report.ownerAfter = target.ownerId
+	report.ownerAfterName = _owner_name(s, target.ownerId)
+	report.occupied = report.ownerBefore != report.ownerAfter
+	report.kind = "occupation" if report.defenders.is_empty() else "battle"
+	_append_report(s, report)
+	return {"won": won_all, "summary": "；".join(reports)}
 
 static func _neighbors(tiles):
 	var index = {}

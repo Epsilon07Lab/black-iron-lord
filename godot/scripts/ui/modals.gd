@@ -401,15 +401,22 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 	var att_size := int(attacker.get("startSize", 0))
 	var att_remain := maxi(0, att_size - int(attacker.get("lossTotal", 0)))
 	var att_status := "全军覆没" if (not bool(attacker.get("survived", true)) and att_size > 0) else "余部 %d 人" % att_remain
-	dv.add_child(_battle_detail_block("攻方军团 · %s（%s）" % [
-		str(attacker.get("legionName", "")),
-		str(attacker.get("ownerName", "")),
-	], [
+	var att_lines: Array = [
 		"参战兵力：%d 人" % att_size,
 		"各兵种损失：%s" % BattleReportLore.unit_loss_text(attacker),
 		"士气变化：%s" % BattleReportLore.morale_text(attacker),
 		"战后状态：%s" % att_status,
-	]))
+	]
+	if bool(attacker.get("isJoint", false)) and attacker.get("participatingLegions", []) is Array:
+		for p_var in attacker.get("participatingLegions", []):
+			if p_var is Dictionary:
+				var p: Dictionary = p_var
+				var p_st := "余%d" % maxi(0, int(p.get("startSize", 0)) - int(p.get("lossTotal", 0))) if bool(p.get("survived", true)) else "覆灭"
+				att_lines.append("  · %s：%d人（损%d，%s）" % [str(p.get("legionName", "")), int(p.get("startSize", 0)), int(p.get("lossTotal", 0)), p_st])
+	dv.add_child(_battle_detail_block("攻方军团 · %s（%s）" % [
+		str(attacker.get("legionName", "")),
+		str(attacker.get("ownerName", "")),
+	], att_lines))
 
 	var defenders: Array = report.get("defenders", [])
 	if defenders.is_empty():

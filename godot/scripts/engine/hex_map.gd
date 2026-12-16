@@ -205,6 +205,164 @@ static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String:
 		return "fog"
 	return "unexplored"
 
+static func _build_nav_context(state: Dictionary) -> Dictionary:
+	var hex_by_id := {}
+	for h_var in state.get("hexes", []):
+		if h_var is Dictionary:
+			hex_by_id[str((h_var as Dictionary).get("id", ""))] = h_var
+	var faction_by_id := {}
+	for f_var in state.get("factions", []):
+		if f_var is Dictionary:
+			faction_by_id[str((f_var as Dictionary).get("id", ""))] = f_var
+	var hostile_legion_hexes := {}
+	for l_var in state.get("legions", []):
+		if l_var is Dictionary:
+			var ld: Dictionary = l_var
+			if str(ld.get("ownerId", "")) != "player" and int(ld.get("size", 0)) > 0:
+				hostile_legion_hexes[str(ld.get("hexId", ""))] = true
+	var vision := compute_player_vision(state)
+	return {
+		"hexById": hex_by_id,
+		"factionById": faction_by_id,
+		"hostileHexes": hostile_legion_hexes,
+		"visible": vision.get("visible", {}),
+	}
+
+static func _is_undeclared_faction_hex(hex: Dictionary, faction_by_id: Dictionary) -> bool:
+	var owner_v: Variant = hex.get("ownerId", null)
+	if owner_v == null:
+		return false
+	var owner_s := str(owner_v)
+	if owner_s.is_empty() or owner_s == "player" or owner_s == "raiders":
+		return false
+	if faction_by_id.has(owner_s):
+		var fac: Dictionary = faction_by_id[owner_s]
+		return not bool(fac.get("atWarWithPlayer", false))
+	return false
+
+static func _is_hostile_hex(hex: Dictionary, hostile_hexes: Dictionary) -> bool:
+	var hid := str(hex.get("id", ""))
+	if hostile_hexes.has(hid):
+		return true
+	var owner_v: Variant = hex.get("ownerId", null)
+	if owner_v != null and str(owner_v) != "" and str(owner_v) != "player":
+		return true
+	return int(hex.get("garrisonPower", 0)) > 0
+
+static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array:
+	var start_id := str(legion.get("hexId", ""))
+	if start_id.is_empty() or target_hex_id.is_empty() or start_id == target_hex_id:
+		return []
+	var ctx := _build_nav_context(state)
+	var hex_by_id: Dictionary = ctx.hexById
+	var faction_by_id: Dictionary = ctx.factionById
+	var hostile_hexes: Dictionary = ctx.hostileHexes
+	var visible: Dictionary = ctx.visible
+	if not hex_by_id.has(start_id) or not hex_by_id.has(target_hex_id):
+		return []
+	var target_h: Dictionary = hex_by_id[target_hex_id]
+	var embarked := bool(legion.get("isEmbarked", false))
+	if not embarked and str(target_h.get("terrain", "")) == "ocean":
+		return []
+	if _is_undeclared_faction_hex(target_h, faction_by_id):
+		return []
+
+	var parent := {start_id: ""}
+	var queue: Array = [start_id]
+	var qi := 0
+	var found := false
+	while qi < queue.size():
+		var cur_id := str(queue[qi])
+		qi += 1
+		if cur_id == target_hex_id:
+			found = true
+			break
+		var cur_h: Dictionary = hex_by_id[cur_id]
+		for nb_id_var in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
+			var nb_id := str(nb_id_var)
+			if parent.has(nb_id) or not hex_by_id.has(nb_id):
+				continue
+			var nb: Dictionary = hex_by_id[nb_id]
+			var is_ocean := str(nb.get("terrain", "")) == "ocean"
+			if nb_id == target_hex_id:
+				parent[nb_id] = cur_id
+				found = true
+				break
+			if embarked:
+				if not is_ocean:
+					continue
+			else:
+				if is_ocean:
+					continue
+				if _is_undeclared_faction_hex(nb, faction_by_id):
+					continue
+				if visible.has(nb_id) and _is_hostile_hex(nb, hostile_hexes):
+					continue
+			parent[nb_id] = cur_id
+			queue.append(nb_id)
+		if found:
+			break
+	if not found:
+		return []
+	var path: Array = []
+	var trace := target_hex_id
+	while trace != start_id and not trace.is_empty():
+		path.push_front(trace)
+		trace = str(parent.get(trace, ""))
+	return path
+
+static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Dictionary:
+	var move_ids := {}
+	var attack_ids := {}
+	if legion.is_empty() or int(legion.get("size", 0)) <= 0 or int(legion.get("movesLeft", 0)) <= 0:
+		return {"move": move_ids, "attack": attack_ids}
+	var start_id := str(legion.get("hexId", ""))
+	var max_steps := int(legion.get("movesLeft", 0))
+	var embarked := bool(legion.get("isEmbarked", false))
+	var ctx := _build_nav_context(state)
+	var hex_by_id: Dictionary = ctx.hexById
+	var faction_by_id: Dictionary = ctx.factionById
+	var hostile_hexes: Dictionary = ctx.hostileHexes
+	if not hex_by_id.has(start_id):
+		return {"move": move_ids, "attack": attack_ids}
+
+	var dist_map := {start_id: 0}
+	var queue: Array = [start_id]
+	var qi := 0
+	while qi < queue.size():
+		var cur_id := str(queue[qi])
+		qi += 1
+		var cur_d := int(dist_map[cur_id])
+		if cur_d >= max_steps:
+			continue
+		var cur_h: Dictionary = hex_by_id[cur_id]
+		var cur_is_land := str(cur_h.get("terrain", "")) != "ocean"
+		if embarked and cur_id != start_id and cur_is_land:
+			continue
+		for nb_id_var in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
+			var nb_id := str(nb_id_var)
+			if dist_map.has(nb_id) or not hex_by_id.has(nb_id):
+				continue
+			var nb: Dictionary = hex_by_id[nb_id]
+			var nb_ocean := str(nb.get("terrain", "")) == "ocean"
+			if nb_ocean:
+				if not embarked:
+					continue
+				dist_map[nb_id] = cur_d + 1
+				move_ids[nb_id] = cur_d + 1
+				queue.append(nb_id)
+			else:
+				if _is_undeclared_faction_hex(nb, faction_by_id):
+					continue
+				dist_map[nb_id] = cur_d + 1
+				if _is_hostile_hex(nb, hostile_hexes):
+					attack_ids[nb_id] = cur_d + 1
+				else:
+					move_ids[nb_id] = cur_d + 1
+					if not embarked:
+						queue.append(nb_id)
+	return {"move": move_ids, "attack": attack_ids}
+
 static func is_coastal_hex(hex: Dictionary, hexes_or_index) -> bool:
 	if hex.is_empty() or str(hex.get("terrain", "ocean")) == "ocean":
 		return false

@@ -237,6 +237,8 @@ static func modifier_lines(engagement: Dictionary) -> Array:
 				out.append("地块守备：守方防御 +%s" % _fmt_num(value))
 			"arcaneWard":
 				out.append("秘法审判：守军获得法抗护盾 ×%s" % _fmt_num(value))
+			"flankBonus":
+				out.append("多向夹击（%d 路合围）：攻方有效攻击 +%d%%" % [int(m.get("dirs", 2)), int(round(float(value)))])
 			"amphibious":
 				out.append("抢滩登陆：跨海强攻海岸，攻方有效攻击 -%d%%" % int(round(float(value))))
 			"ambush":

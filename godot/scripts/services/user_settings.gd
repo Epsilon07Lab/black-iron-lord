@@ -149,10 +149,12 @@ static func apply_display_settings(window: Window, settings: Dictionary) -> void
 			var screen_idx := DisplayServer.window_get_current_screen(window.get_window_id())
 			var usable := DisplayServer.screen_get_usable_rect(screen_idx)
 			if usable.size.x > 0 and usable.size.y > 0:
+				window.min_size = Vector2i(mini(980, usable.size.x), mini(620, usable.size.y))
 				target.x = mini(target.x, usable.size.x)
 				target.y = mini(target.y, usable.size.y)
 				window.size = target
 				var pos := usable.position + (usable.size - target) / 2
 				window.position = Vector2i(maxi(usable.position.x, pos.x), maxi(usable.position.y, pos.y))
 			else:
+				window.min_size = Vector2i(980, 620)
 				window.size = target

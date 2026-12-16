@@ -8,6 +8,7 @@ const M = preload("military.gd")
 const F = preload("factions.gd")
 const Events = preload("../content/events_data.gd")
 const History = preload("../content/chronicle_templates.gd")
+const Interactions = preload("../content/character_interactions.gd")
 
 static func _name(value,default_name):
 	var label = value.strip_edges()
@@ -879,7 +880,291 @@ static func _act(s,a):
 				return "增发%s %d%% 股份（得 %d 金）" % [str(co.name), pct, gain]
 			return _error("交易方式无效")
 		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
+		"CHARACTER_INTERACT": return _character_interact(s,a)
 	return _error("未知指令")
+
+
+static func _character_interact(s: Dictionary, a: Dictionary):
+	var cid := str(a.get("characterId", ""))
+	var kind := str(a.get("kind", ""))
+	var ch := C.lookup(s.roster, cid)
+	if ch.is_empty():
+		return _error("该人物不在领地名册中")
+	var turn := int(s.get("turn", 1))
+	var cur_aff := Interactions.get_affinity(ch)
+
+	match kind:
+		"talk":
+			if int(ch.get("lastTalkTurn", 0)) >= turn:
+				return _error("本月已与%s叙话，下月再约" % str(ch.get("name", "")))
+			var t_cnt := int(ch.get("talkCount", 0))
+			var reply := Interactions.build_talk_reply(ch, s, t_cnt)
+			ch["lastTalkTurn"] = turn
+			ch["talkCount"] = t_cnt + 1
+			ch["affinity"] = clampi(cur_aff + 4, 0, 100)
+			ch["lastDialogue"] = reply
+			return "与%s内庭叙话（信赖 +4）" % str(ch.get("name", ""))
+		"gift":
+			if int(ch.get("lastGiftTurn", 0)) >= turn:
+				return _error("本月已向%s赠礼" % str(ch.get("name", "")))
+			var gid := str(a.get("giftId", ""))
+			var g_opt := {}
+			for item_v in Interactions.get_gift_options(ch):
+				if item_v is Dictionary and str((item_v as Dictionary).get("id", "")) == gid:
+					g_opt = item_v as Dictionary
+					break
+			if g_opt.is_empty():
+				return _error("无效的赠礼选项")
+			if not _pay(s, g_opt.get("cost", {})):
+				return _error("府库物资不足，无法赠礼")
+			var gain := int(g_opt.get("affinityGain", 8))
+			ch["lastGiftTurn"] = turn
+			ch["affinity"] = clampi(cur_aff + gain, 0, 100)
+			ch["lastDialogue"] = str(g_opt.get("reply", ""))
+			return "赠予%s「%s」（信赖 +%d）" % [str(ch.get("name", "")), str(g_opt.get("label", "")), gain]
+		"heal":
+			var inj := int(ch.get("injuredMonthsLeft", 0))
+			if inj <= 0:
+				return _error("%s当前并未负伤" % str(ch.get("name", "")))
+			if not _pay(s, Interactions.GIFT_HEAL_COST):
+				return _error("需 4 捆草药与 15 金方可调治")
+			var next_inj := maxi(0, inj - 2)
+			ch["injuredMonthsLeft"] = next_inj
+			ch["affinity"] = clampi(cur_aff + 5, 0, 100)
+			ch["lastDialogue"] = "「多谢领主赐药调理，%s！」" % ("伤势已大为好转，即刻便可复职" if next_inj == 0 else "尚需静养 %d 月" % next_inj)
+			return "赐药调治%s（伤期 %d→%d 月）" % [str(ch.get("name", "")), inj, next_inj]
+		"dismiss":
+			s.roster.erase(ch)
+			for l in s.legions:
+				if str(l.get("commanderId", "")) == cid:
+					l["commanderId"] = null
+			for d in s.districts:
+				if str(d.get("governorId", "")) == cid:
+					d["governorId"] = null
+			s.empire.governors = s.empire.governors.filter(func(g): return str(g.get("characterId", "")) != cid)
+			return "礼送%s离任" % str(ch.get("name", ""))
+		"mission":
+			var mid := str(a.get("missionId", ""))
+			var m_opt := {}
+			for item_v in Interactions.get_mission_options(ch, s):
+				if item_v is Dictionary and str((item_v as Dictionary).get("id", "")) == mid:
+					m_opt = item_v as Dictionary
+					break
+			if m_opt.is_empty():
+				return _error("该差事当前不可执行")
+			if int(ch.get("injuredMonthsLeft", 0)) > 0 and mid != "egg_yusang_recharge":
+				return _error("%s负伤在身，暂无法领命行事" % str(ch.get("name", "")))
+			var cd_until := int(ch.get("missionCooldownUntil", 0))
+			var cd_len := int(m_opt.get("cooldownMonths", 0))
+			if cd_len > 0 and cd_until > turn:
+				return _error("该差事尚需冷却 %d 月" % (cd_until - turn))
+			if m_opt.has("requiresMinAffinity") and cur_aff < int(m_opt["requiresMinAffinity"]):
+				return _error("需信赖达到 %d 方可触发" % int(m_opt["requiresMinAffinity"]))
+			if bool(m_opt.has("requiresDragonOrAffinity")):
+				var seen_d: Array = s.get("seenEventIds", [])
+				var met_dragon := seen_d.has("flag:chain_dragon_covenant") or seen_d.has("flag:chain_dragon_iron") or seen_d.has("flag:chain_dragon_truth")
+				if not met_dragon and cur_aff < int(m_opt["requiresDragonOrAffinity"]):
+					return _error("需先经历利维希德龙使事件，或信赖达到 %d" % int(m_opt["requiresDragonOrAffinity"]))
+			if bool(m_opt.has("requiresFoxOrAffinity")):
+				var fp := Interactions.get_fox_compendium_progress(s)
+				if not bool(fp["ready"]) and cur_aff < int(m_opt["requiresFoxOrAffinity"]):
+					return _error("需《北陆雪狐图鉴》满 9 页，或信赖达到 %d" % int(m_opt["requiresFoxOrAffinity"]))
+			if not _pay(s, m_opt.get("cost", {})):
+				return _error("执行该差事所需资源不足")
+			if cd_len > 0:
+				ch["missionCooldownUntil"] = turn + cd_len
+			var one_flag := str(m_opt.get("oneShotFlag", ""))
+			if not one_flag.is_empty() and not s.seenEventIds.has(one_flag):
+				s.seenEventIds.append(one_flag)
+
+			var reply := ""
+			var summary := ""
+			var aff_gain := 6
+			match mid:
+				"role_steward_audit":
+					var g_gain := 25 + int(ch.get("stewardship", 5)) * 3
+					_apply_delta(s, { "gold": g_gain })
+					if cur_aff >= Interactions.HEART_BOND_MIN:
+						s.population.order = clampi(int(s.population.order) + 2, 0, 100)
+					reply = "「各区块账簿已逐笔复核完毕，追回并节余 %d 金。」" % g_gain
+					summary = "%s核查府库账目，增收 %d 金" % [str(ch.get("name", "")), g_gain]
+				"role_general_drill":
+					for l in _armies(s):
+						l.morale = clampi(int(l.morale) + 10, 0, 100)
+						l.organization = 100
+					reply = "「全军校场阅兵操练毕！士气大振，组织度已整备至十成。」"
+					summary = "%s督军操练，全军士气 +10、组织度回满" % str(ch.get("name", ""))
+				"role_engineer_rush":
+					var rushed := _rush_buildings_by_one_month(s)
+					if rushed > 0:
+						reply = "「已亲赴工坊督造，全领 %d 处工程工期提前一月！」" % rushed
+						summary = "%s工坊督造，%d 处工程工期 -1 月" % [str(ch.get("name", "")), rushed]
+					else:
+						_apply_delta(s, { "tools": 3, "weapons": 3 })
+						reply = "「领地眼下暂无在建工程，便顺手带领匠师多锻了 3 套工具与 3 批兵器。」"
+						summary = "%s督造产出工具 +3、武器 +3" % str(ch.get("name", ""))
+				"role_merchant_intel":
+					var mg := 30 + int(ch.get("diplomacy", 5)) * 2
+					_apply_delta(s, { "gold": mg })
+					var tip := _merchant_market_tip(s)
+					reply = "「顺着水路跑了一趟短线套利，净赚 %d 金。另打探得行情：%s」" % [mg, tip]
+					summary = "%s商路套利 +%d 金并带回行情密报" % [str(ch.get("name", "")), mg]
+				"role_priest_care":
+					s.population.order = clampi(int(s.population.order) + 4, 0, 100)
+					for mem in s.roster:
+						if int(mem.get("injuredMonthsLeft", 0)) > 0:
+							mem["injuredMonthsLeft"] = maxi(0, int(mem["injuredMonthsLeft"]) - 1)
+					reply = "「祈福与煎药均已行遍街巷，领民安心，伤者痛楚亦已舒缓。」"
+					summary = "%s祈福抚恤，治安 +4 且伤员恢复加速" % str(ch.get("name", ""))
+				"egg_apxia_lantern":
+					s.population.order = clampi(int(s.population.order) + 4, 0, 100)
+					s.reputation = clampi(int(s.reputation) + 2, -100, 100)
+					for l in _armies(s):
+						l.morale = clampi(int(l.morale) + 6, 0, 100)
+					reply = "阿普希娅提着初火灯盏走过夜街与营帐，笑语温柔：「今晚的风很暖，大家都安安心心睡个好觉吧！」"
+					summary = "阿普希娅星火巡街：治安 +4、全军士气 +6、声望 +2"
+				"egg_apxia_letter":
+					_apply_delta(s, { "relics": 1, "gold": 40 })
+					s.reputation = clampi(int(s.reputation) + 5, -100, 100)
+					aff_gain = 10
+					reply = "铜板背面浮现出 APXS 留下的星火铭文：「愿灯影常伴吾女与执笔之人。」阿普希娅眼眶微红，随后露出灿烂笑容。"
+					summary = "展读初火家书：遗物 +1、金 +40、声望 +5，初火灯影治安永久 +1"
+				"egg_aleketr_diplomacy":
+					var touched := 0
+					for f in s.factions:
+						if bool(f.get("alive", false)) and not bool(f.get("atWarWithPlayer", false)):
+							f["opinion"] = clampi(int(f.get("opinion", 0)) + 5, -100, 100)
+							touched += 1
+					s.reputation = clampi(int(s.reputation) + 3, -100, 100)
+					reply = "Aleketr 挥毫写就七国风雅国书，连白银灰约旧典都引得滴水不漏：「共 %d 国君主回函致意，声望稳稳上涨！」" % touched
+					summary = "Aleketr 润笔外交礼书：%d 国好感 +5、声望 +3" % touched
+				"egg_aleketr_notes":
+					_apply_delta(s, { "magicMaterials": 6, "gems": 2 })
+					s.reputation = clampi(int(s.reputation) + 8, -100, 100)
+					aff_gain = 10
+					reply = "七十页《利维希德龙鳞与风物详考》终于线装成册！各地学者争相传抄，附带赠来魔材与晶石作为润资。"
+					summary = "Aleketr 装订观龙手札：魔材 +6、宝石 +2、声望 +8"
+				"egg_yusang_recharge":
+					ch["yusangOverloadUntil"] = 0
+					ch["yusangLastRushTurn"] = -99
+					aff_gain = 8
+					reply = "三尊使魔吸足魔能齐齐发出清脆嗡鸣，御桑揉了揉眼睛：「满血复活！Antigravity、Claude、Codex 随时待命。」"
+					summary = "为御桑天陌上三尊使魔续费魔能，解除过载休眠"
+				"egg_yusang_antigravity", "egg_yusang_claude", "egg_yusang_codex":
+					var last_rush := int(ch.get("yusangLastRushTurn", -99))
+					var overloaded_now := (turn - last_rush) <= 3
+					ch["yusangLastRushTurn"] = turn
+					if overloaded_now:
+						ch["yusangOverloadUntil"] = turn + 2
+					var overload_note := "\n（⚠ 连续催工触发 Rate Limit：三尊使魔魔能过载休眠 1 月！）" if overloaded_now else ""
+					if mid == "egg_yusang_antigravity":
+						var cnt := _rush_buildings_by_one_month(s)
+						reply = "Antigravity 黄铜球仪高速旋动，重构了全领施工排期（%d 处工程工期 -1 月）。%s" % [cnt, overload_note]
+						summary = "御桑指派 Antigravity 统筹排期：%d 处工程工期 -1 月" % cnt
+					elif mid == "egg_yusang_claude":
+						s.population.order = clampi(int(s.population.order) + 4, 0, 100)
+						s.reputation = clampi(int(s.reputation) + 4, -100, 100)
+						reply = "Claude 银羽笔偶一夜起草十二道安民告示，文风温润得体，领民与使节交口称赞。%s" % overload_note
+						summary = "御桑指派 Claude 精修公文：治安 +4、声望 +4"
+					else:
+						_apply_delta(s, { "tools": 4, "weapons": 4, "metal": 4 })
+						reply = "Codex 齿轮铁匣把炉膛底层铭文重写了一遍，废渣率骤降，当夜多出工具、兵器与精铁各 4 份！%s" % overload_note
+						summary = "御桑指派 Codex 重构铭文：工具 +4、武器 +4、金属 +4"
+				"egg_sue_fox_scout":
+					var revealed := _reveal_frontier_fog(s, 6)
+					_apply_delta(s, { "herbs": 4 })
+					var raid_txt := ""
+					if s.raidWarnings.size() > 0:
+						var w: Dictionary = s.raidWarnings[0]
+						var old_str := int(w.get("strength", 35))
+						var new_str := maxi(10, roundi(float(old_str) * 0.75))
+						w["strength"] = new_str
+						raid_txt = "；白狐还潜入游匪营地咬断粮袋，使其兵力 %d→%d" % [old_str, new_str]
+					reply = "三只雪狐叼着草药从林雾里钻回来，顺道替你摸清了 %d 处未知地貌%s。" % [revealed, raid_txt]
+					summary = "suethekitten 雪狐探雾：点亮 %d 格迷雾、草药 +4%s" % [revealed, raid_txt]
+				"egg_sue_nine_tails":
+					_apply_delta(s, { "relics": 1, "herbs": 10, "wood": 30 })
+					s.reputation = clampi(int(s.reputation) + 6, -100, 100)
+					aff_gain = 10
+					reply = "《北陆雪狐图鉴》最后一页落笔之时，林梢真的掠过九道如雪银尾，山林留下一件古艾格斯遗物与满筐草木。"
+					summary = "suethekitten 合卷《雪狐图鉴》：遗物 +1、草药 +10、木 +30、声望 +6"
+				"bond_split_ring":
+					_apply_delta(s, { "relics": 1 })
+					s.reputation = clampi(int(s.reputation) + 8, -100, 100)
+					for l in _armies(s):
+						l.morale = clampi(int(l.morale) + 10, 0, 100)
+					for mem in s.roster:
+						if str(mem.get("id", "")) in ["tavern_general_orlando", "evt_char_cedric_greyrose"]:
+							mem["affinity"] = clampi(Interactions.get_affinity(mem) + 10, 0, 100)
+					aff_gain = 0
+					reply = "奥兰多与塞德里克将两半圣加兰契约戒并置烛下，断口严丝合缝，旧帝国军阵徽记重现清辉！"
+					summary = "奥兰多与塞德里克合验半枚裂戒：遗物 +1、声望 +8、全军士气 +10"
+			ch["affinity"] = clampi(cur_aff + aff_gain, 0, 100)
+			if not reply.is_empty():
+				ch["lastDialogue"] = reply
+			return summary
+	return _error("无效的人物互动指令")
+
+
+static func _rush_buildings_by_one_month(s: Dictionary) -> int:
+	var rushed := 0
+	for d in s.districts:
+		if C.lookup(s.hexes, d.hexId).get("ownerId") != "player":
+			continue
+		for b in d.buildings:
+			if int(b.get("monthsLeft", 0)) <= 0:
+				continue
+			b.monthsLeft = maxi(0, int(b.monthsLeft) - 1)
+			rushed += 1
+			if b.monthsLeft == 0:
+				b.activeLevel = b.level
+	return rushed
+
+
+static func _merchant_market_tip(s: Dictionary) -> String:
+	var market: Dictionary = s.get("market", {}) if s.get("market", {}) is Dictionary else {}
+	var low_k := ""
+	var low_v := 999
+	var high_k := ""
+	var high_v := -1
+	for k in C.TRADABLE_RESOURCES:
+		var v := int(market.get(k, 100))
+		if v < low_v:
+			low_v = v
+			low_k = str(k)
+		if v > high_v:
+			high_v = v
+			high_k = str(k)
+	var names := { "food": "粮食", "wood": "木材", "stone": "石料", "metal": "金属", "gems": "宝石", "magicMaterials": "魔材", "herbs": "草药", "tools": "工具", "weapons": "武器" }
+	return "当前 %s 偏低（%d%%）宜买入，%s 偏高（%d%%）可逢高出货。" % [str(names.get(low_k, low_k)), low_v, str(names.get(high_k, high_k)), high_v]
+
+
+static func _reveal_frontier_fog(s: Dictionary, limit: int) -> int:
+	var tiles := {}
+	var frontier := []
+	for h in s.hexes:
+		tiles[h.id] = h
+		if h.get("ownerId") == "player":
+			frontier.append(h)
+	var revealed := 0
+	for base_h in frontier:
+		for n_id in H.get_neighbor_ids(int(base_h.q), int(base_h.r)):
+			var nh: Dictionary = tiles.get(n_id, {})
+			if nh.is_empty():
+				continue
+			if not bool(nh.get("explored", false)):
+				nh["explored"] = true
+				revealed += 1
+				if revealed >= limit:
+					return revealed
+			for nn_id in H.get_neighbor_ids(int(nh.q), int(nh.r)):
+				var nnh: Dictionary = tiles.get(nn_id, {})
+				if not nnh.is_empty() and not bool(nnh.get("explored", false)):
+					nnh["explored"] = true
+					revealed += 1
+					if revealed >= limit:
+						return revealed
+	return revealed
 
 static func _finish(s,kind):
 	var text = History.build_ending_epilogue(s,kind)

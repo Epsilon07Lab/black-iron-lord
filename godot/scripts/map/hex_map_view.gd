@@ -100,7 +100,7 @@ class HexCanvas extends Control:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		size_flags_vertical = Control.SIZE_EXPAND_FILL
-		custom_minimum_size = Vector2(420, 320)
+		custom_minimum_size = Vector2(280, 240)
 		_tex_terrain = _safe_load_tex("res://assets/textures/terrain_grain.png")
 		_tex_parchment = _safe_load_tex("res://assets/textures/parchment_grain.png")
 		_tex_fog = _safe_load_tex("res://assets/textures/fog_cloud.png")
@@ -933,8 +933,9 @@ func _build_ui() -> void:
 	toolbar_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 10, 6))
 	root.add_child(toolbar_panel)
 
-	var tb := HBoxContainer.new()
-	tb.add_theme_constant_override("separation", 6)
+	var tb := HFlowContainer.new()
+	tb.add_theme_constant_override("h_separation", 6)
+	tb.add_theme_constant_override("v_separation", 4)
 	toolbar_panel.add_child(tb)
 
 	_btn_regional = Button.new()
@@ -1022,7 +1023,7 @@ func _build_ui() -> void:
 
 	# 右侧地块详情与指令栏
 	var drawer_panel := PanelContainer.new()
-	drawer_panel.custom_minimum_size = Vector2(276, 0)
+	drawer_panel.custom_minimum_size = Vector2(236, 0)
 	drawer_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	drawer_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 1, 10, 8))
 	work.add_child(drawer_panel)
@@ -1030,7 +1031,7 @@ func _build_ui() -> void:
 	var drawer_scroll := ScrollContainer.new()
 	drawer_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	drawer_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	drawer_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	drawer_panel.add_child(drawer_scroll)
 
 	_drawer_body = VBoxContainer.new()

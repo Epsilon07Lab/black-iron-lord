@@ -114,7 +114,10 @@ static func get_total_army_size(state: Dictionary, owner_id: String = "player") 
 
 static func leadership(army,state):
 	var person = C.lookup(state.roster,army.commanderId)
-	return 1.0 + person.command*0.035 if person and not person.injuredMonthsLeft else 1.0
+	if not person or person.injuredMonthsLeft:
+		return 1.0
+	var aff_bonus := 0.05 if int(person.get("affinity", 50)) >= 70 else 0.0
+	return 1.0 + person.command*0.035 + aff_bonus
 
 static func recalculate_legion(legion: Dictionary, state: Dictionary) -> Dictionary:
 	return stats(legion,state,state.get("previewLedger",{}).get("consumption",{}).get("herbs",0)>0)

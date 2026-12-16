@@ -11,6 +11,7 @@ const Lore = preload("res://scripts/content/world_lore.gd")
 const History = preload("res://scripts/content/chronicle_templates.gd")
 const L = preload("res://scripts/content/battle_report_lore.gd")
 const P = preload("res://scripts/engine/action_preview.gd")
+const Interactions = preload("res://scripts/content/character_interactions.gd")
 const AiService = preload("res://scripts/services/ai_chronicler.gd")
 var checks = 0
 var failures = 0
@@ -18,7 +19,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -1428,6 +1429,108 @@ func _ai_key_security():
 	return true
 
 
+func _character_interactions():
+	var s = _rich()
+	_active(s, "tavern")
+	var cand_id := str(s.tavernCandidates[0].id)
+	s = _run(s, {"type": "HIRE_CHARACTER", "characterId": cand_id})
+
+	# 1. 闲谈与同回合重复拦截
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": cand_id, "kind": "talk"})
+	var officer = C.lookup(s.roster, cand_id)
+	_check(Interactions.get_affinity(officer) == 54 and not str(officer.get("lastDialogue", "")).is_empty(), "talk raises affinity +4 and writes lastDialogue")
+	_fail(s, {"type": "CHARACTER_INTERACT", "characterId": cand_id, "kind": "talk"})
+
+	# 2. 赠礼（含偏好）
+	var gifts := Interactions.get_gift_options(officer)
+	_check(gifts.size() >= 2, "role gifts available")
+	var fav_gift: Dictionary = gifts[1]
+	var gold_before := int(s.resources.gold)
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": cand_id, "kind": "gift", "giftId": str(fav_gift.id)})
+	officer = C.lookup(s.roster, cand_id)
+	_check(Interactions.get_affinity(officer) == 54 + int(fav_gift.affinityGain), "gift adds affinity")
+	_check(int(s.resources.gold) == gold_before - int((fav_gift.cost as Dictionary).get("gold", 0)), "gift spends gold")
+	_fail(s, {"type": "CHARACTER_INTERACT", "characterId": cand_id, "kind": "gift", "giftId": str(fav_gift.id)})
+
+	# 3. 通用职业差事 + 冷却拦截
+	var missions := Interactions.get_mission_options(officer, s)
+	_check(missions.size() >= 1, "role mission available")
+	var m0: Dictionary = missions[0]
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": cand_id, "kind": "mission", "missionId": str(m0.id)})
+	_fail(s, {"type": "CHARACTER_INTERACT", "characterId": cand_id, "kind": "mission", "missionId": str(m0.id)})
+
+	# 4. 负伤疗伤与心腹加成
+	officer = C.lookup(s.roster, cand_id)
+	officer["injuredMonthsLeft"] = 3
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": cand_id, "kind": "heal"})
+	_check(int(C.lookup(s.roster, cand_id).injuredMonthsLeft) == 1, "heal reduces injury by 2 months")
+	C.lookup(s.roster, cand_id)["injuredMonthsLeft"] = 0
+	C.lookup(s.roster, cand_id)["affinity"] = 75
+	s = _run(s, {"type": "ASSIGN_COMMANDER", "legionId": s.legions[0].id, "characterId": cand_id})
+	var lead_mult: float = M.leadership(s.legions[0], s)
+	_check(absf(lead_mult - (1.0 + float(C.lookup(s.roster, cand_id).command) * 0.035 + 0.05)) < 0.001, "heart bond commander +5% leadership")
+
+	# 5. 4 位彩蛋人物入队与专属互动
+	var egg_ids := ["egg_char_apxia", "egg_char_aleketr", "egg_char_yusang", "egg_char_suethekitten"]
+	var egg_roles := ["steward", "general", "engineer", "general"]
+	for i in range(egg_ids.size()):
+		s.roster.append({
+			"id": egg_ids[i], "name": egg_ids[i], "title": "彩蛋", "race": "human", "role": egg_roles[i],
+			"command": 9, "stewardship": 10, "diplomacy": 10, "upkeepGold": 8, "hireCostGold": 110,
+			"injuredMonthsLeft": 0, "bio": "bio", "trait": "trait",
+		})
+	# 阿普希娅巡街 + 家书
+	var ord_before := int(s.population.order)
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_apxia", "kind": "mission", "missionId": "egg_apxia_lantern"})
+	_check(int(s.population.order) == mini(100, ord_before + 4), "apxia lantern raises order")
+	C.lookup(s.roster, "egg_char_apxia")["affinity"] = 85
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_apxia", "kind": "mission", "missionId": "egg_apxia_letter"})
+	_check(s.seenEventIds.has("flag:apxia_blessing"), "apxia letter sets blessing flag")
+	# Aleketr 润笔 + 手札
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_aleketr", "kind": "mission", "missionId": "egg_aleketr_diplomacy"})
+	C.lookup(s.roster, "egg_char_aleketr")["affinity"] = 90
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_aleketr", "kind": "mission", "missionId": "egg_aleketr_notes"})
+	_check(s.seenEventIds.has("flag:aleketr_dragon_notes"), "aleketr dragon notes milestone")
+	# 御桑连催过载 + 续费
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_yusang", "kind": "mission", "missionId": "egg_yusang_claude"})
+	s = _month(s)
+	s = _month(s)
+	s.pendingEvent = null
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_yusang", "kind": "mission", "missionId": "egg_yusang_codex"})
+	_check(bool(Interactions.get_yusang_status(C.lookup(s.roster, "egg_char_yusang"), s)["overloaded"]), "yusang overload triggers on rapid rush")
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_yusang", "kind": "mission", "missionId": "egg_yusang_recharge"})
+	_check(not bool(Interactions.get_yusang_status(C.lookup(s.roster, "egg_char_yusang"), s)["overloaded"]), "yusang recharge clears overload")
+	# suethekitten 雪狐探雾 + 削弱游匪
+	s.raidWarnings.append({"id": "w1", "targetHexId": s.hexes[0].id, "spawnHexId": s.hexes[1].id, "turnsLeft": 1, "name": "游匪", "strength": 40, "reason": "test"})
+	var explored_before := 0
+	for h in s.hexes:
+		if bool(h.get("explored", false)):
+			explored_before += 1
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_suethekitten", "kind": "mission", "missionId": "egg_sue_fox_scout"})
+	var explored_after := 0
+	for h in s.hexes:
+		if bool(h.get("explored", false)):
+			explored_after += 1
+	_check(explored_after >= explored_before and int(s.raidWarnings[0].strength) == 30, "suethekitten fox scout explores fog and weakens raid")
+
+	# 6. 奥兰多 + 塞德里克裂戒羁绊
+	for eid in ["tavern_general_orlando", "evt_char_cedric_greyrose"]:
+		s.roster.append({
+			"id": eid, "name": eid, "title": "裂戒", "race": "human", "role": "general",
+			"command": 10, "stewardship": 5, "diplomacy": 7, "upkeepGold": 16, "hireCostGold": 190,
+			"injuredMonthsLeft": 0, "bio": "bio", "trait": "trait", "affinity": 75,
+		})
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "tavern_general_orlando", "kind": "mission", "missionId": "bond_split_ring"})
+	_check(s.seenEventIds.has("flag:bond_split_ring_united"), "split ring bond milestone")
+
+	# 7. 礼送离任清理将领与总督引用 + 存档往返
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": cand_id, "kind": "dismiss"})
+	_check(C.lookup(s.roster, cand_id).is_empty() and s.legions[0].commanderId == null, "dismiss removes officer and clears commander")
+	var rt = T.deserialize_game_state(T.serialize_game_state(s))
+	_check(rt is Dictionary and rt == s, "character interact save roundtrip")
+	return true
+
+
 func _saves():
 	var s = _game()
 	var raw = T.serialize_game_state(s)
@@ -1461,4 +1564,4 @@ func _saves():
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
 	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
 	_check(leg_loaded is Dictionary and leg_loaded.companies == [],"legacy save missing companies")
-	return actions.size()==32
+	return actions.size()==33

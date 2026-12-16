@@ -54,6 +54,7 @@ const IMPERIAL_PRIVILEGES_PREVIEW: Array = [
 var _state: Dictionary = {}
 var _empire_name_draft: String = ""
 var _empire_name_inited: bool = false
+var _is_narrow: bool = false
 var _content: VBoxContainer
 
 
@@ -66,13 +67,22 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(scroll)
 
 	_content = VBoxContainer.new()
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_constant_override("separation", 10)
 	scroll.add_child(_content)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and is_node_ready():
+		var next_narrow := size.x > 0.0 and size.x < 720.0
+		if next_narrow != _is_narrow:
+			_is_narrow = next_narrow
+			if not _state.is_empty():
+				_rebuild()
 
 
 func update_view(state: Dictionary) -> void:
@@ -123,8 +133,9 @@ func _rebuild() -> void:
 
 	# 5 阶段步进卡片
 	var stepper := GridContainer.new()
-	stepper.columns = 5
+	stepper.columns = 3 if _is_narrow else 5
 	stepper.add_theme_constant_override("h_separation", 6)
+	stepper.add_theme_constant_override("v_separation", 6)
 	for i in range(stage_order.size()):
 		var sid := str(stage_order[i])
 		var slore: Dictionary = WorldLore.STAGE_LORE.get(sid, {})
@@ -166,7 +177,9 @@ func _rebuild() -> void:
 
 	if not next_stage.is_empty():
 		var next_lore: Dictionary = WorldLore.STAGE_LORE.get(next_stage, {})
-		var req_head := HBoxContainer.new()
+		var req_head := HFlowContainer.new()
+		req_head.add_theme_constant_override("h_separation", 6)
+		req_head.add_theme_constant_override("v_separation", 4)
 		var rlbl := IronTheme.make_label("晋升下一阶段「%s」达标条件：" % str(next_lore.get("title", next_stage)), 12, IronTheme.INK_PRIMARY, true)
 		rlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		req_head.add_child(rlbl)
@@ -175,7 +188,7 @@ func _rebuild() -> void:
 		stage_body.add_child(req_head)
 
 		var chk_grid := GridContainer.new()
-		chk_grid.columns = 2
+		chk_grid.columns = 1 if _is_narrow else 2
 		chk_grid.add_theme_constant_override("h_separation", 8)
 		chk_grid.add_theme_constant_override("v_separation", 6)
 		for chk in checks:
@@ -348,7 +361,7 @@ func _rebuild() -> void:
 		emp_body.add_child(dec_head)
 
 		var dec_grid := GridContainer.new()
-		dec_grid.columns = 3
+		dec_grid.columns = 2 if _is_narrow else 3
 		dec_grid.add_theme_constant_override("h_separation", 8)
 		dec_grid.add_theme_constant_override("v_separation", 8)
 		for did in DECREE_ORDER:
@@ -457,11 +470,14 @@ func _build_governor_table(is_emperor: bool) -> VBoxContainer:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var nlbl := IronTheme.make_label(str(d.get("name", "")), 12, IronTheme.INK_PRIMARY, true)
-		nlbl.custom_minimum_size = Vector2(120, 0)
+		nlbl.custom_minimum_size = Vector2(96, 0)
+		nlbl.clip_text = true
+		nlbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row.add_child(nlbl)
 
 		var gov_opt := OptionButton.new()
 		gov_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gov_opt.clip_text = true
 		gov_opt.add_item("皇帝直辖（无总督）" if is_emperor else "领主直辖（无总督）", 0)
 		var char_ids: Array[String] = [""]
 		var sel_g := 0
@@ -531,8 +547,9 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	vb.add_theme_constant_override("separation", 5)
 	card.add_child(vb)
 
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 6)
+	var top := HFlowContainer.new()
+	top.add_theme_constant_override("h_separation", 6)
+	top.add_theme_constant_override("v_separation", 4)
 
 	var swatch := Panel.new()
 	swatch.custom_minimum_size = Vector2(12, 12)

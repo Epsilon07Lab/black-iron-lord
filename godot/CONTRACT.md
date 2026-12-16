@@ -54,6 +54,9 @@
 ### 2.4 `res://scripts/content/battle_report_lore.gd` -> `class_name BattleReportLore extends RefCounted`
 - 情报官军情与单场战报的确定性文案函数：`summary_line`, `outcome_badge`, `outcome_title`, `attacker_loss_line`, `defender_loss_lines`, `ownership_line`, `unit_loss_text`, `morale_text`, `modifier_lines`, `engagement_power_line`, `engagement_heading` — 只格式化 `battleReports` 快照中的事实，不虚构败因。
 
+### 2.5 `res://scripts/content/character_interactions.gd` -> `class_name CharacterInteractions extends RefCounted`
+- 招募人物纯文字互动配置与确定性对白生成：`get_affinity`, `get_bond_info`, `is_easter_egg`, `get_officer_assignment`, `get_fox_compendium_progress`, `get_yusang_status`, `build_greeting`, `build_talk_reply`, `get_gift_options`, `get_mission_options`。
+
 ---
 
 ## 3. 引擎模块接口（`godot/scripts/engine/`）
@@ -121,7 +124,7 @@
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 32 种 `PlayerAction`（含 `MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 33 种 `PlayerAction`（含 `MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`、`CHARACTER_INTERACT`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全；旧档军团缺失 `organization` / `forcedMarch` / `isEmbarked` / `marchTargetHexId` 时自动补默认值 `100` / `false` / `false` / `null`），非法返回 `null`

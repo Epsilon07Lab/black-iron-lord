@@ -25,6 +25,7 @@ var _polishing_ids: Dictionary = {}
 var _title_screen: TitleScreen
 var _desk_root: VBoxContainer
 var _top_bar: TopBar
+var _nav_rail: PanelContainer
 var _nav_buttons_box: VBoxContainer
 var _nav_summary_box: VBoxContainer
 var _nav_advice_box: VBoxContainer
@@ -33,6 +34,8 @@ var _territory_panel: TerritoryPanel
 var _exchange_panel: ExchangePanel
 var _military_panel: MilitaryPanel
 var _empire_panel: EmpirePanel
+var _right_rail: VBoxContainer
+var _right_rail_user_pref: int = 0
 var _intel_panel: IntelligencePanel
 var _chronicle_panel: ChroniclePanel
 var _modals: GameModals
@@ -63,6 +66,7 @@ func _ready() -> void:
 
 	_apply_active_mod_overrides()
 	_build_root_layout()
+	_apply_responsive_layout()
 	_modals.set_mod_apply_summary(_active_mod_summary)
 	_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_refresh_saves()
@@ -100,6 +104,7 @@ func _build_root_layout() -> void:
 	_top_bar.end_month_requested.connect(_on_end_month_requested)
 	_top_bar.open_settings_requested.connect(func() -> void: _open_settings("saves"))
 	_top_bar.tutorial_requested.connect(_on_toggle_tutorial)
+	_top_bar.toggle_right_rail_requested.connect(_on_toggle_right_rail)
 	_desk_root.add_child(_top_bar)
 
 	var desk_body := HBoxContainer.new()
@@ -109,15 +114,15 @@ func _build_root_layout() -> void:
 	_desk_root.add_child(desk_body)
 
 	# 左侧导航与简报栏
-	var nav_rail := PanelContainer.new()
-	nav_rail.custom_minimum_size = Vector2(182, 0)
-	nav_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	nav_rail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 0, 1, 8, 10))
-	desk_body.add_child(nav_rail)
+	_nav_rail = PanelContainer.new()
+	_nav_rail.custom_minimum_size = Vector2(182, 0)
+	_nav_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_nav_rail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 0, 1, 8, 10))
+	desk_body.add_child(_nav_rail)
 
 	var nav_v := VBoxContainer.new()
 	nav_v.add_theme_constant_override("separation", 10)
-	nav_rail.add_child(nav_v)
+	_nav_rail.add_child(nav_v)
 
 	_nav_buttons_box = VBoxContainer.new()
 	_nav_buttons_box.add_theme_constant_override("separation", 5)
@@ -178,6 +183,10 @@ func _build_root_layout() -> void:
 		_selected_hex_id = hid
 		_set_active_tab("map")
 	)
+	_military_panel.character_interact_requested.connect(func(cid: String) -> void:
+		if _game_state != null:
+			_modals.show_character(cid, _game_state as Dictionary)
+	)
 	center_margin.add_child(_military_panel)
 
 	_empire_panel = EmpirePanel.new()
@@ -185,11 +194,11 @@ func _build_root_layout() -> void:
 	center_margin.add_child(_empire_panel)
 
 	# 右侧栏：情报官军情（上）+ 皇家史官编年史（下）
-	var right_rail := VBoxContainer.new()
-	right_rail.custom_minimum_size = Vector2(308, 0)
-	right_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_rail.add_theme_constant_override("separation", 8)
-	desk_body.add_child(right_rail)
+	_right_rail = VBoxContainer.new()
+	_right_rail.custom_minimum_size = Vector2(308, 0)
+	_right_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_right_rail.add_theme_constant_override("separation", 8)
+	desk_body.add_child(_right_rail)
 
 	_intel_panel = IntelligencePanel.new()
 	_intel_panel.locate_requested.connect(_on_intel_locate)
@@ -198,11 +207,11 @@ func _build_root_layout() -> void:
 		if _tutorial_guide != null and _game_state != null:
 			_tutorial_guide.on_action_succeeded("VIEW_BATTLE_REPORT", _game_state as Dictionary, _active_tab)
 	)
-	right_rail.add_child(_intel_panel)
+	_right_rail.add_child(_intel_panel)
 
 	_chronicle_panel = ChroniclePanel.new()
 	_chronicle_panel.polish_entry_requested.connect(_on_manual_polish_entry)
-	right_rail.add_child(_chronicle_panel)
+	_right_rail.add_child(_chronicle_panel)
 
 	# 3. 新手教程引导浮层（位于指挥台之上、弹窗之下）
 	_tutorial_guide = TutorialGuide.new()
@@ -250,6 +259,7 @@ func _build_root_layout() -> void:
 		_set_active_tab(tab_id)
 	)
 	_modals.mods_changed.connect(_on_mods_changed)
+	_modals.character_action_requested.connect(_dispatch_player_action)
 	_modals.visibility_changed.connect(func():
 		var behavior := Control.FOCUS_BEHAVIOR_DISABLED if _modals.visible else Control.FOCUS_BEHAVIOR_INHERITED
 		_title_screen.focus_behavior_recursive = behavior
@@ -394,6 +404,9 @@ func _refresh_desk(force_map_fit: bool) -> void:
 		_modals.hide_event()
 		_modals.hide_ending()
 
+	if _modals.is_character_open():
+		_modals.refresh_character(st)
+
 	if _tutorial_guide != null:
 		_tutorial_guide.sync_state(st, _active_tab)
 
@@ -436,6 +449,9 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.text = "%s  [%s]" % [str(item["label"]), str(item["tail"])]
+		btn.clip_text = true
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		btn.tooltip_text = btn.text
 		IronTheme.style_button(btn, "nav_active" if _active_tab == nid else "nav", false)
 		btn.pressed.connect(func() -> void: _set_active_tab(nid))
 		_nav_buttons_box.add_child(btn)
@@ -638,6 +654,7 @@ func _on_start_game(config: Dictionary) -> void:
 	_modals.hide_event()
 	_modals.hide_battle_report()
 	_modals.hide_end_month_confirm()
+	_modals.hide_character()
 
 	_autosave()
 	_sync_screen_visibility()
@@ -799,6 +816,7 @@ func _on_user_settings_saved(next_cfg: Dictionary) -> void:
 	theme = IronTheme.build_theme()
 	UserSettings.apply_display_settings(get_window(), _settings_data)
 	IronTheme.apply_font_size_recursive(self)
+	_apply_responsive_layout()
 	if _audio_manager != null:
 		_audio_manager.apply_settings(_settings_data)
 	if _game_state != null:
@@ -844,6 +862,8 @@ func _play_action_sfx(
 				_audio_manager.play_sfx("event")
 		"VASSAL_ACTION", "REGISTER_HEIR", "SET_IMPERIAL_DECREE", "ASSIGN_GOVERNOR", "RESOLVE_EVENT", "SET_TAX_POLICY":
 			_audio_manager.play_sfx("event")
+		"CHARACTER_INTERACT":
+			_audio_manager.play_sfx("coin" if str(action.get("kind", "")) == "gift" else "event")
 		"END_MONTH":
 			_audio_manager.set_season(str(next_state.get("season", "spring")))
 			var ending_var: Variant = next_state.get("ending", null)
@@ -892,6 +912,7 @@ func _on_load_from_slot(slot_id: String) -> void:
 	_modals.hide_settings()
 	_modals.hide_battle_report()
 	_modals.hide_end_month_confirm()
+	_modals.hide_character()
 	if _tutorial_guide != null:
 		_tutorial_guide.close_without_saving()
 	_sync_screen_visibility()
@@ -944,6 +965,7 @@ func _on_return_to_title() -> void:
 	_modals.hide_ending()
 	_modals.hide_battle_report()
 	_modals.hide_end_month_confirm()
+	_modals.hide_character()
 	_skip_end_month_info_reminders = false
 	_game_state = null
 	if _tutorial_guide != null:
@@ -970,6 +992,43 @@ func _on_end_month_requested() -> void:
 		_modals.show_end_month_confirm(reminders, _skip_end_month_info_reminders)
 		return
 	_dispatch_player_action({ "type": "END_MONTH" })
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and is_node_ready():
+		_apply_responsive_layout()
+
+
+func _on_toggle_right_rail() -> void:
+	if _right_rail == null:
+		return
+	_right_rail_user_pref = -1 if _right_rail.visible else 1
+	_apply_responsive_layout()
+
+
+func _apply_responsive_layout() -> void:
+	if _nav_rail == null or _right_rail == null or _top_bar == null:
+		return
+	var w := size.x
+	if w <= 0.0:
+		w = get_viewport_rect().size.x
+	if w <= 0.0:
+		return
+	if w >= 1340.0:
+		_nav_rail.custom_minimum_size = Vector2(182, 0)
+		_right_rail.custom_minimum_size = Vector2(308, 0)
+	elif w >= 1120.0:
+		_nav_rail.custom_minimum_size = Vector2(158, 0)
+		_right_rail.custom_minimum_size = Vector2(252, 0)
+	else:
+		_nav_rail.custom_minimum_size = Vector2(144, 0)
+		_right_rail.custom_minimum_size = Vector2(236, 0)
+
+	var auto_show := w >= 1120.0
+	var show_right := auto_show if _right_rail_user_pref == 0 else (_right_rail_user_pref > 0)
+	_right_rail.visible = show_right
+	_top_bar.set_right_rail_open(show_right)
+	_top_bar.set_compact_mode(w < 1240.0)
 
 
 func _on_toggle_tutorial() -> void:

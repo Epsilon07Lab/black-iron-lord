@@ -35,6 +35,7 @@ var _selected_district_id: String = ""
 var _show_locked: bool = false
 var _category_filter: String = "all"
 var _confirm_demolish_id: String = ""
+var _grid_cols: int = 3
 
 var _content: VBoxContainer
 
@@ -48,13 +49,22 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(scroll)
 
 	_content = VBoxContainer.new()
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_constant_override("separation", 10)
 	scroll.add_child(_content)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and is_node_ready():
+		var next_cols := 2 if (size.x > 0.0 and size.x < 700.0) else 3
+		if next_cols != _grid_cols:
+			_grid_cols = next_cols
+			if not _state.is_empty():
+				_rebuild()
 
 
 func update_view(state: Dictionary, selected_district_id: String) -> void:
@@ -209,8 +219,9 @@ func _rebuild() -> void:
 					gov_name = str(c.get("name", "总督"))
 					break
 
-		var right_tools := HBoxContainer.new()
-		right_tools.add_theme_constant_override("separation", 6)
+		var right_tools := HFlowContainer.new()
+		right_tools.add_theme_constant_override("h_separation", 6)
+		right_tools.add_theme_constant_override("v_separation", 4)
 		if typeof(linked_hex) == TYPE_DICTIONARY and HexMapEngine.is_coastal_hex(linked_hex as Dictionary, hexes):
 			right_tools.add_child(IronTheme.make_badge("沿海省份", "bronze"))
 		right_tools.add_child(IronTheme.make_badge("总督：%s" % gov_name, "steel"))
@@ -236,7 +247,7 @@ func _rebuild() -> void:
 			))
 
 		var slots_grid := GridContainer.new()
-		slots_grid.columns = 3
+		slots_grid.columns = _grid_cols
 		slots_grid.add_theme_constant_override("h_separation", 8)
 		slots_grid.add_theme_constant_override("v_separation", 8)
 		sec_body.add_child(slots_grid)
@@ -278,7 +289,7 @@ func _rebuild() -> void:
 		cat_body.add_child(filter_row)
 
 		var catalog_grid := GridContainer.new()
-		catalog_grid.columns = 3
+		catalog_grid.columns = _grid_cols
 		catalog_grid.add_theme_constant_override("h_separation", 8)
 		catalog_grid.add_theme_constant_override("v_separation", 8)
 		cat_body.add_child(catalog_grid)
@@ -361,6 +372,8 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 	head.add_theme_constant_override("separation", 5)
 	var nlbl := IronTheme.make_label(str(bdef.get("name", btype)), 13, IronTheme.INK_PRIMARY, true)
 	nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nlbl.clip_text = true
+	nlbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(nlbl)
 	head.add_child(IronTheme.make_badge("Lv.%d" % level, "bronze"))
 	head.add_child(IronTheme.make_badge(str(WorldLore.BUILDING_CATEGORY_LABELS.get(str(bdef.get("category", "")), ""))))
@@ -506,6 +519,8 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 	var head := HBoxContainer.new()
 	var tlbl := IronTheme.make_label(str(bdef.get("name", btype)), 13, IronTheme.INK_MUTED if is_locked else IronTheme.INK_PRIMARY, true)
 	tlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tlbl.clip_text = true
+	tlbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(tlbl)
 	head.add_child(IronTheme.make_badge(str(WorldLore.BUILDING_CATEGORY_LABELS.get(str(bdef.get("category", "")), ""))))
 	vb.add_child(head)

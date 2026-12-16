@@ -6,6 +6,7 @@ const H = preload("hex_map.gd")
 const E = preload("economy.gd")
 const M = preload("military.gd")
 const F = preload("factions.gd")
+const TR = preload("territory.gd")
 const Events = preload("../content/events_data.gd")
 const History = preload("../content/chronicle_templates.gd")
 const Interactions = preload("../content/character_interactions.gd")
@@ -199,7 +200,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 	var registered = config.get("registerHeir",false)
 	var s = {"version":2,"seed":initial_seed,"rngState":initial_seed,"turn":1,"year":1952,"month":3,
 		"season":"spring","race":race,"manorName":manor,"lordName":_name(config.get("lordName",""),"黑铁领主"),
-		"stage":"manor_lord","reputation":0,"empire":{"established":false,"establishedYear":null,
+		"stage":"manor_lord","reputation":0,"influence":C.INFLUENCE_START,"empire":{"established":false,"establishedYear":null,
 			"establishedMonth":null,"empireName":"","hasPrivyCouncil":false,"imperialLegionCapBonus":0,
 			"activeDecree":null,"governors":[],"hegemonyScore":0},
 		"resources":C.STARTING_RESOURCES.duplicate(true),
@@ -342,6 +343,15 @@ static func _has_hostile_legion(s: Dictionary, hex_id: String) -> bool:
 			return true
 	return false
 
+# 需要交战才能进入的地块：他国/游匪领土、无主之地的残余守军或敌军驻扎；无主空地可直接通行
+static func _is_hostile_step(s: Dictionary, h: Dictionary) -> bool:
+	var owner_v: Variant = h.get("ownerId", null)
+	if owner_v != null and str(owner_v) != "player":
+		return true
+	if owner_v == null and int(h.get("garrisonPower", 0)) > 0:
+		return true
+	return _has_hostile_legion(s, str(h.get("id", "")))
+
 static func _has_active_trade_port(s: Dictionary, hex_id: String) -> bool:
 	var h := C.lookup(s.get("hexes", []), hex_id)
 	if h.is_empty() or str(h.get("ownerId", "")) != "player":
@@ -434,7 +444,7 @@ static func _move(s,l,id):
 	if not H.can_legion_enter_step(l, h):
 		return _error("剩余机动不足以进入该地形（需 %d 机动）" % step_cost)
 	var pre_vision = H.compute_player_vision(s)
-	var has_hostile = h.ownerId != "player" or _has_hostile_legion(s, h.id)
+	var has_hostile = _is_hostile_step(s, h)
 	var is_ambushed = has_hostile and not pre_vision.visible.has(h.id)
 	var from_sea := embarked and not pure_air and str(origin.get("terrain", "")) == "ocean"
 	var was_raider_camp = h.ownerId == "raiders"
@@ -508,7 +518,7 @@ static func _march_legions(s: Dictionary, a: Dictionary) -> Variant:
 			var step_h := C.lookup(s.hexes, step_id)
 			if not H.can_legion_enter_step(l, step_h):
 				break
-			var was_hostile: bool = step_h.ownerId != "player" or _has_hostile_legion(s, step_id)
+			var was_hostile: bool = _is_hostile_step(s, step_h)
 			var res: Variant = _move(s, l, step_id)
 			if res is Dictionary:
 				blocked = true
@@ -628,7 +638,7 @@ static func _step_auto_marches(s: Dictionary) -> void:
 			var step_h := C.lookup(s.hexes, step_id)
 			if not step_h.is_empty() and not H.can_legion_enter_step(l, step_h):
 				break
-			var is_enemy_step: bool = step_h.is_empty() or (str(step_h.get("terrain", "")) != "ocean" and (step_h.get("ownerId", null) != "player" or int(step_h.get("garrisonPower", 0)) > 0 or _has_hostile_legion(s, step_id)))
+			var is_enemy_step: bool = step_h.is_empty() or (str(step_h.get("terrain", "")) != "ocean" and _is_hostile_step(s, step_h))
 			if is_enemy_step:
 				l["marchTargetHexId"] = null
 				halted_for_enemy = true
@@ -745,6 +755,7 @@ static func _diplomacy(s,a):
 				for h in s.hexes:
 					if h.ownerId==f.id:
 						h.ownerId = "player"
+						h["control"] = C.CONTROL_START_INTEGRATED
 						H.reveal(s.hexes,h)
 				F.eliminate(s,f)
 				return "整合"+f.name
@@ -900,11 +911,19 @@ static func _act(s,a):
 			if not h or h.ownerId!="player" or h.districtId or h.terrain=="ocean" or not C.NODE_YIELDS[h.nodeType].canExpandDistrict:
 				return _error("须选择已控制且未建区的陆地")
 			if s.districts.size()>=stage.maxDistricts: return _error("区块已达爵位上限")
+			if TR.control_of(h) < C.CONTROL_MIN_FOR_DISTRICT: return _error("该地控制力不足 %d，请驻军或派地方长官巩固统治" % C.CONTROL_MIN_FOR_DISTRICT)
 			if not _pay(s,{"gold":40,"wood":15,"stone":10}): return _error("资源不足")
 			h.districtId = "district-"+h.id
 			var kind = h.nodeType if h.nodeType in ["fortress","village"] else "town"
 			s.districts.append(_district(h.districtId,_name(a.get("name",""),h.name),h.id,kind,[]))
 			return "开辟新区块："+h.name
+		"BUILD_OUTPOST":
+			var chk := TR.check_outpost(s, str(a.get("hexId", "")), "player")
+			if not bool(chk.ok): return _error(str(chk.reason))
+			s.resources.gold -= int(chk.cost.gold)
+			s["influence"] = int(s.get("influence", 0)) - int(chk.cost.influence)
+			TR.place_outpost(s, h, "player")
+			return "在%s筹建哨站（耗 %d 金、%d 影响力，下月落成）" % [str(h.name), int(chk.cost.gold), int(chk.cost.influence)]
 		"CREATE_LEGION":
 			if not h or h.ownerId!="player": return _error("须在己方领地组建军团")
 			if a.get("isImperial") and not imperial: return _error("尚未建立帝国")
@@ -1002,12 +1021,15 @@ static func _act(s,a):
 			s.empire.activeDecree = decree
 			return "颁布"+C.IMPERIAL_DECREES[decree].name if decree else "废止法令"
 		"ASSIGN_GOVERNOR":
-			if not imperial or not d: return _error("帝国尚未建立或区块不存在")
+			if not d: return _error("区块不存在")
+			if not _at_least(s,"regional_lord"): return _error("晋升地方领主后方可委派地方长官")
 			s.empire.governors = s.empire.governors.filter(func(g): return g.districtId!=d.id)
-			d.governorId = id
+			if id and s.empire.governors.size() >= TR.governor_cap(s): return _error("地方长官已达爵位上限（%d）" % TR.governor_cap(s))
 			if id:
 				var error = _officer_error(s,id)
 				if error: return _error(error)
+			d.governorId = id
+			if id:
 				var policy = a.get("policy","balanced")
 				s.empire.governors.append({"id":"gov-"+d.id,"districtId":d.id,"characterId":id,
 					"policy":policy,"autonomy":70 if policy=="growth_focus" else 40})
@@ -1636,6 +1658,7 @@ static func _month(s):
 	var short_magic = s.resources.magicMaterials+ledger.net.magicMaterials<0
 	var labs = bonuses.alchemy
 	s["magicPurchasedThisMonth"] = 0
+	TR.apply_influence_month(s)
 	_apply_delta(s,ledger.net)
 	p.civilians = ledger.populationEnd
 	p.lastGrowth = ledger.populationGrowth
@@ -1656,6 +1679,9 @@ static func _month(s):
 	for er in envoy_reports:
 		ledger.actionsTaken.append(str(er))
 	var world_moves := F.step_factions_month(s,C.roll.bind(s))
+	for note in TR.step_outposts_month(s):
+		ledger.actionsTaken.append(str(note))
+	TR.step_control_month(s)
 	s.lastWorldMoves = (envoy_reports + world_moves).slice(0, 5)
 	E.step_stocks_month(s, ledger)
 	E.step_companies_month(s)
@@ -1763,6 +1789,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	if not (s.get("scouts") is Array): s["scouts"] = []
 	if not (s.get("pendingEnvoys") is Array): s["pendingEnvoys"] = []
 	s["magicPurchasedThisMonth"] = int(s.magicPurchasedThisMonth) if _count(s.get("magicPurchasedThisMonth")) else 0
+	s["influence"] = int(s.influence) if _count(s.get("influence")) else C.INFLUENCE_START
 	if s.get("factions") is Array:
 		for f in s.factions:
 			if f is Dictionary:

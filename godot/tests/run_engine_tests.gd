@@ -11,6 +11,7 @@ const Lore = preload("res://scripts/content/world_lore.gd")
 const History = preload("res://scripts/content/chronicle_templates.gd")
 const L = preload("res://scripts/content/battle_report_lore.gd")
 const P = preload("res://scripts/engine/action_preview.gd")
+const TR = preload("res://scripts/engine/territory.gd")
 const Interactions = preload("res://scripts/content/character_interactions.gd")
 const AiService = preload("res://scripts/services/ai_chronicler.gd")
 var checks = 0
@@ -19,7 +20,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_territory,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -48,9 +49,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (arcane gating baseline: starting magic 8 + magicPurchasedThisMonth).
+	# SHA-256 of sorted compact JSON accumulated monthly (territory baseline: influence, outposts, control and NPC outpost expansion).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "a4fa6127597e1e67b8564f4e86f8e2c8e6c5ef21c8c2acb95edee4a4143eb9bf"
+	var expected = "1371276dec8001ce7b855f7938a87a1758bf404c68040577c76b903745a42076"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -333,8 +334,23 @@ func _world():
 	var expand = {"type":"EXPAND_DISTRICT","hexId":"4,2"}
 	_fail(s,expand)
 	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":s.factions[0].capitalHexId})
+	var outpost = {"type":"BUILD_OUTPOST","hexId":"4,2"}
+	_fail(s,outpost)
 	s = _move(s,"4,2")
-	_check(s.previewLedger.income.metal>=16,"mine")
+	var mine_h = H.find_hex(s.hexes,"4,2")
+	_check(mine_h.ownerId == null and int(mine_h.garrisonPower) == 0,"clearing a neutral hex keeps it unowned")
+	var inf0 = int(s.influence)
+	s = _run(s,outpost)
+	_check(int(s.influence) == inf0 - int(TR.outpost_cost(_game(),"player").influence) and H.find_hex(s.hexes,"4,2").outpost.ownerId == "player","outpost costs influence")
+	_fail(s,outpost)
+	_fail(s,expand)
+	s = _month(s)
+	s.pendingEvent = null
+	mine_h = H.find_hex(s.hexes,"4,2")
+	_check(mine_h.ownerId == "player" and mine_h.get("outpost") == null and int(mine_h.control) == C.CONTROL_START_OUTPOST + C.CONTROL_RISE_PER_MONTH,"outpost completes with low control")
+	_fail(s,expand)
+	mine_h.control = 100
+	_check(E.compute_preview_ledger(s).income.metal>=16,"mine")
 	s = _run(s,expand)
 	_fail(s,expand)
 	s = _month(s)
@@ -353,10 +369,15 @@ func _world():
 	s = _move(s,"3,4")
 	_check(s.resources.relics==1,"ruin")
 	s = _run(_game(),{"type":"RECRUIT_UNITS","unitType":"light_infantry","count":30,"legionId":"private"})
-	s = _run(_move(s,"3,2"),{"type":"EXPAND_DISTRICT","hexId":"3,2"})
+	s = _run(_move(s,"3,2"),{"type":"BUILD_OUTPOST","hexId":"3,2"})
 	s = _month(s)
 	s.pendingEvent = null
-	s = _run(_move(s,"4,2"),{"type":"ADVANCE_STAGE"})
+	s = _run(_move(s,"4,2"),{"type":"BUILD_OUTPOST","hexId":"4,2"})
+	for _i in 5:
+		s = _month(s)
+		s.pendingEvent = null
+	s = _run(s,{"type":"EXPAND_DISTRICT","hexId":"3,2"})
+	s = _run(s,{"type":"ADVANCE_STAGE"})
 	_check(s.stage=="regional_lord","natural progression")
 	var w_s = _game()
 	w_s.factions[3].discovered = true
@@ -371,7 +392,8 @@ func _world():
 	_check(s.legions.map(func(l): return l.hexId)!=before and s.lastWorldMoves.size() in [2,3,4,5],"NPC moves")
 	_check(s.chronicles[0].ledger.worldChanges==s.lastWorldMoves,"world news")
 	for l in s.legions:
-		_check(l.size==M.size_of(l.units) and H.find_hex(s.hexes,l.hexId).ownerId==l.ownerId,l.id)
+		var lh = H.find_hex(s.hexes,l.hexId)
+		_check(l.size==M.size_of(l.units) and (lh.ownerId==l.ownerId or lh.ownerId==null),l.id)
 	return s.resources.values().all(func(n): return n is int and n>=0)
 
 func _fight(s,a,b,power,wall=0,morale=80):
@@ -703,6 +725,15 @@ func _events():
 	s.legions.pop_front()
 	return _month(s).ending.type=="nameless_defeat"
 
+func _war_hex(s,hex_id):
+	var g = C.lookup(s.factions,"green")
+	g.atWarWithPlayer = true
+	g.discovered = true
+	var h = H.find_hex(s.hexes,hex_id)
+	h.ownerId = g.id
+	h.garrisonPower = 0
+	return h
+
 func _place_legion(s,owner_id,hex_id,units,label=""):
 	var l = C.lookup(s.legions,owner_id,"ownerId")
 	if l.is_empty():
@@ -777,10 +808,13 @@ func _intel():
 	# 2. 无抵抗占领与本地守军
 	var occ_game = _game()
 	H.find_hex(occ_game.hexes,"4,2").garrisonPower = 0
+	_check(_move(occ_game,"4,2").battleReports.is_empty(),"entering empty neutral land records nothing")
+	_war_hex(occ_game,"4,2")
 	var occ_state = _move(occ_game,"4,2")
 	var occ = occ_state.battleReports[0]
 	_check(occ.kind=="occupation" and occ.defenders.is_empty() and occ.engagements.is_empty() and occ.occupied,"unresisted occupation")
-	_check(occ.attackerWon and occ.attacker.lossTotal==0 and occ.ownerBeforeName=="无主之地" and occ.ownerAfter=="player","occupation facts")
+	_check(occ.attackerWon and occ.attacker.lossTotal==0 and occ.ownerBefore=="green" and occ.ownerAfter=="player","occupation facts")
+	_check(int(H.find_hex(occ_state.hexes,"4,2").control) == C.CONTROL_START_CONQUERED,"conquered land starts with low control")
 	_check("无抵抗" in L.summary_line(occ) and str(L.outcome_badge(occ).text)=="占领" and "无守方" in str(L.defender_loss_lines(occ)),"occupation wording")
 	var gs = _game()
 	var gt = H.find_hex(gs.hexes,"4,2")
@@ -790,7 +824,8 @@ func _intel():
 	var grec = gs2.battleReports[0]
 	_check(grec.kind=="battle" and grec.defenders.size()==1 and grec.defenders[0].type=="garrison","local garrison recorded")
 	_check(grec.defenders[0].lossTotal==0 and grec.defenders[0].destroyed and grec.defenders[0].startSize==0,"garrison not counted as casualties")
-	_check(grec.attackerWon and grec.occupied and not grec.engagements.is_empty(),"garrison battle outcome")
+	_check(grec.attackerWon and not grec.occupied and grec.ownerAfter == null and not grec.engagements.is_empty(),"garrison battle clears but does not claim")
+	_check("肃清" in L.outcome_title(grec),"clearing wording")
 	var garrison_mod = {}
 	for m in grec.engagements[0].modifiers:
 		if m.key=="garrison": garrison_mod = m
@@ -844,7 +879,7 @@ func _intel():
 
 	# 同月多场（玩家占领 + NPC 来袭）逐条保留
 	var ms = _game()
-	H.find_hex(ms.hexes,"4,2").garrisonPower = 0
+	_war_hex(ms,"4,2")
 	ms = _move(ms,"4,2")
 	for f in ms.factions:
 		if f.id!="green": f.alive = false
@@ -893,7 +928,7 @@ func _intel():
 
 	# 5. 旧档缺失字段视为空历史，读入后继续记录；新档存读一致
 	var base = _game()
-	H.find_hex(base.hexes,"4,2").garrisonPower = 0
+	_war_hex(base,"4,2")
 	var parsed = JSON.parse_string(T.serialize_game_state(base))
 	parsed.erase("battleReports")
 	var legacy = T.deserialize_game_state(JSON.stringify(parsed))
@@ -1063,6 +1098,81 @@ func _limits_fog_raids():
 	legacy_json.erase("raidWarnings")
 	var legacy_loaded = T.deserialize_game_state(JSON.stringify(legacy_json))
 	_check(legacy_loaded is Dictionary and legacy_loaded.raidWarnings.is_empty(),"legacy save missing raidWarnings compat")
+	return true
+
+func _territory():
+	# 1. 影响力收支与存档兼容
+	var s = _game()
+	_check(int(s.influence) == C.INFLUENCE_START and int(s.previewLedger.influence.net) == 3,"influence start and income")
+	s = _month(s)
+	_check(int(s.influence) == C.INFLUENCE_START + 3,"influence accrues monthly")
+	var raw = JSON.parse_string(T.serialize_game_state(s))
+	raw.erase("influence")
+	_check(int(T.deserialize_game_state(JSON.stringify(raw)).influence) == C.INFLUENCE_START,"legacy save backfills influence")
+	# 2. 哨站校验：须相邻、已肃清、影响力充足、受同时筹建上限约束
+	s = _game()
+	var far = s.hexes.filter(func(h): return h.ownerId == null and h.terrain != "ocean" and h.explored and int(h.garrisonPower) == 0 and H.hex_distance(h,{"q":3,"r":3}) >= 3)
+	if not far.is_empty(): _fail(s,{"type":"BUILD_OUTPOST","hexId":far[0].id})
+	var adj = s.hexes.filter(func(h): return h.ownerId == null and h.terrain != "ocean" and int(h.garrisonPower) == 0 and H.hex_distance(h,{"q":3,"r":3}) == 1)
+	_check(adj.size() >= 2,"two clean neighbours for outposts")
+	var poor = s.duplicate(true)
+	poor.influence = 0
+	_fail(poor,{"type":"BUILD_OUTPOST","hexId":adj[0].id})
+	s = _run(s,{"type":"BUILD_OUTPOST","hexId":adj[0].id})
+	_fail(s,{"type":"BUILD_OUTPOST","hexId":adj[1].id})
+	_check(T.deserialize_game_state(T.serialize_game_state(s)) == s,"pending outpost survives save roundtrip")
+	# 3. 帝国容量与超额惩罚、控制力影响产出
+	var big = _rich()
+	var grabbed = 0
+	for h in big.hexes:
+		if grabbed < 10 and h.ownerId == null and h.terrain != "ocean" and H.hex_distance(h,{"q":3,"r":3}) <= 3:
+			h.ownerId = "player"
+			h.control = 100
+			grabbed += 1
+	var cap = TR.empire_capacity(big)
+	_check(int(cap.cap) == 6 and int(cap.over) > 0,"capacity exceeded")
+	var big_ledger = E.compute_preview_ledger(big)
+	_check(int(big_ledger.goldBreakdown.expenses.admin) == int(cap.over) * C.ADMIN_GOLD_PER_OVER_HEX and int(big_ledger.influence.upkeep) > 0,"over capacity costs gold and influence")
+	var tgt_big = TR.control_targets(big)
+	var tgt_small = TR.control_targets(_game())
+	_check(int(tgt_big[big.districts[1].hexId].target) < int(tgt_small[big.districts[1].hexId].target),"over capacity lowers control target")
+	var lowc = _game()
+	var food_full = int(E.compute_preview_ledger(lowc).income.food)
+	H.find_hex(lowc.hexes,lowc.districts[1].hexId).control = 0
+	_check(int(E.compute_preview_ledger(lowc).income.food) < food_full,"low control cuts output")
+	# 4. 驻军与地方长官抬升控制力；地方长官自地方领主起开放并受人数上限
+	var gs = _rich()
+	_active(gs,"tavern")
+	var cand = gs.tavernCandidates[0].id
+	gs = _run(gs,{"type":"HIRE_CHARACTER","characterId":cand})
+	var gov = {"type":"ASSIGN_GOVERNOR","districtId":"village","characterId":cand}
+	_fail(gs,gov)
+	gs.stage = "regional_lord"
+	var cap_before = int(TR.empire_capacity(gs).cap)
+	gs = _run(gs,gov)
+	_check(int(TR.empire_capacity(gs).cap) == cap_before + C.CAPACITY_PER_GOVERNOR,"governor extends capacity")
+	_check(int(TR.control_targets(gs)[gs.districts[1].hexId].governor) >= C.CONTROL_GOVERNOR_BASE,"governor raises control")
+	_check(int(TR.control_targets(gs)[gs.districts[0].hexId].garrison) > 0,"garrison raises control")
+	_check(TR.governor_cap(gs) == 1,"regional lord governor cap")
+	# 5. NPC 打分扩张：按哨站规则占地，并受疆域软上限约束
+	var w = _game()
+	F.step_factions_month(w,C.roll.bind(w))
+	var npc_ops = w.hexes.filter(func(h): return h.get("outpost") is Dictionary and str(h.outpost.ownerId) != "player")
+	_check(not npc_ops.is_empty(),"NPCs plan outposts")
+	var before_counts = {}
+	for f in w.factions: before_counts[f.id] = TR.owned_land_count(w,f.id)
+	w.pendingEvent = null
+	w = _month(w)
+	_check(w.factions.any(func(f): return TR.owned_land_count(w,f.id) > int(before_counts[f.id])),"NPC outposts complete")
+	var capped = _game()
+	var fz = C.lookup(capped.factions,"fritz")
+	for h in capped.hexes:
+		if TR.owned_land_count(capped,"fritz") >= int(C.NPC_CAPACITY_BY_TIER[fz.tier]): break
+		if h.ownerId == null and h.terrain != "ocean": h.ownerId = "fritz"
+	fz.treasury = 9999
+	_check(TR.step_npc_expansion(capped,fz,TR.hex_index(capped)) == "","NPC respects capacity")
+	var rich_f = C.lookup(_game().factions,"kyria")
+	_check(TR.score_expansion_hex(rich_f,{"nodeType":"port","terrain":"plains","garrisonPower":0},0) > TR.score_expansion_hex(C.lookup(_game().factions,"fritz"),{"nodeType":"port","terrain":"plains","garrisonPower":0},0),"mercantile values ports")
 	return true
 
 func _maritime_and_empires():
@@ -1710,4 +1820,4 @@ func _saves():
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
 	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
 	_check(leg_loaded is Dictionary and leg_loaded.companies == [],"legacy save missing companies")
-	return actions.size()==36
+	return actions.size()==37

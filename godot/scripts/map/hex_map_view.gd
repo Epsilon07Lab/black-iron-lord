@@ -1917,6 +1917,34 @@ func _rebuild_drawer(
 	info_grid.add_child(d_box)
 	_drawer_body.add_child(info_grid)
 
+	# 控制力（我方领土）/ 哨站（无主之地）
+	if is_player and terrain != "ocean":
+		var ct: Dictionary = TerritoryEngine.control_targets(_state).get(hid, {})
+		var cur_c := TerritoryEngine.control_of(selected_hex)
+		var c_badge := IronTheme.make_badge("控制力 %d/100 · 趋向 %d" % [cur_c, int(ct.get("target", cur_c))], "moss" if cur_c >= 60 else ("amber" if cur_c >= GameConstants.CONTROL_LOW else "rust"))
+		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d － 超出帝国容量 %d\n当前产出 ×%d%%；控制力达 %d 方可开辟区块" % [
+			int(ct.get("base", 0)), int(ct.get("garrison", 0)), int(ct.get("governor", 0)), -int(ct.get("overCapacity", 0)),
+			roundi(TerritoryEngine.control_output_mult(selected_hex) * 100.0), GameConstants.CONTROL_MIN_FOR_DISTRICT]
+		_drawer_body.add_child(c_badge)
+	elif owner_id == null and terrain != "ocean":
+		var op: Variant = selected_hex.get("outpost", null)
+		if op is Dictionary:
+			var op_owner := str((op as Dictionary).get("ownerId", ""))
+			var op_name := "我方" if op_owner == "player" else str((faction_by_id.get(op_owner, {}) as Dictionary).get("name", "他国"))
+			_drawer_body.add_child(IronTheme.make_badge("%s哨站筹建中 · %d 月后落成" % [op_name, int((op as Dictionary).get("monthsLeft", 1))], "amber" if op_owner != "player" else "moss"))
+		else:
+			var chk := TerritoryEngine.check_outpost(_state, hid, "player")
+			var op_cost: Dictionary = chk.get("cost", {})
+			var btn_op := Button.new()
+			btn_op.text = "建立哨站（%d 金 · %d 影响力）" % [int(op_cost.get("gold", 0)), int(op_cost.get("influence", 0))]
+			btn_op.disabled = not bool(chk.get("ok", false))
+			btn_op.tooltip_text = "花费金币与影响力，下月将此无主地块纳入版图（初始控制力 %d）" % GameConstants.CONTROL_START_OUTPOST
+			IronTheme.style_button(btn_op, "moss", false)
+			btn_op.pressed.connect(func() -> void: action_requested.emit({"type": "BUILD_OUTPOST", "hexId": hid}))
+			_drawer_body.add_child(btn_op)
+			if not bool(chk.get("ok", false)):
+				_drawer_body.add_child(IronTheme.make_label(str(chk.get("reason", "")), 11, IronTheme.INK_MUTED, false, true))
+
 	# 驻扎军团（迷雾下隐藏敌军细节）
 	var stationed: Array = legions_by_hex.get(hid, []) if vis_state == "visible" else []
 	if stationed.size() > 0:
@@ -2138,7 +2166,8 @@ func _rebuild_drawer(
 
 			var btn_exp := Button.new()
 			btn_exp.text = "开辟为新领地区块 (%d/%d)" % [cur_districts, max_districts]
-			btn_exp.disabled = cur_districts >= max_districts
+			var low_ctrl := TerritoryEngine.control_of(selected_hex) < GameConstants.CONTROL_MIN_FOR_DISTRICT
+			btn_exp.disabled = cur_districts >= max_districts or low_ctrl
 			IronTheme.style_button(btn_exp, "moss", false)
 			btn_exp.pressed.connect(func() -> void:
 				var act := { "type": "EXPAND_DISTRICT", "hexId": hid }
@@ -2151,6 +2180,8 @@ func _rebuild_drawer(
 			_drawer_body.add_child(btn_exp)
 			if cur_districts >= max_districts:
 				_drawer_body.add_child(IronTheme.make_label("已达当前爵位区块上限，晋升下一阶段可解锁更多区块。", 11, IronTheme.AMBER, false, true))
+			elif low_ctrl:
+				_drawer_body.add_child(IronTheme.make_label("控制力须达 %d 方可开辟区块：驻军或委派地方长官可加快巩固。" % GameConstants.CONTROL_MIN_FOR_DISTRICT, 11, IronTheme.AMBER, false, true))
 
 
 func _rebuild_world_moves() -> void:

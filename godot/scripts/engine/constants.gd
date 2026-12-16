@@ -274,6 +274,48 @@ const _BASE_STAGE_DEFS: Dictionary = {
 	"emperor": {"id":"emperor","title":"皇帝","order":5,"maxLegions":12,"maxDistricts":100}
 }
 
+# 影响力：哨站占地与（后续）战争目标共用的外交政治点数
+const INFLUENCE_START: int = 15
+const INFLUENCE_STAGE_INCOME: Dictionary = {"manor_lord": 2, "regional_lord": 3, "duke": 4, "king": 5, "emperor": 6}
+const INFLUENCE_BUILDING_INCOME: Dictionary = {"manor_hall": 1, "council_hall": 2, "royal_palace": 3, "imperial_senate": 4}
+const INFLUENCE_CAP_BASE: int = 50
+const INFLUENCE_CAP_PER_STAGE: int = 25
+
+# 哨站：花费金币与影响力把相邻、已肃清守军的无主地块纳入版图（地块越多越贵）
+const OUTPOST_BASE_GOLD: int = 25
+const OUTPOST_GOLD_PER_HEX: int = 3
+const OUTPOST_BASE_INFLUENCE: int = 6
+const OUTPOST_HEXES_PER_INFLUENCE: int = 3
+const OUTPOST_MONTHS: int = 1
+const OUTPOST_CONCURRENT: Dictionary = {"manor_lord": 1, "regional_lord": 2, "duke": 2, "king": 3, "emperor": 3}
+
+# 帝国容量：按爵位封顶的可有效治理地块数，超出后全境控制力下滑并加收影响力与行政金
+const EMPIRE_CAPACITY: Dictionary = {"manor_lord": 6, "regional_lord": 12, "duke": 20, "king": 30, "emperor": 45}
+const CAPACITY_BUILDING_BONUS: Dictionary = {"council_hall": 3, "royal_palace": 4, "imperial_senate": 6}
+const CAPACITY_PER_GOVERNOR: int = 2
+const GOVERNOR_CAPS: Dictionary = {"manor_lord": 0, "regional_lord": 1, "duke": 2, "king": 4, "emperor": 10}
+const ADMIN_GOLD_PER_OVER_HEX: int = 6
+
+# 控制力（每格 0~100）：按距行政中心（区块）距离定基准，驻军、地方长官抬升，帝国容量超额压低
+const CONTROL_BY_ADMIN_DISTANCE: Array = [100, 85, 70, 55, 40, 30]
+const CONTROL_START_OUTPOST: int = 25
+const CONTROL_START_CONQUERED: int = 10
+const CONTROL_START_INTEGRATED: int = 40
+const CONTROL_GARRISON_MAX: int = 25
+const CONTROL_GOVERNOR_BASE: int = 10
+const CONTROL_GOVERNOR_MAX: int = 25
+const CONTROL_GOVERNOR_RADIUS: int = 2
+const CONTROL_OVERCAP_MAX_PENALTY: int = 50
+const CONTROL_RISE_PER_MONTH: int = 6
+const CONTROL_FALL_PER_MONTH: int = 8
+const CONTROL_MIN_FOR_DISTRICT: int = 50
+const CONTROL_LOW: int = 30
+
+# NPC 扩张：同样走哨站规则，按阶位设疆域软上限与影响力月入
+const NPC_CAPACITY_BY_TIER: Dictionary = {"tribe": 10, "lord": 10, "duchy": 14, "kingdom": 20, "empire": 28}
+const NPC_INFLUENCE_INCOME: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
+const NPC_INFLUENCE_CAP: int = 60
+
 const IMPERIAL_DECREES: Dictionary = {
 	"pax_cultivation": {"id":"pax_cultivation","name":"垦殖安民令","summary":"粮食+20%，增长+25%，治安+2/月"},
 	"iron_mobilization": {"id":"iron_mobilization","name":"黑铁总动员","summary":"武器+25%，军团攻击+12%，军饷-10%"},

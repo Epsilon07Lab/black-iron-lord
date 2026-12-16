@@ -205,6 +205,30 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		IronTheme.MOSS_BRIGHT if rep >= 10 else (IronTheme.RUST_BRIGHT if rep < 0 else IronTheme.INK_PRIMARY)
 	))
 
+	var prev_ledger: Dictionary = state.get("previewLedger", {}) if state.get("previewLedger", {}) is Dictionary else {}
+	var inf_info: Dictionary = prev_ledger.get("influence", {}) if prev_ledger.get("influence", {}) is Dictionary else {}
+	var inf_val := int(state.get("influence", 0))
+	var inf_net := float(inf_info.get("net", 0))
+	var inf_items: Dictionary = inf_info.get("items", {})
+	_metrics_box.add_child(_make_metric_chip(
+		"影响力",
+		"%d/%d" % [inf_val, int(inf_info.get("cap", 0))],
+		IronTheme.fmt_signed(inf_net) if int(round(inf_net)) != 0 else "",
+		IronTheme.delta_color(inf_net),
+		"影响力：建立哨站（及日后的战争宣称）所需的政治点数\n月入：爵位 +%d、府邸议事厅王宫 +%d、声望 +%d\n超出帝国容量：%d" % [int(inf_items.get("stage", 0)), int(inf_items.get("buildings", 0)), int(inf_items.get("reputation", 0)), int(inf_items.get("overCapacity", 0))],
+		IronTheme.INK_PRIMARY
+	))
+	var cap_info: Dictionary = prev_ledger.get("capacity", {}) if prev_ledger.get("capacity", {}) is Dictionary else {}
+	var cap_over := int(cap_info.get("over", 0))
+	_metrics_box.add_child(_make_metric_chip(
+		"疆域",
+		"%d/%d" % [int(cap_info.get("used", 0)), int(cap_info.get("cap", 0))],
+		"",
+		IronTheme.INK_MUTED,
+		"帝国容量：已控地块 / 可有效治理上限（随爵位、议事厅/王宫/枢密院等级与地方长官提升）\n超出后全境控制力下滑，并按超额加收影响力与行政金\n低控制力（<%d）地块：%d" % [GameConstants.CONTROL_LOW, int(prev_ledger.get("lowControlHexes", 0))],
+		IronTheme.RUST_BRIGHT if cap_over > 0 else IronTheme.INK_PRIMARY
+	))
+
 	# 按钮状态
 	_last_ai_enabled = ai_enabled
 	var has_event := state.get("pendingEvent", null) != null

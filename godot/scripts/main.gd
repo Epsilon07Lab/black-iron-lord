@@ -840,7 +840,7 @@ func _play_action_sfx(
 		newest_kind = str((next_reports[next_reports.size() - 1] as Dictionary).get("kind", ""))
 
 	match act_type:
-		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_DISTRICT":
+		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_DISTRICT", "BUILD_OUTPOST":
 			_audio_manager.play_sfx("build")
 		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER", "CREATE_SCOUT":
 			_audio_manager.play_sfx("recruit")

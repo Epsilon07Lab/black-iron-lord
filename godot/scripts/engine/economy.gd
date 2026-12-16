@@ -3,6 +3,7 @@ extends RefCounted
 
 const C = preload("constants.gd")
 const M = preload("military.gd")
+const TR = preload("territory.gd")
 
 static func has_resources(current: Dictionary, cost: Dictionary) -> bool:
 	for k in C.RESOURCE_KEYS:
@@ -78,6 +79,7 @@ static func calculate_district_bonuses(s):
 		var skill = 0.0
 		if official and not official.injuredMonthsLeft:
 			skill = (official.stewardship+gov.autonomy/10.0)/50.0 + (0.04 if int(official.get("affinity", 50)) >= 70 else 0.0)
+		var cmult := TR.control_output_mult(h)
 		var tax = 1+skill*(2 if gov.get("policy") == "tax_focus" else 1)
 		var pop = 1+skill*(2 if gov.get("policy") == "growth_focus" else 1)
 		defense[h.id] = roundi(skill*(250 if gov.get("policy") == "frontier_defense" else 50))
@@ -89,12 +91,12 @@ static func calculate_district_bonuses(s):
 		if t_econ.has("popCapBonus"):
 			capacity += int(t_econ["popCapBonus"])
 		if t_econ.has("goldBonus"):
-			var tg: float = float(t_econ["goldBonus"]) * float(tax)
+			var tg: float = float(t_econ["goldBonus"]) * float(tax) * cmult
 			income.gold += tg
 			territory_gold += tg
 		var g_before_terr := float(income.gold)
 		var f_before_terr := float(income.food)
-		_produce(s,income,C.NODE_YIELDS[h.nodeType].yields,1,tax,true)
+		_produce(s,income,C.NODE_YIELDS[h.nodeType].yields,cmult,tax,true)
 		if t_food_mult > 1.0:
 			income.food += (float(income.food) - f_before_terr) * (t_food_mult - 1.0)
 		territory_gold += float(income.gold) - g_before_terr
@@ -116,7 +118,7 @@ static func calculate_district_bonuses(s):
 			else:
 				var g_before_bldg := float(income.gold)
 				var f_before_bldg := float(income.food)
-				_produce(s,income,info.produces,level,tax,info.category == "economy")
+				_produce(s,income,info.produces,level*cmult,tax,info.category == "economy")
 				if b.type == "farm" and t_food_mult > 1.0:
 					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
@@ -728,7 +730,9 @@ static func ledger(s,bonuses):
 	var comp_g := int(comp_info.total)
 	var off_up := 0
 	for c in s.roster: off_up += int(c.upkeepGold)
-	var admin_up := maxi(0,owned-10)*(1 if s.empire.hasPrivyCouncil else 3)
+	var cap_info := TR.empire_capacity(s)
+	var admin_up := floori(float(int(cap_info.over) * C.ADMIN_GOLD_PER_OVER_HEX) / (2.0 if s.empire.hasPrivyCouncil else 1.0))
+	var low_control := TR.count_low_control(s)
 	var fl = M.get_force_limit(s)
 	var fl_mult = float(fl.upkeepMult)
 	var war_upkeep_mult := 0.85 if war_tax_active else 1.0
@@ -753,6 +757,10 @@ static func ledger(s,bonuses):
 	var shortage = s.resources.food+net.food < 0
 	var deficit = s.resources.gold+net.gold < 0
 	var alerts = bonuses.alerts
+	if int(cap_info.over) > 0:
+		alerts.append("疆域超出帝国容量（%d/%d），全境控制力下滑并加收行政金与影响力" % [int(cap_info.used), int(cap_info.cap)])
+	if low_control > 0:
+		alerts.append("%d 块领地控制力低于 %d，民心浮动" % [low_control, C.CONTROL_LOW])
 	if fl.overCount > 0:
 		alerts.append("兵力超出软上限（%d/%d），军费 +%d%%、治安 -%d/月" % [fl.current, fl.softCap, roundi((fl_mult-1.0)*100.0), fl.orderPenalty])
 	if int(round(float(s.population.get("order", 75)))) < 45:
@@ -780,7 +788,10 @@ static func ledger(s,bonuses):
 	return {"turn":s.turn,"year":s.year,"month":s.month,"season":s.season,"income":income,"consumption":costs,
 		"net":net,"populationStart":start,"populationGrowth":growth,"populationEnd":start+growth,
 		"populationCap":bonuses.populationCap,"foodShortage":shortage,
-		"orderDelta":bonuses.orderDelta+int(tax_def.orderDelta)-(4 if war_tax_active else 0)-(6 if shortage else 0)-(3 if deficit else 0)-int(fl.orderPenalty),
+		"orderDelta":bonuses.orderDelta+int(tax_def.orderDelta)-(4 if war_tax_active else 0)-(6 if shortage else 0)-(3 if deficit else 0)-int(fl.orderPenalty)-floori(float(low_control)/2.0),
+		"influence":TR.influence_breakdown(s),
+		"capacity":cap_info,
+		"lowControlHexes":low_control,
 		"goldBreakdown":gold_breakdown,
 		"actionsTaken":s.turnActions.duplicate(),"worldChanges":[],
 		"eventSummaries":s.turnActions.filter(func(a): return a.begins_with("事件：")),"alerts":alerts}

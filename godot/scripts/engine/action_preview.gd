@@ -408,7 +408,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 			risks.append("目标格驻有 %d 支敌军，将连续交锋" % defenders.size())
 
 	if defenders.is_empty():
-		var is_own := str(owner_id) == "player"
+		var is_own := str(owner_id) == "player" or owner_id == null
 		return {
 			"kind": "move" if is_own else "occupation",
 			"visibility": vis_state,
@@ -422,7 +422,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 			"lossExpected": 0,
 			"lossMax": 0,
 			"wipeoutRisk": false,
-			"winLabel": "安全调防" if is_own else "无抵抗占领",
+			"winLabel": ("安全调防" if str(owner_id) == "player" else "进驻无主之地（可建哨站）") if is_own else "无抵抗占领",
 			"riskLevel": "safe",
 			"attackerCounterPct": 0,
 			"defenderCounterPct": 0,

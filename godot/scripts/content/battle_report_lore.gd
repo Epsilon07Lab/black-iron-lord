@@ -53,7 +53,9 @@ static func outcome_title(report: Dictionary) -> String:
 		return "占领 %s" % hex_name if attacker_player else "%s 失守（无抵抗占领）" % hex_name
 	var attacker_won := bool(report.get("attackerWon", false))
 	if attacker_player:
-		return "攻占 %s" % hex_name if attacker_won else "进攻 %s 失利" % hex_name
+		if attacker_won:
+			return ("攻占 %s" if bool(report.get("occupied", false)) else "肃清 %s") % hex_name
+		return "进攻 %s 失利" % hex_name
 	return "%s 失守" % hex_name if attacker_won else "守住了 %s" % hex_name
 
 static func _player_defender_loss_phrase(defenders: Array) -> String:
@@ -111,9 +113,10 @@ static func summary_line(report: Dictionary) -> String:
 		if attacker_won:
 			var loss_phrase := "损失 %d 人" % a_loss if a_loss > 0 else "未受损失"
 			var garrison_only := defenders.size() == 1 and str((defenders[0] as Dictionary).get("type", "")) == "garrison"
+			var claim_txt := ("占领%s" if bool(report.get("occupied", false)) else "肃清%s（建立哨站后方可纳入版图）") % hex_name
 			if garrison_only:
-				return "%s进攻告捷｜%s%s，守军溃散，占领%s。" % [hex_name, a_name, loss_phrase, hex_name]
-			return "%s进攻告捷｜%s%s，占领%s。" % [hex_name, a_name, loss_phrase, hex_name]
+				return "%s进攻告捷｜%s%s，守军溃散，%s。" % [hex_name, a_name, loss_phrase, claim_txt]
+			return "%s进攻告捷｜%s%s，%s。" % [hex_name, a_name, loss_phrase, claim_txt]
 		var loss_txt := "损失 %d 人" % a_loss
 		if a_dead:
 			loss_txt += "，全军覆没"

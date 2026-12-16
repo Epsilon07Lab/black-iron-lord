@@ -287,8 +287,8 @@ func _rebuild() -> void:
 	var emp_sec := IronTheme.make_section(emp_title, emp_right)
 	var emp_body: VBoxContainer = emp_sec["body"]
 
-	var duke_order := int((GameConstants.STAGE_DEFS.get("duke", {}) as Dictionary).get("order", 3))
-	var can_assign_gov := empire_est or int(stage_def.get("order", 1)) >= duke_order
+	var regional_order := int((GameConstants.STAGE_DEFS.get("regional_lord", {}) as Dictionary).get("order", 2))
+	var can_assign_gov := empire_est or int(stage_def.get("order", 1)) >= regional_order
 
 	if not empire_est:
 		# 称帝前只用一行列出将解锁的内容，详情悬停查看
@@ -303,7 +303,7 @@ func _rebuild() -> void:
 		emp_body.add_child(plbl)
 		if can_assign_gov:
 			emp_body.add_child(HSeparator.new())
-			emp_body.add_child(IronTheme.make_label("总督委任（大公阶段已提前开放）", 12, IronTheme.BRONZE_BRIGHT, true))
+			emp_body.add_child(IronTheme.make_label("地方长官委任（地方领主起开放，上限 %d 人；辖区两格内控制力提升，每人扩充帝国容量 %d）" % [TerritoryEngine.governor_cap(_state), GameConstants.CAPACITY_PER_GOVERNOR], 12, IronTheme.BRONZE_BRIGHT, true, true))
 			emp_body.add_child(_build_governor_table(false))
 	else:
 		# 霸权进度 + 枢密院

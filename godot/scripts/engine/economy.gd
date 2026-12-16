@@ -706,6 +706,9 @@ static func ledger(s,bonuses):
 		army_up += ceili(float(stats.upkeepGold)*fl_mult*war_upkeep_mult - 1e-9)
 		costs.food += ceili(float(stats.upkeepFood)*fl_mult - 1e-9)
 		costs.magicMaterials += stats.upkeepMagic
+	for sc_var in s.get("scouts", []):
+		if sc_var is Dictionary:
+			army_up += int((sc_var as Dictionary).get("upkeepGold", C.SCOUT_UPKEEP_GOLD))
 	var bldg_up := int(bonuses.get("buildingUpkeepGold", int(costs.gold)))
 	for k in C.RESOURCE_KEYS:
 		income[k] = roundi(income[k])

@@ -28,6 +28,117 @@ static func _tavern(s):
 static func _armies(s):
 	return s.legions.filter(func(l): return l.ownerId == "player")
 
+static func get_scout_cap(state: Dictionary) -> int:
+	return int(C.SCOUT_CAPS_BY_STAGE.get(str(state.get("stage", "manor_lord")), 1))
+
+
+static func get_envoy_cap(state: Dictionary) -> int:
+	var base := int(C.ENVOY_CAPS_BY_STAGE.get(str(state.get("stage", "manor_lord")), 1))
+	if E.has_building(state, "council_hall"):
+		base += 1
+	if E.has_building(state, "royal_palace"):
+		base += 1
+	return base
+
+
+static func get_envoy_establish_cost(envoy_race: String) -> int:
+	if envoy_race == "undead":
+		return 0
+	if envoy_race == "goblin":
+		return roundi(float(C.ENVOY_ESTABLISH_GOLD) * 0.5)
+	return C.ENVOY_ESTABLISH_GOLD
+
+
+static func calc_envoy_race_bonus(envoy_race: String, faction: Dictionary, is_establish: bool) -> Dictionary:
+	var f_race := str(faction.get("race", "human"))
+	var f_pers := str(faction.get("personality", ""))
+	var f_id := str(faction.get("id", ""))
+	var op := 0
+	var rep := 0
+	var gold := 0
+	var notes: Array[String] = []
+	match envoy_race:
+		"human":
+			op += 8 if is_establish else 4
+			notes.append("人类特使稳健礼节+%d" % (8 if is_establish else 4))
+		"elf":
+			if is_establish:
+				op += 6
+				rep += 3
+				notes.append("精灵雅礼+6好感/+3声望")
+			else:
+				op += 3
+			if f_race == "elf" or f_pers == "diplomatic":
+				op += 12 if is_establish else 6
+				notes.append("同源雅意+%d" % (12 if is_establish else 6))
+			elif f_race == "giant":
+				op -= 8
+				notes.append("长冬旧怨-8")
+		"giant":
+			op += 5 if is_establish else 3
+			if f_race == "giant" or f_pers in ["expansionist", "zealot"]:
+				op += 12 if is_establish else 6
+				notes.append("泰坦威仪+%d" % (12 if is_establish else 6))
+			elif f_race == "elf":
+				op -= 8
+				notes.append("长冬旧怨-8")
+		"undead":
+			if f_race in ["undead", "vampire"]:
+				op += 18 if is_establish else 8
+				notes.append("死灵幽契+%d" % (18 if is_establish else 8))
+			elif f_id == "green" or f_pers == "zealot":
+				op -= 10
+				notes.append("圣光忌惮-10")
+		"goblin":
+			op += 8 if is_establish else 4
+			if f_race == "goblin" or f_pers == "mercantile":
+				op += 15 if is_establish else 7
+				notes.append("商帮暗契+%d" % (15 if is_establish else 7))
+			if is_establish:
+				gold += 25
+				notes.append("商路样本+25金")
+	return {"opinionDelta": op, "repDelta": rep, "goldBonus": gold, "note": "、".join(notes)}
+
+
+static func _player_capital_hex_id(s: Dictionary) -> String:
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) == "player" and str(h.get("nodeType", "")) == "manor_seat":
+			return str(h.id)
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) == "player" and str(h.get("terrain", "")) != "ocean":
+			return str(h.id)
+	return ""
+
+
+static func _sync_faction_discoveries(s: Dictionary) -> Array[String]:
+	var newly: Array[String] = []
+	var vis := H.compute_player_vision(s)
+	var visible_map: Dictionary = vis.get("visible", {})
+	var seen_hexes := {}
+	for h in s.hexes:
+		if bool(h.get("explored", false)) or visible_map.has(str(h.id)):
+			seen_hexes[str(h.id)] = true
+	var leg_owners := {}
+	for l in s.legions:
+		if str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0 and seen_hexes.has(str(l.get("hexId", ""))):
+			leg_owners[str(l.get("ownerId", ""))] = true
+	var hex_owners := {}
+	for h in s.hexes:
+		var oid: Variant = h.get("ownerId", null)
+		if oid != null and str(oid) != "player" and str(oid) != "raiders" and seen_hexes.has(str(h.id)):
+			hex_owners[str(oid)] = true
+	for f in s.factions:
+		if not bool(f.get("alive", false)):
+			continue
+		if bool(f.get("discovered", false)):
+			continue
+		var fid := str(f.get("id", ""))
+		if bool(f.get("atWarWithPlayer", false)) or hex_owners.has(fid) or leg_owners.has(fid):
+			f["discovered"] = true
+			newly.append(str(f.get("name", fid)))
+	return newly
+
+
 static func _refresh(s,reset=false):
 	s.districts = s.districts.filter(func(d): return C.lookup(s.hexes,d.hexId).get("ownerId") == "player")
 	s.empire.governors = s.empire.governors.filter(func(g): return not C.lookup(s.districts,g.districtId).is_empty())
@@ -38,15 +149,42 @@ static func _refresh(s,reset=false):
 	s.legions = s.legions.map(func(l): return M.stats(l,s,bonuses.alchemy>0))
 	if reset:
 		for l in s.legions: l.movesLeft = l.mobility
+	var sue_active := _has_active_officer(s, "egg_char_suethekitten")
+	var cap_hid := _player_capital_hex_id(s)
+	if not (s.get("scouts") is Array):
+		s["scouts"] = []
+	for sc in s.scouts:
+		if not (sc is Dictionary):
+			continue
+		var mob := C.SCOUT_BASE_MOBILITY + (1 if sue_active else 0)
+		var vr := C.SCOUT_VISION_RADIUS + (1 if sue_active else 0)
+		sc["mobility"] = mob
+		sc["visionRadius"] = vr
+		sc["upkeepGold"] = C.SCOUT_UPKEEP_GOLD
+		var sc_h := C.lookup(s.hexes, str(sc.get("hexId", "")))
+		if sc_h.is_empty() or not H.can_scout_enter_hex(s, sc_h):
+			if not cap_hid.is_empty():
+				sc["hexId"] = cap_hid
+				sc["restMonthsLeft"] = maxi(1, int(sc.get("restMonthsLeft", 0)))
+		if reset:
+			sc["restMonthsLeft"] = maxi(0, int(sc.get("restMonthsLeft", 0)) - 1)
+			sc["movesLeft"] = mob if int(sc.get("restMonthsLeft", 0)) == 0 else 0
+		else:
+			sc["movesLeft"] = clampi(int(sc.get("movesLeft", mob)), 0, mob)
+	_sync_faction_discoveries(s)
 	s.population.military = M.get_total_army_size(s)
 	s.reputation = clampi(s.reputation,-100,100)
-	s.population.order = clampi(s.population.order,0,100)
+	s.population.order = clampi(p_order_clamp(s.population.order),0,100)
 	s.population.civilians = maxi(0,s.population.civilians)
 	for f in s.factions: F.update_relation(f)
 	var independent = s.factions.filter(func(f): return f.alive and not f.isVassalOfPlayer).size()
 	s.empire.hegemonyScore = floori(100*(1-float(independent)/maxi(1,s.factions.size()))) if s.empire.established else 0
 	s.previewLedger = E.ledger(s,bonuses)
 	s.population.capacity = s.previewLedger.populationCap
+
+
+static func p_order_clamp(v) -> int:
+	return clampi(int(v), 0, 100)
 
 static func _active(kind):
 	return {"id":kind,"type":kind,"level":1,"monthsLeft":0,"activeLevel":1}
@@ -72,7 +210,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
-		"roster":[],"tavernCandidates":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],
+		"roster":[],"tavernCandidates":[],"scouts":[],"pendingEnvoys":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],
 		"seenEventIds":[],"chronicles":[],"ending":null,"battleReports":[],"raidWarnings":[]}
 	var world = H.generate_seeded(race,manor,s)
 	s.hexes = world.hexes
@@ -82,7 +220,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 	H.find_hex(s.hexes,village).districtId = "village"
 	s.districts = [_district("manor",manor,start,"manor",[_active("manor_hall"),_active("housing")]),
 		_district("village","溪畔村",village,"village",[_active("farm")])]
-	s.factions = F.create_initial_factions(world.factionCapitals)
+	s.factions = F.create_initial_factions(world.factionCapitals, race)
 	s.legions = [M.new_legion("private","庄园卫队","player",start,{"light_infantry":30,"archer":10})]
 	s.legions.append_array(F.create_initial_npc_legions(s.factions,s.hexes))
 	_tavern(s)
@@ -611,51 +749,137 @@ static func _diplomacy(s,a):
 				F.eliminate(s,f)
 				return "整合"+f.name
 		return _error("无效臣属指令")
-	var kind = a.get("kind")
-	if f.isVassalOfPlayer and kind not in ["improve","trade"]: return _error("请使用臣属管理")
+	var kind = str(a.get("kind", ""))
+	if not bool(f.get("discovered", true)):
+		return _error("尚未探明该国方位，请先派斥候探图或通过盟友交换舆图")
+	if f.isVassalOfPlayer and kind not in ["improve","trade","scout_transit","exchange_maps"]: return _error("请使用臣属管理")
 	if f.atWarWithPlayer and kind!="make_peace": return _error("交战中须先议和")
+	if kind == "declare_war":
+		var had_nap := int(f.get("nonAggressionMonths", 0)) > 0
+		f.hasTradePact = false
+		f.hasAlliance = false
+		f.hasScoutTransit = false
+		f.nonAggressionMonths = 0
+		f.atWarWithPlayer = true
+		f.opinion = -80
+		s.reputation -= (20 if had_nap else 5)
+		s.pendingEnvoys = s.pendingEnvoys.filter(func(ev): return str(ev.get("factionId", "")) != str(f.id))
+		var cap_id := _player_capital_hex_id(s)
+		for sc in s.get("scouts", []):
+			if sc is Dictionary:
+				var sch := C.lookup(s.hexes, str(sc.get("hexId", "")))
+				if not sch.is_empty() and str(sch.get("ownerId", "")) == str(f.id) and not cap_id.is_empty():
+					sc["hexId"] = cap_id
+					sc["restMonthsLeft"] = 1
+					sc["movesLeft"] = 0
+		return ("撕毁互不侵犯条约并向%s宣战（信誉大跌）" % str(f.name)) if had_nap else ("向"+str(f.name)+"宣战")
+
+	if not (s.get("pendingEnvoys") is Array):
+		s["pendingEnvoys"] = []
+	var envoy_cap := get_envoy_cap(s)
+	if s.pendingEnvoys.size() >= envoy_cap:
+		return _error("特使名额已满（%d/%d），请待下月使团回奏" % [s.pendingEnvoys.size(), envoy_cap])
+	for ev in s.pendingEnvoys:
+		if str((ev as Dictionary).get("factionId", "")) == str(f.id):
+			return _error("已有特使前往%s，请待下月回奏" % str(f.name))
+
+	var officer_id := str(a.get("officerId", "")) if a.get("officerId", null) != null else ""
+	var envoy_name := "领地礼官"
+	var envoy_race := str(s.get("race", "human"))
+	var dip_skill := 0
+	for c in s.roster:
+		if int(c.get("injuredMonthsLeft", 0)) == 0:
+			dip_skill = maxi(dip_skill, int(c.get("diplomacy", 0)))
+	if not officer_id.is_empty():
+		var off := C.lookup(s.roster, officer_id)
+		if off.is_empty():
+			return _error("指定特使不在名册中")
+		if int(off.get("injuredMonthsLeft", 0)) > 0:
+			return _error("%s负伤在身，暂无法出使" % str(off.get("name", "")))
+		for ev in s.pendingEnvoys:
+			if str((ev as Dictionary).get("officerId", "")) == officer_id:
+				return _error("%s本月已在出使途中" % str(off.get("name", "")))
+		envoy_name = str(off.get("name", "特使"))
+		envoy_race = str(off.get("race", envoy_race))
+		dip_skill = int(off.get("diplomacy", dip_skill))
+
+	var contacted := bool(f.get("contacted", true))
+	var gift_mode := str(a.get("giftMode", "gold"))
+	var victory_peace := false
+	var task_label := ""
 	match kind:
+		"establish_contact":
+			if contacted: return _error("已与该国建立基本外交关系")
+			var est_cost := get_envoy_establish_cost(envoy_race)
+			if est_cost > 0 and not _pay(s, {"gold": est_cost}):
+				return _error("金币不足（需 %d 金礼金）" % est_cost)
+			task_label = "建立邦交"
 		"improve":
-			if f.opinion>=100: return _error("好感已满")
-			if not _pay(s,{"gold":30}): return _error("资源不足")
-			var skill = 0
-			for c in s.roster:
-				if not c.injuredMonthsLeft: skill = maxi(skill,c.diplomacy)
-			var egg_bonus = 8 if _has_active_officer(s, "egg_char_aleketr") else 0
-			f.opinion += 15+skill+egg_bonus
-			return "向"+f.name+"赠礼"
+			if not contacted: return _error("须先派特使建立外交关系")
+			if int(f.opinion) >= 100: return _error("好感已满")
+			if gift_mode == "preferred":
+				var p_gift := C.get_preferred_gift(f)
+				var r_key := str(p_gift.get("resource", "gold"))
+				var r_amt := int(p_gift.get("amount", 10))
+				if not _pay(s, {r_key: r_amt}):
+					return _error("对口物资不足（需 %s）" % str(p_gift.get("label", "")))
+				task_label = "对口赠礼（%s）" % str(p_gift.get("label", ""))
+			else:
+				if not _pay(s, {"gold": 30}): return _error("资源不足")
+				task_label = "金币赠礼"
+		"scout_transit":
+			if not contacted: return _error("须先派特使建立外交关系")
+			if bool(f.get("hasScoutTransit", false)): return _error("已签订斥候过境协议")
+			if int(f.opinion) < 0: return _error("好感须不低于 0 方可商签过境协议")
+			if not _pay(s, {"gold": C.ENVOY_TRANSIT_GOLD}): return _error("金币不足（需 %d 金）" % C.ENVOY_TRANSIT_GOLD)
+			task_label = "缔结斥候过境协议"
+		"exchange_maps":
+			if not contacted: return _error("须先派特使建立外交关系")
+			if int(f.opinion) < 25: return _error("好感须达到 25 方可交换舆图")
+			if not _pay(s, {"gold": C.ENVOY_MAP_EXCHANGE_GOLD}): return _error("金币不足（需 %d 金）" % C.ENVOY_MAP_EXCHANGE_GOLD)
+			task_label = "交换双边舆图"
+		"non_aggression":
+			if not contacted: return _error("须先派特使建立外交关系")
+			if int(f.get("nonAggressionMonths", 0)) > 0: return _error("互不侵犯条约尚在生效中")
+			if int(f.opinion) < 10: return _error("好感须达到 10 方可缔结互不侵犯条约")
+			if not _pay(s, {"gold": C.ENVOY_NAP_GOLD}): return _error("金币不足（需 %d 金）" % C.ENVOY_NAP_GOLD)
+			task_label = "缔结互不侵犯条约"
 		"trade":
-			if f.hasTradePact or f.opinion<20: return _error("已有贸易协定或好感低于20")
-			f.hasTradePact = true
-			s.reputation += 3
-			return "与"+f.name+"通商"
+			if not contacted: return _error("须先派特使建立外交关系")
+			if f.hasTradePact or int(f.opinion) < 20: return _error("已有贸易协定或好感低于20")
+			task_label = "商签贸易协定"
 		"alliance":
-			if f.hasAlliance or f.opinion<60: return _error("已有同盟或好感低于60")
-			f.hasAlliance = true
-			s.reputation += 6
-			return "与"+f.name+"结盟"
+			if not contacted: return _error("须先派特使建立外交关系")
+			if f.hasAlliance or int(f.opinion) < 60: return _error("已有同盟或好感低于60")
+			task_label = "缔结同盟"
 		"demand_vassal":
-			if not s.empire.established or (f.opinion<60 and M.get_total_army_size(s)<2*f.powerRating):
+			if not contacted: return _error("须先派特使建立外交关系")
+			if not s.empire.established or (int(f.opinion) < 60 and M.get_total_army_size(s) < 2 * int(f.powerRating)):
 				return _error("须建立帝国且好感达到60或兵力达对方两倍")
-			f.hasAlliance = false
-			f.isVassalOfPlayer = true
-			f.vassalLoyalty = 60
-			f.tributeGold = 25
-			return f.name+"宣誓臣服"
-		"declare_war":
-			f.hasTradePact = false
-			f.hasAlliance = false
-			f.atWarWithPlayer = true
-			f.opinion = -80
-			s.reputation -= 5
-			return "向"+f.name+"宣战"
+			task_label = "递交劝降纳贡国书"
 		"make_peace":
 			if not f.atWarWithPlayer: return _error("双方未交战")
-			if not _pay(s,{"gold":50}): return _error("资源不足")
-			f.atWarWithPlayer = false
-			f.opinion = -15
-			return "与"+f.name+"议和"
-	return _error("无效外交指令")
+			victory_peace = M.get_total_army_size(s) >= roundi(float(f.powerRating) * 1.3)
+			if not victory_peace and not _pay(s, {"gold": 50}):
+				return _error("金币不足（战局未占优须备 50 金议和）")
+			task_label = "胜势索赔议和" if victory_peace else "议和停战"
+		_:
+			return _error("无效外交指令")
+
+	s.pendingEnvoys.append({
+		"id": "envoy-%d-%s" % [int(s.turn), str(f.id)],
+		"factionId": str(f.id),
+		"factionName": str(f.name),
+		"kind": kind,
+		"label": task_label,
+		"officerId": officer_id,
+		"officerName": envoy_name,
+		"envoyRace": envoy_race,
+		"diplomacySkill": dip_skill,
+		"giftMode": gift_mode,
+		"victoryPeace": victory_peace,
+	})
+	return "已遣%s出使%s（%s），下月回奏" % [envoy_name, str(f.name), task_label]
 
 static func _act(s,a):
 	var stage = C.STAGE_DEFS[s.stage]
@@ -688,6 +912,73 @@ static func _act(s,a):
 			var label = _name(a.get("name",""),"新军")
 			s.legions.append(M.new_legion(_next_id("legion-",s.legions),label,"player",h.id,{},a.get("isImperial",false)))
 			return "组建"+label
+		"CREATE_SCOUT":
+			if not E.has_building(s, "tavern"):
+				return _error("须先建成并投产酒馆方可招募斥候")
+			if s.scouts.size() >= get_scout_cap(s):
+				return _error("斥候数量已达上限（%d/%d）" % [s.scouts.size(), get_scout_cap(s)])
+			var sc_hex: Dictionary = h if (h and h.ownerId == "player" and h.terrain != "ocean") else C.lookup(s.hexes, _player_capital_hex_id(s))
+			if sc_hex.is_empty():
+				return _error("无可用的己方陆地据点")
+			if not _pay(s, {"gold": C.SCOUT_RECRUIT_GOLD}):
+				return _error("金币不足（招募斥候需 %d 金）" % C.SCOUT_RECRUIT_GOLD)
+			var sue_on := _has_active_officer(s, "egg_char_suethekitten")
+			var sc_mob := C.SCOUT_BASE_MOBILITY + (1 if sue_on else 0)
+			var sc_vr := C.SCOUT_VISION_RADIUS + (1 if sue_on else 0)
+			var sc_id: String = str(_next_id("scout-", s.scouts))
+			var sc_name: String = str(_name(str(a.get("name", "")), "斥候第%d队" % (s.scouts.size() + 1)))
+			s.scouts.append({
+				"id": sc_id,
+				"name": sc_name,
+				"hexId": str(sc_hex.id),
+				"mobility": sc_mob,
+				"movesLeft": sc_mob,
+				"visionRadius": sc_vr,
+				"upkeepGold": C.SCOUT_UPKEEP_GOLD,
+				"restMonthsLeft": 0,
+			})
+			H.reveal(s.hexes, sc_hex, sc_vr)
+			_sync_faction_discoveries(s)
+			return "招募%s（机动 %d · 视野 %d）" % [sc_name, sc_mob, sc_vr]
+		"DISBAND_SCOUT":
+			var sc_d := C.lookup(s.scouts, str(a.get("scoutId", "")))
+			if sc_d.is_empty():
+				return _error("未找到指定斥候队")
+			var s_nm := str(sc_d.get("name", "斥候队"))
+			s.scouts.erase(sc_d)
+			return "遣散%s" % s_nm
+		"MOVE_SCOUT":
+			var sc_m := C.lookup(s.scouts, str(a.get("scoutId", "")))
+			if sc_m.is_empty():
+				return _error("未找到指定斥候队")
+			if int(sc_m.get("restMonthsLeft", 0)) > 0:
+				return _error("%s正在休整中（余 %d 月）" % [str(sc_m.get("name", "")), int(sc_m.get("restMonthsLeft", 0))])
+			if int(sc_m.get("movesLeft", 0)) <= 0:
+				return _error("斥候本月机动力已耗尽")
+			var target_h := C.lookup(s.hexes, str(a.get("targetHexId", a.get("hexId", ""))))
+			if target_h.is_empty():
+				return _error("目标地块不存在")
+			if not H.can_scout_enter_hex(s, target_h):
+				return _error("斥候不可擅闯未签过境协议的他国领土或深海")
+			var reach := H.compute_scout_reachable(s, sc_m)
+			var target_id := str(target_h.id)
+			if not reach.has(target_id):
+				return _error("目标超出本月斥候机动范围")
+			var path := H.find_scout_path(s, sc_m, target_id)
+			if path.is_empty():
+				return _error("无法抵达目标地块")
+			var vr_m := int(sc_m.get("visionRadius", C.SCOUT_VISION_RADIUS))
+			for step_id in path:
+				var step_h := C.lookup(s.hexes, str(step_id))
+				if not step_h.is_empty():
+					H.reveal(s.hexes, step_h, vr_m)
+			sc_m["hexId"] = target_id
+			sc_m["movesLeft"] = maxi(0, int(sc_m.get("movesLeft", 0)) - int(reach[target_id]))
+			var found_names := _sync_faction_discoveries(s)
+			var msg := "%s抵近%s探明周边" % [str(sc_m.get("name", "斥候")), str(target_h.name)]
+			if not found_names.is_empty():
+				msg += "，发现新势力：%s" % "、".join(found_names)
+			return msg
 		"RECRUIT_UNITS","DISBAND_UNITS","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
 		"MARCH_LEGIONS": return _march_legions(s,a)
 		"CANCEL_MARCH": return _cancel_march(s,a)
@@ -1235,6 +1526,100 @@ static func _ending(s):
 	elif _at_least(s,"king") and crowns and crowns.all(func(f): return f.hasAlliance) and alive.all(func(f): return not f.atWarWithPlayer):
 		_finish(s,"co_governance_victory")
 
+static func _resolve_pending_envoys(s: Dictionary) -> Array:
+	var reports: Array = []
+	var queue: Array = s.get("pendingEnvoys", []) if s.get("pendingEnvoys", []) is Array else []
+	s["pendingEnvoys"] = []
+	var aleketr_active := _has_active_officer(s, "egg_char_aleketr")
+	for ev_var in queue:
+		if not (ev_var is Dictionary):
+			continue
+		var ev: Dictionary = ev_var
+		var f := C.lookup(s.factions, str(ev.get("factionId", "")))
+		if f.is_empty() or not bool(f.get("alive", false)):
+			reports.append("%s已覆灭，使团无功而返" % str(ev.get("factionName", "外邦")))
+			continue
+		var kind := str(ev.get("kind", ""))
+		if bool(f.get("atWarWithPlayer", false)) and kind != "make_peace":
+			reports.append("%s已与我方交战，使团撤回" % str(f.name))
+			continue
+		var envoy_race := str(ev.get("envoyRace", s.get("race", "human")))
+		var envoy_name := str(ev.get("officerName", "特使"))
+		var dip_skill := int(ev.get("diplomacySkill", 0))
+		var is_est := kind == "establish_contact"
+		var rb := calc_envoy_race_bonus(envoy_race, f, is_est)
+		var r_op := int(rb["opinionDelta"])
+		var r_rep := int(rb["repDelta"])
+		var r_gold := int(rb["goldBonus"])
+		var r_note := str(rb["note"])
+		var note_tail := ("（%s）" % r_note) if not r_note.is_empty() else ""
+
+		match kind:
+			"establish_contact":
+				f["contacted"] = true
+				var op_gain := roundi(float(dip_skill) * 0.5) + r_op
+				f["opinion"] = clampi(int(f.opinion) + op_gain, -100, 100)
+				s["reputation"] = int(s.reputation) + 1 + r_rep
+				if r_gold > 0:
+					s.resources.gold += r_gold
+				reports.append("%s与%s正式建交（好感%s%s）" % [envoy_name, str(f.name), "+%d" % op_gain if op_gain >= 0 else str(op_gain), note_tail])
+			"improve":
+				var base_op := 24 if str(ev.get("giftMode", "gold")) == "preferred" else 15
+				var egg_bonus := 8 if aleketr_active else 0
+				var total_op := base_op + dip_skill + egg_bonus + r_op
+				f["opinion"] = clampi(int(f.opinion) + total_op, -100, 100)
+				reports.append("%s向%s递交礼单（好感 +%d%s）" % [envoy_name, str(f.name), total_op, note_tail])
+			"scout_transit":
+				f["hasScoutTransit"] = true
+				f["opinion"] = clampi(int(f.opinion) + maxi(0, r_op), -100, 100)
+				reports.append("%s与%s签订斥候过境协议，斥候可穿行其境%s" % [envoy_name, str(f.name), note_tail])
+			"exchange_maps":
+				var cnt := 0
+				for h in s.hexes:
+					if str(h.get("ownerId", "")) == str(f.id):
+						H.reveal(s.hexes, h, 2)
+						cnt += 1
+				var new_fs := _sync_faction_discoveries(s)
+				f["opinion"] = clampi(int(f.opinion) + 3 + maxi(0, r_op), -100, 100)
+				var f_txt := ("，探明邻邦：%s" % "、".join(new_fs)) if not new_fs.is_empty() else ""
+				reports.append("%s与%s互换舆图（揭明 %d 处疆域%s）%s" % [envoy_name, str(f.name), cnt, f_txt, note_tail])
+			"non_aggression":
+				f["nonAggressionMonths"] = C.ENVOY_NAP_MONTHS
+				f["opinion"] = clampi(int(f.opinion) + 4 + maxi(0, r_op), -100, 100)
+				s["reputation"] = int(s.reputation) + 2
+				reports.append("%s与%s缔结 %d 月互不侵犯条约%s" % [envoy_name, str(f.name), C.ENVOY_NAP_MONTHS, note_tail])
+			"trade":
+				f["hasTradePact"] = true
+				f["opinion"] = clampi(int(f.opinion) + maxi(0, r_op), -100, 100)
+				s["reputation"] = int(s.reputation) + 3 + r_rep
+				reports.append("%s与%s签订通商协定%s" % [envoy_name, str(f.name), note_tail])
+			"alliance":
+				f["hasAlliance"] = true
+				f["hasScoutTransit"] = true
+				f["opinion"] = clampi(int(f.opinion) + maxi(0, r_op), -100, 100)
+				s["reputation"] = int(s.reputation) + 6 + r_rep
+				reports.append("%s与%s正式缔结同盟%s" % [envoy_name, str(f.name), note_tail])
+			"demand_vassal":
+				f["hasAlliance"] = false
+				f["isVassalOfPlayer"] = true
+				f["hasScoutTransit"] = true
+				f["vassalLoyalty"] = 60
+				f["tributeGold"] = 25
+				reports.append("%s受命%s宣誓臣服纳贡" % [envoy_name, str(f.name)])
+			"make_peace":
+				f["atWarWithPlayer"] = false
+				if bool(ev.get("victoryPeace", false)):
+					var rep_gold := clampi(45 + int(dip_skill) * 3, 45, 80)
+					s.resources.gold += rep_gold
+					f["opinion"] = clampi(-5 + maxi(0, r_op), -100, 100)
+					s["reputation"] = int(s.reputation) + 4
+					reports.append("%s与%s胜势议和，索得赔款 %d 金%s" % [envoy_name, str(f.name), rep_gold, note_tail])
+				else:
+					f["opinion"] = clampi(-15 + maxi(0, r_op), -100, 100)
+					reports.append("%s与%s议和停战%s" % [envoy_name, str(f.name), note_tail])
+	return reports
+
+
 static func _month(s):
 	var bonuses = E.calculate_district_bonuses(s)
 	var ledger = E.ledger(s,bonuses)
@@ -1255,7 +1640,14 @@ static func _month(s):
 		var penalty = (10 if deficit else 0)+(12 if ledger.foodShortage else 0)
 		if short_magic and (l.units.mage or l.units.special): penalty += 15
 		l.morale = clampi(l.morale+mini(10,labs*4)+apxia_morale+att_morale-penalty,0,100)
-	s.lastWorldMoves = F.step_factions_month(s,C.roll.bind(s))
+	var envoy_reports := _resolve_pending_envoys(s)
+	for f in s.factions:
+		if int(f.get("nonAggressionMonths", 0)) > 0:
+			f["nonAggressionMonths"] = maxi(0, int(f.get("nonAggressionMonths", 0)) - 1)
+	for er in envoy_reports:
+		ledger.actionsTaken.append(str(er))
+	var world_moves := F.step_factions_month(s,C.roll.bind(s))
+	s.lastWorldMoves = (envoy_reports + world_moves).slice(0, 5)
 	E.step_stocks_month(s, ledger)
 	E.step_companies_month(s)
 	if s.get("taxPolicy") is Dictionary and bool(s.taxPolicy.get("warTax", false)):
@@ -1359,6 +1751,15 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	var s = _normalize(state)
 	if not s.has("battleReports"): s["battleReports"] = []
 	if not s.has("raidWarnings"): s["raidWarnings"] = []
+	if not (s.get("scouts") is Array): s["scouts"] = []
+	if not (s.get("pendingEnvoys") is Array): s["pendingEnvoys"] = []
+	if s.get("factions") is Array:
+		for f in s.factions:
+			if f is Dictionary:
+				if not f.has("discovered"): f["discovered"] = true
+				if not f.has("contacted"): f["contacted"] = true
+				if not f.has("hasScoutTransit"): f["hasScoutTransit"] = false
+				if not f.has("nonAggressionMonths"): f["nonAggressionMonths"] = 0
 	if not (s.get("market") is Dictionary):
 		s["market"] = C.default_market()
 	else:
@@ -1453,8 +1854,12 @@ static func _valid_state(s) -> bool:
 	if not s.get("taxPolicy") is Dictionary: return false
 	for key in ["empire","population","heir","previewLedger"]:
 		if not s.get(key) is Dictionary or s[key].is_empty(): return false
-	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","turnActions","chronicles","lastWorldMoves","seenEventIds","battleReports","raidWarnings"]:
+	for key in ["hexes","districts","legions","factions","roster","tavernCandidates","scouts","pendingEnvoys","turnActions","chronicles","lastWorldMoves","seenEventIds","battleReports","raidWarnings"]:
 		if not s.get(key) is Array: return false
+	for sc in s.scouts:
+		if not sc is Dictionary or not sc.has_all(["id","name","hexId","mobility","movesLeft","visionRadius"]): return false
+	for ev in s.pendingEnvoys:
+		if not ev is Dictionary or not ev.has_all(["factionId","kind","envoyRace"]): return false
 	for w in s.raidWarnings:
 		if not w is Dictionary or not w.has_all(["id","targetHexId","spawnHexId","turnsLeft","name","strength","reason"]): return false
 	for r in s.battleReports:

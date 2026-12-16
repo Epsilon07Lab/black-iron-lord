@@ -181,6 +181,18 @@ static func compute_player_vision(state: Dictionary) -> Dictionary:
 			pierce_r = 1
 		sources.append({"hex": lhex, "radius": r, "pierce": pierce_r})
 
+	for sc_var in state.get("scouts", []):
+		if not (sc_var is Dictionary):
+			continue
+		var sc: Dictionary = sc_var
+		if int(sc.get("restMonthsLeft", 0)) > 0:
+			continue
+		var schex: Dictionary = hex_by_id.get(str(sc.get("hexId", "")), {})
+		if schex.is_empty():
+			continue
+		var sr := maxi(1, int(sc.get("visionRadius", C.SCOUT_VISION_RADIUS)))
+		sources.append({"hex": schex, "radius": sr, "pierce": sr})
+
 	for h_var in hexes:
 		var h: Dictionary = h_var
 		var hid := str(h.get("id", ""))
@@ -282,6 +294,133 @@ static func can_legion_enter_step(legion: Dictionary, hex: Dictionary) -> bool:
 	var step_cost := get_step_move_cost(hex, legion)
 	var mob := maxi(1, int(legion.get("mobility", 1)))
 	return cur_moves >= step_cost or cur_moves >= mob
+
+
+static func can_scout_enter_hex(state: Dictionary, hex: Dictionary) -> bool:
+	if hex.is_empty() or str(hex.get("terrain", "")) == "ocean":
+		return false
+	var owner_v: Variant = hex.get("ownerId", null)
+	if owner_v == null:
+		return true
+	var owner_s := str(owner_v)
+	if owner_s.is_empty() or owner_s == "player" or owner_s == "raiders":
+		return true
+	var fac := C.lookup(state.get("factions", []), owner_s)
+	if fac.is_empty() or not bool(fac.get("alive", false)) or bool(fac.get("atWarWithPlayer", false)):
+		return false
+	return bool(fac.get("hasScoutTransit", false)) or bool(fac.get("hasAlliance", false)) or bool(fac.get("isVassalOfPlayer", false))
+
+
+static func get_scout_step_cost(hex: Dictionary) -> int:
+	return 2 if str(hex.get("terrain", "")) == "mountain" else 1
+
+
+static func compute_scout_reachable(state: Dictionary, scout: Dictionary) -> Dictionary:
+	var out := {}
+	var start_id := str(scout.get("hexId", ""))
+	var moves_left := int(scout.get("movesLeft", 0))
+	if start_id.is_empty() or moves_left <= 0 or int(scout.get("restMonthsLeft", 0)) > 0:
+		return out
+	var hex_by_id := {}
+	for h_var in state.get("hexes", []):
+		if h_var is Dictionary:
+			hex_by_id[str((h_var as Dictionary).get("id", ""))] = h_var
+	if not hex_by_id.has(start_id):
+		return out
+	var best_cost := {start_id: 0}
+	var closed := {}
+	var open_list: Array = [start_id]
+	while not open_list.is_empty():
+		var best_idx := 0
+		var best_val := int(best_cost[open_list[0]])
+		for i in range(1, open_list.size()):
+			var v := int(best_cost[open_list[i]])
+			if v < best_val:
+				best_val = v
+				best_idx = i
+		var cur_id := str(open_list[best_idx])
+		open_list.remove_at(best_idx)
+		if closed.has(cur_id):
+			continue
+		closed[cur_id] = true
+		var cur_h: Dictionary = hex_by_id[cur_id]
+		var cur_c := int(best_cost[cur_id])
+		if cur_id != start_id:
+			out[cur_id] = cur_c
+		for nb_id_v in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
+			var nb_id := str(nb_id_v)
+			if closed.has(nb_id) or not hex_by_id.has(nb_id):
+				continue
+			var nb_h: Dictionary = hex_by_id[nb_id]
+			if not can_scout_enter_hex(state, nb_h):
+				continue
+			var next_c := cur_c + get_scout_step_cost(nb_h)
+			if next_c > moves_left:
+				continue
+			if not best_cost.has(nb_id) or next_c < int(best_cost[nb_id]):
+				best_cost[nb_id] = next_c
+				if not open_list.has(nb_id):
+					open_list.append(nb_id)
+	return out
+
+
+static func find_scout_path(state: Dictionary, scout: Dictionary, target_hex_id: String) -> Array:
+	var start_id := str(scout.get("hexId", ""))
+	if start_id.is_empty() or target_hex_id.is_empty() or start_id == target_hex_id:
+		return []
+	var hex_by_id := {}
+	for h_var in state.get("hexes", []):
+		if h_var is Dictionary:
+			hex_by_id[str((h_var as Dictionary).get("id", ""))] = h_var
+	if not hex_by_id.has(start_id) or not hex_by_id.has(target_hex_id):
+		return []
+	if not can_scout_enter_hex(state, hex_by_id[target_hex_id] as Dictionary):
+		return []
+	var parent := {start_id: ""}
+	var best_cost := {start_id: 0}
+	var closed := {}
+	var open_list: Array = [start_id]
+	var found := false
+	while not open_list.is_empty():
+		var best_idx := 0
+		var best_val := int(best_cost[open_list[0]])
+		for i in range(1, open_list.size()):
+			var v := int(best_cost[open_list[i]])
+			if v < best_val:
+				best_val = v
+				best_idx = i
+		var cur_id := str(open_list[best_idx])
+		open_list.remove_at(best_idx)
+		if cur_id == target_hex_id:
+			found = true
+			break
+		if closed.has(cur_id):
+			continue
+		closed[cur_id] = true
+		var cur_h: Dictionary = hex_by_id[cur_id]
+		var cur_c := int(best_cost[cur_id])
+		for nb_id_v in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
+			var nb_id := str(nb_id_v)
+			if closed.has(nb_id) or not hex_by_id.has(nb_id):
+				continue
+			var nb_h: Dictionary = hex_by_id[nb_id]
+			if not can_scout_enter_hex(state, nb_h):
+				continue
+			var next_c := cur_c + get_scout_step_cost(nb_h)
+			if not best_cost.has(nb_id) or next_c < int(best_cost[nb_id]):
+				best_cost[nb_id] = next_c
+				parent[nb_id] = cur_id
+				if not open_list.has(nb_id):
+					open_list.append(nb_id)
+	if not found:
+		return []
+	var rev: Array = []
+	var walk := target_hex_id
+	while walk != start_id and not walk.is_empty():
+		rev.append(walk)
+		walk = str(parent.get(walk, ""))
+	rev.reverse()
+	return rev
 
 static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array:
 	var start_id := str(legion.get("hexId", ""))

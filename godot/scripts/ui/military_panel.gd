@@ -260,6 +260,7 @@ func _rebuild() -> void:
 		bar.add_child(btn_create)
 		create_body.add_child(bar)
 		_content.add_child(create_sec["panel"])
+		_content.add_child(_build_scout_section(built_buildings, owned_land_hexes, float(resources.get("gold", 0.0)), hex_by_id))
 
 	if _sub_view == "all" or _sub_view == "roster":
 		_content.add_child(_build_roster_section(roster))
@@ -439,6 +440,63 @@ func _build_roster_section(roster: Array) -> PanelContainer:
 			cv.add_child(IronTheme.make_label(trait_txt, 11, IronTheme.INK_SECONDARY, false, true))
 
 		body.add_child(card)
+	return sec["panel"]
+
+
+func _build_scout_section(built_buildings: Dictionary, owned_land_hexes: Array, gold_stock: float, hex_by_id: Dictionary) -> PanelContainer:
+	var scouts: Array = _state.get("scouts", []) if _state.get("scouts", []) is Array else []
+	var sc_cap := TurnEngine.get_scout_cap(_state)
+	var has_tavern := built_buildings.has("tavern")
+	var sec := IronTheme.make_section("斥候编队（酒馆探图）", IronTheme.make_badge("斥候 %d / %d" % [scouts.size(), sc_cap], "steel"))
+	var body: VBoxContainer = sec["body"]
+
+	body.add_child(IronTheme.make_label("斥候无任何作战能力，亦不可占领领土；机动力 %d、视野 %d 格（维护 %d 金/月）。仅签订「斥候过境协议」后方可穿行他国领土，主力军团仍不可借道。" % [
+		GameConstants.SCOUT_BASE_MOBILITY, GameConstants.SCOUT_VISION_RADIUS, GameConstants.SCOUT_UPKEEP_GOLD
+	], 11, IronTheme.INK_SECONDARY, false, true))
+
+	for sc_var in scouts:
+		if not (sc_var is Dictionary):
+			continue
+		var sc: Dictionary = sc_var
+		var scid := str(sc.get("id", ""))
+		var schid := str(sc.get("hexId", ""))
+		var loc_name := str((hex_by_id.get(schid, {}) as Dictionary).get("name", schid))
+		var rest := int(sc.get("restMonthsLeft", 0))
+		var row := HFlowContainer.new()
+		row.add_theme_constant_override("h_separation", 6)
+		row.add_theme_constant_override("v_separation", 4)
+		var lbl := IronTheme.make_label("%s · 驻地 %s" % [str(sc.get("name", "")), loc_name], 12, IronTheme.INK_PRIMARY, true)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+		row.add_child(IronTheme.make_badge(("休整 %d 月" % rest) if rest > 0 else ("机动 %d/%d" % [int(sc.get("movesLeft", 0)), int(sc.get("mobility", 6))]), "rust" if rest > 0 else "steel"))
+		row.add_child(IronTheme.make_badge("视野 %d" % int(sc.get("visionRadius", 3))))
+		var b_loc := Button.new()
+		b_loc.text = "定位"
+		IronTheme.style_button(b_loc, "default", true)
+		b_loc.pressed.connect(func() -> void: locate_hex_requested.emit(schid))
+		row.add_child(b_loc)
+		var b_dis := Button.new()
+		b_dis.text = "遣散"
+		IronTheme.style_button(b_dis, "ghost", true)
+		b_dis.pressed.connect(func() -> void: action_requested.emit({"type": "DISBAND_SCOUT", "scoutId": scid}))
+		row.add_child(b_dis)
+		body.add_child(row)
+
+	var foot := HFlowContainer.new()
+	foot.add_theme_constant_override("h_separation", 8)
+	foot.add_theme_constant_override("v_separation", 4)
+	if not has_tavern:
+		foot.add_child(IronTheme.make_label("须先在领地建成「酒馆」方可招募斥候。", 11, IronTheme.AMBER, false, true))
+	var btn_rec := Button.new()
+	btn_rec.text = "招募斥候队 · %d金" % GameConstants.SCOUT_RECRUIT_GOLD
+	btn_rec.disabled = (not has_tavern) or scouts.size() >= sc_cap or owned_land_hexes.is_empty() or gold_stock < float(GameConstants.SCOUT_RECRUIT_GOLD)
+	IronTheme.style_button(btn_rec, "steel", true)
+	btn_rec.pressed.connect(func() -> void:
+		var start_hid := str((owned_land_hexes[0] as Dictionary).get("id", "")) if not owned_land_hexes.is_empty() else ""
+		action_requested.emit({"type": "CREATE_SCOUT", "hexId": start_hid})
+	)
+	foot.add_child(btn_rec)
+	body.add_child(foot)
 	return sec["panel"]
 
 

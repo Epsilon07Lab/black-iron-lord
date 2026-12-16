@@ -6,16 +6,26 @@ const H = preload("hex_map.gd")
 const M = preload("military.gd")
 const E = preload("economy.gd")
 
-static func create_initial_factions(faction_capitals: Dictionary) -> Array:
+static func create_initial_factions(faction_capitals: Dictionary, player_race: String = "human") -> Array:
 	var factions = []
 	var tier_treasury := {"empire": 320, "kingdom": 200, "duchy": 150, "lord": 120, "tribe": 120}
+	var pers_base := {"mercantile": 15, "diplomatic": 5, "defensive": 0, "expansionist": -5, "zealot": -10}
+	var race_row: Dictionary = C.RACE_DIPLOMACY_MATRIX.get(player_race, C.RACE_DIPLOMACY_MATRIX["human"])
 	for seat in C.SEATS:
-		var friendly = seat[7] == "mercantile"
+		var fid := str(seat[0])
+		var f_race := str(seat[4])
 		var tier := str(seat[5])
-		var f = {"id":seat[0],"name":seat[1],"shortName":seat[2],"color":seat[3],"race":seat[4],
-			"tier":tier,"leaderName":seat[6],"personality":seat[7],"capitalHexId":faction_capitals[seat[0]],
-			"alive":true,"opinion":25 if friendly else (-25 if seat[0]=="death" else 0),
+		var pers := str(seat[7])
+		var init_op := int(pers_base.get(pers, 0)) + int(race_row.get(f_race, 0))
+		if player_race == "giant" and fid == "kyria":
+			init_op -= 10
+		elif player_race == "undead" and fid == "green":
+			init_op -= 10
+		var f = {"id":fid,"name":seat[1],"shortName":seat[2],"color":seat[3],"race":f_race,
+			"tier":tier,"leaderName":seat[6],"personality":pers,"capitalHexId":faction_capitals[fid],
+			"alive":true,"opinion":clampi(init_op, -100, 100),
 			"atWarWithPlayer":false,"hasTradePact":false,"hasAlliance":false,"isVassalOfPlayer":false,
+			"discovered":false,"contacted":false,"hasScoutTransit":false,"nonAggressionMonths":0,
 			"vassalLoyalty":0,"tributeGold":0,"treasury":int(tier_treasury.get(tier, 120)),"powerRating":50,"lastMoveNote":"整备守军"}
 		update_relation(f)
 		factions.append(f)
@@ -655,6 +665,7 @@ static func _step_border_raids(s: Dictionary, graph: Dictionary, roll_fn: Callab
 	var defense_map: Dictionary = E.calculate_district_bonuses(s).defenseByHex
 	for f in s.factions:
 		if not f.alive or f.isVassalOfPlayer or f.hasAlliance or f.atWarWithPlayer: continue
+		if int(f.get("nonAggressionMonths", 0)) > 0: continue
 		if int(f.opinion) > -40: continue
 		if not (f.personality in ["expansionist","zealot"] or f.id == "death"): continue
 		var target_hex = null
@@ -842,6 +853,9 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 				f.isVassalOfPlayer = false
 				f.hasAlliance = false
 				f.hasTradePact = false
+				f.hasScoutTransit = false
+				f.nonAggressionMonths = 0
+				f.discovered = true
 				f.atWarWithPlayer = true
 				f.tributeGold = 0
 				urgent.append(f.name+"拒绝纳贡，举兵反叛")

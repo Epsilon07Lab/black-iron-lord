@@ -154,12 +154,18 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.6.1）
+## 7. 本版技术记录（0.6.3）
+
+- **窄屏响应式布局**：`user_settings.gd` 设置窗口最小尺寸钳制；`top_bar.gd` 与 `main.gd` 支持右栏折叠及三档断点重排；`military_panel.gd`、`territory_panel.gd`、`exchange_panel.gd`、`empire_panel.gd`、`hex_map_view.gd`、`modals.gd` 启用横向滚动与弹窗尺寸钳制。
+- **封臣文字互动**：新增 `CharacterInteractions` 与 `CHARACTER_INTERACT`（`talk`/`gift`/`mission`/`heal`/`dismiss`），采用惰性字段初始化以保持既定重放哈希，覆盖彩蛋角色专属能力与双人羁绊。
+- **酒馆斥候与特使外交**：`constants.gd`、`hex_map.gd`、`factions.gd`、`economy.gd`、`turn_engine.gd` 实现 `CREATE_SCOUT`/`DISBAND_SCOUT`/`MOVE_SCOUT`、势力发现解锁外交、种族好感矩阵、特使上限与下月结算、过境/换图/互不侵犯条约及赔款议和。
+
+## 8. 历史技术记录（0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.6.1
 
 - **月结待办弹窗**：`GameModals._build_end_month_modal` 中提醒标题 `Label` 设为 `SIZE_EXPAND_FILL`，修复开启自动换行后在 `HBoxContainer` 内宽度为 0、逐字竖排的问题；确认按钮改为加入场景树后 `call_deferred("grab_focus")`，消除 `!is_inside_tree()` 报错。
 - **版本与时间显示**：`TitleScreen` 页脚版本号读取 `application/config/version`；`IronTheme.format_timestamp_ms` 按 `Time.get_time_zone_from_system().bias` 将 UTC 存档时间戳换算为本地时间（仅界面层，引擎与存档格式不变）。
-
-## 8. 历史技术记录（0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.6.0
 

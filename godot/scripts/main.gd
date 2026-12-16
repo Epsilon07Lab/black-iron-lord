@@ -842,9 +842,11 @@ func _play_action_sfx(
 	match act_type:
 		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_DISTRICT":
 			_audio_manager.play_sfx("build")
-		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER":
+		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER", "CREATE_SCOUT":
 			_audio_manager.play_sfx("recruit")
-		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH", "MARCH_LEGIONS", "JOINT_ATTACK", "PORT_TRANSFER":
+		"DISBAND_SCOUT":
+			_audio_manager.play_sfx("ui_click")
+		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH", "MARCH_LEGIONS", "JOINT_ATTACK", "PORT_TRANSFER", "MOVE_SCOUT":
 			if has_new_report and newest_kind == "battle":
 				_audio_manager.play_sfx("battle")
 			else:

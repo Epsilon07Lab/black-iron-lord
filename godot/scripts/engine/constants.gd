@@ -6,8 +6,10 @@ const RESOURCE_KEYS: Array = [
 	"food",
 	"wood",
 	"stone",
+	"ironOre",
 	"metal",
 	"gems",
+	"manaCrystal",
 	"magicMaterials",
 	"herbs",
 	"tools",
@@ -52,8 +54,10 @@ const EMPTY_RESOURCES: Dictionary = {
 	"food": 0,
 	"wood": 0,
 	"stone": 0,
+	"ironOre": 0,
 	"metal": 0,
 	"gems": 0,
+	"manaCrystal": 0,
 	"magicMaterials": 0,
 	"herbs": 0,
 	"tools": 0,
@@ -66,9 +70,11 @@ const _BASE_STARTING_RESOURCES: Dictionary = {
 	"food": 180,
 	"wood": 100,
 	"stone": 80,
+	"ironOre": 12,
 	"metal": 32,
 	"gems": 6,
-	"magicMaterials": 16,
+	"manaCrystal": 4,
+	"magicMaterials": 8,
 	"herbs": 20,
 	"tools": 4,
 	"weapons": 20,
@@ -80,8 +86,10 @@ const _BASE_RESOURCE_MARKET_PRICES: Dictionary = {
 	"food": 2,
 	"wood": 3,
 	"stone": 3,
+	"ironOre": 2,
 	"metal": 5,
 	"gems": 12,
+	"manaCrystal": 5,
 	"magicMaterials": 10,
 	"herbs": 4,
 	"tools": 9,
@@ -93,8 +101,10 @@ const TRADABLE_RESOURCES: Array = [
 	"food",
 	"wood",
 	"stone",
+	"ironOre",
 	"metal",
 	"gems",
+	"manaCrystal",
 	"magicMaterials",
 	"herbs",
 	"tools",
@@ -103,15 +113,35 @@ const TRADABLE_RESOURCES: Array = [
 
 const MARKET_MIN_INDEX: int = 40
 const MARKET_MAX_INDEX: int = 200
+# 物资商栈分级开放：0 = 须有「市场」，1~3 = 须「黑铁交易所」达到对应等级（一产原料先开放，二产成品逐级开放）
+const MARKET_ACCESS_TIERS: Dictionary = {
+	"food": 0,
+	"wood": 0,
+	"stone": 0,
+	"herbs": 0,
+	"ironOre": 0,
+	"manaCrystal": 2,
+	"metal": 1,
+	"tools": 1,
+	"weapons": 1,
+	"gems": 2,
+	"magicMaterials": 3
+}
+# 购入魔材另须持证建筑；每月限购 = 持证建筑最高等级 × 每级额度
+const MAGIC_BUY_BUILDINGS: Array = ["arcane_spire", "alchemy_lab"]
+const MAGIC_BUY_QUOTA_PER_LEVEL: int = 5
+
 const MARKET_IMPACT_PER_10: Dictionary = {
 	"food": 4,
 	"wood": 4,
 	"stone": 4,
 	"herbs": 5,
+	"ironOre": 4,
+	"manaCrystal": 8,
 	"metal": 6,
 	"tools": 7,
 	"weapons": 7,
-	"magicMaterials": 8,
+	"magicMaterials": 12,
 	"gems": 8
 }
 
@@ -173,10 +203,12 @@ const _BASE_BUILDING_DEFS: Dictionary = {
 	"farm": {"type":"farm","category":"economy","name":"农场","cost":{"gold":20,"wood":10,"stone":4},"produces":{"food":40},"shortEffect":"受季节影响产粮","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"lumber_camp": {"type":"lumber_camp","category":"economy","name":"伐木场","cost":{"gold":20,"wood":6},"produces":{"wood":18,"herbs":2},"shortEffect":"采木与草药","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"quarry": {"type":"quarry","category":"economy","name":"采石场","cost":{"gold":24,"wood":12},"produces":{"stone":16},"shortEffect":"开采石料","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
-	"iron_mine": {"type":"iron_mine","category":"economy","name":"矿场","cost":{"gold":35,"wood":14,"stone":10},"produces":{"metal":10,"stone":3},"shortEffect":"冶炼金属","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"iron_mine": {"type":"iron_mine","category":"economy","name":"矿场","cost":{"gold":35,"wood":14,"stone":10},"produces":{"ironOre":10,"stone":3},"shortEffect":"开采铁矿石","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"smelter": {"type":"smelter","category":"industry","name":"冶炼厂","cost":{"gold":38,"wood":10,"stone":18},"produces":{"metal":5},"shortEffect":"铁矿石与木炭冶炼金属","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":3,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"ironOre":10,"wood":5}},
 	"forge": {"type":"forge","category":"industry","name":"锻造厂","cost":{"gold":40,"wood":12,"stone":16,"metal":6},"produces":{"weapons":6},"shortEffect":"金属锻造武器","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"metal":5}},
 	"workshop": {"type":"workshop","category":"industry","name":"工坊","cost":{"gold":32,"wood":14,"stone":6,"metal":4},"produces":{"tools":5},"shortEffect":"木材与金属制工具","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"wood":5,"metal":3}},
 	"alchemy_lab": {"type":"alchemy_lab","category":"industry","name":"炼金室","cost":{"gold":50,"wood":10,"stone":10,"magicMaterials":4,"herbs":6},"produces":{"gold":28},"shortEffect":"炼药获金，恢复士气、增强魔能","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"herbs":4,"magicMaterials":2}},
+	"mana_refinery": {"type":"mana_refinery","category":"industry","name":"魔能精炼坊","cost":{"gold":60,"wood":10,"stone":16,"manaCrystal":6},"produces":{"magicMaterials":3},"shortEffect":"魔晶原石与草药精炼魔材","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredBuilding":"alchemy_lab","consumes":{"manaCrystal":6,"herbs":3}},
 	"housing": {"type":"housing","category":"civic","name":"民居","cost":{"gold":16,"wood":10,"stone":6},"produces":{},"shortEffect":"每月增员5/9/14，扩容40/75/120","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":1,"popCapBonus":40,"popGrowthPerMonth":5,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"tavern": {"type":"tavern","category":"civic","name":"酒馆","cost":{"gold":28,"wood":14,"stone":6},"produces":{"gold":10},"shortEffect":"延揽人才","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"出售宝石商品","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
@@ -186,6 +218,7 @@ const _BASE_BUILDING_DEFS: Dictionary = {
 	"archery_range": {"type":"archery_range","category":"military","name":"靶场与马厩","cost":{"gold":36,"wood":18,"stone":6},"produces":{},"shortEffect":"训练弓弩兵、骑兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"city_wall": {"type":"city_wall","category":"military","name":"城墙","cost":{"gold":50,"wood":12,"stone":35},"produces":{},"shortEffect":"加强防御和治安","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":85,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"arcane_spire": {"type":"arcane_spire","category":"military","name":"法师塔","cost":{"gold":80,"stone":28,"magicMaterials":10},"produces":{},"shortEffect":"训练魔法兵与种族特兵","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":25,"requiredStage":"regional_lord","uniquePerDistrict":true},
+	"griffin_aerie": {"type":"griffin_aerie","category":"military","name":"魔兽苑","cost":{"gold":120,"wood":20,"stone":30,"magicMaterials":12},"produces":{},"shortEffect":"研究魔能驯化，解锁狮鹫骑兵等魔法生物","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":5,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","requiredBuilding":"arcane_spire","uniquePerDistrict":true},
 	"manor_hall": {"type":"manor_hall","category":"politics","name":"领主府邸","cost":{"gold":65,"wood":30,"stone":24},"produces":{"gold":25},"shortEffect":"征税、招募轻步兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":100,"popGrowthPerMonth":0,"defenseBonus":25,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"council_hall": {"type":"council_hall","category":"politics","name":"议事厅","cost":{"gold":100,"wood":35,"stone":35},"produces":{"gold":22},"shortEffect":"建立公国行政体系","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","uniquePerDistrict":true},
 	"royal_palace": {"type":"royal_palace","category":"politics","name":"王宫","cost":{"gold":200,"wood":50,"stone":70,"metal":20},"produces":{"gold":50},"shortEffect":"确立王都","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","requiredBuilding":"council_hall","uniquePerDistrict":true},
@@ -198,11 +231,11 @@ const _BASE_NODE_YIELDS: Dictionary = {
 	"village": {"name":"村庄","yields":{"food":24,"gold":6},"baseGarrison":12,"canExpandDistrict":true},
 	"farmland": {"name":"良田","yields":{"food":48},"baseGarrison":0,"canExpandDistrict":true},
 	"forest_grove": {"name":"密林","yields":{"wood":24,"herbs":6},"baseGarrison":0,"canExpandDistrict":true},
-	"iron_mine": {"name":"铁矿场","yields":{"metal":16,"stone":6},"baseGarrison":25,"canExpandDistrict":true},
+	"iron_mine": {"name":"铁矿场","yields":{"ironOre":16,"stone":6},"baseGarrison":25,"canExpandDistrict":true},
 	"stone_quarry": {"name":"采石场","yields":{"stone":24},"baseGarrison":0,"canExpandDistrict":true},
 	"gold_mine": {"name":"金矿场","yields":{"gold":42},"baseGarrison":40,"canExpandDistrict":true},
-	"silver_mine": {"name":"银矿场","yields":{"gold":18,"metal":5},"baseGarrison":18,"canExpandDistrict":true},
-	"mana_crystal": {"name":"魔晶矿","yields":{"magicMaterials":10},"baseGarrison":32,"canExpandDistrict":true},
+	"silver_mine": {"name":"银矿场","yields":{"gold":18,"ironOre":5},"baseGarrison":18,"canExpandDistrict":true},
+	"mana_crystal": {"name":"魔晶矿","yields":{"manaCrystal":10},"baseGarrison":32,"canExpandDistrict":true},
 	"spice_estate": {"name":"香料庄园","yields":{"gems":5,"gold":10},"baseGarrison":15,"canExpandDistrict":true},
 	"ancient_ruin": {"name":"古代遗迹","yields":{},"baseGarrison":30,"canExpandDistrict":true},
 	"fortress": {"name":"军事要塞","yields":{},"baseGarrison":110,"canExpandDistrict":true},
@@ -219,7 +252,7 @@ const _BASE_UNIT_DEFS: Dictionary = {
 	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","cavalry"],"counteredBy":["mage","special","steam_airship"],"requiredBuilding":"barracks","requiredStage":"duke"},
 	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor","heavy_infantry","griffin_rider","steam_airship"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
 	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["heavy_armor","mage"],"counteredBy":["spearman","archer"],"requiredBuilding":"arcane_spire","requiredStage":"duke"},
-	"griffin_rider": {"type":"griffin_rider","name":"狮鹫骑兵","domain":"air","attack":8,"defense":5,"mobility":4,"upkeepGold":0.65,"upkeepFood":0.35,"upkeepMagic":0.05,"recruitCost":{"gold":9,"food":2,"magicMaterials":1},"counters":["steam_airship","cavalry","light_infantry"],"counteredBy":["archer","mage"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
+	"griffin_rider": {"type":"griffin_rider","name":"狮鹫骑兵","domain":"air","attack":8,"defense":5,"mobility":4,"upkeepGold":1.0,"upkeepFood":0.35,"upkeepMagic":0.25,"recruitCost":{"gold":18,"food":2,"magicMaterials":3},"counters":["steam_airship","cavalry","light_infantry"],"counteredBy":["archer","mage"],"requiredBuilding":"griffin_aerie","requiredStage":"duke"},
 	"steam_airship": {"type":"steam_airship","name":"黑铁蒸汽飞艇","domain":"air","attack":13,"defense":7,"mobility":2,"upkeepGold":1.10,"upkeepFood":0.20,"upkeepMagic":0.10,"recruitCost":{"gold":14,"metal":3,"weapons":2,"tools":1},"counters":["heavy_armor","heavy_infantry","spearman"],"counteredBy":["griffin_rider","mage","archer"],"requiredBuilding":"workshop","requiredStage":"duke"}
 }
 
@@ -256,6 +289,98 @@ const _BASE_STAGE_DEFS: Dictionary = {
 	"king": {"id":"king","title":"国王","order":4,"maxLegions":9,"maxDistricts":10,"nextRequirements":{"minHexes":22,"minDistricts":8,"minGoldIncome":180,"minArmySize":550,"requiredBuilding":"royal_palace","minReputation":30,"minAlliesOrVassals":1}},
 	"emperor": {"id":"emperor","title":"皇帝","order":5,"maxLegions":12,"maxDistricts":100}
 }
+
+# 影响力：哨站占地与（后续）战争目标共用的外交政治点数
+const INFLUENCE_START: int = 15
+const INFLUENCE_STAGE_INCOME: Dictionary = {"manor_lord": 2, "regional_lord": 3, "duke": 4, "king": 5, "emperor": 6}
+const INFLUENCE_BUILDING_INCOME: Dictionary = {"manor_hall": 1, "council_hall": 2, "royal_palace": 3, "imperial_senate": 4}
+const INFLUENCE_CAP_BASE: int = 50
+const INFLUENCE_CAP_PER_STAGE: int = 25
+
+# 哨站：花费金币与影响力把相邻、已肃清守军的无主地块纳入版图（地块越多越贵）
+const OUTPOST_BASE_GOLD: int = 25
+const OUTPOST_GOLD_PER_HEX: int = 3
+const OUTPOST_BASE_INFLUENCE: int = 6
+const OUTPOST_HEXES_PER_INFLUENCE: int = 3
+const OUTPOST_MONTHS: int = 1
+const OUTPOST_CONCURRENT: Dictionary = {"manor_lord": 1, "regional_lord": 2, "duke": 2, "king": 3, "emperor": 3}
+
+# 帝国容量：按爵位封顶的可有效治理地块数，超出后全境控制力下滑并加收影响力与行政金
+const EMPIRE_CAPACITY: Dictionary = {"manor_lord": 6, "regional_lord": 12, "duke": 20, "king": 30, "emperor": 45}
+const CAPACITY_BUILDING_BONUS: Dictionary = {"council_hall": 3, "royal_palace": 4, "imperial_senate": 6}
+const CAPACITY_PER_GOVERNOR: int = 2
+const GOVERNOR_CAPS: Dictionary = {"manor_lord": 0, "regional_lord": 1, "duke": 2, "king": 4, "emperor": 10}
+const ADMIN_GOLD_PER_OVER_HEX: int = 6
+
+# 控制力（每格 0~100）：按距行政中心（区块）距离定基准，驻军、地方长官抬升，帝国容量超额压低
+const CONTROL_BY_ADMIN_DISTANCE: Array = [100, 85, 70, 55, 40, 30]
+const CONTROL_START_OUTPOST: int = 25
+const CONTROL_START_CONQUERED: int = 10
+const CONTROL_START_INTEGRATED: int = 40
+const CONTROL_GARRISON_MAX: int = 25
+const CONTROL_GOVERNOR_BASE: int = 10
+const CONTROL_GOVERNOR_MAX: int = 25
+const CONTROL_GOVERNOR_RADIUS: int = 2
+const CONTROL_OVERCAP_MAX_PENALTY: int = 50
+const CONTROL_RISE_PER_MONTH: int = 6
+const CONTROL_FALL_PER_MONTH: int = 8
+const CONTROL_MIN_FOR_DISTRICT: int = 50
+const CONTROL_LOW: int = 30
+
+# NPC 扩张：同样走哨站规则，按阶位设疆域软上限与影响力月入
+const NPC_CAPACITY_BY_TIER: Dictionary = {"tribe": 10, "lord": 10, "duchy": 14, "kingdom": 20, "empire": 28}
+const NPC_INFLUENCE_INCOME: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
+const NPC_INFLUENCE_CAP: int = 60
+
+# 产业链：加工建筑（含 consumes）每级占用工人，并按月消耗工具作维护（工坊自身除外）
+const INDUSTRY_WORKERS_PER_LEVEL: int = 10
+const INDUSTRY_TOOL_UPKEEP: int = 1
+
+# 战争目标：先花影响力制造宣称，再经外交博弈（双方调兵）开战；占领累积战争分数，和谈时兑现
+const WAR_TIER_RANK: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
+const CLAIM_CONQUEST_BASE: int = 10
+const CLAIM_CONQUEST_PER_HEX: int = 6
+const CLAIM_CONQUEST_MAX_HEXES: int = 3
+const CLAIM_VASSAL_BASE: int = 15
+const CLAIM_VASSAL_PER_RANK: int = 8
+const CLAIM_MONTHS: Dictionary = {"conquest": 2, "vassalize": 3}
+const CLAIM_OPINION_HIT: int = 10
+const PLAY_MONTHS: int = 2
+const PLAY_MONTHS_NPC: int = 1
+const PLAY_OPINION_HIT: int = 30
+const PLAY_BACK_DOWN_REPUTATION: int = 5
+const WAR_SCORE_GOAL_HEX: int = 15
+const WAR_SCORE_CAPITAL: int = 25
+const WAR_SCORE_OTHER_HEX: int = 5
+const WAR_SCORE_BATTLE: int = 3
+const WAR_SCORE_BATTLE_CAP: int = 30
+const WAR_GOAL_NEED: Dictionary = {"vassalize": 50, "independence": 40, "reparations": 20}
+const WAR_REPARATIONS_GOLD: int = 60
+const WAR_WHITE_PEACE_MONTHS: int = 6
+const WAR_EXHAUSTION_MONTHS: int = 12
+const NPC_WAR_CHANCE: Dictionary = {"expansionist": 0.08, "zealot": 0.06, "mercantile": 0.02, "diplomatic": 0.01, "defensive": 0.0}
+const NPC_WAR_POWER_RATIO: float = 1.2
+const NPC_WAR_START_TURN: int = 12
+const NPC_CONCEDE_POWER_RATIO: float = 2.0
+
+# 附庸：爵位高于对方阶位即可劝降或发动附庸战
+const VASSAL_DEMAND_OPINION: int = 50
+const VASSAL_DEMAND_POWER_RATIO: float = 1.5
+const VASSAL_START_LOYALTY: int = 50
+const VASSAL_START_TRIBUTE: int = 20
+
+# 民怨与叛乱：低控制力地块累积民怨，满值时连片地块起事成为新势力并发动独立战争
+const UNREST_WARNING: int = 60
+const UNREST_CLUSTER: int = 70
+const UNREST_OUTBREAK: int = 100
+const REBEL_MAX: int = 3
+const REBEL_CLUSTER_MAX: int = 4
+const PACIFY_UNREST_GOLD: int = 30
+const PACIFY_UNREST_INFLUENCE: int = 8
+const PACIFY_UNREST_AMOUNT: int = 30
+const NPC_REBEL_OVERCAP: float = 1.25
+const NPC_REBEL_CHANCE: float = 0.04
+const REBEL_COLORS: Array = ["#b0413e", "#9a6a2f", "#7a5a8c", "#4f7a6a", "#8c3f5c", "#6b6f2a"]
 
 const IMPERIAL_DECREES: Dictionary = {
 	"pax_cultivation": {"id":"pax_cultivation","name":"垦殖安民令","summary":"粮食+20%，增长+25%，治安+2/月"},
@@ -304,8 +429,8 @@ const COMPANY_SECTORS: Dictionary = {
 	"arms": {"id":"arms","name":"军工","stockId":"iron_arms","buildings":["barracks","forge","archery_range","city_wall"]},
 	"grain": {"id":"grain","name":"农粮","stockId":"grain_guild","buildings":["farm"]},
 	"trade": {"id":"trade","name":"商贸","stockId":"maritime_trade","buildings":["market","tavern","stock_exchange","trade_port"]},
-	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","arcane_spire"]},
-	"mining": {"id":"mining","name":"矿建","stockId":"iron_mining","buildings":["iron_mine","quarry","lumber_camp","workshop"]}
+	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","mana_refinery","arcane_spire","griffin_aerie"]},
+	"mining": {"id":"mining","name":"矿建","stockId":"iron_mining","buildings":["iron_mine","smelter","quarry","lumber_camp","workshop"]}
 }
 
 const COMPANY_FOUND_COST: int = 150

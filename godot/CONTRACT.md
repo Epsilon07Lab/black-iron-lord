@@ -1,7 +1,7 @@
 # 《黑铁领主》Godot 4.7.2-stable 标准版（GDScript）跨模块接口契约（Single Source of Truth）
 
 所有并行 Worker（引擎 / 内容 / UI 与服务）必须严格遵守本文档的 `class_name`、方法签名与 Dictionary 键名。
-本契约中 `GameState`（`version: 2`）的 JSON 键名与 0.2.x（TypeScript 版）存档保持 **100% 兼容**，旧存档可直接读取。
+本契约中 `GameState`（`version: 4`）的 JSON 键名与 0.2.x（TypeScript 版）存档保持兼容；`version: 2` 旧档读入时补建交战记录（交战状态补建为「索要赔款」战争），`version: 2 / 3` 旧档读入时为 `resources` 补齐 `ironOre` / `manaCrystal`（为 0），统一迁移为 4。
 
 ---
 
@@ -12,8 +12,8 @@
    - 所有随机性必须走状态内的线性同余 `rngState`（确定性同 seed 可复现）。
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
 3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
-   - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
-   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `market`（9 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `stocks`（5 只行业股票行情与持仓，每只含 `history` 近 24 个月月末收盘价整数数组、由旧到新；旧档缺失自动补初始值，缺 `history` 时以 `prevPrice` 补齐）, `companies`（玩家公司数组，每行业至多一家，元素含 `id`=`co-<sector>`、`sector`、`name`、`foundedTurn`、`listed`、`publicPct`（0~49）、`price`（公司估值，金；出售或回购 p% 股份按 `price × p / 100` 计价）、`prevPrice`、`changePct`、`history`、`profit`；旧档缺失视为空数组）, `taxPolicy`（`level` + `warTax`，旧档缺失自动补常规税率）, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`（含 `discovered`, `contacted`, `hasScoutTransit`, `nonAggressionMonths`；旧档缺失分别补 `true`/`true`/`false`/`0`）, `roster`, `tavernCandidates`, `scouts`（酒馆招募的斥候队数组，旧档缺失视为空数组）, `pendingEnvoys`（在途特使队列，下月回奏，旧档缺失视为空数组）, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
+   - 资源键：`gold`, `food`, `wood`, `stone`, `ironOre`, `metal`, `gems`, `manaCrystal`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`（一产原料 `ironOre` / `manaCrystal` 须经冶炼厂、魔能精炼坊加工为 `metal` / `magicMaterials`）
+   - `GameState` 顶层键：`version` (int = 4), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `influence`（影响力整数，`0 ~ 50 + 25×爵位序号`，建立哨站等消耗，旧档缺失补 `15`）, `empire`, `resources`, `market`（9 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `stocks`（5 只行业股票行情与持仓，每只含 `history` 近 24 个月月末收盘价整数数组、由旧到新；旧档缺失自动补初始值，缺 `history` 时以 `prevPrice` 补齐）, `companies`（玩家公司数组，每行业至多一家，元素含 `id`=`co-<sector>`、`sector`、`name`、`foundedTurn`、`listed`、`publicPct`（0~49）、`price`（公司估值，金；出售或回购 p% 股份按 `price × p / 100` 计价）、`prevPrice`、`changePct`、`history`、`profit`；旧档缺失视为空数组）, `taxPolicy`（`level` + `warTax`，旧档缺失自动补常规税率）, `reputation`, `heir`, `population`, `hexes`（我方地块可含 `control` 控制力 `0~100`，缺失视为 `100`；无主地块可含 `outpost` = `{ "ownerId", "monthsLeft" }` 筹建中的哨站，缺失或 `null` 视为无；战时可含 `occupierId` 占领方 id，归属待和谈兑现、被占地块停止产出，缺失视为未被占领；我方非区块地块可含 `unrest` 民怨 `0~100`，缺失视为 `0`）, `districts`, `legions`, `factions`（含 `discovered`, `contacted`, `hasScoutTransit`, `nonAggressionMonths`；旧档缺失分别补 `true`/`true`/`false`/`0`；NPC 扩张另写入 `influence` 与 `expandTargetHexId`，缺失分别视为 `10` / `null`；叛乱生成的势力 id 为 `rebel-<回合>-<序号>`，另含 `isRebel`、`rebelOf`，独立成功后 `isRebel` 置 `false`；`atWarWithPlayer` 由 `wars` 派生同步）, `wars`（战争与外交博弈数组，元素含 `id`, `attackerId`, `defenderId`（`"player"` 或势力 id）, `goal` = `{ "kind": "conquest" | "vassalize" | "independence" | "reparations", "hexIds": Array }`, `phase` (`"play"` 外交博弈 | `"war"` 交战), `monthsLeft`（博弈剩余月数）, `months`（已战月数）, `battleScore`（会战累积，进攻方视角 ±30）, `score`（进攻方视角战争分数 −100~100）, `startTurn`；旧档缺失视为空数组）, `claims`（玩家筹备中的宣称，元素含 `id`, `factionId`, `kind` (`"conquest"` | `"vassalize"`), `hexIds`, `monthsLeft`；`0` 即就绪；旧档缺失视为空数组）, `roster`, `tavernCandidates`, `scouts`（酒馆招募的斥候队数组，旧档缺失视为空数组）, `pendingEnvoys`（在途特使队列，下月回奏，旧档缺失视为空数组）, `magicPurchasedThisMonth`（本月已在物资商栈购入的魔材数，月结清零，旧档缺失或非法补 `0`）, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
 6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
@@ -25,7 +25,7 @@
 ### 2.1 `res://scripts/content/world_lore.gd` -> `class_name WorldLore extends RefCounted`
 静态方法或常量：
 - `const RACE_LORE: Dictionary` — 键 `'human' | 'elf' | 'giant' | 'undead'`，每项含：`id`, `name`, `subtitle`, `summary`, `strengths` (Array), `weaknesses` (Array), `defaultManor`, `defaultLord`, `defaultHeir`, `specialUnitName`, `specialUnitDesc`
-- `const RESOURCE_LORE: Dictionary` — 11 项资源，每项含：`name`, `short`, `desc`
+- `const RESOURCE_LORE: Dictionary` — 13 项资源，每项含：`name`, `short`, `desc`
 - `const SEASON_LABELS: Dictionary` — `'spring' | 'summer' | 'autumn' | 'winter'` -> 中文季节名
 - `const MONTH_LABELS: Dictionary` — `1..12` (int 键) -> 中文月份名（如 `1: "一月·严冬"` 等）
 - `const STAGE_LORE: Dictionary` — 5 阶段，每项含：`title`, `badge`, `desc`, `unlocks` (Array)
@@ -36,7 +36,7 @@
 - `const UNIT_LORE: Dictionary` — 8 兵种，每项含：`name`, `role`, `desc`
 - `const RELATION_LABELS: Dictionary` — 6 外交关系中文名
 - `const FACTION_LORE: Dictionary` — 8 大初始势力暗史密注（键为势力 ID）
-- `const BUILDING_LORE: Dictionary` — 18 种建筑风味注脚（键与 `GameConstants.BUILDING_DEFS` 一致）
+- `const BUILDING_LORE: Dictionary` — 23 种建筑风味注脚（键与 `GameConstants.BUILDING_DEFS` 一致）
 - `const DECREE_LORE: Dictionary` — 5 项帝国法令历史渊源注脚（键与 `GameConstants.IMPERIAL_DECREES` 一致）
 
 ### 2.2 `res://scripts/content/events_data.gd` -> `class_name EventsData extends RefCounted`
@@ -62,18 +62,20 @@
 ## 3. 引擎模块接口（`godot/scripts/engine/`）
 
 ### 3.1 `res://scripts/engine/constants.gd` -> `class_name GameConstants extends RefCounted`
-- `const RESOURCE_KEYS: Array` — 11 资源键顺序数组
+- `const RESOURCE_KEYS: Array` — 13 资源键顺序数组
+- `const INDUSTRY_WORKERS_PER_LEVEL: int = 10`、`const INDUSTRY_TOOL_UPKEEP: int = 1` — 工业类加工建筑（含 `consumes`）每级占用领民数与每月工具维护（工坊自身免工具维护；市场等商业建筑不受此限）
 - `const UNIT_TYPES: Array` — 10 兵种键顺序数组（8 陆军 + `griffin_rider` / `steam_airship` 2 空军）
 - `const AIR_UNIT_TYPES: Array`、`const AIR_SUPERIORITY_BONUS: float`、`const AIRSHIP_SIEGE_BREAK_MAX: float`
 - `const STAGE_ORDER: Array` — `["manor_lord", "regional_lord", "duke", "king", "emperor"]`
 - `const SEASON_EFFECTS: Dictionary` — 含 `name`, `foodMult`, `buildSpeedBonus`, `tradeMult`, `mobilityPenalty`, `supplyCostMult`, `summary`
-- `const RESOURCE_MARKET_PRICES: Dictionary`、`const TRADABLE_RESOURCES: Array`、`const MARKET_MIN_INDEX: int = 40`、`const MARKET_MAX_INDEX: int = 200`、`const MARKET_IMPACT_PER_10: Dictionary`
+- `const RESOURCE_MARKET_PRICES: Dictionary`、`const TRADABLE_RESOURCES: Array`、`const MARKET_MIN_INDEX: int = 40`、`const MARKET_MAX_INDEX: int = 200`、`const MARKET_IMPACT_PER_10: Dictionary`、`const MARKET_ACCESS_TIERS: Dictionary`（物资 → 开放门槛：`0` 须有市场，`1~3` 须黑铁交易所对应等级）、`const MAGIC_BUY_BUILDINGS: Array`（购入魔材的持证建筑）、`const MAGIC_BUY_QUOTA_PER_LEVEL: int = 5`
+- 疆域治理常量：`INFLUENCE_START`、`INFLUENCE_STAGE_INCOME`、`INFLUENCE_BUILDING_INCOME`、`INFLUENCE_CAP_BASE`、`INFLUENCE_CAP_PER_STAGE`、`OUTPOST_*`（基础/每格金币、基础影响力、每若干格加价、工期、同时筹建上限）、`EMPIRE_CAPACITY`、`CAPACITY_BUILDING_BONUS`、`CAPACITY_PER_GOVERNOR`、`GOVERNOR_CAPS`、`ADMIN_GOLD_PER_OVER_HEX`、`CONTROL_*`（距行政中心基准表、各来源初始值、驻军/长官加成、超额惩罚上限、月升降速度、开辟区块门槛 `50`、低控制力线 `30`）、`NPC_CAPACITY_BY_TIER`、`NPC_INFLUENCE_INCOME`、`NPC_INFLUENCE_CAP`
 - `const RACE_MODIFIERS: Dictionary`
 - `const RACE_TERRAIN_MODIFIERS: Dictionary` — 四大种族在各地形上的攻防适应倍率
 - `const TERRAIN_UNIT_MODIFIERS: Dictionary` — 7 种陆地地形的兵种克制倍率
 - `const TERRAIN_PURSUIT_MULT: Dictionary` — 各地形对骑兵追击伤亡加成的系数
 - `const FORCED_MARCH_BONUS_MOVES: int = 2`、`const FORCED_MARCH_DEFAULT_ORG_COST: int = 35`、`const FORCED_MARCH_MIN_ORG: int = 20`、`const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30`、`const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20`、`const JOINT_ATTACK_MAX_LEGIONS: int = 3`、`const JOINT_FLANK_BONUS_PER_DIR: float = 0.10`、`const JOINT_FLANK_BONUS_MAX: float = 0.20`
-- `const BUILDING_DEFS: Dictionary` — 20 种建筑完整定义（含 `stock_exchange` 黑铁交易所、`trade_port` 贸易港）
+- `const BUILDING_DEFS: Dictionary` — 23 种建筑完整定义（含 `stock_exchange` 黑铁交易所、`trade_port` 贸易港、`griffin_aerie` 魔兽苑、`smelter` 冶炼厂、`mana_refinery` 魔能精炼坊）
 - `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`（含 `cycleMonths` / `cycleOffset` / `cycleAmp` 行业景气周期参数）、`const COMPANY_SECTOR_ORDER: Array`、`const COMPANY_SECTORS: Dictionary`（行业 → 绑定建筑与同行业股票）、`const COMPANY_FOUND_COST: int = 150`、`const COMPANY_IPO_PCTS: Array = [25, 49]`、`const COMPANY_MAX_PUBLIC_PCT: int = 49`、`const COMPANY_TRADE_STEP_PCT: int = 5`、`const COMPANY_FEE_PCT: int = 5`、- `const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`、`const SCOUT_RECRUIT_GOLD: int`、`const SCOUT_UPKEEP_GOLD: int`、`const SCOUT_BASE_MOBILITY: int`、`const SCOUT_VISION_RADIUS: int`、`const SCOUT_CAPS_BY_STAGE: Dictionary`、`const ENVOY_CAPS_BY_STAGE: Dictionary`、`const RACE_DIPLOMACY_MATRIX: Dictionary`、`const ENVOY_RACE_META: Dictionary`、`static func get_preferred_gift(faction: Dictionary) -> Dictionary`
 - `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
 - `const NODE_YIELDS: Dictionary` — 资源点产出定义
@@ -100,9 +102,9 @@
 - `static func has_resources(current: Dictionary, cost: Dictionary) -> bool`
 - `static func spend_resources(current: Dictionary, cost: Dictionary) -> Dictionary`
 - `static func add_resources(current: Dictionary, delta: Dictionary) -> Dictionary`
-- `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、11 项资源收支与工业加工、季节系数、总督与帝国法令加成、通商协定递减收益与 `goldBreakdown` 收支明细）
+- `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、13 项资源收支与工业加工、季节系数、总督与帝国法令加成、通商协定递减收益与 `goldBreakdown` 收支明细；另含 `influence`（`TerritoryEngine.influence_breakdown`）、`capacity`（`{ "cap", "used", "over" }`）与 `lowControlHexes`；地块与建筑产出乘以控制力系数 `0.3 + 0.7 × control / 100`，行政金按超出帝国容量的地块计）
 - `static func get_market_depth_factor(state: Dictionary) -> float`、`static func get_market_equilibrium(state: Dictionary, res_key: String) -> int`、`static func quote_market_trade(state: Dictionary, res_key: String, mode: String, amount: int) -> Dictionary`、`static func step_market_month(state: Dictionary) -> void`、`static func compute_trade_pact_details(state: Dictionary) -> Dictionary`
-- `static func get_total_trade_port_levels(state: Dictionary) -> int`、`static func get_subject_attitude(order_val: int) -> Dictionary`、`static func get_stock_exchange_level(state: Dictionary) -> int`、`static func get_stock_fee_rate(state: Dictionary) -> float`、`static func quote_stock_trade(state: Dictionary, stock_id: String, mode: String, shares: int) -> Dictionary`、`static func compute_quarterly_dividends(state: Dictionary) -> Dictionary`、`static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> void`、`static func company_profit(state: Dictionary, company: Dictionary) -> int`、`static func company_fair_price(state: Dictionary, company: Dictionary) -> int`、`static func company_player_income(state: Dictionary) -> Dictionary`、`static func step_companies_month(state: Dictionary) -> void`
+- `static func get_total_trade_port_levels(state: Dictionary) -> int`、`static func get_subject_attitude(order_val: int) -> Dictionary`、`static func get_stock_exchange_level(state: Dictionary) -> int`、`static func get_best_building_level(state: Dictionary, kinds: Array) -> int`、`static func get_magic_buy_quota_left(state: Dictionary) -> int`、`static func get_market_trade_access(state: Dictionary, res_key: String, mode: String) -> Dictionary`（返回 `ok`、`reason`，魔材购入可用时另含 `quotaLeft`；`MARKET_TRADE` 与商栈界面共用）、`static func get_stock_fee_rate(state: Dictionary) -> float`、`static func quote_stock_trade(state: Dictionary, stock_id: String, mode: String, shares: int) -> Dictionary`、`static func compute_quarterly_dividends(state: Dictionary) -> Dictionary`、`static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> void`、`static func company_profit(state: Dictionary, company: Dictionary) -> int`、`static func company_fair_price(state: Dictionary, company: Dictionary) -> int`、`static func company_player_income(state: Dictionary) -> Dictionary`、`static func step_companies_month(state: Dictionary) -> void`
 
 ### 3.4 `res://scripts/engine/military.gd` -> `class_name MilitaryEngine extends RefCounted`
 - `static func get_legion_capacity(legion: Dictionary, state: Dictionary) -> int` — 单军团动态编制（常规 140 / 帝国 240 + 指挥官统率×15）
@@ -124,10 +126,26 @@
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 36 种 `PlayerAction`（含 `CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 41 种 `PlayerAction`（含 `FABRICATE_CLAIM`、`PRESS_CLAIM`、`PEACE_DEAL`、`PACIFY_UNREST`、`BUILD_OUTPOST`、`CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
-- `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全；旧档军团缺失 `organization` / `forcedMarch` / `isEmbarked` / `marchTargetHexId` 时自动补默认值 `100` / `false` / `false` / `null`），非法返回 `null`
+- `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version` 为 `2`、`3` 或 `4` 且关键字段齐全，读入后统一为 `4`；旧档军团缺失 `organization` / `forcedMarch` / `isEmbarked` / `marchTargetHexId` 时自动补默认值 `100` / `false` / `false` / `null`），非法返回 `null`
+
+### 3.8 `res://scripts/engine/territory.gd` -> `class_name TerritoryEngine extends RefCounted`
+- 疆域治理的纯确定性规则（不消耗随机数）：
+  - 帝国容量与影响力：`static func empire_capacity(s: Dictionary) -> Dictionary`（`cap`, `used`, `over`）、`static func governor_cap(s: Dictionary) -> int`、`static func influence_cap(s: Dictionary) -> int`、`static func influence_breakdown(s: Dictionary) -> Dictionary`（`income`, `upkeep`, `net`, `cap`, `items`）、`static func apply_influence_month(s: Dictionary) -> void`
+  - 哨站：`static func outpost_cost(s: Dictionary, owner_id: String) -> Dictionary`（`gold`, `influence`）、`static func check_outpost(s: Dictionary, hex_id: String, owner_id: String = "player", index: Dictionary = {}) -> Dictionary`（`ok`, `reason`, `cost`；玩家与 NPC 共用）、`static func place_outpost(s: Dictionary, h: Dictionary, owner_id: String) -> void`、`static func step_outposts_month(s: Dictionary) -> Array`
+  - 控制力：`static func control_of(h: Dictionary) -> int`、`static func control_output_mult(h: Dictionary) -> float`、`static func control_targets(s: Dictionary, index: Dictionary = {}) -> Dictionary`（地块 id → `target`, `base`, `garrison`, `governor`, `overCapacity`）、`static func step_control_month(s: Dictionary) -> void`、`static func count_low_control(s: Dictionary) -> int`
+  - NPC 扩张：`static func score_expansion_hex(f: Dictionary, h: Dictionary, own_neighbors: int) -> float`、`static func npc_expansion_candidates(s: Dictionary, f: Dictionary, index: Dictionary) -> Array`、`static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary) -> String`
+- 规则要点：军团进入无主地块或游匪营寨只肃清守军、不改变归属；`BUILD_OUTPOST`（`hexId`）须相邻己方领土、已肃清守军且无他方军队，下月落成并获初始控制力 `25`；攻占他国地块初始控制力 `10`，整合臣属 `40`；`EXPAND_DISTRICT` 须控制力 ≥ `50`；`ASSIGN_GOVERNOR` 自地方领主起开放，人数受 `GOVERNOR_CAPS` 限制
+
+### 3.9 `res://scripts/engine/war.gd` -> `class_name WarEngine extends RefCounted`
+- 战争、附庸与叛乱规则（随机数只经传入的 `roll_fn`）：
+  - 查询：`static func player_rank(s) -> int`、`static func tier_rank(f) -> int`（`WAR_TIER_RANK`）、`static func controller_of(h: Dictionary) -> String`（被占领时为占领方）、`static func player_war_with(s, fid: String) -> Dictionary`、`static func enemies_of(s, id: String) -> Dictionary`、`static func at_war(s, a: String, b: String) -> bool`、`static func side_ids(s, war, side: String) -> Array`（玩家一方含全部附庸）、`static func update_relation(f) -> void`、`static func sync_flags(s) -> void`、`static func eliminate(s, f) -> void`
+  - 战争分数：`static func war_score(s, war) -> int`（进攻方视角）、`static func score_for(s, war, id: String) -> int`、`static func goal_need(war) -> int`、`static func defender_need(war) -> int`、`static func record_battle(s, attacker_id, defender_id, attacker_won) -> void`、`static func on_capture(s, army_owner: String, target: Dictionary) -> String`（返回「肃清 / 占领 / 收复」）
+  - 宣称与和谈：`static func claim_cost(f, kind, n) -> int`、`static func conquest_candidates(s, attacker_id, fid) -> Array`、`static func check_claim(s, fid, kind, hex_ids: Array) -> Dictionary`、`static func fabricate_claim(...)`、`static func ready_claim(s, fid) -> Dictionary`、`static func start_war(s, attacker, defender, goal: Dictionary, play_months: int) -> Dictionary`、`static func goal_text(s, war) -> String`、`static func check_peace(s, fid, mode) -> Dictionary`、`static func make_peace(s, war, mode) -> String`、`static func apply_outcome(s, war, winner_side) -> String`
+  - 月结：`static func ensure_war_records(s) -> void`、`static func step_wars_month(s, roll_fn) -> Dictionary`（`urgent`, `news`）、`static func step_vassals_month(s) -> Array`、`static func step_unrest_month(s, roll_fn) -> Array`、`static func spawn_rebels(s, overlord, hex_ids) -> Dictionary`、`static func start_independence(s, f, overlord) -> Dictionary`、`static func pacify_unrest(s, hex_id) -> Dictionary`、`static func unrest_delta(s, h, over_capacity) -> int`
+- 规则要点：`FABRICATE_CLAIM`（`factionId`, `kind`, 可选 `hexIds` 1~3 块接壤的非首府地块）花影响力，领土 2 月、附庸战 3 月就绪（附庸战须爵位序号高于对方阶位）；`PRESS_CLAIM`（`factionId`）消耗就绪宣称进入 2 个月外交博弈，期间不可越境，期满 NPC 可能让步（兑现目标），否则开战；交战中攻下敌方地块只写入 `occupierId`；`PEACE_DEAL`（`factionId`, `mode` = `enforce` | `white_peace` | `concede`）按战争分数兑现、白和或认输，博弈期只能 `concede`（进攻方退让扣信誉，防守方让步即接受目标）；NPC 只与交战方作战，按性格对接壤弱邻发难；附庸忠诚随宗主实力与好感月度涨落，归零发动独立战争；`PACIFY_UNREST`（`hexId`）花金币与影响力压低本格及相邻民怨，民怨满值的连片地块起事为新势力并发动独立战争；`DIPLOMACY_ACTION` 不再接受 `declare_war` / `make_peace`，`demand_vassal` 须爵位高于对方阶位、好感 ≥ 50 且兵力达 1.5 倍；`VASSAL_ACTION` 不再要求称帝，`integrate` 须国王起
 
 ### 3.7 `res://scripts/engine/action_preview.gd` -> `class_name ActionPreview extends RefCounted`
 - 纯确定性操作前预估与月结提醒（零 SceneTree/Node/随机源依赖，不修改传入 `state`）：
@@ -183,7 +201,7 @@
 ### 4.6 `res://scripts/main.gd`
 - 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 设置 / 模组** 三大核心选项；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
-  - 顶部 `TopBar`（年月季节、11 项资源与月净值、保存/设置按钮、「推进下月」按钮）
+  - 顶部 `TopBar`（年月季节、13 项资源与月净值、保存/设置按钮、「推进下月」按钮）
   - 左侧 5 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
   - 中央工作区：`HexMapView`（支持地区↔世界切换、拖拽平移、滚轮缩放、古海图地形/海岸/资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）

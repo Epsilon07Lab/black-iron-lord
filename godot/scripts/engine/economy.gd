@@ -3,6 +3,7 @@ extends RefCounted
 
 const C = preload("constants.gd")
 const M = preload("military.gd")
+const TR = preload("territory.gd")
 
 static func has_resources(current: Dictionary, cost: Dictionary) -> bool:
 	for k in C.RESOURCE_KEYS:
@@ -44,13 +45,13 @@ static func _produce(s,income,output,factor,tax,collect):
 		match k:
 			"gold","gems": mult *= tax*season.tradeMult*race.trade*(1.25 if decree == "mercantile_charter" else 1.0)
 			"food": mult *= season.foodMult*(1.2 if decree == "pax_cultivation" else 1.0)
-			"magicMaterials":
+			"magicMaterials", "manaCrystal":
 				if decree == "arcane_inquisition": mult *= 1.2
 			"weapons":
 				if decree == "iron_mobilization": mult *= 1.25
 		if collect:
 			if k in ["wood","herbs"]: mult *= race.forest * (1.25 if sue_active else 1.0)
-			if k in ["stone","metal"]: mult *= race.mining
+			if k in ["stone","metal","ironOre","manaCrystal"]: mult *= race.mining
 			if k != "gold": mult *= 1+minf(0.25,s.resources.tools*0.01)
 		income[k] += output[k]*mult
 
@@ -78,6 +79,7 @@ static func calculate_district_bonuses(s):
 		var skill = 0.0
 		if official and not official.injuredMonthsLeft:
 			skill = (official.stewardship+gov.autonomy/10.0)/50.0 + (0.04 if int(official.get("affinity", 50)) >= 70 else 0.0)
+		var cmult := TR.control_output_mult(h)
 		var tax = 1+skill*(2 if gov.get("policy") == "tax_focus" else 1)
 		var pop = 1+skill*(2 if gov.get("policy") == "growth_focus" else 1)
 		defense[h.id] = roundi(skill*(250 if gov.get("policy") == "frontier_defense" else 50))
@@ -89,12 +91,12 @@ static func calculate_district_bonuses(s):
 		if t_econ.has("popCapBonus"):
 			capacity += int(t_econ["popCapBonus"])
 		if t_econ.has("goldBonus"):
-			var tg: float = float(t_econ["goldBonus"]) * float(tax)
+			var tg: float = float(t_econ["goldBonus"]) * float(tax) * cmult
 			income.gold += tg
 			territory_gold += tg
 		var g_before_terr := float(income.gold)
 		var f_before_terr := float(income.food)
-		_produce(s,income,C.NODE_YIELDS[h.nodeType].yields,1,tax,true)
+		_produce(s,income,C.NODE_YIELDS[h.nodeType].yields,cmult,tax,true)
 		if t_food_mult > 1.0:
 			income.food += (float(income.food) - f_before_terr) * (t_food_mult - 1.0)
 		territory_gold += float(income.gold) - g_before_terr
@@ -116,7 +118,7 @@ static func calculate_district_bonuses(s):
 			else:
 				var g_before_bldg := float(income.gold)
 				var f_before_bldg := float(income.food)
-				_produce(s,income,info.produces,level,tax,info.category == "economy")
+				_produce(s,income,info.produces,level*cmult,tax,info.category == "economy")
 				if b.type == "farm" and t_food_mult > 1.0:
 					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
@@ -125,14 +127,27 @@ static func calculate_district_bonuses(s):
 	# Reserve raw materials batch by batch, using this month's harvest first.
 	var available = add_resources(s.resources.duplicate(),income)
 	for k in available: available[k] = roundi(available[k])
+	# 二产加工（工业类）：每级占用工人，并消耗工具维护（工坊自身除外）；市场等商业建筑不受此限
+	var workers_left := int(s.population.get("civilians", 0))
 	for batch in factories:
 		var info = batch.info
+		var is_industry: bool = info.category == "industry"
+		var needs: Dictionary = (info.consumes as Dictionary).duplicate()
+		if is_industry and info.type != "workshop":
+			needs["tools"] = int(needs.get("tools", 0)) + C.INDUSTRY_TOOL_UPKEEP
 		for i in batch.level:
+			if is_industry and workers_left < C.INDUSTRY_WORKERS_PER_LEVEL:
+				alerts.append(info.name+"人手不足（每级需 %d 名领民），部分或全部停工" % C.INDUSTRY_WORKERS_PER_LEVEL)
+				break
 			if not has_resources(available,info.consumes):
 				alerts.append(info.name+"原料不足，部分或全部停工")
 				break
-			spend_resources(available,info.consumes)
-			add_resources(costs,info.consumes)
+			if not has_resources(available,needs):
+				alerts.append(info.name+"缺少工具维护，部分或全部停工")
+				break
+			if is_industry: workers_left -= C.INDUSTRY_WORKERS_PER_LEVEL
+			spend_resources(available,needs)
+			add_resources(costs,needs)
 			var factory_factor = 1.2 if yusang_active and info.category == "industry" else 1.0
 			var g_before_ind := float(income.gold)
 			_produce(s,income,info.produces,factory_factor,batch.tax,false)
@@ -296,6 +311,39 @@ static func get_stock_exchange_level(state: Dictionary) -> int:
 			if str(b.get("type", "")) == "stock_exchange":
 				best = maxi(best, int(b.get("activeLevel", 0)))
 	return best
+
+static func get_best_building_level(state: Dictionary, kinds: Array) -> int:
+	var best := 0
+	for d_var in state.get("districts", []):
+		if not (d_var is Dictionary):
+			continue
+		for b_var in (d_var as Dictionary).get("buildings", []):
+			if b_var is Dictionary and str((b_var as Dictionary).get("type", "")) in kinds:
+				best = maxi(best, int((b_var as Dictionary).get("activeLevel", 0)))
+	return best
+
+static func get_magic_buy_quota_left(state: Dictionary) -> int:
+	var quota := get_best_building_level(state, C.MAGIC_BUY_BUILDINGS) * C.MAGIC_BUY_QUOTA_PER_LEVEL
+	return maxi(0, quota - int(state.get("magicPurchasedThisMonth", 0)))
+
+# 物资商栈准入：品类按市场 / 交易所等级分级开放，魔材购入另需持证建筑并受月度限额约束
+static func get_market_trade_access(state: Dictionary, res_key: String, mode: String) -> Dictionary:
+	if not C.MARKET_ACCESS_TIERS.has(res_key):
+		return {"ok": false, "reason": "该物资不可交易"}
+	var tier := int(C.MARKET_ACCESS_TIERS[res_key])
+	if tier <= 0:
+		if not has_building(state, "market"):
+			return {"ok": false, "reason": "须先建成并投产「市场」"}
+	elif get_stock_exchange_level(state) < tier:
+		return {"ok": false, "reason": "须「黑铁交易所」达到 %d 级" % tier}
+	if res_key == "magicMaterials" and mode == "buy":
+		if get_best_building_level(state, C.MAGIC_BUY_BUILDINGS) <= 0:
+			return {"ok": false, "reason": "购入魔材须有投产的「法师塔」或「炼金室」"}
+		var left := get_magic_buy_quota_left(state)
+		if left <= 0:
+			return {"ok": false, "reason": "本月魔材采购额度已用尽"}
+		return {"ok": true, "reason": "", "quotaLeft": left}
+	return {"ok": true, "reason": ""}
 
 static func get_stock_fee_rate(state: Dictionary) -> float:
 	var lv := get_stock_exchange_level(state)
@@ -695,7 +743,9 @@ static func ledger(s,bonuses):
 	var comp_g := int(comp_info.total)
 	var off_up := 0
 	for c in s.roster: off_up += int(c.upkeepGold)
-	var admin_up := maxi(0,owned-10)*(1 if s.empire.hasPrivyCouncil else 3)
+	var cap_info := TR.empire_capacity(s)
+	var admin_up := floori(float(int(cap_info.over) * C.ADMIN_GOLD_PER_OVER_HEX) / (2.0 if s.empire.hasPrivyCouncil else 1.0))
+	var low_control := TR.count_low_control(s)
 	var fl = M.get_force_limit(s)
 	var fl_mult = float(fl.upkeepMult)
 	var war_upkeep_mult := 0.85 if war_tax_active else 1.0
@@ -720,6 +770,23 @@ static func ledger(s,bonuses):
 	var shortage = s.resources.food+net.food < 0
 	var deficit = s.resources.gold+net.gold < 0
 	var alerts = bonuses.alerts
+	if int(cap_info.over) > 0:
+		alerts.append("疆域超出帝国容量（%d/%d），全境控制力下滑并加收行政金与影响力" % [int(cap_info.used), int(cap_info.cap)])
+	if low_control > 0:
+		alerts.append("%d 块领地控制力低于 %d，民心浮动" % [low_control, C.CONTROL_LOW])
+	var unrest_hot: Array = []
+	var occupied_n := 0
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) != "player":
+			continue
+		if h.get("occupierId", null) != null:
+			occupied_n += 1
+		if int(h.get("unrest", 0)) >= C.UNREST_WARNING:
+			unrest_hot.append(str(h.name))
+	if not unrest_hot.is_empty():
+		alerts.append("叛乱预警：%s民怨沸腾（满 %d 将起事），可驻军、派地方长官或赈济安抚" % ["、".join(unrest_hot.slice(0, 3)), C.UNREST_OUTBREAK])
+	if occupied_n > 0:
+		alerts.append("%d 块领地被敌军占领，停止产出" % occupied_n)
 	if fl.overCount > 0:
 		alerts.append("兵力超出软上限（%d/%d），军费 +%d%%、治安 -%d/月" % [fl.current, fl.softCap, roundi((fl_mult-1.0)*100.0), fl.orderPenalty])
 	if int(round(float(s.population.get("order", 75)))) < 45:
@@ -747,7 +814,10 @@ static func ledger(s,bonuses):
 	return {"turn":s.turn,"year":s.year,"month":s.month,"season":s.season,"income":income,"consumption":costs,
 		"net":net,"populationStart":start,"populationGrowth":growth,"populationEnd":start+growth,
 		"populationCap":bonuses.populationCap,"foodShortage":shortage,
-		"orderDelta":bonuses.orderDelta+int(tax_def.orderDelta)-(4 if war_tax_active else 0)-(6 if shortage else 0)-(3 if deficit else 0)-int(fl.orderPenalty),
+		"orderDelta":bonuses.orderDelta+int(tax_def.orderDelta)-(4 if war_tax_active else 0)-(6 if shortage else 0)-(3 if deficit else 0)-int(fl.orderPenalty)-floori(float(low_control)/2.0),
+		"influence":TR.influence_breakdown(s),
+		"capacity":cap_info,
+		"lowControlHexes":low_control,
 		"goldBreakdown":gold_breakdown,
 		"actionsTaken":s.turnActions.duplicate(),"worldChanges":[],
 		"eventSummaries":s.turnActions.filter(func(a): return a.begins_with("事件：")),"alerts":alerts}

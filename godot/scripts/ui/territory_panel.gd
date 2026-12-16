@@ -24,9 +24,9 @@ const CATEGORY_ORDER: Array[String] = ["all", "economy", "industry", "civic", "m
 
 const BUILDING_ORDER: Array[String] = [
 	"farm", "lumber_camp", "quarry", "iron_mine",
-	"forge", "workshop", "alchemy_lab",
+	"smelter", "forge", "workshop", "alchemy_lab", "mana_refinery",
 	"housing", "tavern", "market", "stock_exchange", "trade_port",
-	"barracks", "archery_range", "city_wall", "arcane_spire",
+	"barracks", "archery_range", "city_wall", "arcane_spire", "griffin_aerie",
 	"manor_hall", "council_hall", "royal_palace", "imperial_senate",
 ]
 

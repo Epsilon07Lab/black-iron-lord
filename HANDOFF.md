@@ -9,7 +9,7 @@
 
 《黑铁领主》（Black Iron Lord）是一款基于 **Godot 4.7.2-stable 标准版（GDScript）** 打造的**蜂窝六边形地图文字模拟经营与大战略桌面游戏**：
 
-- **核心玩法**：1 回合 = 1 个月、无 AP 行动点限制；围绕 20×24 双大陆蜂窝六边形地图、11 项细分资源、5 大类 18 种可拆改建筑、8 大兵种六维军团、8 大动态 NPC 势力，以及从「庄园领主」到「皇帝」的五阶段帝国治理体系展开。
+- **核心玩法**：1 回合 = 1 个月、无 AP 行动点限制；围绕 20×24 双大陆蜂窝六边形地图、13 项细分资源、5 大类 18 种可拆改建筑、8 大兵种六维军团、8 大动态 NPC 势力，以及从「庄园领主」到「皇帝」的五阶段帝国治理体系展开。
 - **离线确定性引擎**：核心规则全部在 `godot/scripts/engine/` 纯 GDScript 确定性引擎运行，零联网即可完整游玩。
 - **可选外部 AI 史官**：玩家可在设置中配置任意 OpenAI 兼容接口（`/chat/completions`），通过 Godot 原生 `HTTPRequest` 异步润色月度编年史战报；任何网络异常、超时或格式错误均无缝回退到离线模板。
 
@@ -61,6 +61,8 @@ black-iron-lord/
 │   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
 │   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、8 兵种克制与战斗结算
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
+│   │   │   ├── territory.gd           # TerritoryEngine：影响力、哨站占地、帝国容量、每格控制力与 NPC 打分扩张
+│   │   │   ├── war.gd                 # WarEngine：宣称与外交博弈、占领与战争分数、和谈兑现、附庸忠诚、民怨与叛乱独立
 │   │   │   ├── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
 │   │   │   └── action_preview.gd      # ActionPreview：建造/征兵/出征前纯确定性收益风险预估与月结提醒
 │   │   ├── content/                   # 世界观、事件与离线史官模板
@@ -74,7 +76,7 @@ black-iron-lord/
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
 │   │   │   ├── tutorial_guide.gd      # TutorialGuide：8 步非阻塞交互式新手教程引导浮层
-│   │   │   ├── top_bar.gd             # TopBar：年月季节、11 项资源净值与推进下月
+│   │   │   ├── top_bar.gd             # TopBar：年月季节、13 项资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、6 槽建升拆
 │   │   │   ├── exchange_panel.gd      # ExchangePanel：黑铁交易所页签（股市行情、买卖与物资商栈）
 │   │   │   ├── stock_chart.gd         # StockChart：股价涨跌折线图（近 24 月走势、基准价/均价线、悬停读数）
@@ -154,13 +156,20 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.6.3）
+## 7. 本版技术记录（0.7.0）
+
+- **魔法线收紧**：`constants.gd` 新增魔兽苑 `griffin_aerie`（狮鹫前置），`MARKET_ACCESS_TIERS` 按市场 / 交易所 1~3 级分级开放物资商栈，`MAGIC_BUY_BUILDINGS` 限定法师塔或炼金室按等级每月限购魔材，存档新增 `magicPurchasedThisMonth`。
+- **疆域治理**：新增 `TerritoryEngine`（`territory.gd`）：独立影响力收支、`BUILD_OUTPOST` 哨站占地、帝国容量与超额惩罚、每格 `control` 控制力（产出系数 `0.3 + 0.7 × control / 100`）、地方长官自地方领主开放；NPC 改为按性格打分并走同一哨站规则扩张。
+- **战争目标与附庸叛乱**：新增 `WarEngine`（`war.gd`）与 `FABRICATE_CLAIM` / `PRESS_CLAIM` / `PEACE_DEAL` / `PACIFY_UNREST`（共 41 种指令）；`GameState.version` 升至 `3`，新增 `wars`、`claims`、地块 `occupierId` 与 `unrest`，v2 旧档的交战状态迁移为「索要赔款」战争；`atWarWithPlayer` 改由 `wars` 派生同步，NPC 只与交战方作战；叛乱势力以 `rebel-<回合>-<序号>` 动态生成。
+- **测试**：回归测试新增疆域治理与战争目标套件，120 月回放基线随规则更新。
+
+## 8. 历史技术记录（0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.6.3
 
 - **窄屏响应式布局**：`user_settings.gd` 设置窗口最小尺寸钳制；`top_bar.gd` 与 `main.gd` 支持右栏折叠及三档断点重排；`military_panel.gd`、`territory_panel.gd`、`exchange_panel.gd`、`empire_panel.gd`、`hex_map_view.gd`、`modals.gd` 启用横向滚动与弹窗尺寸钳制。
 - **封臣文字互动**：新增 `CharacterInteractions` 与 `CHARACTER_INTERACT`（`talk`/`gift`/`mission`/`heal`/`dismiss`），采用惰性字段初始化以保持既定重放哈希，覆盖彩蛋角色专属能力与双人羁绊。
 - **酒馆斥候与特使外交**：`constants.gd`、`hex_map.gd`、`factions.gd`、`economy.gd`、`turn_engine.gd` 实现 `CREATE_SCOUT`/`DISBAND_SCOUT`/`MOVE_SCOUT`、势力发现解锁外交、种族好感矩阵、特使上限与下月结算、过境/换图/互不侵犯条约及赔款议和。
-
-## 8. 历史技术记录（0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.6.1
 

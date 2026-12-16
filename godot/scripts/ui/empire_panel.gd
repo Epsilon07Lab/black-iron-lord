@@ -46,7 +46,6 @@ const IMPERIAL_PRIVILEGES_PREVIEW: Array = [
 	{ "title": "帝国枢密院", "desc": "统合辽阔疆域行政中枢，大幅缓解跨大陆大规模领土治理惩罚。" },
 	{ "title": "五项帝国法令", "desc": "实时颁布或切换垦殖、黑铁总动员、通商敕令、抑魔肃清或诸侯纳贡令。" },
 	{ "title": "行省总督与地方自治", "desc": "为各领地区块委任封臣总督，灵活设定重税、民生或边防治理方针。" },
-	{ "title": "臣属国管理与整合", "desc": "收取月度诸侯贡赋，执行安抚、征召附庸军或逐步吞并整合。" },
 	{ "title": "帝国级近卫军团", "desc": "提升军团编制上限并可组建高编制、高属性加成的帝国级王牌军团。" },
 	{ "title": "世界霸权征途", "desc": "称帝并非终局！开启帝国纪元专属事件链与双大陆霸权统一进程。" },
 ]
@@ -287,8 +286,8 @@ func _rebuild() -> void:
 	var emp_sec := IronTheme.make_section(emp_title, emp_right)
 	var emp_body: VBoxContainer = emp_sec["body"]
 
-	var duke_order := int((GameConstants.STAGE_DEFS.get("duke", {}) as Dictionary).get("order", 3))
-	var can_assign_gov := empire_est or int(stage_def.get("order", 1)) >= duke_order
+	var regional_order := int((GameConstants.STAGE_DEFS.get("regional_lord", {}) as Dictionary).get("order", 2))
+	var can_assign_gov := empire_est or int(stage_def.get("order", 1)) >= regional_order
 
 	if not empire_est:
 		# 称帝前只用一行列出将解锁的内容，详情悬停查看
@@ -303,8 +302,11 @@ func _rebuild() -> void:
 		emp_body.add_child(plbl)
 		if can_assign_gov:
 			emp_body.add_child(HSeparator.new())
-			emp_body.add_child(IronTheme.make_label("总督委任（大公阶段已提前开放）", 12, IronTheme.BRONZE_BRIGHT, true))
+			emp_body.add_child(IronTheme.make_label("地方长官委任（地方领主起开放，上限 %d 人；辖区两格内控制力提升，每人扩充帝国容量 %d）" % [TerritoryEngine.governor_cap(_state), GameConstants.CAPACITY_PER_GOVERNOR], 12, IronTheme.BRONZE_BRIGHT, true, true))
 			emp_body.add_child(_build_governor_table(false))
+		if not vassal_factions.is_empty():
+			emp_body.add_child(HSeparator.new())
+			emp_body.add_child(_build_vassal_section(vassal_factions))
 	else:
 		# 霸权进度 + 枢密院
 		var top_imp := HBoxContainer.new()
@@ -388,45 +390,7 @@ func _rebuild() -> void:
 
 		# 臣属国管理
 		emp_body.add_child(HSeparator.new())
-		emp_body.add_child(IronTheme.make_label("臣属诸侯国管理（%d 国）" % vassal_factions.size(), 12, IronTheme.BRONZE_BRIGHT, true))
-		if vassal_factions.is_empty():
-			emp_body.add_child(IronTheme.make_label("当前尚无臣属国。可通过外交「劝降纳贡」或军事威慑令周边诸国俯首称臣。", 11, IronTheme.INK_MUTED, false, true))
-		else:
-			for v_var in vassal_factions:
-				var v: Dictionary = v_var
-				var vid := str(v.get("id", ""))
-				var loy := int(round(float(v.get("vassalLoyalty", 0))))
-				var vcard := PanelContainer.new()
-				vcard.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE_BORDER, 4, 1, 9, 7))
-				var vh := HBoxContainer.new()
-				vh.add_theme_constant_override("separation", 6)
-				vh.add_child(IronTheme.make_label(str(v.get("name", "")), 13, IronTheme.INK_PRIMARY, true))
-				vh.add_child(IronTheme.make_badge("月贡 +%d 金" % int(v.get("tributeGold", 0)), "bronze"))
-				vh.add_child(IronTheme.make_badge("忠诚 %d%%" % loy, "rust" if loy < 40 else "moss"))
-				var vsp := Control.new()
-				vsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				vh.add_child(vsp)
-
-				var b_pac := Button.new()
-				b_pac.text = "安抚赏赐"
-				IronTheme.style_button(b_pac, "moss", true)
-				b_pac.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "pacify" }))
-				vh.add_child(b_pac)
-
-				var b_lev := Button.new()
-				b_lev.text = "征召附庸军"
-				IronTheme.style_button(b_lev, "steel", true)
-				b_lev.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "levy_troops" }))
-				vh.add_child(b_lev)
-
-				var b_int := Button.new()
-				b_int.text = "整合吞并"
-				IronTheme.style_button(b_int, "arcane", true)
-				b_int.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "integrate" }))
-				vh.add_child(b_int)
-
-				vcard.add_child(vh)
-				emp_body.add_child(vcard)
+		emp_body.add_child(_build_vassal_section(vassal_factions))
 
 	# 4. 世界列强与诸侯外交（称帝前排在帝国预览之前，常用内容优先）
 	var hex_cnt_by_fac: Dictionary = {}
@@ -457,6 +421,139 @@ func _rebuild() -> void:
 	else:
 		_content.add_child(dip_sec["panel"])
 		_content.add_child(emp_sec["panel"])
+
+
+# 战争目标：制造宣称（需时、耗影响力）→ 就绪后发难进入外交博弈
+func _add_claim_controls(acts: HFlowContainer, fac: Dictionary) -> void:
+	var fid := str(fac.get("id", ""))
+	for c_var in _state.get("claims", []):
+		var c: Dictionary = c_var
+		if str(c.get("factionId", "")) != fid:
+			continue
+		var kind_lbl := "附庸战" if str(c.get("kind", "")) == "vassalize" else "领土"
+		if int(c.get("monthsLeft", 0)) > 0:
+			acts.add_child(IronTheme.make_badge("%s宣称筹备中（%d 月）" % [kind_lbl, int(c.monthsLeft)], "amber"))
+		else:
+			var b_press := Button.new()
+			b_press.text = "发难宣战（%s）" % kind_lbl
+			b_press.tooltip_text = "递交宣战书进入 %d 个月外交博弈：双方调兵布防，期满对方不让步即开战；撕毁互不侵犯条约将重挫信誉" % GameConstants.PLAY_MONTHS
+			IronTheme.style_button(b_press, "danger", true)
+			b_press.pressed.connect(func() -> void: action_requested.emit({ "type": "PRESS_CLAIM", "factionId": fid }))
+			acts.add_child(b_press)
+		return
+	var cands := WarEngine.conquest_candidates(_state, "player", fid)
+	for n in range(1, mini(GameConstants.CLAIM_CONQUEST_MAX_HEXES, cands.size()) + 1):
+		var ids: Array = cands.slice(0, n)
+		var chk := WarEngine.check_claim(_state, fid, "conquest", ids)
+		var names: Array = ids.map(func(hid): return str(GameConstants.lookup(_state.get("hexes", []), str(hid)).get("name", hid)))
+		var b_claim := Button.new()
+		b_claim.text = "宣称 %d 地（%d 影响力）" % [n, WarEngine.claim_cost(fac, "conquest", n)]
+		b_claim.disabled = not bool(chk.get("ok", false))
+		b_claim.tooltip_text = "制造领土宣称：%s。%d 个月后就绪，可发难开战；和谈时凭战争分数割取。%s" % ["、".join(names), int(GameConstants.CLAIM_MONTHS.conquest), "" if b_claim.disabled == false else str(chk.get("reason", ""))]
+		IronTheme.style_button(b_claim, "danger", true)
+		b_claim.pressed.connect(func() -> void: action_requested.emit({ "type": "FABRICATE_CLAIM", "factionId": fid, "kind": "conquest", "hexIds": ids }))
+		acts.add_child(b_claim)
+	if cands.is_empty():
+		acts.add_child(IronTheme.make_label("与该国接壤后方可宣称领土", 11, IronTheme.INK_MUTED))
+	var vchk := WarEngine.check_claim(_state, fid, "vassalize", [])
+	var b_vw := Button.new()
+	b_vw.text = "宣称附庸战（%d 影响力）" % WarEngine.claim_cost(fac, "vassalize", 0)
+	b_vw.disabled = not bool(vchk.get("ok", false))
+	b_vw.tooltip_text = "爵位须高于对方阶位。%d 个月后就绪；战胜后令其称臣纳贡（不占帝国容量）。%s" % [int(GameConstants.CLAIM_MONTHS.vassalize), "" if not b_vw.disabled else str(vchk.get("reason", ""))]
+	IronTheme.style_button(b_vw, "danger", true)
+	b_vw.pressed.connect(func() -> void: action_requested.emit({ "type": "FABRICATE_CLAIM", "factionId": fid, "kind": "vassalize" }))
+	acts.add_child(b_vw)
+
+
+# 外交博弈与交战中的和谈选项
+func _add_war_controls(vb: VBoxContainer, acts: HFlowContainer, war: Dictionary, fid: String) -> void:
+	var mine_attacker := str(war.get("attackerId", "")) == "player"
+	var goal := WarEngine.goal_text(_state, war)
+	if str(war.get("phase", "")) == "play":
+		var who := "我方发难" if mine_attacker else "对方向我方发难"
+		vb.add_child(IronTheme.make_label("外交博弈：%s（目标：%s），%d 个月后开战。期间可调兵布防，或退让了结。" % [who, goal, int(war.get("monthsLeft", 0))], 11, IronTheme.AMBER, false, true))
+		var b_yield := Button.new()
+		b_yield.text = "退让（信誉 -%d）" % GameConstants.PLAY_BACK_DOWN_REPUTATION if mine_attacker else "让步（接受%s）" % goal
+		IronTheme.style_button(b_yield, "default", true)
+		b_yield.pressed.connect(func() -> void: action_requested.emit({ "type": "PEACE_DEAL", "factionId": fid, "mode": "concede" }))
+		acts.add_child(b_yield)
+		return
+	var mine := WarEngine.score_for(_state, war, "player")
+	var need := WarEngine.goal_need(war) if mine_attacker else WarEngine.defender_need(war)
+	vb.add_child(IronTheme.make_label("交战中 · %s目标：%s · 我方战争分数 %s / 兑现需 %d · 已战 %d 月" % [
+		"我方" if mine_attacker else "对方", goal, IronTheme.fmt_signed(float(mine)), need, int(war.get("months", 0))], 11, IronTheme.RUST_BRIGHT if mine < 0 else IronTheme.INK_SECONDARY, false, true))
+	var e_chk := WarEngine.check_peace(_state, fid, "enforce")
+	var b_enf := Button.new()
+	var is_indep := str((war.get("goal", {}) as Dictionary).get("kind", "")) == "independence"
+	b_enf.text = ("兑现战争目标" if mine_attacker else ("平定叛乱" if is_indep else "索赔议和"))
+	b_enf.disabled = not bool(e_chk.get("ok", false))
+	b_enf.tooltip_text = str(e_chk.get("reason", "")) if b_enf.disabled else "以当前战争分数强制和谈"
+	IronTheme.style_button(b_enf, "moss", true)
+	b_enf.pressed.connect(func() -> void: action_requested.emit({ "type": "PEACE_DEAL", "factionId": fid, "mode": "enforce" }))
+	acts.add_child(b_enf)
+	var w_chk := WarEngine.check_peace(_state, fid, "white_peace")
+	var b_white := Button.new()
+	b_white.text = "白和停战"
+	b_white.disabled = not bool(w_chk.get("ok", false))
+	b_white.tooltip_text = str(w_chk.get("reason", "")) if b_white.disabled else "双方各自撤军，占领地归还原主"
+	IronTheme.style_button(b_white, "default", true)
+	b_white.pressed.connect(func() -> void: action_requested.emit({ "type": "PEACE_DEAL", "factionId": fid, "mode": "white_peace" }))
+	acts.add_child(b_white)
+	var b_give := Button.new()
+	b_give.text = "认输议和"
+	b_give.tooltip_text = "接受对方的战争目标（%s）" % ("承认独立" if is_indep else ("赔款" if mine_attacker else goal))
+	IronTheme.style_button(b_give, "danger", true)
+	b_give.pressed.connect(func() -> void: action_requested.emit({ "type": "PEACE_DEAL", "factionId": fid, "mode": "concede" }))
+	acts.add_child(b_give)
+
+
+func _build_vassal_section(vassal_factions: Array) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	box.add_child(IronTheme.make_label("臣属诸侯国管理（%d 国）" % vassal_factions.size(), 12, IronTheme.BRONZE_BRIGHT, true))
+	if vassal_factions.is_empty():
+		box.add_child(IronTheme.make_label("当前尚无臣属国。爵位高于对方阶位时，可「劝降纳贡」或发动附庸战令其称臣；附庸不占帝国容量，忠诚随宗主实力与好感涨落，归零即举兵独立。", 11, IronTheme.INK_MUTED, false, true))
+		return box
+	var king_order := int((GameConstants.STAGE_DEFS.get("king", {}) as Dictionary).get("order", 4))
+	var can_integrate := int((GameConstants.STAGE_DEFS.get(str(_state.get("stage", "")), {}) as Dictionary).get("order", 1)) >= king_order
+	for v_var in vassal_factions:
+		var v: Dictionary = v_var
+		var vid := str(v.get("id", ""))
+		var loy := int(round(float(v.get("vassalLoyalty", 0))))
+		var vcard := PanelContainer.new()
+		vcard.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE_BORDER, 4, 1, 9, 7))
+		var vh := HBoxContainer.new()
+		vh.add_theme_constant_override("separation", 6)
+		vh.add_child(IronTheme.make_label(str(v.get("name", "")), 13, IronTheme.INK_PRIMARY, true))
+		vh.add_child(IronTheme.make_badge("月贡 +%d 金" % int(v.get("tributeGold", 0)), "bronze"))
+		vh.add_child(IronTheme.make_badge("忠诚 %d%%" % loy, "rust" if loy < 40 else "moss"))
+		var vsp := Control.new()
+		vsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vh.add_child(vsp)
+
+		var b_pac := Button.new()
+		b_pac.text = "安抚赏赐"
+		IronTheme.style_button(b_pac, "moss", true)
+		b_pac.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "pacify" }))
+		vh.add_child(b_pac)
+
+		var b_lev := Button.new()
+		b_lev.text = "征召附庸军"
+		IronTheme.style_button(b_lev, "steel", true)
+		b_lev.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "levy_troops" }))
+		vh.add_child(b_lev)
+
+		var b_int := Button.new()
+		b_int.text = "整合吞并"
+		b_int.disabled = not can_integrate
+		b_int.tooltip_text = "忠诚达 80 并支付 200 金，将其领土并入版图（占用帝国容量）" if can_integrate else "晋升国王后方可整合吞并附庸"
+		IronTheme.style_button(b_int, "arcane", true)
+		b_int.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "integrate" }))
+		vh.add_child(b_int)
+
+		vcard.add_child(vh)
+		box.add_child(vcard)
+	return box
 
 
 func _build_governor_table(is_emperor: bool) -> VBoxContainer:
@@ -668,8 +765,13 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 
 	if not contacted and not at_war:
 		top.add_child(IronTheme.make_badge("尚未建交", "amber"))
+	var war := WarEngine.player_war_with(_state, fid)
 	if at_war:
 		top.add_child(IronTheme.make_badge("交战中", "rust"))
+	elif not war.is_empty():
+		top.add_child(IronTheme.make_badge("外交博弈 %d月" % int(war.get("monthsLeft", 0)), "amber"))
+	if bool(fac.get("isRebel", false)):
+		top.add_child(IronTheme.make_badge("叛军", "rust"))
 	if has_transit:
 		top.add_child(IronTheme.make_badge("斥候过境", "steel"))
 	if nap_months > 0:
@@ -707,15 +809,8 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	acts.add_theme_constant_override("h_separation", 6)
 	acts.add_theme_constant_override("v_separation", 4)
 	var oid_param: Variant = _selected_envoy_id if not _selected_envoy_id.is_empty() else null
-	if at_war:
-		var my_pow := MilitaryEngine.get_total_army_size(_state)
-		var win_peace := my_pow >= roundi(float(fac.get("powerRating", 0)) * 1.3)
-		var b_peace := Button.new()
-		b_peace.text = "特使在途" if pending_here else ("胜势索赔议和 (免金)" if win_peace else "议和停战 (50金)")
-		b_peace.disabled = envoy_busy
-		IronTheme.style_button(b_peace, "moss", true)
-		b_peace.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "make_peace", "officerId": oid_param }))
-		acts.add_child(b_peace)
+	if not war.is_empty():
+		_add_war_controls(vb, acts, war, fid)
 	elif not contacted and not is_vassal:
 		var est_cost := TurnEngine.get_envoy_establish_cost(sel_race)
 		var rb := TurnEngine.calc_envoy_race_bonus(sel_race, fac, true)
@@ -727,11 +822,7 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 		b_est.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "establish_contact", "officerId": oid_param }))
 		acts.add_child(b_est)
 
-		var b_war0 := Button.new()
-		b_war0.text = "正式宣战"
-		IronTheme.style_button(b_war0, "danger", true)
-		b_war0.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "declare_war" }))
-		acts.add_child(b_war0)
+		_add_claim_controls(acts, fac)
 	elif not is_vassal:
 		var b_imp := Button.new()
 		b_imp.text = "金币赠礼 (30金)"
@@ -792,18 +883,16 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 			b_al.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "alliance", "officerId": oid_param }))
 			acts.add_child(b_al)
 
+		var rank_ok := WarEngine.player_rank(_state) > WarEngine.tier_rank(fac)
 		var b_vas := Button.new()
 		b_vas.text = "劝降纳贡"
-		b_vas.disabled = envoy_busy
+		b_vas.disabled = envoy_busy or not rank_ok or opinion < GameConstants.VASSAL_DEMAND_OPINION
+		b_vas.tooltip_text = "爵位须高于对方阶位，好感 ≥ %d 且兵力达对方 %.1f 倍；成为附庸后按月纳贡%s" % [GameConstants.VASSAL_DEMAND_OPINION, GameConstants.VASSAL_DEMAND_POWER_RATIO, "" if rank_ok else "（当前爵位不足）"]
 		IronTheme.style_button(b_vas, "default", true)
 		b_vas.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "demand_vassal", "officerId": oid_param }))
 		acts.add_child(b_vas)
 
-		var b_war := Button.new()
-		b_war.text = "正式宣战"
-		IronTheme.style_button(b_war, "danger", true)
-		b_war.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "declare_war" }))
-		acts.add_child(b_war)
+		_add_claim_controls(acts, fac)
 	else:
 		acts.add_child(IronTheme.make_label("该国已向我方称臣纳贡，请在上方帝国中枢管理臣属事务。", 11, IronTheme.BRONZE))
 	vb.add_child(acts)

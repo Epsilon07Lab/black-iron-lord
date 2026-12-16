@@ -6,6 +6,7 @@ const H = preload("hex_map.gd")
 const E = preload("economy.gd")
 const M = preload("military.gd")
 const T = preload("turn_engine.gd")
+const W = preload("war.gd")
 
 static func _has_active_officer(state: Dictionary, char_id: String) -> bool:
 	var c := C.lookup(state.get("roster", []), char_id)
@@ -264,8 +265,8 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 	var owner_id = target_hex.get("ownerId", null)
 	var vision: Dictionary = H.compute_player_vision(state)
 	var vis_state := H.get_hex_visibility(target_hex, vision)
-	var enemy_faction := C.lookup(state.get("factions", []), owner_id)
-	var needs_war := not enemy_faction.is_empty() and not bool(enemy_faction.get("atWarWithPlayer", false))
+	var enemy_faction := C.lookup(state.get("factions", []), W.controller_of(target_hex))
+	var needs_war := not enemy_faction.is_empty() and not W.at_war(state, "player", str(enemy_faction.get("id", "")))
 	var defenders: Array = state.get("legions", []).filter(func(l): return str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
 	var garrison := int(target_hex.get("garrisonPower", 0))
 	if defenders.is_empty() and garrison > 0:
@@ -298,7 +299,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 
 	var risks: Array[String] = []
 	if needs_war:
-		risks.append("须先向「%s」正式宣战方可进攻" % str(enemy_faction.get("name", "")))
+		risks.append("须先对「%s」制造宣称并经外交博弈开战" % str(enemy_faction.get("name", "")))
 	if str(state.get("season", "")) == "winter":
 		risks.append("严冬季节：军团机动 -1 且补给消耗 +35%")
 	if int(legion.get("morale", 80)) < 60:
@@ -408,7 +409,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 			risks.append("目标格驻有 %d 支敌军，将连续交锋" % defenders.size())
 
 	if defenders.is_empty():
-		var is_own := str(owner_id) == "player"
+		var is_own := str(owner_id) == "player" or owner_id == null
 		return {
 			"kind": "move" if is_own else "occupation",
 			"visibility": vis_state,
@@ -422,7 +423,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 			"lossExpected": 0,
 			"lossMax": 0,
 			"wipeoutRisk": false,
-			"winLabel": "安全调防" if is_own else "无抵抗占领",
+			"winLabel": ("安全调防" if str(owner_id) == "player" else "进驻无主之地（可建哨站）") if is_own else "无抵抗占领",
 			"riskLevel": "safe",
 			"attackerCounterPct": 0,
 			"defenderCounterPct": 0,
@@ -558,15 +559,15 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 	var owner_id = target_hex.get("ownerId", null)
 	var vision: Dictionary = H.compute_player_vision(state)
 	var vis_state := H.get_hex_visibility(target_hex, vision)
-	var enemy_faction := C.lookup(state.get("factions", []), owner_id)
-	var needs_war := not enemy_faction.is_empty() and not bool(enemy_faction.get("atWarWithPlayer", false))
+	var enemy_faction := C.lookup(state.get("factions", []), W.controller_of(target_hex))
+	var needs_war := not enemy_faction.is_empty() and not W.at_war(state, "player", str(enemy_faction.get("id", "")))
 	var defenders: Array = state.get("legions", []).filter(func(l): return str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
 	var garrison := int(target_hex.get("garrisonPower", 0))
 	if defenders.is_empty() and garrison > 0:
 		defenders = [null]
 	var risks: Array[String] = []
 	if needs_war:
-		risks.append("须先向「%s」正式宣战方可进攻" % str(enemy_faction.get("name", "")))
+		risks.append("须先对「%s」制造宣称并经外交博弈开战" % str(enemy_faction.get("name", "")))
 	if vis_state != "visible" and not (str(owner_id) == "player" and defenders.is_empty()):
 		risks.append("目标处于迷雾中，联合总攻仍将遭遇伏击（攻方攻击 -15%）")
 		return {
@@ -793,6 +794,8 @@ static func _resource_short(key: String) -> String:
 		"wood": return "木"
 		"stone": return "石"
 		"metal": return "金属"
+		"ironOre": return "铁矿石"
+		"manaCrystal": return "魔晶原石"
 		"gems": return "宝石"
 		"magicMaterials": return "魔材"
 		"herbs": return "草药"

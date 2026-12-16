@@ -840,7 +840,7 @@ func _play_action_sfx(
 		newest_kind = str((next_reports[next_reports.size() - 1] as Dictionary).get("kind", ""))
 
 	match act_type:
-		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_DISTRICT":
+		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_DISTRICT", "BUILD_OUTPOST":
 			_audio_manager.play_sfx("build")
 		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER", "CREATE_SCOUT":
 			_audio_manager.play_sfx("recruit")
@@ -857,11 +857,12 @@ func _play_action_sfx(
 			_audio_manager.play_sfx("coin")
 		"ADVANCE_STAGE":
 			_audio_manager.play_sfx("fanfare")
-		"DIPLOMACY_ACTION":
-			if str(action.get("kind", "")) == "declare_war":
-				_audio_manager.play_sfx("battle")
-			else:
-				_audio_manager.play_sfx("event")
+		"PRESS_CLAIM":
+			_audio_manager.play_sfx("battle")
+		"DIPLOMACY_ACTION", "FABRICATE_CLAIM", "PEACE_DEAL":
+			_audio_manager.play_sfx("event")
+		"PACIFY_UNREST":
+			_audio_manager.play_sfx("coin")
 		"VASSAL_ACTION", "REGISTER_HEIR", "SET_IMPERIAL_DECREE", "ASSIGN_GOVERNOR", "RESOLVE_EVENT", "SET_TAX_POLICY":
 			_audio_manager.play_sfx("event")
 		"CHARACTER_INTERACT":

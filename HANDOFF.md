@@ -9,7 +9,7 @@
 
 《黑铁领主》（Black Iron Lord）是一款基于 **Godot 4.7.2-stable 标准版（GDScript）** 打造的**蜂窝六边形地图文字模拟经营与大战略桌面游戏**：
 
-- **核心玩法**：1 回合 = 1 个月、无 AP 行动点限制；围绕 20×24 双大陆蜂窝六边形地图、13 项细分资源、5 大类 18 种可拆改建筑、8 大兵种六维军团、8 大动态 NPC 势力，以及从「庄园领主」到「皇帝」的五阶段帝国治理体系展开。
+- **核心玩法**：1 回合 = 1 个月、无 AP 行动点限制；围绕 四档六边形蜂窝世界（旧档沿用已有棋盘）、13 项细分资源、5 大类 18 种可拆改建筑、8 大兵种六维军团、8 大动态 NPC 势力，以及从「庄园领主」到「皇帝」的五阶段帝国治理体系展开。
 - **离线确定性引擎**：核心规则全部在 `godot/scripts/engine/` 纯 GDScript 确定性引擎运行，零联网即可完整游玩。
 - **可选外部 AI 史官**：玩家可在设置中配置任意 OpenAI 兼容接口（`/chat/completions`），通过 Godot 原生 `HTTPRequest` 异步润色月度编年史战报；任何网络异常、超时或格式错误均无缝回退到离线模板。
 
@@ -57,7 +57,7 @@ black-iron-lord/
 │   │   ├── main.gd                    # 顶层场景控制器（标题页、五页签指挥台、弹窗、服务调度）
 │   │   ├── engine/                    # 纯确定性规则引擎（零 SceneTree/UI 依赖）
 │   │   │   ├── constants.gd           # GameConstants：季节、资源、建筑、兵种、阶段、法令、种族常量
-│   │   │   ├── hex_map.gd             # HexMapEngine：20×24 双大陆六边形拓扑与地图生成
+│   │   │   ├── hex_map.gd             # HexMapEngine：大小六边形棋盘、地图生成、视野与寻路
 │   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
 │   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、8 兵种克制与战斗结算
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
@@ -156,13 +156,27 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.7.1）
+## 未发布技术记录：地图、开局、军团与显示
+
+- **地图与存档**：新世界按轴坐标的六边形半径生成，`worldRadius` 写入新档；读取旧档不重建地块。新版本种子在本版本内保持确定，预览与实际开局共用生成器。
+- **显示与操控**：地区图三圈近景，世界图完整取景；缩放、复位和下一待命军团可改键。原生 2K/4K 分辨率与 UI 密度独立。开局页重新排版字体和控件，不叠加整页缩放。
+- **补员、难度与月结**：编队改名只改变名称；自动补员按现有征募约束扣费并记入月报，旧档默认关闭。难度调节独立 AI 的常规月收入，不直接改战力。自动贸易结构化执行结果同时保留原版经济规则。
+- **验收**：运行确定性引擎回归与 `godot/tests/verify_world_hex_outline.gd`；Windows 可在隔离用户目录实测原生 2K、窄窗、兵种图鉴和自定义键。基准的可比边界见 [性能回归](docs/PERFORMANCE.md)。
+
+## 7. 本版技术记录（0.7.2）
+
+- **公司经营重做**：`EconomyEngine.company_finance` 按本行业建筑实际运转等级核算：`calculate_district_bonuses` 新增按类型统计的 `typeLevels` / `typeBuildingGold` / `typeIndustryGold` / `typeUpkeep`，已注资（`fundedLevels`）部分的金币产出与维护费从国库划入公司，另计商业化收益（`(10 + 7×级) × 行情 × 爬坡`）与管理费（`10 + 3×级`），消除重复计算；创办出资 `150 + 60×级`，爵位上限 `COMPANY_CAPS_BY_STAGE`（1/1/2/2/3），估值 `capital + 税后月利 × min(36, 3×经营月)`，满 6 个月且盈利方可上市。
+- **税、分红、季报、破产与外资**：企业税 `20% × taxMult` 全额入库；`payoutPct`（0/50/100）决定派发与留存；季末对比 `reportedProfit` 发布季报；`capital` 耗尽即破产（声望 −8、上市治安 −5、`exchange.creditBanUntil` 禁办 12 月）；`foreignHolders` 由好感 ≥10 的势力认购、交战撤资。新增指令 `EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`。
+- **股市深化**：新增顶层 `exchange`（情绪、崩盘冷却、融资负债、条件委托、近两月手动成交）；`step_stocks_month` 改为返回月报提示，情绪随 30 月周期与时局冲击变动并带动各股，过热或恐慌触发崩盘；内幕交易核查、条件委托（`SET_STOCK_ORDER`）与融资强平（`MARGIN_LOAN`，利息计入 `goldBreakdown.expenses.interest`）。股市随机性统一用 `market_noise`（种子 + 回合派生）而不推进 `rngState`。
+- **测试**：回归测试达 `1277 checks, 0 failures, 47 action types`；120 月回放基线重定，经核对关闭情绪并剔除 `exchange` 与 `interest` 后与旧基线一致。
+
+## 8. 历史技术记录（0.7.1 / 0.7.0 / 0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.7.1
 
 - **真随机四档世界与魔材节奏**：`constants.gd` 新增 `WORLD_SIZE_ORDER` / `WORLD_SIZE_DEFS`（`small`/`medium`/`large`/`huge`）与 `EXTRA_SEATS`；`HexMapEngine.generate_world_hexes` 基于确定性随机种子生成双大陆群岛与各异势力布局，保证玩家周边分散刷新（两两距离 ≥ 2）的一产节点并缩减野外商业镇权重；`mana_refinery` 不再前置绑定 `alchemy_lab`，`alchemy_lab` 前移至地方领主，`manaCrystal` 于交易所 1 级开放。
 - **补给区维护与国内官道**：`MilitaryEngine.get_supply_zone` 划分 `domestic`（0.80）/ `frontier`（1.00）/ `foreign`（1.40）三档金币与粮草维护倍率；`TerritoryEngine.check_road` 与 `BUILD_ROAD` 支持国内修筑官道（控制力目标 `+12`）；`HexMapEngine` 与 `TurnEngine` 新增 `domesticMovesLeft`（`+1`）与 `roadMovesLeft`（`+2`）内线机动（禁止借内线加成跨出境）。
 - **附庸契约、资源进贡与自动贸易**：`WarEngine` 与 `TurnEngine` 实现四维附庸契约（金币贡赋、物资征贡、军事义务、自治权限，含收紧契约立即扣忠诚/好感及月度增减）与 `EconomyEngine` 附庸物资进贡池（汇入 `ledger.vassalResources`）；新增第 43 种指令 `SET_AUTO_TRADE` 与月末 `_step_auto_trades`，旧档自动补齐 `worldSize`、`autoTrades` 与 `vassalContract`；回归测试达 `1236 checks, 0 failures, 43 action types`。
-
-## 8. 历史技术记录（0.7.0 / 0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.7.0
 

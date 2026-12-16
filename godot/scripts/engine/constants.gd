@@ -496,11 +496,48 @@ const COMPANY_SECTORS: Dictionary = {
 	"mining": {"id":"mining","name":"矿建","stockId":"iron_mining","buildings":["iron_mine","smelter","quarry","lumber_camp","workshop"]}
 }
 
+# 创办成本 = 基础 + 每级 × 本行业建筑投产等级之和（公司接手这些产业，须按资产规模出资）
 const COMPANY_FOUND_COST: int = 150
+const COMPANY_FOUND_COST_PER_LEVEL: int = 60
+# 公司经营：营收 = 划转的本行业建筑金币产出 + 商业化收益（(基础 + 每级) × 行情 × 爬坡）；
+# 成本 = 划转的本行业建筑维护费 + 管理费（基础 + 每级）。新公司商业化收益在头几个月线性爬坡
+const COMPANY_PREMIUM_BASE: int = 10
+const COMPANY_PREMIUM_PER_LEVEL: int = 7
+const COMPANY_OVERHEAD_BASE: int = 10
+const COMPANY_OVERHEAD_PER_LEVEL: int = 3
+const COMPANY_RAMP_MONTHS: int = 4
+# 亏损公司估值 = 净资产 + 月亏损 × 至多 6 个月
+const COMPANY_LOSS_VALUE_MONTHS: int = 6
+# 企业所得税：盈利 × 20% × 当前税率档倍数，全额（含公众股东那份利润）缴入国库
+const COMPANY_TAX_PCT: int = 20
+# 分红政策：税后利润按比例派发给股东，其余留存转入公司净资产
+const COMPANY_PAYOUT_OPTIONS: Array = [0, 50, 100]
+# 季报：季度利润偏离上季水平 ±15% 视为超预期 / 不及预期，股价 +8% / -10%
+const COMPANY_REPORT_SURPRISE_PCT: int = 15
+# 破产后果：声望 -8，已上市另扣治安 5，交易所信用受损 12 个月内不得创办公司
+const COMPANY_BANKRUPT_REPUTATION: int = 8
+const COMPANY_BANKRUPT_ORDER: int = 5
+const COMPANY_BANKRUPT_BAN_MONTHS: int = 12
+# 外国势力持股：好感 ≥10 且未交战的已接触势力，每月有机会认购盈利上市公司 5% 流通股，单家至多 20%
+const FOREIGN_STAKE_STEP: int = 5
+const FOREIGN_STAKE_MAX: int = 20
+const FOREIGN_MIN_OPINION: int = 10
+# 各爵位可同时经营的公司数
+const COMPANY_CAPS_BY_STAGE: Dictionary = {
+	"manor_lord": 1,
+	"regional_lord": 1,
+	"duke": 2,
+	"king": 2,
+	"emperor": 3,
+}
 const COMPANY_IPO_PCTS: Array = [25, 49]
 const COMPANY_MAX_PUBLIC_PCT: int = 49
 const COMPANY_TRADE_STEP_PCT: int = 5
 const COMPANY_FEE_PCT: int = 5
+# 估值 = 实缴资本 + 月利 × 市盈倍数；倍数随经营月数爬升（每月 +RAMP，封顶 MAX），新公司只值本金
+const COMPANY_PE_RAMP_PER_MONTH: int = 3
+const COMPANY_PE_MAX_MONTHS: int = 36
+const COMPANY_IPO_MIN_MONTHS: int = 6
 
 const TAX_LEVEL_ORDER: Array = ["low", "normal", "high", "extortion"]
 
@@ -637,6 +674,22 @@ static func default_market() -> Dictionary:
 	for k in TRADABLE_RESOURCES:
 		m[k] = 100
 	return m
+
+# 交易所全局状态：市场情绪（-100 熊 ~ 100 牛）、崩盘冷却、破产禁入、融资负债、条件委托与近两月手动成交（内幕交易核查）
+const STOCK_SENTIMENT_PCT: float = 0.08
+const STOCK_BULL_LINE: int = 30
+const STOCK_BUBBLE_LINE: int = 50
+const STOCK_CRASH_COOLDOWN: int = 12
+const MARGIN_LTV_PCT: int = 50
+const MARGIN_CALL_PCT: int = 70
+const MARGIN_INTEREST_PCT_BY_LEVEL: Dictionary = {1: 2.0, 2: 1.5, 3: 1.0}
+const INSIDER_PUSH_MIN: float = 5.0
+const INSIDER_BASE_RISK: float = 0.2
+const INSIDER_REPUTATION: int = 6
+const INSIDER_FINE_PCT: int = 30
+
+static func default_exchange() -> Dictionary:
+	return {"sentiment": 0, "crashCooldown": 0, "creditBanUntil": 0, "marginDebt": 0, "orders": {}, "monthTrades": {}, "lastMonthTrades": {}}
 
 static func default_stocks() -> Dictionary:
 	var s := {}

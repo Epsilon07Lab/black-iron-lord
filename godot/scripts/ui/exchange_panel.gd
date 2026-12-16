@@ -363,11 +363,118 @@ func _build_stock_section(ex_lv: int, gold: int) -> PanelContainer:
 		list.add_child(_build_stock_row(str(sid_var)))
 
 	var div_info := EconomyEngine.compute_quarterly_dividends(_state)
+	list.add_child(_build_market_mood())
+	if ex_lv > 0:
+		list.add_child(_build_margin_box(gold))
 	var div_txt := "本月季末，推进下月时派发股息（预计 %d 金）" % int(div_info.total) if bool(div_info.isQuarterEnd) else "3/6/9/12 月末按持仓派发约 2.5%% 景气分红（预计 %d 金）" % int(div_info.total)
 	list.add_child(IronTheme.make_label(div_txt, 10, IronTheme.INK_MUTED, false, true))
 
 	cols.add_child(_build_stock_detail(_selected_stock, ex_lv, gold))
 	return sec["panel"]
+
+
+func _exchange() -> Dictionary:
+	return _state.get("exchange", {}) if _state.get("exchange", {}) is Dictionary else {}
+
+
+func _build_market_mood() -> Label:
+	var ex := _exchange()
+	var sent := int(ex.get("sentiment", 0))
+	var mood := "震荡"
+	var col := IronTheme.INK_SECONDARY
+	if sent >= GameConstants.STOCK_BULL_LINE:
+		mood = "牛市"
+		col = IronTheme.MOSS
+	elif sent <= -GameConstants.STOCK_BULL_LINE:
+		mood = "熊市"
+		col = IronTheme.RUST_BRIGHT
+	var txt := "市场大势：%s（情绪 %s）" % [mood, IronTheme.fmt_signed(float(sent))]
+	if sent >= GameConstants.STOCK_BUBBLE_LINE:
+		txt += " · 过热，谨防崩盘"
+	if int(ex.get("crashCooldown", 0)) > 0:
+		txt += " · 崩盘余波 %d 月" % int(ex.crashCooldown)
+	var lbl := IronTheme.make_label(txt, 11, col, true, true)
+	lbl.tooltip_text = "情绪每月向全市场周期回归，受宣战、议和、缺粮、通商、兴建与税率影响；每点情绪使各股月涨跌 ±%.2f%%。情绪 ≥%d 时可能泡沫破裂，≤-70 时恐慌崩盘。" % [GameConstants.STOCK_SENTIMENT_PCT, GameConstants.STOCK_BUBBLE_LINE]
+	lbl.mouse_filter = Control.MOUSE_FILTER_STOP
+	return lbl
+
+
+func _build_margin_box(gold: int) -> VBoxContainer:
+	var ex := _exchange()
+	var debt := int(ex.get("marginDebt", 0))
+	var value := EconomyEngine.stock_holdings_value(_state)
+	var room := EconomyEngine.margin_capacity(_state)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	var info := "融资：负债 %d 金 · 持仓市值 %d 金 · 还可借 %d 金 · 月息 %s%%" % [debt, value, room, str(EconomyEngine.margin_interest_pct(_state))]
+	var warn := debt > 0 and float(debt) > float(value) * float(GameConstants.MARGIN_LTV_PCT) / 100.0
+	var lbl := IronTheme.make_label(info, 10, IronTheme.RUST_BRIGHT if warn else IronTheme.INK_MUTED, false, true)
+	lbl.tooltip_text = "以股票持仓作押，最多借到持仓市值的 %d%%；负债超过市值 %d%% 时月末强制平仓偿债。利息每月计入支出。" % [GameConstants.MARGIN_LTV_PCT, GameConstants.MARGIN_CALL_PCT]
+	lbl.mouse_filter = Control.MOUSE_FILTER_STOP
+	box.add_child(lbl)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 4)
+	var amt := SpinBox.new()
+	amt.min_value = 10
+	amt.max_value = maxi(10, maxi(room, debt))
+	amt.step = 10
+	amt.value = clampi(100, 10, int(amt.max_value))
+	amt.custom_minimum_size = Vector2(80, 0)
+	row.add_child(amt)
+	var b_borrow := Button.new()
+	b_borrow.text = "融资借入"
+	b_borrow.disabled = room < 10
+	IronTheme.style_button(b_borrow, "danger", true)
+	b_borrow.pressed.connect(func() -> void: action_requested.emit({"type": "MARGIN_LOAN", "mode": "borrow", "amount": mini(int(amt.value), room)}))
+	row.add_child(b_borrow)
+	var b_repay := Button.new()
+	b_repay.text = "偿还"
+	b_repay.disabled = debt <= 0 or gold <= 0
+	IronTheme.style_button(b_repay, "ghost", true)
+	b_repay.pressed.connect(func() -> void: action_requested.emit({"type": "MARGIN_LOAN", "mode": "repay", "amount": mini(int(amt.value), mini(debt, gold))}))
+	row.add_child(b_repay)
+	box.add_child(row)
+	return box
+
+
+func _build_order_row(sid: String, price: int, ex_lv: int) -> VBoxContainer:
+	var o: Dictionary = (_exchange().get("orders", {}) as Dictionary).get(sid, {}) if _exchange().get("orders", {}) is Dictionary else {}
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	var cur := "月末委托：未设置"
+	if not o.is_empty():
+		var parts: Array = []
+		if int(o.get("takeProfit", 0)) > 0: parts.append("止盈 ≥%d" % int(o.takeProfit))
+		if int(o.get("stopLoss", 0)) > 0: parts.append("止损 ≤%d" % int(o.stopLoss))
+		if int(o.get("dca", 0)) > 0: parts.append("每月定投 %d 股" % int(o.dca))
+		cur = "月末委托：" + "、".join(parts)
+	box.add_child(IronTheme.make_label(cur, 10, IronTheme.INK_SECONDARY))
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 4)
+	row.add_theme_constant_override("v_separation", 3)
+	var mk := func(label: String, val: int, lo: int, hi: int) -> SpinBox:
+		row.add_child(IronTheme.make_label(label, 10, IronTheme.INK_MUTED))
+		var sb := SpinBox.new()
+		sb.min_value = lo
+		sb.max_value = hi
+		sb.step = 1
+		sb.value = clampi(val, lo, hi)
+		sb.custom_minimum_size = Vector2(70, 0)
+		row.add_child(sb)
+		return sb
+	var sdef: Dictionary = GameConstants.STOCK_DEFS[sid]
+	var tp: SpinBox = mk.call("止盈价", int(o.get("takeProfit", 0)), 0, int(sdef.maxPrice))
+	var sl: SpinBox = mk.call("止损价", int(o.get("stopLoss", 0)), 0, maxi(0, price - 1))
+	var dca: SpinBox = mk.call("定投股/月", int(o.get("dca", 0)), 0, GameConstants.STOCK_MAX_SHARES)
+	var b_set := Button.new()
+	b_set.text = "设置委托"
+	b_set.disabled = ex_lv <= 0
+	b_set.tooltip_text = "月末收盘后执行：涨到止盈价或跌到止损价即清仓（0 表示不设），定投每月按收盘价买入；全为 0 即撤销"
+	IronTheme.style_button(b_set, "steel", true)
+	b_set.pressed.connect(func() -> void: action_requested.emit({"type": "SET_STOCK_ORDER", "stockId": sid, "takeProfit": int(tp.value), "stopLoss": int(sl.value), "dca": int(dca.value)}))
+	row.add_child(b_set)
+	box.add_child(row)
+	return box
 
 
 func _build_stock_row(sid: String) -> Button:
@@ -505,6 +612,8 @@ func _build_stock_detail(sid: String, ex_lv: int, gold: int) -> VBoxContainer:
 	IronTheme.style_button(b_lev, "danger" if not lev_used else "ghost", true)
 	b_lev.pressed.connect(func() -> void: action_requested.emit({"type": "REQUEST_LEVERAGE"}))
 	trade.add_child(b_lev)
+	box.add_child(_build_order_row(sid, price, ex_lv))
+	box.add_child(IronTheme.make_label("※ 交易所监察：买卖后两个月内亲自推出利好（利空）该行业的举措，可能被认定为内幕交易，罚没并损声望。", 10, IronTheme.INK_MUTED, false, true))
 
 	var refresh := func(v: float) -> void:
 		var n := int(v)
@@ -575,10 +684,11 @@ func _build_stock_detail(sid: String, ex_lv: int, gold: int) -> VBoxContainer:
 
 func _build_company_section(ex_lv: int, gold: int) -> PanelContainer:
 	var companies: Array = _state.get("companies", []) if _state.get("companies", []) is Array else []
-	var sec := IronTheme.make_section("我的公司", IronTheme.make_badge("%d / %d 行业" % [companies.size(), GameConstants.COMPANY_SECTOR_ORDER.size()], "bronze"))
+	var cap := EconomyEngine.get_company_cap(_state)
+	var sec := IronTheme.make_section("我的公司", IronTheme.make_badge("%d / %d 家" % [companies.size(), cap], "bronze"))
 	var body: VBoxContainer = sec["body"]
 	if ex_lv <= 0:
-		body.add_child(IronTheme.make_label("交易所开市后可创办公司：每个行业一家，利润随你该行业建筑的等级与同行业股价浮动。", 11, IronTheme.INK_MUTED, false, true))
+		body.add_child(IronTheme.make_label("交易所开市后可创办公司：每个行业一家，出资按该行业建筑规模计，利润随建筑等级与同行业股价浮动。", 11, IronTheme.INK_MUTED, false, true))
 		return sec["panel"]
 
 	for c_var in companies:
@@ -594,6 +704,13 @@ func _build_company_section(ex_lv: int, gold: int) -> PanelContainer:
 		if not founded.has(str(sec_id)):
 			open_secs.append(str(sec_id))
 	if open_secs.is_empty():
+		return sec["panel"]
+	var ban_left := int(_exchange().get("creditBanUntil", 0)) - int(_state.get("turn", 1))
+	if ban_left > 0:
+		body.add_child(IronTheme.make_label("旗下公司破产，交易所信用受损：还需 %d 个月方可再创办公司。" % ban_left, 11, IronTheme.RUST_BRIGHT, false, true))
+		return sec["panel"]
+	if companies.size() >= cap:
+		body.add_child(IronTheme.make_label("当前爵位最多经营 %d 家公司，晋爵后可再创办（公爵 2 家，皇帝 3 家）。" % cap, 11, IronTheme.INK_MUTED, false, true))
 		return sec["panel"]
 
 	var row := HFlowContainer.new()
@@ -614,15 +731,18 @@ func _build_company_section(ex_lv: int, gold: int) -> PanelContainer:
 	var preview := IronTheme.make_label("", 11, IronTheme.INK_MUTED)
 	row.add_child(preview)
 	var b_found := Button.new()
-	b_found.text = "创办 · %d金" % GameConstants.COMPANY_FOUND_COST
-	b_found.disabled = gold < GameConstants.COMPANY_FOUND_COST
 	IronTheme.style_button(b_found, "moss", true)
 	row.add_child(b_found)
 	var on_pick := func(idx: int) -> void:
 		var sec_id := str(pick.get_item_metadata(idx))
 		var sdef: Dictionary = GameConstants.COMPANY_SECTORS[sec_id]
-		var est := EconomyEngine.company_profit(_state, {"sector": sec_id})
-		preview.text = "预计月利 %d 金" % est
+		var est_fin := EconomyEngine.company_finance(_state, {"sector": sec_id}, {}, true)
+		var gain := int(est_fin.premium) - int(est_fin.overhead)
+		var cost := EconomyEngine.company_found_cost(_state, sec_id)
+		preview.text = "成熟期月利约 %d 金（较国库自营 %s 金/月）· 头 %d 个月爬坡" % [int(est_fin.profit), IronTheme.fmt_signed(float(gain)), GameConstants.COMPANY_RAMP_MONTHS]
+		b_found.text = "创办 · %d金" % cost
+		b_found.disabled = gold < cost
+		b_found.tooltip_text = "出资 = %d 基础 + %d × 本行业建筑投产等级（%d 级）\n公司接手这些建筑的金币产出与维护费，另得商业化收益、付管理费；%s" % [GameConstants.COMPANY_FOUND_COST, GameConstants.COMPANY_FOUND_COST_PER_LEVEL, EconomyEngine.company_sector_levels(_state, sec_id), ("回本约 %d 个月" % ceili(float(cost) / float(gain))) if gain > 0 else "行情低迷时可能入不敷出"]
 		var bnames: Array = []
 		for bt in sdef.buildings:
 			bnames.append(str((GameConstants.BUILDING_DEFS.get(bt, {}) as Dictionary).get("name", bt)))
@@ -641,8 +761,10 @@ func _build_company_row(c: Dictionary, gold: int) -> BoxContainer:
 	var listed := bool(c.get("listed", false))
 	var pub := int(c.get("publicPct", 0))
 	var price := int(c.get("price", 1))
-	var profit := EconomyEngine.company_profit(_state, c)
-	var mine := roundi(float(profit) * float(100 - pub) / 100.0)
+	var fin := EconomyEngine.company_finance(_state, c)
+	var profit := int(fin.profit)
+	var mine := roundi(float(maxi(0, profit)) * float(100 - pub) / 100.0)
+	var capital := int(c.get("capital", GameConstants.COMPANY_FOUND_COST))
 
 	var row: BoxContainer = VBoxContainer.new() if _is_narrow else HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -657,10 +779,49 @@ func _build_company_row(c: Dictionary, gold: int) -> BoxContainer:
 	top.add_child(IronTheme.make_badge(str(sdef.get("name", "")), "steel"))
 	top.add_child(IronTheme.make_badge(("上市 · 公众 %d%%" % pub) if listed else "私营", "moss" if listed else "default"))
 	info.add_child(top)
-	var line := "月利 %d 金 · 归你 %d 金" % [profit, mine]
-	line += (" · 市值 %d 金（%s%%）" % [price, IronTheme.fmt_signed(float(int(c.get("changePct", 0))))]) if listed else " · 估值约 %d 金" % price
-	info.add_child(IronTheme.make_label(line, 11, IronTheme.INK_BODY))
+	var line := ("月利 %d 金 · 归你 %d 金" % [profit, mine]) if profit >= 0 else ("月亏 %d 金 · 由公司净资产承担" % -profit)
+	line += (" · 市值 %d 金（%s%%）" % [price, IronTheme.fmt_signed(float(int(c.get("changePct", 0))))]) if listed else " · 估值约 %d 金 · 已经营 %d 月" % [price, EconomyEngine.company_age_months(_state, c)]
+	var line_lbl := IronTheme.make_label(line, 11, IronTheme.INK_BODY if profit >= 0 else IronTheme.RUST_BRIGHT)
+	line_lbl.tooltip_text = "营收 %d = 划转建筑金币 %d + 商业化收益 %d（爬坡 %d%%）\n成本 %d = 划转建筑维护 %d + 管理费 %d\n已注资产业 %d 级；划转部分不再计入国库建筑收入与维护" % [
+		int(fin.revenue), int(fin.transferBuildingGold) + int(fin.transferIndustryGold), int(fin.premium), int(fin.rampPct),
+		int(fin.cost), int(fin.transferUpkeep), int(fin.overhead), int(fin.fundedLevels)]
+	line_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
+	info.add_child(line_lbl)
+	info.add_child(IronTheme.make_label("营收 %d · 成本 %d · 企业税 %d · 净资产 %d 金%s" % [int(fin.revenue), int(fin.cost), int(fin.tax), capital, (" · 爬坡 %d%%" % int(fin.rampPct)) if int(fin.rampPct) < 100 else ""], 10, IronTheme.INK_MUTED))
+	var extra: Array = []
+	if c.has("reportedProfit"):
+		extra.append("上季月均税后利润 %d 金" % int(c.reportedProfit))
+	var fh: Dictionary = c.get("foreignHolders", {}) if c.get("foreignHolders", {}) is Dictionary else {}
+	if not fh.is_empty():
+		var hs: Array = []
+		for fid in fh.keys():
+			hs.append("%s %d%%" % [str(GameConstants.lookup(_state.get("factions", []), str(fid)).get("name", fid)), int(fh[fid])])
+		extra.append("外资：" + "、".join(hs))
+	if not extra.is_empty():
+		info.add_child(IronTheme.make_label(" · ".join(extra), 10, IronTheme.INK_MUTED, false, true))
 	row.add_child(info)
+
+	var payout_pick := OptionButton.new()
+	for po in GameConstants.COMPANY_PAYOUT_OPTIONS:
+		payout_pick.add_item("分红 %d%%" % int(po))
+		payout_pick.set_item_metadata(payout_pick.item_count - 1, int(po))
+		if int(po) == int(c.get("payoutPct", 100)):
+			payout_pick.select(payout_pick.item_count - 1)
+	payout_pick.tooltip_text = "税后利润按此比例派发给股东（你按持股分得），其余留存转入公司净资产：抗亏损、抬估值"
+	payout_pick.item_selected.connect(func(idx: int) -> void: action_requested.emit({"type": "SET_COMPANY_PAYOUT", "companyId": cid, "pct": int(payout_pick.get_item_metadata(idx))}))
+	row.add_child(payout_pick)
+
+	var unfunded := EconomyEngine.company_unfunded_levels(_state, c)
+	if unfunded > 0:
+		var add_total := GameConstants.COMPANY_FOUND_COST_PER_LEVEL * unfunded
+		var add_cost := roundi(float(add_total) * float(100 - pub) / 100.0)
+		var b_add := Button.new()
+		b_add.text = "增资 +%d级 · %d金" % [unfunded, add_cost]
+		b_add.disabled = gold < add_cost
+		b_add.tooltip_text = "本行业新增 %d 级建筑尚未并入公司（其收益与维护仍归国库）；按每级 %d 金注资并入%s" % [unfunded, GameConstants.COMPANY_FOUND_COST_PER_LEVEL, "，公众股东按持股认缴其余" if pub > 0 else ""]
+		IronTheme.style_button(b_add, "moss", true)
+		b_add.pressed.connect(func() -> void: action_requested.emit({"type": "EXPAND_COMPANY", "companyId": cid}))
+		row.add_child(b_add)
 
 	if listed:
 		var series: Array = (c.get("history", []) as Array).duplicate() if c.get("history", []) is Array else []
@@ -691,12 +852,16 @@ func _build_company_row(c: Dictionary, gold: int) -> BoxContainer:
 		b_buy.pressed.connect(func() -> void: action_requested.emit({"type": "TRADE_COMPANY", "companyId": cid, "mode": "buyback", "pct": bb}))
 		row.add_child(b_buy)
 	else:
+		var wait := GameConstants.COMPANY_IPO_MIN_MONTHS - EconomyEngine.company_age_months(_state, c)
 		for pct_var in GameConstants.COMPANY_IPO_PCTS:
 			var pct := int(pct_var)
 			var raise := roundi(float(pct * price) * float(100 - GameConstants.COMPANY_FEE_PCT) / 10000.0)
 			var b_ipo := Button.new()
 			b_ipo.text = "上市卖%d%% · 得%d金" % [pct, raise]
 			b_ipo.tooltip_text = "出售 %d%% 股份一次募得 %d 金；此后公众分走 %d%% 月利，股价按利润与行业行情涨跌" % [pct, raise, pct]
+			if wait > 0:
+				b_ipo.disabled = true
+				b_ipo.tooltip_text = "须经营满 %d 个月方可上市（还差 %d 个月）；估值随盈利记录逐月上升" % [GameConstants.COMPANY_IPO_MIN_MONTHS, wait]
 			IronTheme.style_button(b_ipo, "default", true)
 			b_ipo.pressed.connect(func() -> void: action_requested.emit({"type": "IPO_COMPANY", "companyId": cid, "pct": pct}))
 			row.add_child(b_ipo)

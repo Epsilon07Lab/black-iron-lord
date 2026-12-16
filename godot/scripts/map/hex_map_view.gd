@@ -60,9 +60,12 @@ class HexCanvas extends Control:
 	var faction_by_id: Dictionary = {}
 	var legions_by_hex: Dictionary = {}
 	var player_legions_by_hex: Dictionary = {}
+	var scouts_by_hex: Dictionary = {}
 	var active_legion_ids: Dictionary = {}
+	var active_scout_id: String = ""
 	var reachable_move_ids: Dictionary = {}
 	var reachable_attack_ids: Dictionary = {}
+	var scout_reachable_ids: Dictionary = {}
 	var vision_visible: Dictionary = {}
 	var raid_target_ids: Dictionary = {}
 	var raid_spawn_ids: Dictionary = {}
@@ -100,7 +103,7 @@ class HexCanvas extends Control:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		size_flags_vertical = Control.SIZE_EXPAND_FILL
-		custom_minimum_size = Vector2(420, 320)
+		custom_minimum_size = Vector2(280, 240)
 		_tex_terrain = _safe_load_tex("res://assets/textures/terrain_grain.png")
 		_tex_parchment = _safe_load_tex("res://assets/textures/parchment_grain.png")
 		_tex_fog = _safe_load_tex("res://assets/textures/fog_cloud.png")
@@ -380,13 +383,15 @@ class HexCanvas extends Control:
 			var is_hov := hid == hovered_hex_id
 			var is_mv := reachable_move_ids.has(hid)
 			var is_atk := reachable_attack_ids.has(hid)
-			if is_sel or is_hov or is_mv or is_atk:
+			var is_sc := scout_reachable_ids.has(hid)
+			if is_sel or is_hov or is_mv or is_atk or is_sc:
 				highlight_queue.append({
 					"loop": loop_pts,
 					"selected": is_sel,
 					"hovered": is_hov,
 					"move": is_mv,
 					"attack": is_atk,
+					"scout": is_sc,
 				})
 
 			if is_ocean:
@@ -447,6 +452,26 @@ class HexCanvas extends Control:
 				var cnt_str := ("匪%d" % int(enemy_unit.get("size", 0))) if is_raider_unit else ("%d" % int(enemy_unit.get("size", 0)))
 				_draw_centered_text(font_bold, Vector2(sc.x, pill_rect.position.y + pill_h * 0.74), cnt_str, cnt_sz, IronTheme.INK_PRIMARY, false)
 
+			if scouts_by_hex.has(hid):
+				var sc_arr: Array = scouts_by_hex[hid]
+				if not sc_arr.is_empty():
+					var sc0: Dictionary = sc_arr[0]
+					var is_act_sc := false
+					for sc_item in sc_arr:
+						if str((sc_item as Dictionary).get("id", "")) == active_scout_id:
+							is_act_sc = true
+							break
+					var off_y := -13.0 * zoom_level if not my_all.is_empty() else 1.0 * zoom_level
+					var off_x := 14.0 * zoom_level if not my_all.is_empty() else 0.0
+					var ctr := sc + Vector2(off_x, off_y)
+					var rad := clampf(10.0 * maxf(0.75, zoom_level), 8.0, 15.0)
+					var dia := PackedVector2Array([ctr + Vector2(0, -rad), ctr + Vector2(rad, 0), ctr + Vector2(0, rad), ctr + Vector2(-rad, 0)])
+					draw_colored_polygon(dia, Color("#1c4e63") if int(sc0.get("restMonthsLeft", 0)) > 0 else Color("#287d9c"))
+					var dloop := dia.duplicate()
+					dloop.append(dia[0])
+					draw_polyline(dloop, Color("#f5e6c8") if is_act_sc else Color("#7ce2f5"), 2.0 if is_act_sc else 1.3, true)
+					_draw_centered_text(font_bold, ctr + Vector2(0, 3.5 * maxf(0.75, zoom_level)), "斥", clampi(int(round(9.5 * maxf(0.75, zoom_level))), 8, 13), Color("#e6fbff"), false)
+
 			if trade_port_hex_ids.has(hid) and is_visible_now and zoom_level >= 0.60:
 				_draw_trade_port_anchor(sc, r_outer)
 
@@ -478,12 +503,13 @@ class HexCanvas extends Control:
 		for hl_var in highlight_queue:
 			var hl: Dictionary = hl_var
 			var lp: PackedVector2Array = hl["loop"]
-			if bool(hl["move"]) or bool(hl["attack"]):
+			if bool(hl["move"]) or bool(hl["attack"]) or bool(hl.get("scout", false)):
 				# 行动提示画在格子内侧，避免与国界线混淆
 				var c := (lp[0] + lp[3]) * 0.5
 				var inset := build_hex_polygon(c, maxf(4.0, lp[0].distance_to(c) - 6.0 * zoom_level))
 				inset.append(inset[0])
-				draw_polyline(inset, Color("#7cb386") if bool(hl["move"]) else Color("#d46250"), 2.0, true)
+				var hcol := Color("#5ad2e6") if bool(hl.get("scout", false)) else (Color("#7cb386") if bool(hl["move"]) else Color("#d46250"))
+				draw_polyline(inset, hcol, 2.0, true)
 			if bool(hl["hovered"]) and not bool(hl["selected"]):
 				draw_polyline(lp, Color(0.96, 0.90, 0.78, 0.55), 2.2, true)
 			if bool(hl["selected"]):
@@ -898,6 +924,7 @@ var _state: Dictionary = {}
 var _selected_hex_id: String = ""
 var _map_mode: String = "regional"
 var _active_legion_id: String = ""
+var _active_scout_id: String = ""
 var _selected_legion_ids: Array[String] = []
 var _custom_district_name: String = ""
 var _port_transfer_target_id: String = ""
@@ -933,8 +960,9 @@ func _build_ui() -> void:
 	toolbar_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 10, 6))
 	root.add_child(toolbar_panel)
 
-	var tb := HBoxContainer.new()
-	tb.add_theme_constant_override("separation", 6)
+	var tb := HFlowContainer.new()
+	tb.add_theme_constant_override("h_separation", 6)
+	tb.add_theme_constant_override("v_separation", 4)
 	toolbar_panel.add_child(tb)
 
 	_btn_regional = Button.new()
@@ -1022,7 +1050,7 @@ func _build_ui() -> void:
 
 	# 右侧地块详情与指令栏
 	var drawer_panel := PanelContainer.new()
-	drawer_panel.custom_minimum_size = Vector2(276, 0)
+	drawer_panel.custom_minimum_size = Vector2(236, 0)
 	drawer_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	drawer_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 1, 10, 8))
 	work.add_child(drawer_panel)
@@ -1030,7 +1058,7 @@ func _build_ui() -> void:
 	var drawer_scroll := ScrollContainer.new()
 	drawer_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	drawer_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	drawer_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	drawer_panel.add_child(drawer_scroll)
 
 	_drawer_body = VBoxContainer.new()
@@ -1088,6 +1116,7 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 
 func clear_unit_selection() -> void:
 	_active_legion_id = ""
+	_active_scout_id = ""
 	_selected_legion_ids.clear()
 	if _canvas != null:
 		_canvas.hover_routes = []
@@ -1154,6 +1183,7 @@ func _is_hex_hostile_for_player(hex: Dictionary) -> bool:
 func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 	if hid.is_empty():
 		_active_legion_id = ""
+		_active_scout_id = ""
 		_selected_legion_ids.clear()
 		_refresh_all(false)
 		return
@@ -1161,7 +1191,12 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 	for l_var in _get_player_legions():
 		if str((l_var as Dictionary).get("hexId", "")) == hid:
 			here.append(l_var)
+	var here_scouts: Array = []
+	for sc_var in _state.get("scouts", []):
+		if sc_var is Dictionary and str((sc_var as Dictionary).get("hexId", "")) == hid:
+			here_scouts.append(sc_var)
 	if not here.is_empty():
+		_active_scout_id = ""
 		if shift_pressed:
 			var first_id := str((here[0] as Dictionary).get("id", ""))
 			if _selected_legion_ids.has(first_id):
@@ -1180,8 +1215,13 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 						break
 			_active_legion_id = pick_id
 			_selected_legion_ids = [pick_id]
+	elif not here_scouts.is_empty():
+		_active_legion_id = ""
+		_selected_legion_ids.clear()
+		_active_scout_id = str((here_scouts[0] as Dictionary).get("id", ""))
 	else:
 		_active_legion_id = ""
+		_active_scout_id = ""
 		_selected_legion_ids.clear()
 	_selected_hex_id = hid
 	hex_selected.emit(hid)
@@ -1193,6 +1233,9 @@ func _on_right_clicked(hid: String) -> void:
 		return
 	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
 	if target_h.is_empty():
+		return
+	if not _active_scout_id.is_empty():
+		action_requested.emit({"type": "MOVE_SCOUT", "scoutId": _active_scout_id, "targetHexId": hid})
 		return
 	var selected := _get_selected_legions()
 	if selected.is_empty():
@@ -1241,6 +1284,22 @@ func _update_hover_preview() -> void:
 	var target_h: Dictionary = _canvas.hex_by_id.get(hid, {})
 	if target_h.is_empty():
 		return
+	if not _active_scout_id.is_empty():
+		var act_sc := GameConstants.lookup(_state.get("scouts", []), _active_scout_id)
+		if not act_sc.is_empty() and str(act_sc.get("hexId", "")) != hid:
+			if not HexMapEngine.can_scout_enter_hex(_state, target_h):
+				_canvas.hover_badge_text = "需先签斥候过境协议"
+				_canvas.hover_badge_color = IronTheme.RUST_BRIGHT
+			else:
+				var sc_reach: Dictionary = _canvas.scout_reachable_ids
+				var sc_path := HexMapEngine.find_scout_path(_state, act_sc, hid)
+				if sc_reach.has(hid) and not sc_path.is_empty():
+					var sc_pts: Array = [str(act_sc.get("hexId", ""))]
+					sc_pts.append_array(sc_path)
+					_canvas.hover_routes = [{"points": sc_pts, "color": Color("#5ad2e6")}]
+					_canvas.hover_badge_text = "斥候探图 · 耗%d步" % int(sc_reach[hid])
+					_canvas.hover_badge_color = Color("#5ad2e6")
+			return
 	var selected := _get_selected_legions()
 	if selected.is_empty():
 		return
@@ -1400,6 +1459,21 @@ func _refresh_all(fit_camera: bool) -> void:
 	else:
 		_active_legion_id = ""
 
+	var scouts_arr: Array = _state.get("scouts", []) if _state.get("scouts", []) is Array else []
+	var scouts_by_hex: Dictionary = {}
+	var active_scout: Dictionary = {}
+	for sc_var in scouts_arr:
+		if sc_var is Dictionary:
+			var sc: Dictionary = sc_var
+			var shid := str(sc.get("hexId", ""))
+			if not scouts_by_hex.has(shid):
+				scouts_by_hex[shid] = []
+			(scouts_by_hex[shid] as Array).append(sc)
+			if str(sc.get("id", "")) == _active_scout_id:
+				active_scout = sc
+	if active_scout.is_empty():
+		_active_scout_id = ""
+
 	# 解析当前选中地块
 	var selected_hex: Dictionary = {}
 	if not _selected_hex_id.is_empty() and hex_by_id.has(_selected_hex_id):
@@ -1436,10 +1510,11 @@ func _refresh_all(fit_camera: bool) -> void:
 			if visible_hexes.is_empty():
 				visible_hexes = hexes
 
-	# 计算多步可达进驻/攻占格
+	# 计算多步可达进驻/攻占格 & 斥候可达格
 	var reach := HexMapEngine.compute_reachable_hexes(_state, active_legion) if not active_legion.is_empty() else {"move": {}, "attack": {}}
 	var move_ids: Dictionary = reach.get("move", {})
 	var attack_ids: Dictionary = reach.get("attack", {})
+	var scout_reach := HexMapEngine.compute_scout_reachable(_state, active_scout) if not active_scout.is_empty() else {}
 
 	# 更新画布数据
 	var vision: Dictionary = HexMapEngine.compute_player_vision(_state)
@@ -1480,9 +1555,12 @@ func _refresh_all(fit_camera: bool) -> void:
 	_canvas.faction_by_id = faction_by_id
 	_canvas.legions_by_hex = legions_by_hex
 	_canvas.player_legions_by_hex = player_legions_by_hex
+	_canvas.scouts_by_hex = scouts_by_hex
 	_canvas.active_legion_ids = active_ids_dict
+	_canvas.active_scout_id = _active_scout_id
 	_canvas.reachable_move_ids = move_ids
 	_canvas.reachable_attack_ids = attack_ids
+	_canvas.scout_reachable_ids = scout_reach
 	_canvas.vision_visible = vision.get("visible", {})
 	_canvas.raid_target_ids = raid_targets
 	_canvas.raid_spawn_ids = raid_spawns
@@ -1594,6 +1672,7 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 				if not _selected_legion_ids.has(lid):
 					_selected_legion_ids.append(lid)
 				_active_legion_id = lid
+				_active_scout_id = ""
 			else:
 				_selected_legion_ids.erase(lid)
 				if _active_legion_id == lid:
@@ -1616,12 +1695,35 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		IronTheme.style_button(btn, "selected" if is_act else ("moss" if (sz > 0 and mv > 0) else "default"), true)
 		btn.pressed.connect(func() -> void:
 			_active_legion_id = lid
+			_active_scout_id = ""
 			if not _selected_legion_ids.has(lid):
 				_selected_legion_ids = [lid]
 			focus_hex(lhid)
 		)
 		chip.add_child(btn)
 		_legion_chips_box.add_child(chip)
+
+	for sc_var in _state.get("scouts", []):
+		if not (sc_var is Dictionary):
+			continue
+		var sc: Dictionary = sc_var
+		var scid := str(sc.get("id", ""))
+		var schid := str(sc.get("hexId", ""))
+		var smv := int(sc.get("movesLeft", 0))
+		var smob := int(sc.get("mobility", 6))
+		var srest := int(sc.get("restMonthsLeft", 0))
+		var is_act_sc := scid == _active_scout_id
+		var sbtn := Button.new()
+		sbtn.text = "[斥] %s (%s)" % [str(sc.get("name", "")), ("休整%d月" % srest) if srest > 0 else ("%d/%d" % [smv, smob])]
+		sbtn.tooltip_text = "斥候队（无作战能力 · 不可占地 · 视野%d格）" % int(sc.get("visionRadius", 3))
+		IronTheme.style_button(sbtn, "selected" if is_act_sc else ("steel" if smv > 0 and srest == 0 else "default"), true)
+		sbtn.pressed.connect(func() -> void:
+			_active_legion_id = ""
+			_selected_legion_ids.clear()
+			_active_scout_id = scid
+			focus_hex(schid)
+		)
+		_legion_chips_box.add_child(sbtn)
 
 
 func _rebuild_legend(factions: Array) -> void:
@@ -1840,6 +1942,45 @@ func _rebuild_drawer(
 			sv.add_child(row)
 		s_box.add_child(sv)
 		_drawer_body.add_child(s_box)
+
+	# 驻扎我方斥候队
+	var local_scouts: Array = []
+	for sc_var in _state.get("scouts", []):
+		if sc_var is Dictionary and str((sc_var as Dictionary).get("hexId", "")) == hid:
+			local_scouts.append(sc_var)
+	if not local_scouts.is_empty():
+		var sc_box := PanelContainer.new()
+		sc_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.STEEL_BORDER, 4, 1, 8, 6))
+		var scv := VBoxContainer.new()
+		scv.add_theme_constant_override("separation", 4)
+		scv.add_child(IronTheme.make_label("驻地斥候队（无作战能力 · 不可占地）", 11, IronTheme.STEEL_BRIGHT, true))
+		for sc_item in local_scouts:
+			var sc: Dictionary = sc_item
+			var scid := str(sc.get("id", ""))
+			var srow := HBoxContainer.new()
+			srow.add_theme_constant_override("separation", 6)
+			var slbl := IronTheme.make_label("%s · 机动%d/%d · 视野%d" % [str(sc.get("name", "")), int(sc.get("movesLeft", 0)), int(sc.get("mobility", 6)), int(sc.get("visionRadius", 3))], 11, IronTheme.INK_PRIMARY)
+			slbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			srow.add_child(slbl)
+			var b_dis := Button.new()
+			b_dis.text = "遣散"
+			IronTheme.style_button(b_dis, "ghost", true)
+			b_dis.pressed.connect(func() -> void: action_requested.emit({"type": "DISBAND_SCOUT", "scoutId": scid}))
+			srow.add_child(b_dis)
+			scv.add_child(srow)
+		sc_box.add_child(scv)
+		_drawer_body.add_child(sc_box)
+
+	if owner_id == "player" and terrain != "ocean" and EconomyEngine.has_building(_state, "tavern"):
+		var cur_sc_cnt := (_state.get("scouts", []) as Array).size()
+		var cap_sc := TurnEngine.get_scout_cap(_state)
+		if cur_sc_cnt < cap_sc:
+			var btn_rsc := Button.new()
+			btn_rsc.text = "在此招募斥候 · %d金（%d/%d）" % [GameConstants.SCOUT_RECRUIT_GOLD, cur_sc_cnt, cap_sc]
+			btn_rsc.disabled = float((_state.get("resources", {}) as Dictionary).get("gold", 0.0)) < float(GameConstants.SCOUT_RECRUIT_GOLD)
+			IronTheme.style_button(btn_rsc, "steel", true)
+			btn_rsc.pressed.connect(func() -> void: action_requested.emit({"type": "CREATE_SCOUT", "hexId": hid}))
+			_drawer_body.add_child(btn_rsc)
 
 	# 战略操作区
 	if terrain == "ocean":

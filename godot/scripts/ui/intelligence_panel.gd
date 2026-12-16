@@ -21,8 +21,8 @@ var _scroll: ScrollContainer
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(308, 250)
-	size_flags_horizontal = Control.SIZE_FILL
+	custom_minimum_size = Vector2(0, 250)
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_FILL
 
 
@@ -210,7 +210,7 @@ func _render() -> void:
 
 
 func _set_compact(compact: bool) -> void:
-	custom_minimum_size = Vector2(308, 0 if compact else 250)
+	custom_minimum_size = Vector2(0, 0 if compact else 250)
 	_scroll.custom_minimum_size = Vector2(0, 20 if compact else 152)
 
 

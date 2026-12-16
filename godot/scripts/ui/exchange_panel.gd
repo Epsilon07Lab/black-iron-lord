@@ -34,6 +34,7 @@ var _clerk_portrait_expanded: bool = false
 var _state: Dictionary = {}
 var _selected_stock: String = ""
 var _trade_qty: int = 10
+var _is_narrow: bool = false
 var _content: VBoxContainer
 
 var _ui_campaign_key: String = ""
@@ -58,13 +59,22 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(scroll)
 
 	_content = VBoxContainer.new()
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_constant_override("separation", 10)
 	scroll.add_child(_content)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and is_node_ready():
+		var next_narrow := size.x > 0.0 and size.x < 720.0
+		if next_narrow != _is_narrow:
+			_is_narrow = next_narrow
+			if not _state.is_empty():
+				_rebuild()
 
 
 func update_view(state: Dictionary) -> void:
@@ -341,12 +351,12 @@ func _build_stock_section(ex_lv: int, gold: int) -> PanelContainer:
 		hint.add_child(jb)
 		body.add_child(hint)
 
-	var cols := HBoxContainer.new()
+	var cols: BoxContainer = VBoxContainer.new() if _is_narrow else HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 10)
 	body.add_child(cols)
 
 	var list := VBoxContainer.new()
-	list.custom_minimum_size = Vector2(270, 0)
+	list.custom_minimum_size = Vector2.ZERO if _is_narrow else Vector2(240, 0)
 	list.add_theme_constant_override("separation", 4)
 	cols.add_child(list)
 	for sid_var in GameConstants.STOCK_ORDER:
@@ -427,8 +437,9 @@ func _build_stock_detail(sid: String, ex_lv: int, gold: int) -> VBoxContainer:
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 6)
 
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 6)
+	var head := HFlowContainer.new()
+	head.add_theme_constant_override("h_separation", 6)
+	head.add_theme_constant_override("v_separation", 4)
 	var nl := IronTheme.make_label("%s（%s）" % [str(sdef.name), str(sdef.sector)], 14, IronTheme.INK_PRIMARY, true)
 	nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(nl)
@@ -452,8 +463,9 @@ func _build_stock_detail(sid: String, ex_lv: int, gold: int) -> VBoxContainer:
 	box.add_child(IronTheme.make_label(info, 11, IronTheme.INK_BODY, false, true))
 
 	# 交易行：自选股数 + 买入/卖出，另留一键清仓
-	var trade := HBoxContainer.new()
-	trade.add_theme_constant_override("separation", 6)
+	var trade := HFlowContainer.new()
+	trade.add_theme_constant_override("h_separation", 6)
+	trade.add_theme_constant_override("v_separation", 4)
 	box.add_child(trade)
 	trade.add_child(IronTheme.make_label("股数", 11, IronTheme.INK_SECONDARY))
 	var qty := SpinBox.new()
@@ -584,8 +596,9 @@ func _build_company_section(ex_lv: int, gold: int) -> PanelContainer:
 	if open_secs.is_empty():
 		return sec["panel"]
 
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 6)
+	row.add_theme_constant_override("v_separation", 4)
 	row.add_child(IronTheme.make_label("创办新公司", 12, IronTheme.INK_SECONDARY, true))
 	var pick := OptionButton.new()
 	for sec_id in open_secs:
@@ -622,7 +635,7 @@ func _build_company_section(ex_lv: int, gold: int) -> PanelContainer:
 	return sec["panel"]
 
 
-func _build_company_row(c: Dictionary, gold: int) -> HBoxContainer:
+func _build_company_row(c: Dictionary, gold: int) -> BoxContainer:
 	var cid := str(c.get("id", ""))
 	var sdef: Dictionary = GameConstants.COMPANY_SECTORS.get(str(c.get("sector", "")), {})
 	var listed := bool(c.get("listed", false))
@@ -631,13 +644,15 @@ func _build_company_row(c: Dictionary, gold: int) -> HBoxContainer:
 	var profit := EconomyEngine.company_profit(_state, c)
 	var mine := roundi(float(profit) * float(100 - pub) / 100.0)
 
-	var row := HBoxContainer.new()
+	var row: BoxContainer = VBoxContainer.new() if _is_narrow else HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	var info := VBoxContainer.new()
 	info.add_theme_constant_override("separation", 1)
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 6)
+	if not _is_narrow:
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var top := HFlowContainer.new()
+	top.add_theme_constant_override("h_separation", 6)
+	top.add_theme_constant_override("v_separation", 3)
 	top.add_child(IronTheme.make_label(str(c.get("name", "")), 13, IronTheme.INK_PRIMARY, true))
 	top.add_child(IronTheme.make_badge(str(sdef.get("name", "")), "steel"))
 	top.add_child(IronTheme.make_badge(("上市 · 公众 %d%%" % pub) if listed else "私营", "moss" if listed else "default"))
@@ -707,15 +722,15 @@ func _build_market_section(gold: int) -> PanelContainer:
 		var m_idx := int(market_map.get(res_key, 100))
 		var stock := int(floor(float(resources.get(res_key, 0.0))))
 		var nl := IronTheme.make_label(IronTheme.res_name(res_key), 12, IronTheme.INK_PRIMARY, true)
-		nl.custom_minimum_size = Vector2(72, 0)
+		nl.custom_minimum_size = Vector2(56 if _is_narrow else 72, 0)
 		grid.add_child(nl)
 		var idx_col := IronTheme.MOSS_BRIGHT if m_idx >= 112 else (IronTheme.RUST_BRIGHT if m_idx <= 88 else IronTheme.INK_SECONDARY)
 		var idx_txt := ("%d%% 紧俏" % m_idx) if m_idx >= 112 else (("%d%% 滞销" % m_idx) if m_idx <= 88 else "%d%%" % m_idx)
 		var il := IronTheme.make_label(idx_txt, 11, idx_col)
-		il.custom_minimum_size = Vector2(64, 0)
+		il.custom_minimum_size = Vector2(54 if _is_narrow else 64, 0)
 		grid.add_child(il)
 		var sl := IronTheme.make_label(str(stock), 11, IronTheme.INK_BODY)
-		sl.custom_minimum_size = Vector2(44, 0)
+		sl.custom_minimum_size = Vector2(36 if _is_narrow else 44, 0)
 		grid.add_child(sl)
 		for spec in [["buy", 10], ["buy", 50], ["sell", 10], ["sell", 50]]:
 			var mode := str(spec[0])

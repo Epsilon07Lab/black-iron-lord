@@ -23,6 +23,7 @@ signal end_month_confirmed(skip_info: bool)
 signal end_month_jump_requested(tab_id: String)
 signal mods_changed()
 signal ai_key_cleared()
+signal character_action_requested(action: Dictionary)
 
 const EVENT_CATEGORY_META: Dictionary = {
 	"economy": { "label": "经济与商贸", "variant": "bronze" },
@@ -70,6 +71,10 @@ var _user_settings_draft: Dictionary = {}
 var _end_month_open: bool = false
 var _end_month_reminders: Array = []
 var _end_month_skip_info: bool = false
+var _char_modal_id: String = ""
+var _char_modal_state: Dictionary = {}
+var _char_confirm_dismiss: bool = false
+var _target_modal_size: Vector2 = Vector2(640, 420)
 
 
 func _init() -> void:
@@ -95,7 +100,40 @@ func _ready() -> void:
 
 
 func has_active_modal() -> bool:
-	return _mods_open or _settings_open or _end_month_open or _battle_report != null or _ending_state != null or _active_event != null
+	return _mods_open or _settings_open or _end_month_open or not _char_modal_id.is_empty() or _battle_report != null or _ending_state != null or _active_event != null
+
+
+func show_character(char_id: String, state: Dictionary) -> void:
+	_char_modal_id = char_id
+	_char_modal_state = state
+	_char_confirm_dismiss = false
+	_render_active()
+
+
+func refresh_character(state: Dictionary) -> void:
+	if _char_modal_id.is_empty():
+		return
+	_char_modal_state = state
+	var found := false
+	for c_var in state.get("roster", []):
+		if c_var is Dictionary and str((c_var as Dictionary).get("id", "")) == _char_modal_id:
+			found = true
+			break
+	if not found:
+		hide_character()
+		return
+	_render_active()
+
+
+func hide_character() -> void:
+	_char_modal_id = ""
+	_char_modal_state = {}
+	_char_confirm_dismiss = false
+	_render_active()
+
+
+func is_character_open() -> bool:
+	return not _char_modal_id.is_empty()
 
 
 func show_event(event_data: Dictionary, state: Dictionary) -> void:
@@ -196,6 +234,25 @@ func hide_end_month_confirm() -> void:
 	_render_active()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and _host_box != null and visible:
+		_apply_host_size(_target_modal_size.x, _target_modal_size.y)
+
+
+func _apply_host_size(target_w: float, target_h: float) -> void:
+	_target_modal_size = Vector2(target_w, target_h)
+	if _host_box == null:
+		return
+	var vp := get_viewport_rect().size
+	if vp.x > 0.0 and vp.y > 0.0:
+		_host_box.custom_minimum_size = Vector2(
+			minf(target_w, maxf(360.0, vp.x - 36.0)),
+			minf(target_h, maxf(280.0, vp.y - 36.0))
+		)
+	else:
+		_host_box.custom_minimum_size = _target_modal_size
+
+
 func _render_active() -> void:
 	if _host_box == null:
 		return
@@ -203,27 +260,31 @@ func _render_active() -> void:
 
 	if _mods_open:
 		visible = true
-		_host_box.custom_minimum_size = Vector2(800,580)
+		_apply_host_size(800, 580)
 		_build_mods()
 	elif _settings_open:
 		visible = true
-		_host_box.custom_minimum_size = Vector2(720, 520)
+		_apply_host_size(720, 520)
 		_build_settings_modal()
 	elif _end_month_open:
 		visible = true
-		_host_box.custom_minimum_size = Vector2(640, 420)
+		_apply_host_size(640, 420)
 		_build_end_month_modal()
+	elif not _char_modal_id.is_empty():
+		visible = true
+		_apply_host_size(680, 540)
+		_build_character_modal()
 	elif _battle_report != null:
 		visible = true
-		_host_box.custom_minimum_size = Vector2(680, 480)
+		_apply_host_size(680, 480)
 		_build_battle_report_modal(_battle_report as Dictionary)
 	elif _ending_state != null:
 		visible = true
-		_host_box.custom_minimum_size = Vector2(720, 480)
+		_apply_host_size(720, 480)
 		_build_ending_modal(_ending_state as Dictionary)
 	elif _active_event != null:
 		visible = true
-		_host_box.custom_minimum_size = Vector2(640, 380)
+		_apply_host_size(640, 380)
 		_build_event_modal(_active_event as Dictionary, _event_state)
 	else:
 		visible = false
@@ -1362,3 +1423,241 @@ func _build_end_month_modal() -> void:
 	foot.add_child(btn_confirm)
 	root.add_child(foot)
 	btn_confirm.call_deferred("grab_focus")
+
+
+# ── CharacterModal（纯文字内庭召见）────────────────────────────────────────────
+func _build_character_modal() -> void:
+	var roster: Array = _char_modal_state.get("roster", [])
+	var ch := {}
+	for c_var in roster:
+		if c_var is Dictionary and str((c_var as Dictionary).get("id", "")) == _char_modal_id:
+			ch = c_var as Dictionary
+			break
+	if ch.is_empty():
+		hide_character()
+		return
+
+	var cid := str(ch.get("id", ""))
+	var role_key := str(ch.get("role", "steward"))
+	var role_lbl := str(MilitaryPanel.ROLE_LABELS.get(role_key, "封臣"))
+	var is_egg := CharacterInteractions.is_easter_egg(ch)
+	var aff := CharacterInteractions.get_affinity(ch)
+	var bond := CharacterInteractions.get_bond_info(aff)
+	var inj := int(ch.get("injuredMonthsLeft", 0))
+	var turn := int(_char_modal_state.get("turn", 1))
+	var duty := CharacterInteractions.get_officer_assignment(cid, _char_modal_state)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 8)
+	_host_box.add_child(root)
+
+	# 顶栏：姓名 · 头衔 + 徽章 + 关闭按钮
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	var title_lbl := IronTheme.make_label("%s · %s" % [str(ch.get("name", "")), str(ch.get("title", ""))], 17, IronTheme.BRONZE_BRIGHT, true, true)
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title_lbl)
+	head.add_child(IronTheme.make_badge(role_lbl, "steel"))
+	if is_egg:
+		head.add_child(IronTheme.make_badge("隐世奇才", "arcane"))
+	var btn_close := Button.new()
+	btn_close.text = "关闭 ✕"
+	IronTheme.style_button(btn_close, "ghost", true)
+	btn_close.pressed.connect(hide_character)
+	head.add_child(btn_close)
+	root.add_child(head)
+
+	# 属性与信赖摘要行
+	var stat_flow := HFlowContainer.new()
+	stat_flow.add_theme_constant_override("h_separation", 6)
+	stat_flow.add_theme_constant_override("v_separation", 4)
+	stat_flow.add_child(IronTheme.make_badge("统率 %d" % int(ch.get("command", 0)), "rust"))
+	stat_flow.add_child(IronTheme.make_badge("内政 %d" % int(ch.get("stewardship", 0)), "moss"))
+	stat_flow.add_child(IronTheme.make_badge("外交 %d" % int(ch.get("diplomacy", 0)), "bronze"))
+	stat_flow.add_child(IronTheme.make_badge("俸 %d金/月" % int(ch.get("upkeepGold", 0))))
+	stat_flow.add_child(IronTheme.make_badge("职务：%s" % duty))
+	var aff_badge := IronTheme.make_badge("信赖 %d/100 · %s" % [aff, str(bond["label"])], str(bond["variant"]))
+	aff_badge.tooltip_text = "信赖达到 70 晋升心腹重臣：任军团主将额外 +5% 战力，任行省总督额外提升政绩"
+	stat_flow.add_child(aff_badge)
+	if inj > 0:
+		stat_flow.add_child(IronTheme.make_badge("负伤余 %d 月" % inj, "rust"))
+	root.add_child(stat_flow)
+
+	# 滚动主体
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.custom_minimum_size = Vector2(0, 260)
+	root.add_child(scroll)
+
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 8)
+	scroll.add_child(body)
+
+	# 档案与特质（纯文字）
+	var bio_box := PanelContainer.new()
+	bio_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 10, 8))
+	var bv := VBoxContainer.new()
+	bv.add_theme_constant_override("separation", 4)
+	var bio := str(ch.get("bio", ""))
+	if not bio.is_empty():
+		bv.add_child(IronTheme.make_label(bio, 12, IronTheme.INK_BODY, false, true))
+	var trait_str := str(ch.get("trait", ""))
+	if not trait_str.is_empty():
+		bv.add_child(IronTheme.make_label("特质：%s" % trait_str, 11, IronTheme.BRONZE_BRIGHT, false, true))
+	if cid == "egg_char_suethekitten":
+		var fp := CharacterInteractions.get_fox_compendium_progress(_char_modal_state)
+		bv.add_child(IronTheme.make_label(str(fp["summary"]), 11, IronTheme.MOSS_BRIGHT if bool(fp["ready"]) else IronTheme.INK_SECONDARY, false, true))
+	elif cid == "egg_char_yusang":
+		var ys := CharacterInteractions.get_yusang_status(ch, _char_modal_state)
+		bv.add_child(IronTheme.make_label(str(ys["summary"]), 11, IronTheme.RUST_BRIGHT if bool(ys["overloaded"]) else IronTheme.MOSS_BRIGHT, false, true))
+	bio_box.add_child(bv)
+	body.add_child(bio_box)
+
+	# 内庭对白框
+	var quote_box := PanelContainer.new()
+	quote_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PARCHMENT, IronTheme.BRONZE_BORDER, 5, 1, 10, 8))
+	var qv := VBoxContainer.new()
+	qv.add_theme_constant_override("separation", 3)
+	qv.add_child(IronTheme.make_label("内庭对白", 11, IronTheme.BRONZE_BRIGHT, true))
+	var dialogue := str(ch.get("lastDialogue", ""))
+	if dialogue.is_empty():
+		dialogue = CharacterInteractions.build_greeting(ch, _char_modal_state)
+	qv.add_child(IronTheme.make_label(dialogue, 12, IronTheme.INK_PRIMARY, false, true))
+	quote_box.add_child(qv)
+	body.add_child(quote_box)
+
+	# 1. 询策闲谈 + 疗伤
+	var talk_row := HFlowContainer.new()
+	talk_row.add_theme_constant_override("h_separation", 8)
+	talk_row.add_theme_constant_override("v_separation", 6)
+	var talked_this_turn := int(ch.get("lastTalkTurn", 0)) >= turn
+	var btn_talk := Button.new()
+	btn_talk.text = "本月已叙话" if talked_this_turn else "询策闲谈（信赖 +4）"
+	btn_talk.disabled = talked_this_turn
+	IronTheme.style_button(btn_talk, "primary" if not talked_this_turn else "default", true)
+	btn_talk.pressed.connect(func() -> void:
+		character_action_requested.emit({ "type": "CHARACTER_INTERACT", "characterId": cid, "kind": "talk" })
+	)
+	talk_row.add_child(btn_talk)
+
+	if inj > 0:
+		var can_heal := IronTheme.can_afford(_char_modal_state, CharacterInteractions.GIFT_HEAL_COST)
+		var btn_heal := Button.new()
+		btn_heal.text = "赐药疗伤（4药·15金，伤期 -2 月）"
+		btn_heal.disabled = not can_heal
+		IronTheme.style_button(btn_heal, "moss", true)
+		btn_heal.pressed.connect(func() -> void:
+			character_action_requested.emit({ "type": "CHARACTER_INTERACT", "characterId": cid, "kind": "heal" })
+		)
+		talk_row.add_child(btn_heal)
+	body.add_child(talk_row)
+
+	# 2. 赏赐赠礼
+	var gifted_this_turn := int(ch.get("lastGiftTurn", 0)) >= turn
+	body.add_child(IronTheme.make_label("赏赐赠礼%s" % ("（本月已赠）" if gifted_this_turn else ""), 12, IronTheme.BRONZE_BRIGHT, true))
+	var gift_flow := HFlowContainer.new()
+	gift_flow.add_theme_constant_override("h_separation", 6)
+	gift_flow.add_theme_constant_override("v_separation", 6)
+	for g_var in CharacterInteractions.get_gift_options(ch):
+		var g: Dictionary = g_var
+		var gid := str(g.get("id", ""))
+		var gcost: Dictionary = g.get("cost", {})
+		var star := "★ " if bool(g.get("isFavorite", false)) else ""
+		var btn_g := Button.new()
+		btn_g.text = "%s%s（%s · 信赖 +%d）" % [star, str(g.get("label", "")), IronTheme.format_cost(gcost), int(g.get("affinityGain", 8))]
+		btn_g.disabled = gifted_this_turn or not IronTheme.can_afford(_char_modal_state, gcost)
+		IronTheme.style_button(btn_g, "moss" if bool(g.get("isFavorite", false)) else "default", true)
+		btn_g.pressed.connect(func() -> void:
+			character_action_requested.emit({ "type": "CHARACTER_INTERACT", "characterId": cid, "kind": "gift", "giftId": gid })
+		)
+		gift_flow.add_child(btn_g)
+	body.add_child(gift_flow)
+
+	# 3. 差事与专属政令
+	var cd_left := maxi(0, int(ch.get("missionCooldownUntil", 0)) - turn)
+	body.add_child(IronTheme.make_label("差事与专属政令%s" % ("（冷却中，余 %d 月）" % cd_left if cd_left > 0 else ""), 12, IronTheme.BRONZE_BRIGHT, true))
+	var seen_evts: Array = _char_modal_state.get("seenEventIds", [])
+	for m_var in CharacterInteractions.get_mission_options(ch, _char_modal_state):
+		var m: Dictionary = m_var
+		var mid := str(m.get("id", ""))
+		var mcost: Dictionary = m.get("cost", {})
+		var cd_len := int(m.get("cooldownMonths", 0))
+		var locked_reason := ""
+		if inj > 0 and mid != "egg_yusang_recharge":
+			locked_reason = "负伤静养中"
+		elif cd_len > 0 and cd_left > 0:
+			locked_reason = "冷却余 %d 月" % cd_left
+		elif m.has("requiresMinAffinity") and aff < int(m["requiresMinAffinity"]):
+			locked_reason = "需信赖 %d" % int(m["requiresMinAffinity"])
+		elif m.has("requiresDragonOrAffinity"):
+			var met_dr := seen_evts.has("flag:chain_dragon_covenant") or seen_evts.has("flag:chain_dragon_iron") or seen_evts.has("flag:chain_dragon_truth")
+			if not met_dr and aff < int(m["requiresDragonOrAffinity"]):
+				locked_reason = "需遇龙使或信赖 %d" % int(m["requiresDragonOrAffinity"])
+		elif m.has("requiresFoxOrAffinity"):
+			var fp2 := CharacterInteractions.get_fox_compendium_progress(_char_modal_state)
+			if not bool(fp2["ready"]) and aff < int(m["requiresFoxOrAffinity"]):
+				locked_reason = "需图鉴9页或信赖 %d" % int(m["requiresFoxOrAffinity"])
+		elif not IronTheme.can_afford(_char_modal_state, mcost):
+			locked_reason = "资源不足"
+
+		var mcard := PanelContainer.new()
+		mcard.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+		var mh := HBoxContainer.new()
+		mh.add_theme_constant_override("separation", 8)
+		mcard.add_child(mh)
+		var mv := VBoxContainer.new()
+		mv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mv.add_theme_constant_override("separation", 2)
+		mv.add_child(IronTheme.make_label(str(m.get("label", "")), 12, IronTheme.INK_PRIMARY, true, true))
+		mv.add_child(IronTheme.make_label(str(m.get("desc", "")), 11, IronTheme.INK_SECONDARY, false, true))
+		mh.add_child(mv)
+
+		var btn_m := Button.new()
+		btn_m.text = locked_reason if not locked_reason.is_empty() else "颁行"
+		btn_m.disabled = not locked_reason.is_empty()
+		btn_m.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		IronTheme.style_button(btn_m, "bronze" if locked_reason.is_empty() else "default", true)
+		btn_m.pressed.connect(func() -> void:
+			character_action_requested.emit({ "type": "CHARACTER_INTERACT", "characterId": cid, "kind": "mission", "missionId": mid })
+		)
+		mh.add_child(btn_m)
+		body.add_child(mcard)
+
+	# 底部：礼送离任
+	root.add_child(HSeparator.new())
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 8)
+	if _char_confirm_dismiss:
+		foot.add_child(IronTheme.make_label("确认礼送%s离任？将解除其军团与总督职务。" % str(ch.get("name", "")), 11, IronTheme.RUST_BRIGHT, false, true))
+		var b_ok := Button.new()
+		b_ok.text = "确认离任"
+		IronTheme.style_button(b_ok, "danger", true)
+		b_ok.pressed.connect(func() -> void:
+			_char_confirm_dismiss = false
+			character_action_requested.emit({ "type": "CHARACTER_INTERACT", "characterId": cid, "kind": "dismiss" })
+		)
+		foot.add_child(b_ok)
+		var b_no := Button.new()
+		b_no.text = "取消"
+		IronTheme.style_button(b_no, "default", true)
+		b_no.pressed.connect(func() -> void:
+			_char_confirm_dismiss = false
+			_render_active()
+		)
+		foot.add_child(b_no)
+	else:
+		var sp_f := Control.new()
+		sp_f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		foot.add_child(sp_f)
+		var btn_dis := Button.new()
+		btn_dis.text = "礼送离任"
+		IronTheme.style_button(btn_dis, "ghost", true)
+		btn_dis.pressed.connect(func() -> void:
+			_char_confirm_dismiss = true
+			_render_active()
+		)
+		foot.add_child(btn_dis)
+	root.add_child(foot)

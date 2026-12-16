@@ -13,7 +13,7 @@
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
 3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
    - 资源键：`gold`, `food`, `wood`, `stone`, `metal`, `gems`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`
-   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `market`（9 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `stocks`（5 只行业股票行情与持仓，每只含 `history` 近 24 个月月末收盘价整数数组、由旧到新；旧档缺失自动补初始值，缺 `history` 时以 `prevPrice` 补齐）, `companies`（玩家公司数组，每行业至多一家，元素含 `id`=`co-<sector>`、`sector`、`name`、`foundedTurn`、`listed`、`publicPct`（0~49）、`price`（公司估值，金；出售或回购 p% 股份按 `price × p / 100` 计价）、`prevPrice`、`changePct`、`history`、`profit`；旧档缺失视为空数组）, `taxPolicy`（`level` + `warTax`，旧档缺失自动补常规税率）, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`, `roster`, `tavernCandidates`, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
+   - `GameState` 顶层键：`version` (int = 2), `seed`, `rngState`, `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `empire`, `resources`, `market`（9 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `stocks`（5 只行业股票行情与持仓，每只含 `history` 近 24 个月月末收盘价整数数组、由旧到新；旧档缺失自动补初始值，缺 `history` 时以 `prevPrice` 补齐）, `companies`（玩家公司数组，每行业至多一家，元素含 `id`=`co-<sector>`、`sector`、`name`、`foundedTurn`、`listed`、`publicPct`（0~49）、`price`（公司估值，金；出售或回购 p% 股份按 `price × p / 100` 计价）、`prevPrice`、`changePct`、`history`、`profit`；旧档缺失视为空数组）, `taxPolicy`（`level` + `warTax`，旧档缺失自动补常规税率）, `reputation`, `heir`, `population`, `hexes`, `districts`, `legions`, `factions`（含 `discovered`, `contacted`, `hasScoutTransit`, `nonAggressionMonths`；旧档缺失分别补 `true`/`true`/`false`/`0`）, `roster`, `tavernCandidates`, `scouts`（酒馆招募的斥候队数组，旧档缺失视为空数组）, `pendingEnvoys`（在途特使队列，下月回奏，旧档缺失视为空数组）, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
 6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
@@ -54,6 +54,9 @@
 ### 2.4 `res://scripts/content/battle_report_lore.gd` -> `class_name BattleReportLore extends RefCounted`
 - 情报官军情与单场战报的确定性文案函数：`summary_line`, `outcome_badge`, `outcome_title`, `attacker_loss_line`, `defender_loss_lines`, `ownership_line`, `unit_loss_text`, `morale_text`, `modifier_lines`, `engagement_power_line`, `engagement_heading` — 只格式化 `battleReports` 快照中的事实，不虚构败因。
 
+### 2.5 `res://scripts/content/character_interactions.gd` -> `class_name CharacterInteractions extends RefCounted`
+- 招募人物纯文字互动配置与确定性对白生成：`get_affinity`, `get_bond_info`, `is_easter_egg`, `get_officer_assignment`, `get_fox_compendium_progress`, `get_yusang_status`, `build_greeting`, `build_talk_reply`, `get_gift_options`, `get_mission_options`。
+
 ---
 
 ## 3. 引擎模块接口（`godot/scripts/engine/`）
@@ -71,7 +74,7 @@
 - `const TERRAIN_PURSUIT_MULT: Dictionary` — 各地形对骑兵追击伤亡加成的系数
 - `const FORCED_MARCH_BONUS_MOVES: int = 2`、`const FORCED_MARCH_DEFAULT_ORG_COST: int = 35`、`const FORCED_MARCH_MIN_ORG: int = 20`、`const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30`、`const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20`、`const JOINT_ATTACK_MAX_LEGIONS: int = 3`、`const JOINT_FLANK_BONUS_PER_DIR: float = 0.10`、`const JOINT_FLANK_BONUS_MAX: float = 0.20`
 - `const BUILDING_DEFS: Dictionary` — 20 种建筑完整定义（含 `stock_exchange` 黑铁交易所、`trade_port` 贸易港）
-- `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`（含 `cycleMonths` / `cycleOffset` / `cycleAmp` 行业景气周期参数）、`const COMPANY_SECTOR_ORDER: Array`、`const COMPANY_SECTORS: Dictionary`（行业 → 绑定建筑与同行业股票）、`const COMPANY_FOUND_COST: int = 150`、`const COMPANY_IPO_PCTS: Array = [25, 49]`、`const COMPANY_MAX_PUBLIC_PCT: int = 49`、`const COMPANY_TRADE_STEP_PCT: int = 5`、`const COMPANY_FEE_PCT: int = 5`、`const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`
+- `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`（含 `cycleMonths` / `cycleOffset` / `cycleAmp` 行业景气周期参数）、`const COMPANY_SECTOR_ORDER: Array`、`const COMPANY_SECTORS: Dictionary`（行业 → 绑定建筑与同行业股票）、`const COMPANY_FOUND_COST: int = 150`、`const COMPANY_IPO_PCTS: Array = [25, 49]`、`const COMPANY_MAX_PUBLIC_PCT: int = 49`、`const COMPANY_TRADE_STEP_PCT: int = 5`、`const COMPANY_FEE_PCT: int = 5`、- `const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`、`const SCOUT_RECRUIT_GOLD: int`、`const SCOUT_UPKEEP_GOLD: int`、`const SCOUT_BASE_MOBILITY: int`、`const SCOUT_VISION_RADIUS: int`、`const SCOUT_CAPS_BY_STAGE: Dictionary`、`const ENVOY_CAPS_BY_STAGE: Dictionary`、`const RACE_DIPLOMACY_MATRIX: Dictionary`、`const ENVOY_RACE_META: Dictionary`、`static func get_preferred_gift(faction: Dictionary) -> Dictionary`
 - `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
 - `const NODE_YIELDS: Dictionary` — 资源点产出定义
 - `const STAGE_DEFS: Dictionary` — 5 阶段定义（`maxLegions`, `maxDistricts`, `nextRequirements` 等）
@@ -91,7 +94,7 @@
 - `static func get_step_move_cost(hex: Dictionary, legion: Dictionary = {}) -> int`、`static func can_legion_enter_step(legion: Dictionary, hex: Dictionary) -> bool` — 11 种地形（新增 `farmland` / `basin` / `urban`）的步进移动消耗（`plains`/`farmland`/`urban`/舰队 `ocean`=1，`forest`/`hills`/`basin`/`swamp`/`desert`/`tundra`=2，`mountain`=3），满机动时允许迈入任意相邻 1 格
 - `static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array`、`static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Dictionary` — 基于地形移耗的 Dijkstra 寻路与可达范围计算
 - `static func generate_world_hexes(race: String, manor_name: String) -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary }`（`MAP_ROWS` 36 行 × `MAP_COLS` 32 列偏移格的双大陆与群岛蜂窝六边形地图，含约 58% 空白荒野格及既有势力疆域；旧档沿用原地图）
-- `static func compute_player_vision(state: Dictionary) -> Dictionary`、`static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String`、`static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool` — 三态战争迷雾与隐蔽地形侦察判定
+- `static func compute_player_vision(state: Dictionary) -> Dictionary`、`static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String`、`static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool`、`static func can_scout_enter_hex(state: Dictionary, hex: Dictionary) -> bool`、`static func compute_scout_reachable(state: Dictionary, scout: Dictionary) -> Dictionary`、`static func find_scout_path(state: Dictionary, scout: Dictionary, target_hex_id: String) -> Array` — 三态战争迷雾、斥候通行与寻路计算
 
 ### 3.3 `res://scripts/engine/economy.gd` -> `class_name EconomyEngine extends RefCounted`
 - `static func has_resources(current: Dictionary, cost: Dictionary) -> bool`
@@ -121,7 +124,7 @@
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 32 种 `PlayerAction`（含 `MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，完整支持全部 36 种 `PlayerAction`（含 `CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version == 2` 且关键字段齐全；旧档军团缺失 `organization` / `forcedMarch` / `isEmbarked` / `marchTargetHexId` 时自动补默认值 `100` / `false` / `false` / `null`），非法返回 `null`

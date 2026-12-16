@@ -10,17 +10,28 @@ extends PanelContainer
 signal end_month_requested()
 signal open_settings_requested()
 signal tutorial_requested()
+signal toggle_right_rail_requested()
 
 const PRIMARY_RESOURCES: Array[String] = ["gold", "food", "wood", "stone", "metal"]
 const SECONDARY_RESOURCES: Array[String] = ["gems", "magicMaterials", "herbs", "tools", "weapons", "relics"]
 
 var _show_secondary: bool = true
+var _compact_mode: bool = false
+var _right_rail_open: bool = true
+var _last_ai_enabled: bool = false
+var _last_has_event: bool = false
+var _last_danger_cnt: int = 0
+var _last_warn_cnt: int = 0
+var _last_rem_cnt: int = 0
+
+var _primary_row: HBoxContainer
 var _realm_box: VBoxContainer
 var _metrics_box: HBoxContainer
 var _secondary_row: HBoxContainer
 var _btn_toggle_sec: Button
 var _btn_tutorial: Button
 var _btn_settings: Button
+var _btn_right_rail: Button
 var _btn_end_month: Button
 
 
@@ -31,19 +42,20 @@ func _ready() -> void:
 	add_child(root)
 
 	# 第一行：领地与历法 + 核心资源/人口/治安/声望 + 操作按钮
-	var primary_row := HBoxContainer.new()
-	primary_row.add_theme_constant_override("separation", 10)
-	root.add_child(primary_row)
+	_primary_row = HBoxContainer.new()
+	_primary_row.add_theme_constant_override("separation", 10)
+	root.add_child(_primary_row)
 
 	_realm_box = VBoxContainer.new()
-	_realm_box.custom_minimum_size = Vector2(230, 0)
+	_realm_box.custom_minimum_size = Vector2(168, 0)
 	_realm_box.add_theme_constant_override("separation", 3)
-	primary_row.add_child(_realm_box)
+	_primary_row.add_child(_realm_box)
 
 	var scroll_metrics := ScrollContainer.new()
 	scroll_metrics.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_metrics.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll_metrics.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	primary_row.add_child(scroll_metrics)
+	_primary_row.add_child(scroll_metrics)
 
 	_metrics_box = HBoxContainer.new()
 	_metrics_box.add_theme_constant_override("separation", 6)
@@ -51,7 +63,7 @@ func _ready() -> void:
 
 	var right_box := HBoxContainer.new()
 	right_box.add_theme_constant_override("separation", 6)
-	primary_row.add_child(right_box)
+	_primary_row.add_child(right_box)
 
 	_btn_toggle_sec = Button.new()
 	_btn_toggle_sec.text = "物资栏 ▲"
@@ -59,7 +71,7 @@ func _ready() -> void:
 	_btn_toggle_sec.pressed.connect(func() -> void:
 		_show_secondary = not _show_secondary
 		_secondary_row.visible = _show_secondary
-		_btn_toggle_sec.text = "物资栏 ▲" if _show_secondary else "物资栏 ▼"
+		_sync_button_labels()
 	)
 	right_box.add_child(_btn_toggle_sec)
 
@@ -75,6 +87,13 @@ func _ready() -> void:
 	IronTheme.style_button(_btn_settings, "default", false)
 	_btn_settings.pressed.connect(func() -> void: open_settings_requested.emit())
 	right_box.add_child(_btn_settings)
+
+	_btn_right_rail = Button.new()
+	_btn_right_rail.text = "军情栏 ▸"
+	_btn_right_rail.tooltip_text = "展开或收起右侧军情与编年史栏"
+	IronTheme.style_button(_btn_right_rail, "ghost", true)
+	_btn_right_rail.pressed.connect(func() -> void: toggle_right_rail_requested.emit())
+	right_box.add_child(_btn_right_rail)
 
 	_btn_end_month = Button.new()
 	_btn_end_month.text = "推进下月 ▶"
@@ -108,7 +127,12 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 	IronTheme.clear_children(_realm_box)
 	var r1 := HBoxContainer.new()
 	r1.add_theme_constant_override("separation", 6)
-	r1.add_child(IronTheme.make_label(realm_title, 15, IronTheme.BRONZE_BRIGHT, true))
+	var realm_lbl := IronTheme.make_label(realm_title, 15, IronTheme.BRONZE_BRIGHT, true)
+	realm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	realm_lbl.clip_text = true
+	realm_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	realm_lbl.tooltip_text = realm_title
+	r1.add_child(realm_lbl)
 	r1.add_child(IronTheme.make_badge(str(stage_lore.get("title", stage_key)), "bronze" if stage_key == "emperor" else "steel"))
 	_realm_box.add_child(r1)
 
@@ -182,12 +206,15 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 	))
 
 	# 按钮状态
-	_btn_settings.text = "存档/史官 ●" if ai_enabled else "存档/设置"
+	_last_ai_enabled = ai_enabled
 	var has_event := state.get("pendingEvent", null) != null
 	var has_ending := state.get("ending", null) != null
+	_last_has_event = has_event
 	_btn_end_month.disabled = has_event or has_ending
 	if has_event:
-		_btn_end_month.text = "推进下月 ▶"
+		_last_danger_cnt = 0
+		_last_warn_cnt = 0
+		_last_rem_cnt = 0
 		_btn_end_month.tooltip_text = "请先处理当前弹出的月度事件"
 	else:
 		var reminders := ActionPreview.collect_end_month_reminders(state)
@@ -203,15 +230,16 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 				warn_cnt += 1
 			if tip_lines.size() < 4:
 				tip_lines.append("· %s" % str(r.get("title", "")))
+		_last_danger_cnt = danger_cnt
+		_last_warn_cnt = warn_cnt
+		_last_rem_cnt = reminders.size()
 		if danger_cnt > 0:
-			_btn_end_month.text = "推进下月 ⚠%d" % danger_cnt
 			_btn_end_month.tooltip_text = "存在 %d 项高危风险：\n%s" % [danger_cnt, "\n".join(tip_lines)]
 		elif warn_cnt > 0:
-			_btn_end_month.text = "推进下月 (%d)" % reminders.size()
 			_btn_end_month.tooltip_text = "推进前提醒（%d 项）：\n%s" % [reminders.size(), "\n".join(tip_lines)]
 		else:
-			_btn_end_month.text = "推进下月 ▶"
 			_btn_end_month.tooltip_text = "结算本月收支、建筑工期、人口增长、军团机动与列强动态" + (("\n" + "\n".join(tip_lines)) if not tip_lines.is_empty() else "")
+	_sync_button_labels()
 
 	# 次级物资行
 	IronTheme.clear_children(_secondary_row)
@@ -235,8 +263,9 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		item.add_child(IronTheme.make_label("(%s)" % IronTheme.fmt_signed(net), 11, IronTheme.delta_color(net)))
 		sec_left.add_child(item)
 
-	var sec_tags := HBoxContainer.new()
-	sec_tags.add_theme_constant_override("separation", 6)
+	var sec_tags := HFlowContainer.new()
+	sec_tags.add_theme_constant_override("h_separation", 6)
+	sec_tags.add_theme_constant_override("v_separation", 3)
 	_secondary_row.add_child(sec_tags)
 
 	if bool(ledger.get("foodShortage", false)) and str(state.get("race", "")) != "undead":
@@ -292,6 +321,46 @@ func _make_metric_chip(
 		vh.add_child(IronTheme.make_label(delta_text, 11, delta_col))
 	vb.add_child(vh)
 	return pc
+
+
+func set_compact_mode(compact: bool) -> void:
+	if _compact_mode == compact and _btn_end_month != null:
+		return
+	_compact_mode = compact
+	if _primary_row != null:
+		_primary_row.add_theme_constant_override("separation", 6 if compact else 10)
+	if _btn_end_month != null:
+		_btn_end_month.custom_minimum_size = Vector2(88 if compact else 114, 34)
+	_sync_button_labels()
+
+
+func set_right_rail_open(is_open: bool) -> void:
+	_right_rail_open = is_open
+	_sync_button_labels()
+
+
+func _sync_button_labels() -> void:
+	if _btn_toggle_sec == null:
+		return
+	var arrow := "▲" if _show_secondary else "▼"
+	_btn_toggle_sec.text = ("物资 %s" if _compact_mode else "物资栏 %s") % arrow
+	_btn_tutorial.text = "引导" if _compact_mode else "新手引导"
+	if _last_ai_enabled:
+		_btn_settings.text = "史官 ●" if _compact_mode else "存档/史官 ●"
+	else:
+		_btn_settings.text = "设置" if _compact_mode else "存档/设置"
+	if _btn_right_rail != null:
+		var r_arrow := "▸" if _right_rail_open else "◂"
+		_btn_right_rail.text = ("侧栏 %s" if _compact_mode else "军情栏 %s") % r_arrow
+		IronTheme.style_button(_btn_right_rail, "steel" if _right_rail_open else "ghost", true)
+	if _last_has_event:
+		_btn_end_month.text = "下月 ▶" if _compact_mode else "推进下月 ▶"
+	elif _last_danger_cnt > 0:
+		_btn_end_month.text = ("下月 ⚠%d" if _compact_mode else "推进下月 ⚠%d") % _last_danger_cnt
+	elif _last_warn_cnt > 0:
+		_btn_end_month.text = ("下月 (%d)" if _compact_mode else "推进下月 (%d)") % _last_rem_cnt
+	else:
+		_btn_end_month.text = "下月 ▶" if _compact_mode else "推进下月 ▶"
 
 
 func set_tutorial_active(active: bool) -> void:

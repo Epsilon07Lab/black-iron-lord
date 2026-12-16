@@ -54,6 +54,8 @@ const IMPERIAL_PRIVILEGES_PREVIEW: Array = [
 var _state: Dictionary = {}
 var _empire_name_draft: String = ""
 var _empire_name_inited: bool = false
+var _selected_envoy_id: String = ""
+var _is_narrow: bool = false
 var _content: VBoxContainer
 
 
@@ -66,13 +68,22 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(scroll)
 
 	_content = VBoxContainer.new()
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_constant_override("separation", 10)
 	scroll.add_child(_content)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and is_node_ready():
+		var next_narrow := size.x > 0.0 and size.x < 720.0
+		if next_narrow != _is_narrow:
+			_is_narrow = next_narrow
+			if not _state.is_empty():
+				_rebuild()
 
 
 func update_view(state: Dictionary) -> void:
@@ -123,8 +134,9 @@ func _rebuild() -> void:
 
 	# 5 阶段步进卡片
 	var stepper := GridContainer.new()
-	stepper.columns = 5
+	stepper.columns = 3 if _is_narrow else 5
 	stepper.add_theme_constant_override("h_separation", 6)
+	stepper.add_theme_constant_override("v_separation", 6)
 	for i in range(stage_order.size()):
 		var sid := str(stage_order[i])
 		var slore: Dictionary = WorldLore.STAGE_LORE.get(sid, {})
@@ -166,7 +178,9 @@ func _rebuild() -> void:
 
 	if not next_stage.is_empty():
 		var next_lore: Dictionary = WorldLore.STAGE_LORE.get(next_stage, {})
-		var req_head := HBoxContainer.new()
+		var req_head := HFlowContainer.new()
+		req_head.add_theme_constant_override("h_separation", 6)
+		req_head.add_theme_constant_override("v_separation", 4)
 		var rlbl := IronTheme.make_label("晋升下一阶段「%s」达标条件：" % str(next_lore.get("title", next_stage)), 12, IronTheme.INK_PRIMARY, true)
 		rlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		req_head.add_child(rlbl)
@@ -175,7 +189,7 @@ func _rebuild() -> void:
 		stage_body.add_child(req_head)
 
 		var chk_grid := GridContainer.new()
-		chk_grid.columns = 2
+		chk_grid.columns = 1 if _is_narrow else 2
 		chk_grid.add_theme_constant_override("h_separation", 8)
 		chk_grid.add_theme_constant_override("v_separation", 6)
 		for chk in checks:
@@ -348,7 +362,7 @@ func _rebuild() -> void:
 		emp_body.add_child(dec_head)
 
 		var dec_grid := GridContainer.new()
-		dec_grid.columns = 3
+		dec_grid.columns = 2 if _is_narrow else 3
 		dec_grid.add_theme_constant_override("h_separation", 8)
 		dec_grid.add_theme_constant_override("v_separation", 8)
 		for did in DECREE_ORDER:
@@ -422,13 +436,21 @@ func _rebuild() -> void:
 			var k := str(oid)
 			hex_cnt_by_fac[k] = int(hex_cnt_by_fac.get(k, 0)) + 1
 
-	var dip_sec := IronTheme.make_section("世界列强与诸侯外交", IronTheme.make_badge("存活势力 %d / %d" % [alive_factions.size(), factions.size()]))
+	var discovered_factions: Array = []
+	for f_var in alive_factions:
+		if bool((f_var as Dictionary).get("discovered", true)):
+			discovered_factions.append(f_var)
+
+	var dip_sec := IronTheme.make_section("世界列强与诸侯外交", IronTheme.make_badge("已探明 %d / %d 国" % [discovered_factions.size(), alive_factions.size()]))
 	var dip_body: VBoxContainer = dip_sec["body"]
-	if alive_factions.is_empty():
-		dip_body.add_child(IronTheme.make_label("双大陆已无敌对或独立列强，唯余我方旗帜。", 12, IronTheme.BRONZE_BRIGHT))
+	dip_body.add_child(_build_envoy_bar())
+	if discovered_factions.is_empty():
+		dip_body.add_child(IronTheme.make_label("尚未探明任何域外势力。请在酒馆招募斥候出境探图，以发现周边列强并派遣特使建交。", 12, IronTheme.AMBER, false, true))
 	else:
-		for f_var in alive_factions:
+		for f_var in discovered_factions:
 			dip_body.add_child(_make_faction_card(f_var as Dictionary, int(hex_cnt_by_fac.get(str((f_var as Dictionary).get("id", "")), 0))))
+		if discovered_factions.size() < alive_factions.size():
+			dip_body.add_child(IronTheme.make_label("另有 %d 个势力尚隐于战争迷雾中，可派斥候探图或与已建交国家「交换舆图」探明。", 11, IronTheme.INK_MUTED, false, true))
 	if empire_est:
 		_content.add_child(emp_sec["panel"])
 		_content.add_child(dip_sec["panel"])
@@ -457,11 +479,14 @@ func _build_governor_table(is_emperor: bool) -> VBoxContainer:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var nlbl := IronTheme.make_label(str(d.get("name", "")), 12, IronTheme.INK_PRIMARY, true)
-		nlbl.custom_minimum_size = Vector2(120, 0)
+		nlbl.custom_minimum_size = Vector2(96, 0)
+		nlbl.clip_text = true
+		nlbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row.add_child(nlbl)
 
 		var gov_opt := OptionButton.new()
 		gov_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gov_opt.clip_text = true
 		gov_opt.add_item("皇帝直辖（无总督）" if is_emperor else "领主直辖（无总督）", 0)
 		var char_ids: Array[String] = [""]
 		var sel_g := 0
@@ -510,13 +535,105 @@ func _build_governor_table(is_emperor: bool) -> VBoxContainer:
 	return box
 
 
+func _build_envoy_bar() -> PanelContainer:
+	var pending: Array = _state.get("pendingEnvoys", []) if _state.get("pendingEnvoys", []) is Array else []
+	var cap := TurnEngine.get_envoy_cap(_state)
+	var busy_officers := {}
+	for ev_var in pending:
+		if ev_var is Dictionary and not str((ev_var as Dictionary).get("officerId", "")).is_empty():
+			busy_officers[str((ev_var as Dictionary).get("officerId", ""))] = true
+
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE_BORDER, 5, 1, 10, 8))
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 5)
+	box.add_child(vb)
+
+	var top := HFlowContainer.new()
+	top.add_theme_constant_override("h_separation", 8)
+	top.add_theme_constant_override("v_separation", 4)
+	top.add_child(IronTheme.make_label("特使署（下月回奏）", 12, IronTheme.BRONZE_BRIGHT, true))
+	top.add_child(IronTheme.make_badge("在途使团 %d / %d" % [pending.size(), cap], "rust" if pending.size() >= cap else "bronze"))
+	top.add_child(IronTheme.make_label("当前特使：", 11, IronTheme.INK_SECONDARY))
+
+	var opt := OptionButton.new()
+	opt.custom_minimum_size = Vector2(210, 0)
+	opt.clip_text = true
+	var p_race := str(_state.get("race", "human"))
+	var p_race_name := str((GameConstants.ENVOY_RACE_META.get(p_race, {}) as Dictionary).get("name", p_race))
+	opt.add_item("领地礼官（%s · 本族）" % p_race_name, 0)
+	var ids: Array[String] = [""]
+	var races: Array[String] = [p_race]
+	var sel_idx := 0
+	var roster: Array = _state.get("roster", [])
+	for c_var in roster:
+		if not (c_var is Dictionary):
+			continue
+		var c: Dictionary = c_var
+		var cid := str(c.get("id", ""))
+		if int(c.get("injuredMonthsLeft", 0)) > 0 or busy_officers.has(cid):
+			continue
+		var cr := str(c.get("race", "human"))
+		var cr_name := str((GameConstants.ENVOY_RACE_META.get(cr, {}) as Dictionary).get("name", cr))
+		opt.add_item("%s（%s · 外交%d）" % [str(c.get("name", "")), cr_name, int(c.get("diplomacy", 0))], ids.size())
+		ids.append(cid)
+		races.append(cr)
+		if cid == _selected_envoy_id:
+			sel_idx = ids.size() - 1
+	opt.select(sel_idx)
+	_selected_envoy_id = ids[sel_idx]
+	opt.item_selected.connect(func(i: int) -> void:
+		if i >= 0 and i < ids.size():
+			_selected_envoy_id = ids[i]
+			_rebuild()
+	)
+	top.add_child(opt)
+	vb.add_child(top)
+
+	var sel_race := races[sel_idx]
+	var meta_sum := str((GameConstants.ENVOY_RACE_META.get(sel_race, {}) as Dictionary).get("summary", ""))
+	if not meta_sum.is_empty():
+		vb.add_child(IronTheme.make_label("特使种族特性：%s" % meta_sum, 11, IronTheme.INK_SECONDARY, false, true))
+
+	if not pending.is_empty():
+		var p_parts: Array[String] = []
+		for ev_var in pending:
+			if ev_var is Dictionary:
+				var ev: Dictionary = ev_var
+				p_parts.append("%s → %s（%s）" % [str(ev.get("officerName", "特使")), str(ev.get("factionName", "")), str(ev.get("label", ""))])
+		vb.add_child(IronTheme.make_label("本月已派出：" + "；".join(p_parts), 11, IronTheme.AMBER, false, true))
+
+	return box
+
+
 func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	var fid := str(fac.get("id", ""))
 	var at_war := bool(fac.get("atWarWithPlayer", false))
 	var is_vassal := bool(fac.get("isVassalOfPlayer", false))
+	var contacted := bool(fac.get("contacted", true))
+	var has_transit := bool(fac.get("hasScoutTransit", false))
+	var nap_months := int(fac.get("nonAggressionMonths", 0))
+	var f_race := str(fac.get("race", "human"))
+	var f_race_lbl := str((GameConstants.ENVOY_RACE_META.get(f_race, {}) as Dictionary).get("name", f_race))
+	if f_race == "vampire":
+		f_race_lbl = "血裔"
 	var rel_key := str(fac.get("relation", "neutral"))
 	var opinion := int(fac.get("opinion", 0))
 	var fcol := Color(str(fac.get("color", "#888888")))
+
+	var pending_here := false
+	var pending_arr: Array = _state.get("pendingEnvoys", []) if _state.get("pendingEnvoys", []) is Array else []
+	for ev_var in pending_arr:
+		if ev_var is Dictionary and str((ev_var as Dictionary).get("factionId", "")) == fid:
+			pending_here = true
+			break
+	var envoy_full := pending_arr.size() >= TurnEngine.get_envoy_cap(_state)
+	var envoy_busy := pending_here or envoy_full
+	var sel_race := str(_state.get("race", "human"))
+	if not _selected_envoy_id.is_empty():
+		var off := GameConstants.lookup(_state.get("roster", []), _selected_envoy_id)
+		if not off.is_empty():
+			sel_race = str(off.get("race", sel_race))
 
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
@@ -531,8 +648,9 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	vb.add_theme_constant_override("separation", 5)
 	card.add_child(vb)
 
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 6)
+	var top := HFlowContainer.new()
+	top.add_theme_constant_override("h_separation", 6)
+	top.add_theme_constant_override("v_separation", 4)
 
 	var swatch := Panel.new()
 	swatch.custom_minimum_size = Vector2(12, 12)
@@ -541,14 +659,21 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	top.add_child(swatch)
 
 	top.add_child(IronTheme.make_label(str(fac.get("name", fid)), 13, IronTheme.INK_PRIMARY, true))
+	top.add_child(IronTheme.make_badge(f_race_lbl, "steel"))
 	top.add_child(IronTheme.make_badge(str(TIER_LABELS.get(str(fac.get("tier", "")), ""))))
 	top.add_child(IronTheme.make_badge(str(PERSONALITY_LABELS.get(str(fac.get("personality", "")), ""))))
 
 	var rel_var := "rust" if rel_key == "hostile" else ("amber" if rel_key == "tense" else ("moss" if (rel_key == "allied" or rel_key == "friendly") else ("bronze" if rel_key == "vassal" else "default")))
 	top.add_child(IronTheme.make_badge("%s (%s)" % [str(WorldLore.RELATION_LABELS.get(rel_key, rel_key)), IronTheme.fmt_signed(float(opinion))], rel_var))
 
+	if not contacted and not at_war:
+		top.add_child(IronTheme.make_badge("尚未建交", "amber"))
 	if at_war:
 		top.add_child(IronTheme.make_badge("交战中", "rust"))
+	if has_transit:
+		top.add_child(IronTheme.make_badge("斥候过境", "steel"))
+	if nap_months > 0:
+		top.add_child(IronTheme.make_badge("互不侵犯 %d月" % nap_months, "moss"))
 	if bool(fac.get("hasTradePact", false)):
 		var tp_gold := 0
 		var gb: Dictionary = (_state.get("previewLedger", {}) as Dictionary).get("goldBreakdown", {})
@@ -562,6 +687,8 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 		top.add_child(IronTheme.make_badge("同盟", "moss"))
 	if is_vassal:
 		top.add_child(IronTheme.make_badge("臣属国", "bronze"))
+	if pending_here:
+		top.add_child(IronTheme.make_badge("特使在途", "amber"))
 
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -579,38 +706,97 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	var acts := HFlowContainer.new()
 	acts.add_theme_constant_override("h_separation", 6)
 	acts.add_theme_constant_override("v_separation", 4)
+	var oid_param: Variant = _selected_envoy_id if not _selected_envoy_id.is_empty() else null
 	if at_war:
+		var my_pow := MilitaryEngine.get_total_army_size(_state)
+		var win_peace := my_pow >= roundi(float(fac.get("powerRating", 0)) * 1.3)
 		var b_peace := Button.new()
-		b_peace.text = "议和停战"
+		b_peace.text = "特使在途" if pending_here else ("胜势索赔议和 (免金)" if win_peace else "议和停战 (50金)")
+		b_peace.disabled = envoy_busy
 		IronTheme.style_button(b_peace, "moss", true)
-		b_peace.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "make_peace" }))
+		b_peace.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "make_peace", "officerId": oid_param }))
 		acts.add_child(b_peace)
+	elif not contacted and not is_vassal:
+		var est_cost := TurnEngine.get_envoy_establish_cost(sel_race)
+		var rb := TurnEngine.calc_envoy_race_bonus(sel_race, fac, true)
+		var b_est := Button.new()
+		b_est.text = "特使在途" if pending_here else ("派特使建交 (%s)" % ("免金" if est_cost == 0 else ("%d金" % est_cost)))
+		b_est.disabled = envoy_busy
+		b_est.tooltip_text = "派遣特使建立正式外交关系，下月回奏。%s" % str(rb.get("note", ""))
+		IronTheme.style_button(b_est, "primary", true)
+		b_est.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "establish_contact", "officerId": oid_param }))
+		acts.add_child(b_est)
+
+		var b_war0 := Button.new()
+		b_war0.text = "正式宣战"
+		IronTheme.style_button(b_war0, "danger", true)
+		b_war0.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "declare_war" }))
+		acts.add_child(b_war0)
 	elif not is_vassal:
 		var b_imp := Button.new()
-		b_imp.text = "改善关系"
+		b_imp.text = "金币赠礼 (30金)"
+		b_imp.disabled = envoy_busy or opinion >= 100
 		IronTheme.style_button(b_imp, "default", true)
-		b_imp.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "improve" }))
+		b_imp.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "improve", "giftMode": "gold", "officerId": oid_param }))
 		acts.add_child(b_imp)
+
+		var pgift := GameConstants.get_preferred_gift(fac)
+		var b_pref := Button.new()
+		b_pref.text = "对口赠礼 (%s)" % str(pgift.get("label", ""))
+		b_pref.disabled = envoy_busy or opinion >= 100
+		b_pref.tooltip_text = "投其所好赠送偏好物资，大幅提升好感（+24 及特使加成）"
+		IronTheme.style_button(b_pref, "moss", true)
+		b_pref.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "improve", "giftMode": "preferred", "officerId": oid_param }))
+		acts.add_child(b_pref)
+
+		if not has_transit:
+			var b_trn := Button.new()
+			b_trn.text = "斥候过境 (%d金)" % GameConstants.ENVOY_TRANSIT_GOLD
+			b_trn.disabled = envoy_busy or opinion < 0
+			b_trn.tooltip_text = "好感 ≥ 0 可签：允许我方斥候穿行其领土探图（军队仍不可借道）"
+			IronTheme.style_button(b_trn, "steel", true)
+			b_trn.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "scout_transit", "officerId": oid_param }))
+			acts.add_child(b_trn)
+
+		var b_map := Button.new()
+		b_map.text = "交换舆图 (%d金)" % GameConstants.ENVOY_MAP_EXCHANGE_GOLD
+		b_map.disabled = envoy_busy or opinion < 25
+		b_map.tooltip_text = "好感 ≥ 25 可签：揭明对方疆域与周边迷雾，探明邻邦"
+		IronTheme.style_button(b_map, "default", true)
+		b_map.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "exchange_maps", "officerId": oid_param }))
+		acts.add_child(b_map)
+
+		if nap_months <= 0:
+			var b_nap := Button.new()
+			b_nap.text = "互不侵犯 (%d金)" % GameConstants.ENVOY_NAP_GOLD
+			b_nap.disabled = envoy_busy or opinion < 10
+			b_nap.tooltip_text = "好感 ≥ 10 可签：缔结 12 个月互不侵犯条约（期间免遭边境奇袭，撕约重扣声望）"
+			IronTheme.style_button(b_nap, "default", true)
+			b_nap.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "non_aggression", "officerId": oid_param }))
+			acts.add_child(b_nap)
 
 		if not bool(fac.get("hasTradePact", false)):
 			var b_tr := Button.new()
 			b_tr.text = "贸易协定"
-			b_tr.tooltip_text = "签订通商协定：按月获得金币收益（第1-2份100%、3-4份75%、5份及以上50%）并减缓市场物价波动 10%"
+			b_tr.disabled = envoy_busy or opinion < 20
+			b_tr.tooltip_text = "好感 ≥ 20 可签：按月获得金币收益并减缓市场物价波动 10%"
 			IronTheme.style_button(b_tr, "default", true)
-			b_tr.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "trade" }))
+			b_tr.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "trade", "officerId": oid_param }))
 			acts.add_child(b_tr)
 
 		if not bool(fac.get("hasAlliance", false)):
 			var b_al := Button.new()
 			b_al.text = "缔结同盟"
+			b_al.disabled = envoy_busy or opinion < 60
 			IronTheme.style_button(b_al, "default", true)
-			b_al.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "alliance" }))
+			b_al.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "alliance", "officerId": oid_param }))
 			acts.add_child(b_al)
 
 		var b_vas := Button.new()
 		b_vas.text = "劝降纳贡"
+		b_vas.disabled = envoy_busy
 		IronTheme.style_button(b_vas, "default", true)
-		b_vas.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "demand_vassal" }))
+		b_vas.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "demand_vassal", "officerId": oid_param }))
 		acts.add_child(b_vas)
 
 		var b_war := Button.new()

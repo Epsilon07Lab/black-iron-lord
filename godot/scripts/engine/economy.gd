@@ -76,7 +76,8 @@ static func calculate_district_bonuses(s):
 		var gov = C.lookup(s.empire.governors,district.get("id"),"districtId")
 		var official = C.lookup(s.roster,gov.get("characterId"))
 		var skill = 0.0
-		if official and not official.injuredMonthsLeft: skill = (official.stewardship+gov.autonomy/10.0)/50.0
+		if official and not official.injuredMonthsLeft:
+			skill = (official.stewardship+gov.autonomy/10.0)/50.0 + (0.04 if int(official.get("affinity", 50)) >= 70 else 0.0)
 		var tax = 1+skill*(2 if gov.get("policy") == "tax_focus" else 1)
 		var pop = 1+skill*(2 if gov.get("policy") == "growth_focus" else 1)
 		defense[h.id] = roundi(skill*(250 if gov.get("policy") == "frontier_defense" else 50))
@@ -145,6 +146,8 @@ static func calculate_district_bonuses(s):
 	if apxia_active:
 		growth *= 1.15
 		order += 2
+		if s.get("seenEventIds", []) is Array and (s.seenEventIds as Array).has("flag:apxia_blessing"):
+			order += 1
 	return {"income":income,"consumption":costs,"populationCap":capacity,"populationGrowth":roundi(growth),
 		"orderDelta":order,"defenseByHex":defense,"alchemy":labs,"alerts":alerts,
 		"territoryGold":territory_gold,"buildingGold":building_gold,"industryGold":industry_gold,
@@ -703,6 +706,9 @@ static func ledger(s,bonuses):
 		army_up += ceili(float(stats.upkeepGold)*fl_mult*war_upkeep_mult - 1e-9)
 		costs.food += ceili(float(stats.upkeepFood)*fl_mult - 1e-9)
 		costs.magicMaterials += stats.upkeepMagic
+	for sc_var in s.get("scouts", []):
+		if sc_var is Dictionary:
+			army_up += int((sc_var as Dictionary).get("upkeepGold", C.SCOUT_UPKEEP_GOLD))
 	var bldg_up := int(bonuses.get("buildingUpkeepGold", int(costs.gold)))
 	for k in C.RESOURCE_KEYS:
 		income[k] = roundi(income[k])

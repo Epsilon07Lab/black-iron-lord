@@ -10,6 +10,7 @@ extends VBoxContainer
 
 signal action_requested(action: Dictionary)
 signal locate_hex_requested(hex_id: String)
+signal character_interact_requested(character_id: String)
 
 const ROLE_LABELS: Dictionary = {
 	"steward": "内政官",
@@ -27,6 +28,8 @@ var _expanded_legions: Dictionary = {}
 var _heir_name_draft: String = ""
 var _heir_title_draft: String = "领地继承人"
 var _heir_initialized: bool = false
+var _is_narrow: bool = false
+var _sub_view: String = "all"
 
 var _content: VBoxContainer
 
@@ -40,13 +43,22 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(scroll)
 
 	_content = VBoxContainer.new()
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_constant_override("separation", 10)
 	scroll.add_child(_content)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and is_node_ready():
+		var next_narrow := size.x > 0.0 and size.x < 720.0
+		if next_narrow != _is_narrow:
+			_is_narrow = next_narrow
+			if not _state.is_empty():
+				_rebuild()
 
 
 func update_view(state: Dictionary) -> void:
@@ -148,211 +160,344 @@ func _rebuild() -> void:
 	header.add_child(IronTheme.make_badge("军团 %d / %d" % [player_legions.size(), max_legions], "bronze"))
 	_content.add_child(header)
 
-	# 4. 现役军团卡片列表
-	if player_legions.is_empty():
-		var empty := PanelContainer.new()
-		empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 14, 14))
-		empty.add_child(IronTheme.make_label("当前尚无常备军团，请在下方组建第一支军团并征募兵员。", 12, IronTheme.INK_SECONDARY))
-		_content.add_child(empty)
-	else:
-		for idx in range(player_legions.size()):
-			var leg: Dictionary = player_legions[idx]
-			_content.add_child(_make_legion_card(leg, idx, hex_by_id, roster, commander_map, built_buildings, current_stage_order, int(pop.get("civilians", 0))))
+	# 视图筛选栏：全部 / 军团编制 / 在任封臣 / 酒馆与继承
+	var sub_bar := HFlowContainer.new()
+	sub_bar.add_theme_constant_override("h_separation", 6)
+	sub_bar.add_theme_constant_override("v_separation", 4)
+	var sub_items := [
+		{ "id": "all", "label": "全部总览" },
+		{ "id": "legions", "label": "军团编制 (%d)" % player_legions.size() },
+		{ "id": "roster", "label": "在任封臣 (%d)" % roster.size() },
+		{ "id": "tavern", "label": "酒馆与继承 (%d)" % candidates.size() },
+	]
+	for sitem in sub_items:
+		var sid := str(sitem["id"])
+		var sbtn := Button.new()
+		sbtn.text = str(sitem["label"])
+		IronTheme.style_button(sbtn, "selected" if _sub_view == sid else "default", true)
+		sbtn.pressed.connect(func() -> void:
+			_sub_view = sid
+			_rebuild()
+		)
+		sub_bar.add_child(sbtn)
+	_content.add_child(sub_bar)
 
-	# 3. 组建新军团
-	var create_sec := IronTheme.make_section("组建新军团", IronTheme.make_label("新军团可混编多兵种并指派将领", 11, IronTheme.INK_MUTED))
-	var create_body: VBoxContainer = create_sec["body"]
-	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 8)
+	if _sub_view == "all" or _sub_view == "legions":
+		# 现役军团卡片列表
+		if player_legions.is_empty():
+			var empty := PanelContainer.new()
+			empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 14, 14))
+			empty.add_child(IronTheme.make_label("当前尚无常备军团，请在下方组建第一支军团并征募兵员。", 12, IronTheme.INK_SECONDARY, false, true))
+			_content.add_child(empty)
+		else:
+			for idx in range(player_legions.size()):
+				var leg: Dictionary = player_legions[idx]
+				_content.add_child(_make_legion_card(leg, idx, hex_by_id, roster, commander_map, built_buildings, current_stage_order, int(pop.get("civilians", 0))))
 
-	var name_in := LineEdit.new()
-	name_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_in.max_length = 22
-	name_in.text = _new_legion_name
-	name_in.placeholder_text = "黑铁第%d军团" % (player_legions.size() + 1)
-	name_in.text_changed.connect(func(t: String) -> void: _new_legion_name = t)
-	bar.add_child(name_in)
+		# 组建新军团
+		var create_sec := IronTheme.make_section("组建新军团", IronTheme.make_label("新军团可混编多兵种并指派将领", 11, IronTheme.INK_MUTED))
+		var create_body: VBoxContainer = create_sec["body"]
+		var bar: BoxContainer = VBoxContainer.new() if _is_narrow else HBoxContainer.new()
+		bar.add_theme_constant_override("separation", 8)
 
-	var rally_opt := OptionButton.new()
-	rally_opt.custom_minimum_size = Vector2(180, 0)
-	var rally_idx := 0
-	for i in range(owned_land_hexes.size()):
-		var h: Dictionary = owned_land_hexes[i]
-		rally_opt.add_item("%s (%d,%d)" % [str(h.get("name", "")), int(h.get("q", 0)), int(h.get("r", 0))], i)
-		if str(h.get("id", "")) == _rally_hex_id:
-			rally_idx = i
-	if owned_land_hexes.size() > 0:
-		rally_opt.select(rally_idx)
-		_rally_hex_id = str((owned_land_hexes[rally_idx] as Dictionary).get("id", ""))
-	rally_opt.item_selected.connect(func(idx: int) -> void:
-		if idx >= 0 and idx < owned_land_hexes.size():
-			_rally_hex_id = str((owned_land_hexes[idx] as Dictionary).get("id", ""))
+		var name_in := LineEdit.new()
+		if not _is_narrow:
+			name_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_in.max_length = 22
+		name_in.text = _new_legion_name
+		name_in.placeholder_text = "黑铁第%d军团" % (player_legions.size() + 1)
+		name_in.text_changed.connect(func(t: String) -> void: _new_legion_name = t)
+		bar.add_child(name_in)
+
+		var rally_opt := OptionButton.new()
+		rally_opt.custom_minimum_size = Vector2(138, 0)
+		rally_opt.clip_text = true
+		var rally_idx := 0
+		for i in range(owned_land_hexes.size()):
+			var h: Dictionary = owned_land_hexes[i]
+			rally_opt.add_item("%s (%d,%d)" % [str(h.get("name", "")), int(h.get("q", 0)), int(h.get("r", 0))], i)
+			if str(h.get("id", "")) == _rally_hex_id:
+				rally_idx = i
+		if owned_land_hexes.size() > 0:
+			rally_opt.select(rally_idx)
+			_rally_hex_id = str((owned_land_hexes[rally_idx] as Dictionary).get("id", ""))
+		rally_opt.item_selected.connect(func(idx: int) -> void:
+			if idx >= 0 and idx < owned_land_hexes.size():
+				_rally_hex_id = str((owned_land_hexes[idx] as Dictionary).get("id", ""))
+		)
+		bar.add_child(rally_opt)
+
+		var imp_chk := CheckBox.new()
+		imp_chk.text = "帝国级军团"
+		imp_chk.disabled = not empire_est
+		imp_chk.button_pressed = _create_imperial and empire_est
+		imp_chk.toggled.connect(func(p: bool) -> void: _create_imperial = p)
+		if empire_est:
+			bar.add_child(imp_chk)
+		else:
+			imp_chk.queue_free()
+
+		var btn_create := Button.new()
+		btn_create.text = "组建军团"
+		btn_create.disabled = player_legions.size() >= max_legions or _rally_hex_id.is_empty()
+		IronTheme.style_button(btn_create, "primary" if player_legions.is_empty() else "moss", false)
+		btn_create.pressed.connect(func() -> void:
+			if _rally_hex_id.is_empty():
+				return
+			var use_imp := _create_imperial and empire_est
+			var def_name := ("帝国第%d近卫军团" % (player_legions.size() + 1)) if use_imp else ("黑铁第%d军团" % (player_legions.size() + 1))
+			var final_name := _new_legion_name.strip_edges()
+			if final_name.is_empty():
+				final_name = def_name
+			_new_legion_name = ""
+			action_requested.emit({
+				"type": "CREATE_LEGION",
+				"name": final_name,
+				"hexId": _rally_hex_id,
+				"isImperial": use_imp,
+			})
+		)
+		bar.add_child(btn_create)
+		create_body.add_child(bar)
+		_content.add_child(create_sec["panel"])
+		_content.add_child(_build_scout_section(built_buildings, owned_land_hexes, float(resources.get("gold", 0.0)), hex_by_id))
+
+	if _sub_view == "all" or _sub_view == "roster":
+		_content.add_child(_build_roster_section(roster))
+
+	if _sub_view == "all" or _sub_view == "tavern":
+		# 下部双栏：酒馆招募 + 合法继承人
+		var lower: BoxContainer = VBoxContainer.new() if _is_narrow else HBoxContainer.new()
+		lower.add_theme_constant_override("separation", 10)
+		_content.add_child(lower)
+
+		# 左：酒馆人物招募
+		var tav_sec := IronTheme.make_section("酒馆人物招募", IronTheme.make_badge("候任 %d 人" % candidates.size()))
+		var tav_panel: PanelContainer = tav_sec["panel"]
+		tav_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if not _is_narrow:
+			tav_panel.size_flags_stretch_ratio = 1.35
+		var tav_body: VBoxContainer = tav_sec["body"]
+		var gold_stock := float(resources.get("gold", 0.0))
+
+		if candidates.is_empty():
+			tav_body.add_child(IronTheme.make_label("本月酒馆暂无候任奇才，建有酒馆后下月将有新将领、总督与学者来投。", 11, IronTheme.INK_MUTED, false, true))
+		else:
+			for cand_var in candidates:
+				var cand: Dictionary = cand_var
+				var cid := str(cand.get("id", ""))
+				var hire_cost := int(cand.get("hireCostGold", 40))
+				var crow := PanelContainer.new()
+				crow.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+				var cv := VBoxContainer.new()
+				cv.add_theme_constant_override("separation", 4)
+				crow.add_child(cv)
+
+				var ch := HBoxContainer.new()
+				var cl := IronTheme.make_label("%s · %s" % [str(cand.get("name", "")), str(cand.get("title", ""))], 12, IronTheme.INK_PRIMARY, true, true)
+				cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				ch.add_child(cl)
+				ch.add_child(IronTheme.make_badge(str(ROLE_LABELS.get(str(cand.get("role", "")), "")), "steel"))
+				var btn_hire := Button.new()
+				btn_hire.text = "招募 · %d金" % hire_cost
+				btn_hire.disabled = gold_stock < float(hire_cost)
+				IronTheme.style_button(btn_hire, "moss", true)
+				btn_hire.pressed.connect(func() -> void: action_requested.emit({ "type": "HIRE_CHARACTER", "characterId": cid }))
+				ch.add_child(btn_hire)
+				cv.add_child(ch)
+
+				var stats_flow := HFlowContainer.new()
+				stats_flow.add_theme_constant_override("h_separation", 4)
+				stats_flow.add_child(IronTheme.make_badge("统率 %d" % int(cand.get("command", 1)), "rust"))
+				stats_flow.add_child(IronTheme.make_badge("内政 %d" % int(cand.get("stewardship", 1)), "moss"))
+				stats_flow.add_child(IronTheme.make_badge("外交 %d" % int(cand.get("diplomacy", 1)), "bronze"))
+				stats_flow.add_child(IronTheme.make_badge("特质：%s" % str(cand.get("trait", ""))))
+				stats_flow.add_child(IronTheme.make_badge("俸 %d金/月" % int(cand.get("upkeepGold", 0))))
+				cv.add_child(stats_flow)
+				cv.add_child(IronTheme.make_label(str(cand.get("bio", "")), 11, IronTheme.INK_SECONDARY, false, true))
+				tav_body.add_child(crow)
+		lower.add_child(tav_panel)
+
+		# 右：血脉与合法继承人
+		var heir: Dictionary = _state.get("heir", {})
+		var reg := bool(heir.get("registered", false))
+		var heir_sec := IronTheme.make_section("血脉与合法继承人", IronTheme.make_badge("已册封" if reg else "未册封（高危）", "moss" if reg else "rust"))
+		var heir_panel: PanelContainer = heir_sec["panel"]
+		heir_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		heir_panel.size_flags_stretch_ratio = 1.0
+		var heir_body: VBoxContainer = heir_sec["body"]
+
+		var info_box := PanelContainer.new()
+		info_box.add_theme_stylebox_override("panel", IronTheme.make_box(
+			IronTheme.BG_INSET if reg else IronTheme.RUST_SUBTLE,
+			IronTheme.BORDER if reg else IronTheme.RUST_BORDER,
+			4,
+			1,
+			9,
+			7
+		))
+		var iv := VBoxContainer.new()
+		iv.add_theme_constant_override("separation", 3)
+		if reg:
+			iv.add_child(IronTheme.make_label("当前合法继承人：%s · %s" % [str(heir.get("name", "")), str(heir.get("title", ""))], 13, IronTheme.BRONZE_BRIGHT, true, true))
+			iv.add_child(IronTheme.make_label("若领主在暗杀或乱局中不幸身亡，合法继承人将接掌领地与军权，避免触发「停止」败局。", 11, IronTheme.INK_SECONDARY, false, true))
+		else:
+			iv.add_child(IronTheme.make_label("尚未册封合法继承人！一旦遭遇暗杀危机确认身亡，将直接导致断嗣终局。", 11, IronTheme.RUST_BRIGHT, true, true))
+		info_box.add_child(iv)
+		heir_body.add_child(info_box)
+
+		heir_body.add_child(IronTheme.make_label("继承人名讳", 11, IronTheme.INK_SECONDARY))
+		var h_name := LineEdit.new()
+		h_name.max_length = 22
+		h_name.text = _heir_name_draft
+		h_name.placeholder_text = "输入继承人姓名"
+		h_name.text_changed.connect(func(t: String) -> void: _heir_name_draft = t)
+		heir_body.add_child(h_name)
+
+		heir_body.add_child(IronTheme.make_label("册封头衔", 11, IronTheme.INK_SECONDARY))
+		var h_title := LineEdit.new()
+		h_title.max_length = 18
+		h_title.text = _heir_title_draft
+		h_title.placeholder_text = "王储 / 领地继承人"
+		h_title.text_changed.connect(func(t: String) -> void: _heir_title_draft = t)
+		heir_body.add_child(h_title)
+
+		var btn_heir := Button.new()
+		btn_heir.text = "更易册封" if reg else "颁布册封"
+		IronTheme.style_button(btn_heir, "default" if reg else "primary", false)
+		btn_heir.pressed.connect(func() -> void:
+			var n := _heir_name_draft.strip_edges()
+			if n.is_empty():
+				return
+			var t := _heir_title_draft.strip_edges()
+			if t.is_empty():
+				t = "合法继承人"
+			action_requested.emit({ "type": "REGISTER_HEIR", "name": n, "title": t })
+		)
+		heir_body.add_child(btn_heir)
+		lower.add_child(heir_panel)
+
+
+func _build_roster_section(roster: Array) -> PanelContainer:
+	var sec := IronTheme.make_section("在任封臣与内庭名录", IronTheme.make_badge("在册 %d 人" % roster.size(), "bronze"))
+	var body: VBoxContainer = sec["body"]
+	if roster.is_empty():
+		body.add_child(IronTheme.make_label("当前尚无在任封臣。可在下方酒馆延揽奇才，或通过探索、月度事件结识隐世人物。", 11, IronTheme.INK_MUTED, false, true))
+		return sec["panel"]
+
+	var turn := int(_state.get("turn", 1))
+	for c_var in roster:
+		var c: Dictionary = c_var
+		var cid := str(c.get("id", ""))
+		var aff := CharacterInteractions.get_affinity(c)
+		var bond := CharacterInteractions.get_bond_info(aff)
+		var is_egg := CharacterInteractions.is_easter_egg(c)
+		var inj := int(c.get("injuredMonthsLeft", 0))
+		var cd_left := maxi(0, int(c.get("missionCooldownUntil", 0)) - turn)
+		var duty := CharacterInteractions.get_officer_assignment(cid, _state)
+
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", IronTheme.make_box(
+			IronTheme.BG_PARCHMENT if is_egg else IronTheme.BG_INSET,
+			IronTheme.BRONZE_BORDER if is_egg else IronTheme.BORDER_STRONG,
+			5, 1, 10, 8
+		))
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 5)
+		card.add_child(cv)
+
+		var top := HFlowContainer.new()
+		top.add_theme_constant_override("h_separation", 6)
+		top.add_theme_constant_override("v_separation", 4)
+		var name_lbl := IronTheme.make_label("%s · %s" % [str(c.get("name", "")), str(c.get("title", ""))], 13, IronTheme.BRONZE_BRIGHT if is_egg else IronTheme.INK_PRIMARY, true, true)
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(name_lbl)
+		top.add_child(IronTheme.make_badge(str(ROLE_LABELS.get(str(c.get("role", "")), "封臣")), "steel"))
+		if is_egg:
+			top.add_child(IronTheme.make_badge("隐世奇才", "arcane"))
+		top.add_child(IronTheme.make_badge("%s %d" % [str(bond["label"]), aff], str(bond["variant"])))
+		if inj > 0:
+			top.add_child(IronTheme.make_badge("负伤 %d 月" % inj, "rust"))
+		elif cd_left > 0:
+			top.add_child(IronTheme.make_badge("差事冷却 %d 月" % cd_left, "amber"))
+		var btn_talk := Button.new()
+		btn_talk.text = "召见互动"
+		IronTheme.style_button(btn_talk, "primary" if is_egg else "default", true)
+		btn_talk.pressed.connect(func() -> void: character_interact_requested.emit(cid))
+		top.add_child(btn_talk)
+		cv.add_child(top)
+
+		var meta_flow := HFlowContainer.new()
+		meta_flow.add_theme_constant_override("h_separation", 6)
+		meta_flow.add_theme_constant_override("v_separation", 3)
+		meta_flow.add_child(IronTheme.make_badge("职务：%s" % duty))
+		meta_flow.add_child(IronTheme.make_badge("统%d 政%d 交%d" % [int(c.get("command", 0)), int(c.get("stewardship", 0)), int(c.get("diplomacy", 0))]))
+		meta_flow.add_child(IronTheme.make_badge("俸 %d金/月" % int(c.get("upkeepGold", 0))))
+		cv.add_child(meta_flow)
+
+		var trait_txt := str(c.get("trait", ""))
+		if not trait_txt.is_empty():
+			cv.add_child(IronTheme.make_label(trait_txt, 11, IronTheme.INK_SECONDARY, false, true))
+
+		body.add_child(card)
+	return sec["panel"]
+
+
+func _build_scout_section(built_buildings: Dictionary, owned_land_hexes: Array, gold_stock: float, hex_by_id: Dictionary) -> PanelContainer:
+	var scouts: Array = _state.get("scouts", []) if _state.get("scouts", []) is Array else []
+	var sc_cap := TurnEngine.get_scout_cap(_state)
+	var has_tavern := built_buildings.has("tavern")
+	var sec := IronTheme.make_section("斥候编队（酒馆探图）", IronTheme.make_badge("斥候 %d / %d" % [scouts.size(), sc_cap], "steel"))
+	var body: VBoxContainer = sec["body"]
+
+	body.add_child(IronTheme.make_label("斥候无任何作战能力，亦不可占领领土；机动力 %d、视野 %d 格（维护 %d 金/月）。仅签订「斥候过境协议」后方可穿行他国领土，主力军团仍不可借道。" % [
+		GameConstants.SCOUT_BASE_MOBILITY, GameConstants.SCOUT_VISION_RADIUS, GameConstants.SCOUT_UPKEEP_GOLD
+	], 11, IronTheme.INK_SECONDARY, false, true))
+
+	for sc_var in scouts:
+		if not (sc_var is Dictionary):
+			continue
+		var sc: Dictionary = sc_var
+		var scid := str(sc.get("id", ""))
+		var schid := str(sc.get("hexId", ""))
+		var loc_name := str((hex_by_id.get(schid, {}) as Dictionary).get("name", schid))
+		var rest := int(sc.get("restMonthsLeft", 0))
+		var row := HFlowContainer.new()
+		row.add_theme_constant_override("h_separation", 6)
+		row.add_theme_constant_override("v_separation", 4)
+		var lbl := IronTheme.make_label("%s · 驻地 %s" % [str(sc.get("name", "")), loc_name], 12, IronTheme.INK_PRIMARY, true)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+		row.add_child(IronTheme.make_badge(("休整 %d 月" % rest) if rest > 0 else ("机动 %d/%d" % [int(sc.get("movesLeft", 0)), int(sc.get("mobility", 6))]), "rust" if rest > 0 else "steel"))
+		row.add_child(IronTheme.make_badge("视野 %d" % int(sc.get("visionRadius", 3))))
+		var b_loc := Button.new()
+		b_loc.text = "定位"
+		IronTheme.style_button(b_loc, "default", true)
+		b_loc.pressed.connect(func() -> void: locate_hex_requested.emit(schid))
+		row.add_child(b_loc)
+		var b_dis := Button.new()
+		b_dis.text = "遣散"
+		IronTheme.style_button(b_dis, "ghost", true)
+		b_dis.pressed.connect(func() -> void: action_requested.emit({"type": "DISBAND_SCOUT", "scoutId": scid}))
+		row.add_child(b_dis)
+		body.add_child(row)
+
+	var foot := HFlowContainer.new()
+	foot.add_theme_constant_override("h_separation", 8)
+	foot.add_theme_constant_override("v_separation", 4)
+	if not has_tavern:
+		foot.add_child(IronTheme.make_label("须先在领地建成「酒馆」方可招募斥候。", 11, IronTheme.AMBER, false, true))
+	var btn_rec := Button.new()
+	btn_rec.text = "招募斥候队 · %d金" % GameConstants.SCOUT_RECRUIT_GOLD
+	btn_rec.disabled = (not has_tavern) or scouts.size() >= sc_cap or owned_land_hexes.is_empty() or gold_stock < float(GameConstants.SCOUT_RECRUIT_GOLD)
+	IronTheme.style_button(btn_rec, "steel", true)
+	btn_rec.pressed.connect(func() -> void:
+		var start_hid := str((owned_land_hexes[0] as Dictionary).get("id", "")) if not owned_land_hexes.is_empty() else ""
+		action_requested.emit({"type": "CREATE_SCOUT", "hexId": start_hid})
 	)
-	bar.add_child(rally_opt)
-
-	var imp_chk := CheckBox.new()
-	imp_chk.text = "帝国级军团"
-	imp_chk.disabled = not empire_est
-	imp_chk.button_pressed = _create_imperial and empire_est
-	imp_chk.toggled.connect(func(p: bool) -> void: _create_imperial = p)
-	if empire_est:
-		bar.add_child(imp_chk)
-	else:
-		imp_chk.queue_free()
-
-	var btn_create := Button.new()
-	btn_create.text = "组建军团"
-	btn_create.disabled = player_legions.size() >= max_legions or _rally_hex_id.is_empty()
-	IronTheme.style_button(btn_create, "primary" if player_legions.is_empty() else "moss", false)
-	btn_create.pressed.connect(func() -> void:
-		if _rally_hex_id.is_empty():
-			return
-		var use_imp := _create_imperial and empire_est
-		var def_name := ("帝国第%d近卫军团" % (player_legions.size() + 1)) if use_imp else ("黑铁第%d军团" % (player_legions.size() + 1))
-		var final_name := _new_legion_name.strip_edges()
-		if final_name.is_empty():
-			final_name = def_name
-		_new_legion_name = ""
-		action_requested.emit({
-			"type": "CREATE_LEGION",
-			"name": final_name,
-			"hexId": _rally_hex_id,
-			"isImperial": use_imp,
-		})
-	)
-	bar.add_child(btn_create)
-	create_body.add_child(bar)
-	_content.add_child(create_sec["panel"])
-
-	# 5. 下部双栏：酒馆招募/在任封臣 + 合法继承人
-	var lower := HBoxContainer.new()
-	lower.add_theme_constant_override("separation", 10)
-	_content.add_child(lower)
-
-	# 左：酒馆人物招募 & 已效忠将领
-	var tav_sec := IronTheme.make_section("酒馆人物招募", IronTheme.make_badge("在任封臣 %d 人" % roster.size()))
-	var tav_panel: PanelContainer = tav_sec["panel"]
-	tav_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tav_panel.size_flags_stretch_ratio = 1.35
-	var tav_body: VBoxContainer = tav_sec["body"]
-	var gold_stock := float(resources.get("gold", 0.0))
-
-	if candidates.is_empty():
-		tav_body.add_child(IronTheme.make_label("本月酒馆暂无候任奇才，建有酒馆后下月将有新将领、总督与学者来投。", 11, IronTheme.INK_MUTED, false, true))
-	else:
-		for cand_var in candidates:
-			var cand: Dictionary = cand_var
-			var cid := str(cand.get("id", ""))
-			var hire_cost := int(cand.get("hireCostGold", 40))
-			var crow := PanelContainer.new()
-			crow.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
-			var cv := VBoxContainer.new()
-			cv.add_theme_constant_override("separation", 4)
-			crow.add_child(cv)
-
-			var ch := HBoxContainer.new()
-			var cl := IronTheme.make_label("%s · %s" % [str(cand.get("name", "")), str(cand.get("title", ""))], 12, IronTheme.INK_PRIMARY, true)
-			cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			ch.add_child(cl)
-			ch.add_child(IronTheme.make_badge(str(ROLE_LABELS.get(str(cand.get("role", "")), "")), "steel"))
-			var btn_hire := Button.new()
-			btn_hire.text = "招募 · %d金" % hire_cost
-			btn_hire.disabled = gold_stock < float(hire_cost)
-			IronTheme.style_button(btn_hire, "moss", true)
-			btn_hire.pressed.connect(func() -> void: action_requested.emit({ "type": "HIRE_CHARACTER", "characterId": cid }))
-			ch.add_child(btn_hire)
-			cv.add_child(ch)
-
-			var stats_flow := HFlowContainer.new()
-			stats_flow.add_theme_constant_override("h_separation", 4)
-			stats_flow.add_child(IronTheme.make_badge("统率 %d" % int(cand.get("command", 1)), "rust"))
-			stats_flow.add_child(IronTheme.make_badge("内政 %d" % int(cand.get("stewardship", 1)), "moss"))
-			stats_flow.add_child(IronTheme.make_badge("外交 %d" % int(cand.get("diplomacy", 1)), "bronze"))
-			stats_flow.add_child(IronTheme.make_badge("特质：%s" % str(cand.get("trait", ""))))
-			stats_flow.add_child(IronTheme.make_badge("俸 %d金/月" % int(cand.get("upkeepGold", 0))))
-			cv.add_child(stats_flow)
-			cv.add_child(IronTheme.make_label(str(cand.get("bio", "")), 11, IronTheme.INK_SECONDARY, false, true))
-			tav_body.add_child(crow)
-
-	if roster.size() > 0:
-		tav_body.add_child(HSeparator.new())
-		tav_body.add_child(IronTheme.make_label("已效忠领地的将领与官员", 12, IronTheme.BRONZE_BRIGHT, true))
-		for c_var in roster:
-			var c: Dictionary = c_var
-			var rrow := HBoxContainer.new()
-			rrow.add_theme_constant_override("separation", 5)
-			var nlbl := IronTheme.make_label("%s · %s（%s）" % [str(c.get("name", "")), str(c.get("title", "")), str(c.get("trait", ""))], 11, IronTheme.INK_BODY)
-			nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var bio := str(c.get("bio", ""))
-			if not bio.is_empty():
-				nlbl.mouse_filter = Control.MOUSE_FILTER_PASS
-				nlbl.tooltip_text = bio
-			rrow.add_child(nlbl)
-			rrow.add_child(IronTheme.make_badge("统%d 政%d 交%d" % [int(c.get("command", 0)), int(c.get("stewardship", 0)), int(c.get("diplomacy", 0))]))
-			var inj := int(c.get("injuredMonthsLeft", 0))
-			if inj > 0:
-				rrow.add_child(IronTheme.make_badge("伤%d月" % inj, "rust"))
-			tav_body.add_child(rrow)
-	lower.add_child(tav_panel)
-
-	# 右：血脉与合法继承人
-	var heir: Dictionary = _state.get("heir", {})
-	var reg := bool(heir.get("registered", false))
-	var heir_sec := IronTheme.make_section("血脉与合法继承人", IronTheme.make_badge("已册封" if reg else "未册封（高危）", "moss" if reg else "rust"))
-	var heir_panel: PanelContainer = heir_sec["panel"]
-	heir_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	heir_panel.size_flags_stretch_ratio = 1.0
-	var heir_body: VBoxContainer = heir_sec["body"]
-
-	var info_box := PanelContainer.new()
-	info_box.add_theme_stylebox_override("panel", IronTheme.make_box(
-		IronTheme.BG_INSET if reg else IronTheme.RUST_SUBTLE,
-		IronTheme.BORDER if reg else IronTheme.RUST_BORDER,
-		4,
-		1,
-		9,
-		7
-	))
-	var iv := VBoxContainer.new()
-	iv.add_theme_constant_override("separation", 3)
-	if reg:
-		iv.add_child(IronTheme.make_label("当前合法继承人：%s · %s" % [str(heir.get("name", "")), str(heir.get("title", ""))], 13, IronTheme.BRONZE_BRIGHT, true))
-		iv.add_child(IronTheme.make_label("若领主在暗杀或乱局中不幸身亡，合法继承人将接掌领地与军权，避免触发「停止」败局。", 11, IronTheme.INK_SECONDARY, false, true))
-	else:
-		iv.add_child(IronTheme.make_label("尚未册封合法继承人！一旦遭遇暗杀危机确认身亡，将直接导致断嗣终局。", 11, IronTheme.RUST_BRIGHT, true, true))
-	info_box.add_child(iv)
-	heir_body.add_child(info_box)
-
-	heir_body.add_child(IronTheme.make_label("继承人名讳", 11, IronTheme.INK_SECONDARY))
-	var h_name := LineEdit.new()
-	h_name.max_length = 22
-	h_name.text = _heir_name_draft
-	h_name.placeholder_text = "输入继承人姓名"
-	h_name.text_changed.connect(func(t: String) -> void: _heir_name_draft = t)
-	heir_body.add_child(h_name)
-
-	heir_body.add_child(IronTheme.make_label("册封头衔", 11, IronTheme.INK_SECONDARY))
-	var h_title := LineEdit.new()
-	h_title.max_length = 18
-	h_title.text = _heir_title_draft
-	h_title.placeholder_text = "王储 / 领地继承人"
-	h_title.text_changed.connect(func(t: String) -> void: _heir_title_draft = t)
-	heir_body.add_child(h_title)
-
-	var btn_heir := Button.new()
-	btn_heir.text = "更易册封" if reg else "颁布册封"
-	IronTheme.style_button(btn_heir, "default" if reg else "primary", false)
-	btn_heir.pressed.connect(func() -> void:
-		var n := _heir_name_draft.strip_edges()
-		if n.is_empty():
-			return
-		var t := _heir_title_draft.strip_edges()
-		if t.is_empty():
-			t = "合法继承人"
-		action_requested.emit({ "type": "REGISTER_HEIR", "name": n, "title": t })
-	)
-	heir_body.add_child(btn_heir)
-	lower.add_child(heir_panel)
+	foot.add_child(btn_rec)
+	body.add_child(foot)
+	return sec["panel"]
 
 
 func _make_legion_card(
@@ -383,42 +528,48 @@ func _make_legion_card(
 	vb.add_theme_constant_override("separation", 8)
 	card.add_child(vb)
 
-	# 顶部栏
-	var head := HBoxContainer.new()
+	# 顶部栏（窄屏可折成两行，徽章流式排布）
+	var head: BoxContainer = VBoxContainer.new() if _is_narrow else HBoxContainer.new()
 	head.add_theme_constant_override("separation", 6)
-	head.add_child(IronTheme.make_label(str(leg.get("name", "")), 14, IronTheme.BRONZE_BRIGHT if is_imp else IronTheme.INK_PRIMARY, true))
+
+	var badges_flow := HFlowContainer.new()
+	badges_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	badges_flow.add_theme_constant_override("h_separation", 6)
+	badges_flow.add_theme_constant_override("v_separation", 4)
+	badges_flow.add_child(IronTheme.make_label(str(leg.get("name", "")), 14, IronTheme.BRONZE_BRIGHT if is_imp else IronTheme.INK_PRIMARY, true))
 	if is_imp:
-		head.add_child(IronTheme.make_badge("帝国级军团", "bronze"))
+		badges_flow.add_child(IronTheme.make_badge("帝国级军团", "bronze"))
 	var leg_org := int(leg.get("organization", 100))
 	var leg_forced := bool(leg.get("forcedMarch", false))
 	var org_badge_var := "rust" if leg_forced or leg_org < 60 else ("amber" if leg_org < 90 else "moss")
-	head.add_child(IronTheme.make_badge("组织度 %d%%" % leg_org, org_badge_var))
+	badges_flow.add_child(IronTheme.make_badge("组织度 %d%%" % leg_org, org_badge_var))
 	if leg_forced:
-		head.add_child(IronTheme.make_badge("急行军中", "rust"))
+		badges_flow.add_child(IronTheme.make_badge("急行军中", "rust"))
 	var syn := MilitaryEngine.combined_arms_summary(leg.get("units", {}))
 	if int(syn.get("pct", 0)) > 0:
-		head.add_child(IronTheme.make_badge("协同 +%d%%（%d兵种）" % [int(syn.get("pct", 0)), int(syn.get("activeTypes", 0))], "moss"))
+		badges_flow.add_child(IronTheme.make_badge("协同 +%d%%（%d兵种）" % [int(syn.get("pct", 0)), int(syn.get("activeTypes", 0))], "moss"))
 	elif int(leg.get("size", 0)) > 0:
-		head.add_child(IronTheme.make_badge("单兵种"))
+		badges_flow.add_child(IronTheme.make_badge("单兵种"))
 	if MilitaryEngine.is_pure_air_legion(leg):
-		head.add_child(IronTheme.make_badge("纯空编队 · 越山跨海", "steel"))
+		badges_flow.add_child(IronTheme.make_badge("纯空编队 · 越山跨海", "steel"))
 	elif MilitaryEngine.has_air_units(leg):
-		head.add_child(IronTheme.make_badge("含空军 · 制空+10%", "steel"))
+		badges_flow.add_child(IronTheme.make_badge("含空军 · 制空+10%", "steel"))
+	head.add_child(badges_flow)
 
+	var head_actions := HFlowContainer.new()
+	head_actions.add_theme_constant_override("h_separation", 6)
+	head_actions.add_theme_constant_override("v_separation", 4)
 	var loc_name := str((hex_by_id.get(lhex_id, {}) as Dictionary).get("name", lhex_id))
 	var btn_loc := Button.new()
 	btn_loc.text = "驻地：%s" % loc_name
 	IronTheme.style_button(btn_loc, "default", true)
 	btn_loc.pressed.connect(func() -> void: locate_hex_requested.emit(lhex_id))
-	head.add_child(btn_loc)
-
-	var sp := Control.new()
-	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(sp)
+	head_actions.add_child(btn_loc)
 
 	# 将领委任下拉
 	var cmd_opt := OptionButton.new()
-	cmd_opt.custom_minimum_size = Vector2(180, 0)
+	cmd_opt.custom_minimum_size = Vector2(138, 0)
+	cmd_opt.clip_text = true
 	cmd_opt.add_item("无主将（默认校尉）", 0)
 	var cur_cmd := str(leg.get("commanderId", "")) if leg.get("commanderId", null) != null else ""
 	var sel_cmd_idx := 0
@@ -448,7 +599,7 @@ func _make_legion_card(
 			"characterId": chosen if not chosen.is_empty() else null,
 		})
 	)
-	head.add_child(cmd_opt)
+	head_actions.add_child(cmd_opt)
 
 	var btn_exp := Button.new()
 	btn_exp.text = "收起兵种 ▲" if expanded else "征募兵种 ▼"
@@ -457,13 +608,15 @@ func _make_legion_card(
 		_expanded_legions[lid] = not expanded
 		_rebuild()
 	)
-	head.add_child(btn_exp)
+	head_actions.add_child(btn_exp)
+	head.add_child(head_actions)
 	vb.add_child(head)
 
 	# 六维核心属性条
 	var stats_grid := GridContainer.new()
-	stats_grid.columns = 6
+	stats_grid.columns = 3 if _is_narrow else 6
 	stats_grid.add_theme_constant_override("h_separation", 6)
+	stats_grid.add_theme_constant_override("v_separation", 6)
 	var morale := int(round(float(leg.get("morale", 0))))
 	var up_m := int(round(float(leg.get("upkeepMagic", 0))))
 	var upkeep_str := "%d金 %d粮%s" % [int(round(float(leg.get("upkeepGold", 0)))), int(round(float(leg.get("upkeepFood", 0)))), (" %d魔" % up_m) if up_m > 0 else ""]
@@ -521,16 +674,21 @@ func _make_legion_card(
 			rh.add_theme_constant_override("separation", 6)
 			row.add_child(rh)
 			var nm := IronTheme.make_label(("⚠ " if not risks.is_empty() else "") + _unit_display_name(utype), 12, IronTheme.RUST_BRIGHT if not risks.is_empty() else IronTheme.INK_PRIMARY, true)
-			nm.custom_minimum_size = Vector2(96, 0)
+			nm.custom_minimum_size = Vector2(82, 0)
+			nm.clip_text = true
+			nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			rh.add_child(nm)
 			rh.add_child(IronTheme.make_badge(str(ulore.get("role", ""))))
 			if str(udef.get("domain", "")) == "air":
 				rh.add_child(IronTheme.make_badge("空军 · 免地形罚", "steel"))
 			var cl := IronTheme.make_label("现编 %d 人" % count, 11, IronTheme.BRONZE_BRIGHT if count > 0 else IronTheme.INK_MUTED)
-			cl.custom_minimum_size = Vector2(70, 0)
+			cl.custom_minimum_size = Vector2(58, 0)
 			rh.add_child(cl)
 			var cost_lbl := IronTheme.make_label("已停招（%s）" % ("阶段不足" if stage_locked else "缺少建筑") if is_locked else "10人 %s" % IronTheme.format_cost(rcost, 10.0), 10, IronTheme.INK_MUTED)
 			cost_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cost_lbl.clip_text = true
+			cost_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			cost_lbl.tooltip_text = cost_lbl.text
 			rh.add_child(cost_lbl)
 
 			var b10 := Button.new()

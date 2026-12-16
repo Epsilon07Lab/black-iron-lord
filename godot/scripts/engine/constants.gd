@@ -316,6 +316,61 @@ const COMPANY_FEE_PCT: int = 5
 
 const TAX_LEVEL_ORDER: Array = ["low", "normal", "high", "extortion"]
 
+const SCOUT_RECRUIT_GOLD: int = 30
+const SCOUT_UPKEEP_GOLD: int = 2
+const SCOUT_BASE_MOBILITY: int = 6
+const SCOUT_VISION_RADIUS: int = 3
+const SCOUT_CAPS_BY_STAGE: Dictionary = {
+	"manor_lord": 1,
+	"regional_lord": 2,
+	"duke": 2,
+	"king": 3,
+	"emperor": 3,
+}
+
+const ENVOY_CAPS_BY_STAGE: Dictionary = {
+	"manor_lord": 1,
+	"regional_lord": 2,
+	"duke": 3,
+	"king": 4,
+	"emperor": 5,
+}
+const ENVOY_ESTABLISH_GOLD: int = 20
+const ENVOY_TRANSIT_GOLD: int = 15
+const ENVOY_MAP_EXCHANGE_GOLD: int = 25
+const ENVOY_NAP_GOLD: int = 20
+const ENVOY_NAP_MONTHS: int = 12
+
+const RACE_DIPLOMACY_MATRIX: Dictionary = {
+	"human": {"human": 15, "elf": 5, "giant": 0, "undead": -15, "vampire": -10, "goblin": 10},
+	"elf": {"human": 5, "elf": 20, "giant": -20, "undead": -15, "vampire": -5, "goblin": 0},
+	"giant": {"human": -5, "elf": -20, "giant": 20, "undead": -10, "vampire": -5, "goblin": 5},
+	"undead": {"human": -20, "elf": -15, "giant": -10, "undead": 20, "vampire": 10, "goblin": 0},
+}
+
+const ENVOY_RACE_META: Dictionary = {
+	"human": {"name": "人类", "summary": "稳健务实：建交好感 +8，后续改善/条约额外 +4"},
+	"elf": {"name": "精灵", "summary": "古约雅礼：建交声望 +3、好感 +6；对精灵/外交型 +12，对巨人 -8"},
+	"giant": {"name": "巨人", "summary": "铁血直率：建交好感 +5；对巨人/扩张/狂热型 +12，对精灵 -8"},
+	"undead": {"name": "亡灵", "summary": "生死仪典：建交免礼金；对亡灵/血裔 +18，对圣格里恩/狂热型 -10"},
+	"goblin": {"name": "地精", "summary": "百舌门路：建交礼金减半（10金）；对地精/重商型 +15 并带回 25 金"},
+}
+
+const FACTION_PREFERRED_GIFTS: Dictionary = {
+	"byId": {
+		"kyria": {"resource": "gems", "amount": 2, "label": "宝石×2"},
+		"aurelia": {"resource": "gems", "amount": 2, "label": "宝石×2"},
+	},
+	"byRace": {
+		"human": {"resource": "weapons", "amount": 4, "label": "武器×4"},
+		"elf": {"resource": "herbs", "amount": 8, "label": "草药×8"},
+		"giant": {"resource": "food", "amount": 35, "label": "粮食×35"},
+		"undead": {"resource": "magicMaterials", "amount": 3, "label": "魔材×3"},
+		"vampire": {"resource": "gems", "amount": 2, "label": "宝石×2"},
+		"goblin": {"resource": "tools", "amount": 4, "label": "工具×4"},
+	},
+}
+
 const _BASE_TAX_LEVELS: Dictionary = {
 	"low": {"id":"low","name":"轻徭薄赋","taxMult":0.80,"orderDelta":3,"growthMult":1.10,"vassalLoyaltyDelta":0,"summary":"税收 -20%，治安 +3/月，人口增长 +10%"},
 	"normal": {"id":"normal","name":"常规税率","taxMult":1.00,"orderDelta":0,"growthMult":1.00,"vassalLoyaltyDelta":0,"summary":"标准赋税与民心平衡"},
@@ -374,6 +429,16 @@ static func default_stocks() -> Dictionary:
 
 static func default_tax_policy() -> Dictionary:
 	return {"level": "normal", "warTax": false}
+
+
+static func get_preferred_gift(faction: Dictionary) -> Dictionary:
+	var fid := str(faction.get("id", ""))
+	var by_id: Dictionary = FACTION_PREFERRED_GIFTS.get("byId", {})
+	if by_id.has(fid):
+		return (by_id[fid] as Dictionary).duplicate()
+	var race := str(faction.get("race", "human"))
+	var by_race: Dictionary = FACTION_PREFERRED_GIFTS.get("byRace", {})
+	return (by_race.get(race, by_race["human"]) as Dictionary).duplicate()
 
 static func roll(state: Dictionary) -> float:
 	state.rngState = (1664525 * int(state.rngState) + 1013904223) & 0xFFFFFFFF

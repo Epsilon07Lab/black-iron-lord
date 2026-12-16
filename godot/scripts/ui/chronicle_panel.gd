@@ -15,7 +15,8 @@ var _feed_list: VBoxContainer
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(308, 0)
+	custom_minimum_size = Vector2(0, 0)
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 

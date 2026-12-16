@@ -287,7 +287,7 @@ static func count_low_control(s: Dictionary) -> int:
 
 # ---------------- NPC 打分扩张 ----------------
 
-const _YIELD_VALUE := {"gold": 1.0, "food": 0.4, "wood": 0.5, "stone": 0.5, "metal": 1.2, "gems": 2.0, "magicMaterials": 2.5, "herbs": 0.6}
+const _YIELD_VALUE := {"gold": 1.0, "food": 0.4, "wood": 0.5, "stone": 0.5, "metal": 1.2, "ironOre": 1.2, "manaCrystal": 2.5, "gems": 2.0, "magicMaterials": 2.5, "herbs": 0.6}
 const _NODE_BONUS := {"city": 25.0, "port": 12.0, "fortress": 10.0, "ancient_ruin": 6.0}
 
 
@@ -299,7 +299,7 @@ static func score_expansion_hex(f: Dictionary, h: Dictionary, own_neighbors: int
 	for k in yields:
 		var w := float(_YIELD_VALUE.get(k, 0.5))
 		if pers == "mercantile" and k in ["gold", "gems"]: w *= 2.0
-		if pers == "zealot" and k == "magicMaterials": w *= 2.0
+		if pers == "zealot" and k in ["magicMaterials", "manaCrystal"]: w *= 2.0
 		val += w * float(yields[k])
 	val += float(_NODE_BONUS.get(node, 0.0))
 	if pers == "mercantile" and node == "port": val += 15.0

@@ -199,7 +199,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 	var race = config.get("race","human")
 	var manor = _name(config.get("manorName",""),"黑铁庄园")
 	var registered = config.get("registerHeir",false)
-	var s = {"version":3,"seed":initial_seed,"rngState":initial_seed,"turn":1,"year":1952,"month":3,
+	var s = {"version":4,"seed":initial_seed,"rngState":initial_seed,"turn":1,"year":1952,"month":3,
 		"season":"spring","race":race,"manorName":manor,"lordName":_name(config.get("lordName",""),"黑铁领主"),
 		"stage":"manor_lord","reputation":0,"influence":C.INFLUENCE_START,"empire":{"established":false,"establishedYear":null,
 			"establishedMonth":null,"empireName":"","hasPrivyCouncil":false,"imperialLegionCapBonus":0,
@@ -483,8 +483,8 @@ static func _move(s,l,id):
 	if h.nodeType=="ancient_ruin" and not h.get("ruinExplored"):
 		h.ruinExplored = true
 		s.resources.relics += 1
-		s.resources.magicMaterials += 6
-		report += "，发现古代遗物与魔法材料"
+		s.resources.manaCrystal += 6
+		report += "，发现古代遗物与魔晶原石"
 	return report
 
 static func _march_legions(s: Dictionary, a: Dictionary) -> Variant:
@@ -624,8 +624,8 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 		if h.nodeType == "ancient_ruin" and not h.get("ruinExplored"):
 			h.ruinExplored = true
 			s.resources.relics += 1
-			s.resources.magicMaterials += 6
-			report += "，发现古代遗物与魔法材料"
+			s.resources.manaCrystal += 6
+			report += "，发现古代遗物与魔晶原石"
 	return report
 
 static func _step_auto_marches(s: Dictionary) -> void:
@@ -1808,7 +1808,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	if parser.parse(raw_json)!=OK or not parser.data is Dictionary: return {}
 	var parsed = parser.data
 	var state = parsed.get("state",parsed)
-	if not state is Dictionary or (state.get("version") != 2 and state.get("version") != 3): return {}
+	if not state is Dictionary or not (state.get("version") in [2, 3, 4, 2.0, 3.0, 4.0]): return {}
 	var saved_at = parsed.get("savedAt",0) if parsed.has("state") else 0
 	if not _count(saved_at): return {}
 	var s = _normalize(state)
@@ -1819,7 +1819,16 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	s["magicPurchasedThisMonth"] = int(s.magicPurchasedThisMonth) if _count(s.get("magicPurchasedThisMonth")) else 0
 	s["influence"] = int(s.influence) if _count(s.get("influence")) else C.INFLUENCE_START
 	# v2 → v3：战争改为战争目标制，旧档的交战状态在校验后补建为「索要赔款」战争
-	s["version"] = 3
+	s["version"] = 4
+	# v3 → v4：产业链拆分新增「铁矿石」「魔晶原石」，旧档库存与账本补 0
+	if s.get("resources") is Dictionary:
+		for rk in ["ironOre", "manaCrystal"]:
+			if not s.resources.has(rk): s.resources[rk] = 0
+	if s.get("previewLedger") is Dictionary:
+		for part in ["consumption", "income", "net"]:
+			if s.previewLedger.get(part) is Dictionary:
+				for rk in C.RESOURCE_KEYS:
+					if not s.previewLedger[part].has(rk): s.previewLedger[part][rk] = 0
 	if not (s.get("wars") is Array): s["wars"] = []
 	if not (s.get("claims") is Array): s["claims"] = []
 	if s.get("factions") is Array:

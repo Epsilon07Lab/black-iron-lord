@@ -45,13 +45,13 @@ static func _produce(s,income,output,factor,tax,collect):
 		match k:
 			"gold","gems": mult *= tax*season.tradeMult*race.trade*(1.25 if decree == "mercantile_charter" else 1.0)
 			"food": mult *= season.foodMult*(1.2 if decree == "pax_cultivation" else 1.0)
-			"magicMaterials":
+			"magicMaterials", "manaCrystal":
 				if decree == "arcane_inquisition": mult *= 1.2
 			"weapons":
 				if decree == "iron_mobilization": mult *= 1.25
 		if collect:
 			if k in ["wood","herbs"]: mult *= race.forest * (1.25 if sue_active else 1.0)
-			if k in ["stone","metal"]: mult *= race.mining
+			if k in ["stone","metal","ironOre","manaCrystal"]: mult *= race.mining
 			if k != "gold": mult *= 1+minf(0.25,s.resources.tools*0.01)
 		income[k] += output[k]*mult
 
@@ -127,14 +127,27 @@ static func calculate_district_bonuses(s):
 	# Reserve raw materials batch by batch, using this month's harvest first.
 	var available = add_resources(s.resources.duplicate(),income)
 	for k in available: available[k] = roundi(available[k])
+	# 二产加工（工业类）：每级占用工人，并消耗工具维护（工坊自身除外）；市场等商业建筑不受此限
+	var workers_left := int(s.population.get("civilians", 0))
 	for batch in factories:
 		var info = batch.info
+		var is_industry: bool = info.category == "industry"
+		var needs: Dictionary = (info.consumes as Dictionary).duplicate()
+		if is_industry and info.type != "workshop":
+			needs["tools"] = int(needs.get("tools", 0)) + C.INDUSTRY_TOOL_UPKEEP
 		for i in batch.level:
+			if is_industry and workers_left < C.INDUSTRY_WORKERS_PER_LEVEL:
+				alerts.append(info.name+"人手不足（每级需 %d 名领民），部分或全部停工" % C.INDUSTRY_WORKERS_PER_LEVEL)
+				break
 			if not has_resources(available,info.consumes):
 				alerts.append(info.name+"原料不足，部分或全部停工")
 				break
-			spend_resources(available,info.consumes)
-			add_resources(costs,info.consumes)
+			if not has_resources(available,needs):
+				alerts.append(info.name+"缺少工具维护，部分或全部停工")
+				break
+			if is_industry: workers_left -= C.INDUSTRY_WORKERS_PER_LEVEL
+			spend_resources(available,needs)
+			add_resources(costs,needs)
 			var factory_factor = 1.2 if yusang_active and info.category == "industry" else 1.0
 			var g_before_ind := float(income.gold)
 			_produce(s,income,info.produces,factory_factor,batch.tax,false)

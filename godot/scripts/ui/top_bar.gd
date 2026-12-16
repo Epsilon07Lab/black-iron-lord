@@ -13,7 +13,7 @@ signal tutorial_requested()
 signal toggle_right_rail_requested()
 
 const PRIMARY_RESOURCES: Array[String] = ["gold", "food", "wood", "stone", "metal"]
-const SECONDARY_RESOURCES: Array[String] = ["gems", "magicMaterials", "herbs", "tools", "weapons", "relics"]
+const SECONDARY_RESOURCES: Array[String] = ["ironOre", "manaCrystal", "gems", "magicMaterials", "herbs", "tools", "weapons", "relics"]
 
 var _show_secondary: bool = true
 var _compact_mode: bool = false

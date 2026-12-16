@@ -9,7 +9,7 @@ signal action_requested(action: Dictionary)
 signal jump_to_territory()
 
 const TRADABLE_RESOURCES: Array[String] = [
-	"food", "wood", "stone", "metal", "gems", "magicMaterials", "herbs", "tools", "weapons",
+	"food", "wood", "stone", "ironOre", "metal", "gems", "manaCrystal", "magicMaterials", "herbs", "tools", "weapons",
 ]
 
 const TOXIC_SLOGANS: Array[String] = [
@@ -709,7 +709,7 @@ func _build_market_section(gold: int) -> PanelContainer:
 	var body: VBoxContainer = sec["body"]
 	var resources: Dictionary = _state.get("resources", {})
 	var market_map: Dictionary = _state.get("market", {}) if _state.get("market", {}) is Dictionary else {}
-	body.add_child(IronTheme.make_label("分级开市：粮木石草须有市场；金属·工具·武器须交易所 1 级，宝石 2 级，魔材 3 级。购入魔材另需法师塔或炼金室，每级每月限购 %d。" % GameConstants.MAGIC_BUY_QUOTA_PER_LEVEL, 10, IronTheme.INK_MUTED, false, true))
+	body.add_child(IronTheme.make_label("分级开市：粮木石草与铁矿石须有市场；金属·工具·武器须交易所 1 级，宝石与魔晶原石 2 级，魔材 3 级。购入魔材另需法师塔或炼金室，每级每月限购 %d。" % GameConstants.MAGIC_BUY_QUOTA_PER_LEVEL, 10, IronTheme.INK_MUTED, false, true))
 
 	var grid := GridContainer.new()
 	grid.columns = 7

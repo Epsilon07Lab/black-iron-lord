@@ -794,6 +794,8 @@ static func _resource_short(key: String) -> String:
 		"wood": return "木"
 		"stone": return "石"
 		"metal": return "金属"
+		"ironOre": return "铁矿石"
+		"manaCrystal": return "魔晶原石"
 		"gems": return "宝石"
 		"magicMaterials": return "魔材"
 		"herbs": return "草药"

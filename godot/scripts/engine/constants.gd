@@ -6,8 +6,10 @@ const RESOURCE_KEYS: Array = [
 	"food",
 	"wood",
 	"stone",
+	"ironOre",
 	"metal",
 	"gems",
+	"manaCrystal",
 	"magicMaterials",
 	"herbs",
 	"tools",
@@ -52,8 +54,10 @@ const EMPTY_RESOURCES: Dictionary = {
 	"food": 0,
 	"wood": 0,
 	"stone": 0,
+	"ironOre": 0,
 	"metal": 0,
 	"gems": 0,
+	"manaCrystal": 0,
 	"magicMaterials": 0,
 	"herbs": 0,
 	"tools": 0,
@@ -66,8 +70,10 @@ const _BASE_STARTING_RESOURCES: Dictionary = {
 	"food": 180,
 	"wood": 100,
 	"stone": 80,
+	"ironOre": 12,
 	"metal": 32,
 	"gems": 6,
+	"manaCrystal": 4,
 	"magicMaterials": 8,
 	"herbs": 20,
 	"tools": 4,
@@ -80,8 +86,10 @@ const _BASE_RESOURCE_MARKET_PRICES: Dictionary = {
 	"food": 2,
 	"wood": 3,
 	"stone": 3,
+	"ironOre": 2,
 	"metal": 5,
 	"gems": 12,
+	"manaCrystal": 5,
 	"magicMaterials": 10,
 	"herbs": 4,
 	"tools": 9,
@@ -93,8 +101,10 @@ const TRADABLE_RESOURCES: Array = [
 	"food",
 	"wood",
 	"stone",
+	"ironOre",
 	"metal",
 	"gems",
+	"manaCrystal",
 	"magicMaterials",
 	"herbs",
 	"tools",
@@ -103,12 +113,14 @@ const TRADABLE_RESOURCES: Array = [
 
 const MARKET_MIN_INDEX: int = 40
 const MARKET_MAX_INDEX: int = 200
-# 物资商栈分级开放：0 = 须有「市场」，1~3 = 须「黑铁交易所」达到对应等级
+# 物资商栈分级开放：0 = 须有「市场」，1~3 = 须「黑铁交易所」达到对应等级（一产原料先开放，二产成品逐级开放）
 const MARKET_ACCESS_TIERS: Dictionary = {
 	"food": 0,
 	"wood": 0,
 	"stone": 0,
 	"herbs": 0,
+	"ironOre": 0,
+	"manaCrystal": 2,
 	"metal": 1,
 	"tools": 1,
 	"weapons": 1,
@@ -124,6 +136,8 @@ const MARKET_IMPACT_PER_10: Dictionary = {
 	"wood": 4,
 	"stone": 4,
 	"herbs": 5,
+	"ironOre": 4,
+	"manaCrystal": 8,
 	"metal": 6,
 	"tools": 7,
 	"weapons": 7,
@@ -189,10 +203,12 @@ const _BASE_BUILDING_DEFS: Dictionary = {
 	"farm": {"type":"farm","category":"economy","name":"农场","cost":{"gold":20,"wood":10,"stone":4},"produces":{"food":40},"shortEffect":"受季节影响产粮","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"lumber_camp": {"type":"lumber_camp","category":"economy","name":"伐木场","cost":{"gold":20,"wood":6},"produces":{"wood":18,"herbs":2},"shortEffect":"采木与草药","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"quarry": {"type":"quarry","category":"economy","name":"采石场","cost":{"gold":24,"wood":12},"produces":{"stone":16},"shortEffect":"开采石料","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
-	"iron_mine": {"type":"iron_mine","category":"economy","name":"矿场","cost":{"gold":35,"wood":14,"stone":10},"produces":{"metal":10,"stone":3},"shortEffect":"冶炼金属","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"iron_mine": {"type":"iron_mine","category":"economy","name":"矿场","cost":{"gold":35,"wood":14,"stone":10},"produces":{"ironOre":10,"stone":3},"shortEffect":"开采铁矿石","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
+	"smelter": {"type":"smelter","category":"industry","name":"冶炼厂","cost":{"gold":38,"wood":10,"stone":18},"produces":{"metal":5},"shortEffect":"铁矿石与木炭冶炼金属","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":3,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"ironOre":10,"wood":5}},
 	"forge": {"type":"forge","category":"industry","name":"锻造厂","cost":{"gold":40,"wood":12,"stone":16,"metal":6},"produces":{"weapons":6},"shortEffect":"金属锻造武器","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"metal":5}},
 	"workshop": {"type":"workshop","category":"industry","name":"工坊","cost":{"gold":32,"wood":14,"stone":6,"metal":4},"produces":{"tools":5},"shortEffect":"木材与金属制工具","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"wood":5,"metal":3}},
 	"alchemy_lab": {"type":"alchemy_lab","category":"industry","name":"炼金室","cost":{"gold":50,"wood":10,"stone":10,"magicMaterials":4,"herbs":6},"produces":{"gold":28},"shortEffect":"炼药获金，恢复士气、增强魔能","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"herbs":4,"magicMaterials":2}},
+	"mana_refinery": {"type":"mana_refinery","category":"industry","name":"魔能精炼坊","cost":{"gold":60,"wood":10,"stone":16,"manaCrystal":6},"produces":{"magicMaterials":3},"shortEffect":"魔晶原石与草药精炼魔材","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredBuilding":"alchemy_lab","consumes":{"manaCrystal":6,"herbs":3}},
 	"housing": {"type":"housing","category":"civic","name":"民居","cost":{"gold":16,"wood":10,"stone":6},"produces":{},"shortEffect":"每月增员5/9/14，扩容40/75/120","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":1,"popCapBonus":40,"popGrowthPerMonth":5,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"tavern": {"type":"tavern","category":"civic","name":"酒馆","cost":{"gold":28,"wood":14,"stone":6},"produces":{"gold":10},"shortEffect":"延揽人才","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"出售宝石商品","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
@@ -215,11 +231,11 @@ const _BASE_NODE_YIELDS: Dictionary = {
 	"village": {"name":"村庄","yields":{"food":24,"gold":6},"baseGarrison":12,"canExpandDistrict":true},
 	"farmland": {"name":"良田","yields":{"food":48},"baseGarrison":0,"canExpandDistrict":true},
 	"forest_grove": {"name":"密林","yields":{"wood":24,"herbs":6},"baseGarrison":0,"canExpandDistrict":true},
-	"iron_mine": {"name":"铁矿场","yields":{"metal":16,"stone":6},"baseGarrison":25,"canExpandDistrict":true},
+	"iron_mine": {"name":"铁矿场","yields":{"ironOre":16,"stone":6},"baseGarrison":25,"canExpandDistrict":true},
 	"stone_quarry": {"name":"采石场","yields":{"stone":24},"baseGarrison":0,"canExpandDistrict":true},
 	"gold_mine": {"name":"金矿场","yields":{"gold":42},"baseGarrison":40,"canExpandDistrict":true},
-	"silver_mine": {"name":"银矿场","yields":{"gold":18,"metal":5},"baseGarrison":18,"canExpandDistrict":true},
-	"mana_crystal": {"name":"魔晶矿","yields":{"magicMaterials":10},"baseGarrison":32,"canExpandDistrict":true},
+	"silver_mine": {"name":"银矿场","yields":{"gold":18,"ironOre":5},"baseGarrison":18,"canExpandDistrict":true},
+	"mana_crystal": {"name":"魔晶矿","yields":{"manaCrystal":10},"baseGarrison":32,"canExpandDistrict":true},
 	"spice_estate": {"name":"香料庄园","yields":{"gems":5,"gold":10},"baseGarrison":15,"canExpandDistrict":true},
 	"ancient_ruin": {"name":"古代遗迹","yields":{},"baseGarrison":30,"canExpandDistrict":true},
 	"fortress": {"name":"军事要塞","yields":{},"baseGarrison":110,"canExpandDistrict":true},
@@ -316,6 +332,10 @@ const NPC_CAPACITY_BY_TIER: Dictionary = {"tribe": 10, "lord": 10, "duchy": 14, 
 const NPC_INFLUENCE_INCOME: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
 const NPC_INFLUENCE_CAP: int = 60
 
+# 产业链：加工建筑（含 consumes）每级占用工人，并按月消耗工具作维护（工坊自身除外）
+const INDUSTRY_WORKERS_PER_LEVEL: int = 10
+const INDUSTRY_TOOL_UPKEEP: int = 1
+
 # 战争目标：先花影响力制造宣称，再经外交博弈（双方调兵）开战；占领累积战争分数，和谈时兑现
 const WAR_TIER_RANK: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
 const CLAIM_CONQUEST_BASE: int = 10
@@ -409,8 +429,8 @@ const COMPANY_SECTORS: Dictionary = {
 	"arms": {"id":"arms","name":"军工","stockId":"iron_arms","buildings":["barracks","forge","archery_range","city_wall"]},
 	"grain": {"id":"grain","name":"农粮","stockId":"grain_guild","buildings":["farm"]},
 	"trade": {"id":"trade","name":"商贸","stockId":"maritime_trade","buildings":["market","tavern","stock_exchange","trade_port"]},
-	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","arcane_spire","griffin_aerie"]},
-	"mining": {"id":"mining","name":"矿建","stockId":"iron_mining","buildings":["iron_mine","quarry","lumber_camp","workshop"]}
+	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","mana_refinery","arcane_spire","griffin_aerie"]},
+	"mining": {"id":"mining","name":"矿建","stockId":"iron_mining","buildings":["iron_mine","smelter","quarry","lumber_camp","workshop"]}
 }
 
 const COMPANY_FOUND_COST: int = 150

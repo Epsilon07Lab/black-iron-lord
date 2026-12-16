@@ -50,9 +50,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (war goals baseline: claims, diplomatic plays, occupation, vassals and rebellions).
+	# SHA-256 of sorted compact JSON accumulated monthly (industry chain baseline: raw ore, smelting, mana refining, worker and tool upkeep).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "ed9fba29380094b13423e940bc12cdac7bc8658a65d4bd9d1d4c48b5ae6df393"
+	var expected = "fb6b4f575a74f7c53b72f06062a3da9c82ecd03982561082c48c44ffe132a237"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -99,7 +99,7 @@ func _calendar():
 		games[race] = _game(race)
 		_check(games[race].population.civilians==(40 if race=="giant" else 120),race)
 	var s = games.human
-	_check(s.version==3 and s.wars.is_empty() and s.claims.is_empty() and s.turn==1 and s.year==1952 and s.month==3 and s.stage=="manor_lord" and not s.has("ap"),"start")
+	_check(s.version==4 and s.resources.ironOre==C.STARTING_RESOURCES.ironOre and s.wars.is_empty() and s.claims.is_empty() and s.turn==1 and s.year==1952 and s.month==3 and s.stage=="manor_lord" and not s.has("ap"),"start")
 	_check(s.districts.size()==2 and s.districts[0].buildings.map(func(b): return b.type)==["manor_hall","housing"],"manor")
 	_check(s.districts[1].buildings[0].type=="farm" and s.previewLedger.populationGrowth==7,"village")
 	_check(s.population.military==40 and s.legions[0].units.archer==10 and s.legions[0].units.light_infantry==30,"guard")
@@ -162,12 +162,41 @@ func _economy():
 	_check(costs.wood==5 and costs.metal==8 and costs.magicMaterials==2 and costs.herbs==4 and costs.gems==2,"inputs")
 	s.pendingEvent = null
 	s = _month(s)
-	_check(s.resources.tools==9 and s.legions[0].morale==84,"alchemy")
-	s.resources.tools = 0
+	# 工坊 +5，锻造厂与炼金室各耗 1 工具维护
+	_check(s.resources.tools==4+5-2*C.INDUSTRY_TOOL_UPKEEP and s.legions[0].morale==84,"alchemy")
+	s.resources.tools = 2
 	s.resources.metal = 5
 	var scarce = E.compute_preview_ledger(s)
 	_check(scarce.income.food<s.previewLedger.income.food and scarce.income.weapons==6 and scarce.income.tools==0,"scarcity")
 	_check(scarce.consumption.metal==5 and "工坊" in str(scarce.alerts),"batch")
+	# 产业链：冶炼厂以铁矿石与木材炼金属并耗工具维护，缺矿、缺工具、缺人手均停工
+	s = _game()
+	_active(s,"smelter")
+	var chain = E.compute_preview_ledger(s)
+	_check(chain.consumption.ironOre==10 and chain.consumption.tools==C.INDUSTRY_TOOL_UPKEEP and chain.income.metal==5,"smelter")
+	var no_ore = s.duplicate(true)
+	no_ore.resources.ironOre = 0
+	chain = E.compute_preview_ledger(no_ore)
+	_check(chain.income.metal==0 and "冶炼厂原料不足" in str(chain.alerts),"smelter needs ore")
+	var no_tools = s.duplicate(true)
+	no_tools.resources.tools = 0
+	chain = E.compute_preview_ledger(no_tools)
+	_check(chain.income.metal==0 and "缺少工具" in str(chain.alerts),"smelter needs tools")
+	var no_hands = s.duplicate(true)
+	no_hands.population.civilians = C.INDUSTRY_WORKERS_PER_LEVEL-1
+	chain = E.compute_preview_ledger(no_hands)
+	_check(chain.income.metal==0 and "人手不足" in str(chain.alerts),"smelter needs workers")
+	# 魔能精炼坊须炼金室投产，以魔晶原石与草药精炼魔材
+	_fail(_game(),{"type":"BUILD_BUILDING","districtId":"manor","buildingType":"mana_refinery"})
+	s = _game()
+	_active(s,"alchemy_lab")
+	s.resources.manaCrystal = 12
+	s = _build(s,"mana_refinery")
+	s.districts[0].buildings[-1].activeLevel = 1
+	chain = E.compute_preview_ledger(s)
+	_check(chain.consumption.manaCrystal==6 and chain.income.magicMaterials==3,"mana refinery")
+	_active(s,"market")
+	_check(E.get_market_trade_access(s,"ironOre","buy").ok and not E.get_market_trade_access(s,"manaCrystal","buy").ok,"raw ore market tier")
 	var buy = {"type":"MARKET_TRADE","resource":"metal","mode":"buy","amount":3}
 	_fail(_game(),buy)
 	s = _game()
@@ -352,7 +381,7 @@ func _world():
 	_check(mine_h.ownerId == "player" and mine_h.get("outpost") == null and int(mine_h.control) == C.CONTROL_START_OUTPOST + C.CONTROL_RISE_PER_MONTH,"outpost completes with low control")
 	_fail(s,expand)
 	mine_h.control = 100
-	_check(E.compute_preview_ledger(s).income.metal>=16,"mine")
+	_check(E.compute_preview_ledger(s).income.ironOre>=16 and E.compute_preview_ledger(s).income.metal==0,"mine yields raw ore")
 	s = _run(s,expand)
 	_fail(s,expand)
 	s = _month(s)
@@ -551,7 +580,8 @@ func _governance():
 	var iron = _decree(s,"iron_mobilization")
 	_check(iron.previewLedger.income.weapons>base.weapons and iron.legions[0].attack>s.legions[0].attack,"iron")
 	_check(_decree(s,"mercantile_charter").previewLedger.income.gold>base.gold,"charter")
-	_check(_decree(s,"arcane_inquisition").previewLedger.income.magicMaterials>base.magicMaterials,"arcane")
+	var arc = _decree(s,"arcane_inquisition").previewLedger.income
+	_check(arc.magicMaterials+arc.manaCrystal>base.magicMaterials+base.manaCrystal,"arcane")
 	s.legions[0].isImperial = true
 	s.legions[0].units.light_infantry = 180
 	s.factions[1].discovered = true
@@ -1315,7 +1345,13 @@ func _war_goals():
 	raw.erase("wars")
 	raw.erase("claims")
 	var migrated = T.deserialize_game_state(JSON.stringify(raw))
-	_check(migrated.version == 3 and W.player_war_with(migrated,"green").goal.kind == "reparations","v2 war migrates")
+	_check(migrated.version == 4 and W.player_war_with(migrated,"green").goal.kind == "reparations","v2 war migrates")
+	raw = JSON.parse_string(T.serialize_game_state(_game()))
+	raw.version = 3
+	raw.resources.erase("ironOre")
+	raw.resources.erase("manaCrystal")
+	migrated = T.deserialize_game_state(JSON.stringify(raw))
+	_check(migrated.version == 4 and migrated.resources.ironOre == 0 and migrated.resources.manaCrystal == 0,"v3 industry migrates")
 	return true
 
 func _maritime_and_empires():

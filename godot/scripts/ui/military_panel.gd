@@ -544,6 +544,16 @@ func _make_legion_card(
 	var leg_forced := bool(leg.get("forcedMarch", false))
 	var org_badge_var := "rust" if leg_forced or leg_org < 60 else ("amber" if leg_org < 90 else "moss")
 	badges_flow.add_child(IronTheme.make_badge("组织度 %d%%" % leg_org, org_badge_var))
+	var sup := MilitaryEngine.get_supply_zone(leg, _state)
+	var sup_zone := str(sup.get("zone", "frontier"))
+	var sup_mult := float(sup.get("mult", 1.0))
+	var sup_lbl := str(sup.get("label", "前沿补给"))
+	if sup_zone == "domestic":
+		badges_flow.add_child(IronTheme.make_badge("%s -%d%%" % [sup_lbl, roundi((1.0 - sup_mult) * 100.0)], "moss"))
+	elif sup_zone == "foreign":
+		badges_flow.add_child(IronTheme.make_badge("%s +%d%%" % [sup_lbl, roundi((sup_mult - 1.0) * 100.0)], "rust"))
+	else:
+		badges_flow.add_child(IronTheme.make_badge(sup_lbl, "steel"))
 	if leg_forced:
 		badges_flow.add_child(IronTheme.make_badge("急行军中", "rust"))
 	var syn := MilitaryEngine.combined_arms_summary(leg.get("units", {}))
@@ -629,7 +639,9 @@ func _make_legion_card(
 	stats_grid.add_child(_make_stat_cell("人数 / 编制", size_str, IronTheme.AMBER if cur_size >= leg_cap else IronTheme.INK_PRIMARY))
 	stats_grid.add_child(_make_stat_cell("攻击", "%d" % int(leg.get("attack", 0))))
 	stats_grid.add_child(_make_stat_cell("防御", "%d" % int(leg.get("defense", 0))))
-	stats_grid.add_child(_make_stat_cell("机动(余/上限)", "%d / %d" % [int(leg.get("movesLeft", 0)), int(leg.get("mobility", 0))]))
+	var extra_mv := maxi(0, int(leg.get("domesticMovesLeft", 0))) + maxi(0, int(leg.get("roadMovesLeft", 0)))
+	var mob_str := "%d / %d (+%d内线)" % [int(leg.get("movesLeft", 0)), int(leg.get("mobility", 0)), extra_mv] if extra_mv > 0 else "%d / %d" % [int(leg.get("movesLeft", 0)), int(leg.get("mobility", 0))]
+	stats_grid.add_child(_make_stat_cell("机动(余/上限)", mob_str))
 	stats_grid.add_child(_make_stat_cell("士气", "%d%%" % morale, IronTheme.RUST_BRIGHT if morale < 45 else IronTheme.MOSS_BRIGHT))
 	stats_grid.add_child(_make_stat_cell("月维护", upkeep_str))
 	vb.add_child(stats_grid)

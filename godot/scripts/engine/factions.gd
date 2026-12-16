@@ -13,8 +13,10 @@ static func create_initial_factions(faction_capitals: Dictionary, player_race: S
 	var tier_treasury := {"empire": 320, "kingdom": 200, "duchy": 150, "lord": 120, "tribe": 120}
 	var pers_base := {"mercantile": 15, "diplomatic": 5, "defensive": 0, "expansionist": -5, "zealot": -10}
 	var race_row: Dictionary = C.RACE_DIPLOMACY_MATRIX.get(player_race, C.RACE_DIPLOMACY_MATRIX["human"])
-	for seat in C.SEATS:
+	for seat in C.SEATS + C.EXTRA_SEATS:
 		var fid := str(seat[0])
+		if not faction_capitals.has(fid):
+			continue
 		var f_race := str(seat[4])
 		var tier := str(seat[5])
 		var pers := str(seat[7])
@@ -28,7 +30,7 @@ static func create_initial_factions(faction_capitals: Dictionary, player_race: S
 			"alive":true,"opinion":clampi(init_op, -100, 100),
 			"atWarWithPlayer":false,"hasTradePact":false,"hasAlliance":false,"isVassalOfPlayer":false,
 			"discovered":false,"contacted":false,"hasScoutTransit":false,"nonAggressionMonths":0,
-			"vassalLoyalty":0,"tributeGold":0,"treasury":int(tier_treasury.get(tier, 120)),"powerRating":50,"lastMoveNote":"整备守军"}
+			"vassalLoyalty":0,"tributeGold":0,"vassalContract":C.default_vassal_contract(),"treasury":int(tier_treasury.get(tier, 120)),"powerRating":50,"lastMoveNote":"整备守军"}
 		update_relation(f)
 		factions.append(f)
 	return factions

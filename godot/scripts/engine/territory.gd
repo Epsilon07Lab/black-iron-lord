@@ -190,6 +190,27 @@ static func step_outposts_month(s: Dictionary) -> Array:
 	return notes
 
 
+static func check_road(s: Dictionary, hex_id: String, index: Dictionary = {}) -> Dictionary:
+	var idx := index if not index.is_empty() else hex_index(s)
+	var h: Variant = idx.get(hex_id, null)
+	var cost: Dictionary = C.ROAD_BUILD_COST
+	var fail := func(reason: String) -> Dictionary: return {"ok": false, "reason": reason, "cost": cost}
+	if not (h is Dictionary):
+		return fail.call("地块不存在")
+	var hd: Dictionary = h
+	if str(hd.get("terrain", "")) == "ocean":
+		return fail.call("海域无法修筑官道")
+	if _owner_of(hd) != "player" or hd.get("occupierId", null) != null:
+		return fail.call("须在己方实控领土修筑官道")
+	if bool(hd.get("hasRoad", false)):
+		return fail.call("该地已通官道")
+	var res: Dictionary = s.get("resources", {})
+	for k in cost.keys():
+		if int(res.get(k, 0)) < int(cost[k]):
+			return fail.call("资源不足（需 %d 金、%d 石、%d 木）" % [int(cost.gold), int(cost.stone), int(cost.wood)])
+	return {"ok": true, "reason": "", "cost": cost}
+
+
 # ---------------- 控制力 ----------------
 
 static func control_of(h: Dictionary) -> int:
@@ -253,9 +274,10 @@ static func control_targets(s: Dictionary, index: Dictionary = {}) -> Dictionary
 		for src in gov_sources:
 			if H.hex_distance(h, src.hex) <= C.CONTROL_GOVERNOR_RADIUS:
 				gov = maxi(gov, int(src.bonus))
+		var road_b := C.ROAD_CONTROL_BONUS if bool(h.get("hasRoad", false)) else 0
 		out[str(h.id)] = {
-			"target": clampi(base + gar + gov - overcap, 0, 100),
-			"base": base, "garrison": gar, "governor": gov, "overCapacity": -overcap,
+			"target": clampi(base + gar + gov + road_b - overcap, 0, 100),
+			"base": base, "garrison": gar, "governor": gov, "road": road_b, "overCapacity": -overcap,
 		}
 	return out
 

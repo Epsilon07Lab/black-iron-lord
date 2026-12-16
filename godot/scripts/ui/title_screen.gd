@@ -16,6 +16,9 @@ signal open_ai_settings_requested()
 const RACE_ORDER: Array[String] = ["human", "elf", "giant", "undead"]
 
 var _selected_race: String = "human"
+var _selected_world_size: String = "medium"
+var _world_size_buttons: Dictionary = {}
+var _world_size_desc: Label
 var _manor_edited: bool = false
 var _lord_edited: bool = false
 var _heir_edited: bool = false
@@ -415,6 +418,25 @@ func _build_ui() -> void:
 	f3.add_child(seed_row)
 	form_grid.add_child(f3)
 
+	# 世界规模选择（真随机地图）
+	var ws_row := HFlowContainer.new()
+	ws_row.add_theme_constant_override("h_separation", 8)
+	ws_row.add_theme_constant_override("v_separation", 6)
+	ws_row.add_child(IronTheme.make_label("世界规模（真随机地形与势力）", 12, IronTheme.INK_SECONDARY))
+	for ws_id_var in GameConstants.WORLD_SIZE_ORDER:
+		var ws_id := str(ws_id_var)
+		var ws_def: Dictionary = GameConstants.WORLD_SIZE_DEFS.get(ws_id, {})
+		var btn_ws := Button.new()
+		btn_ws.text = str(ws_def.get("name", ws_id))
+		btn_ws.pressed.connect(func() -> void: _select_world_size(ws_id))
+		_world_size_buttons[ws_id] = btn_ws
+		ws_row.add_child(btn_ws)
+	_world_size_desc = IronTheme.make_label("", 11, IronTheme.INK_MUTED)
+	_world_size_desc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ws_row.add_child(_world_size_desc)
+	setup_v.add_child(ws_row)
+	_select_world_size(_selected_world_size)
+
 	# 继承人配置行
 	var heir_row := HBoxContainer.new()
 	heir_row.add_theme_constant_override("separation", 10)
@@ -579,6 +601,7 @@ func _on_start_pressed() -> void:
 
 	start_game_requested.emit({
 		"race": _selected_race,
+		"worldSize": _selected_world_size,
 		"manorName": manor,
 		"lordName": lord,
 		"registerHeir": reg_heir,
@@ -586,6 +609,18 @@ func _on_start_pressed() -> void:
 		"seed": seed_val,
 		"enableTutorial": _tutorial_check.button_pressed if _tutorial_check != null else _tutorial_default,
 	})
+
+
+func _select_world_size(ws_id: String) -> void:
+	if not GameConstants.WORLD_SIZE_DEFS.has(ws_id):
+		ws_id = "medium"
+	_selected_world_size = ws_id
+	for k in _world_size_buttons.keys():
+		var btn: Button = _world_size_buttons[k]
+		IronTheme.style_button(btn, "selected" if str(k) == ws_id else "default", true)
+	if _world_size_desc != null:
+		var ws_def: Dictionary = GameConstants.WORLD_SIZE_DEFS.get(ws_id, {})
+		_world_size_desc.text = str(ws_def.get("desc", ""))
 
 
 func set_tutorial_default(enabled: bool) -> void:

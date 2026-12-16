@@ -167,7 +167,7 @@ class HexCanvas extends Control:
 		if size.x > 20.0 and size.y > 20.0:
 			var zx := size.x / span_x
 			var zy := size.y / span_y
-			zoom_level = clampf(minf(zx, zy), 0.45, 2.3)
+			zoom_level = clampf(minf(zx, zy), 0.25, 2.3)
 			_needs_initial_fit = false
 			_user_moved = false
 		else:
@@ -177,7 +177,7 @@ class HexCanvas extends Control:
 	func adjust_zoom(factor: float, pivot_screen: Vector2 = Vector2(-1, -1)) -> void:
 		var pivot := pivot_screen if pivot_screen.x >= 0.0 else size * 0.5
 		var world_before := screen_to_world(pivot)
-		zoom_level = clampf(zoom_level * factor, 0.45, 2.45)
+		zoom_level = clampf(zoom_level * factor, 0.25, 2.45)
 		var screen_after := world_to_screen(world_before)
 		pan_offset += (pivot - screen_after)
 		_user_moved = true
@@ -509,6 +509,7 @@ class HexCanvas extends Control:
 				draw_colored_polygon(diamond, warn_col)
 
 		_draw_borders(border_queue, r_outer)
+		_draw_roads()
 
 		for hl_var in highlight_queue:
 			var hl: Dictionary = hl_var
@@ -776,7 +777,7 @@ class HexCanvas extends Control:
 			total_size += sz
 			if active_legion_ids.has(str(l.get("id", ""))):
 				any_active = true
-			if sz > 0 and int(l.get("movesLeft", 0)) > 0:
+			if sz > 0 and HexMapEngine.legion_total_moves_left(l) > 0:
 				any_ready = true
 			if bool(l.get("forcedMarch", false)):
 				any_forced = true
@@ -867,6 +868,37 @@ class HexCanvas extends Control:
 			_:
 				var shield := PackedVector2Array([pos + Vector2(-s * 0.65, -s * 0.75), pos + Vector2(s * 0.65, -s * 0.75), pos + Vector2(s * 0.55, s * 0.2), pos + Vector2(0, s * 0.85), pos + Vector2(-s * 0.55, s * 0.2)])
 				draw_colored_polygon(shield, col)
+
+	func _draw_roads() -> void:
+		var road_col := Color("#c8ad78", 0.85)
+		var road_rim := Color("#2a2216", 0.75)
+		var w_rim := clampf(4.6 * zoom_level, 2.8, 7.0)
+		var w_in := clampf(2.2 * zoom_level, 1.3, 3.6)
+		for h_var in visible_hexes:
+			var h: Dictionary = h_var
+			if str(h.get("terrain", "")) == "ocean" or not bool(h.get("hasRoad", false)):
+				continue
+			if not bool(h.get("explored", false)):
+				continue
+			var q := int(h.get("q", 0))
+			var r := int(h.get("r", 0))
+			var p1 := world_to_screen(hex_to_world(q, r))
+			var linked := false
+			for nb_id_v in HexMapEngine.get_neighbor_ids(q, r):
+				var nb: Variant = hex_by_id.get(str(nb_id_v), null)
+				if not (nb is Dictionary):
+					continue
+				var nbh: Dictionary = nb
+				if str(nbh.get("terrain", "")) == "ocean":
+					continue
+				if bool(nbh.get("hasRoad", false)) or (str(nbh.get("ownerId", "")) == "player" and nbh.get("districtId", null) != null):
+					var p2 := world_to_screen(hex_to_world(int(nbh.get("q", 0)), int(nbh.get("r", 0))))
+					var mid := (p1 + p2) * 0.5
+					draw_line(p1, mid, road_rim, w_rim, true)
+					draw_line(p1, mid, road_col, w_in, true)
+					linked = true
+			draw_circle(p1, w_rim * 0.62 if linked else w_rim * 0.75, road_rim)
+			draw_circle(p1, w_in * 0.65 if linked else w_in * 0.85, road_col)
 
 	func _draw_routes(routes: Array, is_hover: bool) -> void:
 		for r_var in routes:
@@ -1254,7 +1286,7 @@ func _on_right_clicked(hid: String) -> void:
 	var adj_ready: Array[String] = []
 	for l_var in selected:
 		var l: Dictionary = l_var
-		if int(l.get("size", 0)) <= 0 or int(l.get("movesLeft", 0)) <= 0:
+		if int(l.get("size", 0)) <= 0 or HexMapEngine.legion_total_moves_left(l) <= 0:
 			continue
 		var lh := GameConstants.lookup(_state.get("hexes", []), str(l.get("hexId", "")))
 		if not lh.is_empty() and HexMapEngine.hex_distance(lh, target_h) == 1:
@@ -1359,7 +1391,7 @@ func _cycle_ready_legion() -> void:
 	var ready: Array = []
 	for l_var in pls:
 		var l: Dictionary = l_var
-		if int(l.get("size", 0)) > 0 and int(l.get("movesLeft", 0)) > 0:
+		if int(l.get("size", 0)) > 0 and HexMapEngine.legion_total_moves_left(l) > 0:
 			ready.append(l)
 	if ready.is_empty():
 		return
@@ -1601,7 +1633,7 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 		_legion_box.add_child(btn)
 		return
 
-	var has_ready := player_legions.any(func(l): return int((l as Dictionary).get("size", 0)) > 0 and int((l as Dictionary).get("movesLeft", 0)) > 0)
+	var has_ready := player_legions.any(func(l): return int((l as Dictionary).get("size", 0)) > 0 and HexMapEngine.legion_total_moves_left(l as Dictionary) > 0)
 	var btn_next := Button.new()
 	btn_next.text = "下一待命 (Tab)"
 	btn_next.disabled = not has_ready
@@ -1669,6 +1701,7 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		var sz := int(l.get("size", 0))
 		var mv := int(l.get("movesLeft", 0))
 		var mob := int(l.get("mobility", 0))
+		var extra_mv := maxi(0, int(l.get("domesticMovesLeft", 0))) + maxi(0, int(l.get("roadMovesLeft", 0)))
 		var is_act := lid == str(active_legion.get("id", ""))
 		var is_grouped := _selected_legion_ids.has(lid)
 		var chip := HBoxContainer.new()
@@ -1701,8 +1734,8 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		if l.get("marchTargetHexId", null) != null:
 			tag += "»"
 		var btn := Button.new()
-		btn.text = "%s%s %d人 (%d/%d)" % [tag, str(l.get("name", "")), sz, mv, mob]
-		IronTheme.style_button(btn, "selected" if is_act else ("moss" if (sz > 0 and mv > 0) else "default"), true)
+		btn.text = ("%s%s %d人 (%d/%d+%d)" % [tag, str(l.get("name", "")), sz, mv, mob, extra_mv]) if extra_mv > 0 else ("%s%s %d人 (%d/%d)" % [tag, str(l.get("name", "")), sz, mv, mob])
+		IronTheme.style_button(btn, "selected" if is_act else ("moss" if (sz > 0 and mv + extra_mv > 0) else "default"), true)
 		btn.pressed.connect(func() -> void:
 			_active_legion_id = lid
 			_active_scout_id = ""
@@ -1808,7 +1841,7 @@ func _rebuild_drawer(
 			var leg_hid := str(active_legion.get("hexId", ""))
 			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
 			var dist_steps := HexMapEngine.hex_distance(leg_hex, selected_hex) if not leg_hex.is_empty() else 99
-			var can_reach := int(active_legion.get("size", 0)) > 0 and int(active_legion.get("movesLeft", 0)) > 0 and dist_steps == 1
+			var can_reach := int(active_legion.get("size", 0)) > 0 and HexMapEngine.legion_total_moves_left(active_legion) > 0 and dist_steps == 1
 			var c_prev := ActionPreview.preview_combat(_state, str(active_legion.get("id", "")), hid)
 			if not c_prev.is_empty():
 				_drawer_body.add_child(_build_combat_preview_box(c_prev))
@@ -1940,10 +1973,23 @@ func _rebuild_drawer(
 		var ct: Dictionary = TerritoryEngine.control_targets(_state).get(hid, {})
 		var cur_c := TerritoryEngine.control_of(selected_hex)
 		var c_badge := IronTheme.make_badge("控制力 %d/100 · 趋向 %d" % [cur_c, int(ct.get("target", cur_c))], "moss" if cur_c >= 60 else ("amber" if cur_c >= GameConstants.CONTROL_LOW else "rust"))
-		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d － 超出帝国容量 %d\n当前产出 ×%d%%；控制力达 %d 方可开辟区块" % [
-			int(ct.get("base", 0)), int(ct.get("garrison", 0)), int(ct.get("governor", 0)), -int(ct.get("overCapacity", 0)),
+		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d ＋ 官道 %d － 超出帝国容量 %d\n当前产出 ×%d%%；控制力达 %d 方可开辟区块" % [
+			int(ct.get("base", 0)), int(ct.get("garrison", 0)), int(ct.get("governor", 0)), int(ct.get("road", 0)), -int(ct.get("overCapacity", 0)),
 			roundi(TerritoryEngine.control_output_mult(selected_hex) * 100.0), GameConstants.CONTROL_MIN_FOR_DISTRICT]
 		_drawer_body.add_child(c_badge)
+		if bool(selected_hex.get("hasRoad", false)):
+			var r_badge := IronTheme.make_badge("已通官道（控制 +%d · 移耗 1）" % GameConstants.ROAD_CONTROL_BONUS, "bronze")
+			r_badge.tooltip_text = "我方部队在已通官道领土内步进仅耗 1 点机动，并享有额外内线加速"
+			_drawer_body.add_child(r_badge)
+		else:
+			var r_chk := TerritoryEngine.check_road(_state, hid)
+			var btn_road := Button.new()
+			btn_road.text = "修筑官道（%d金·%d石·%d木）" % [int(GameConstants.ROAD_BUILD_COST.gold), int(GameConstants.ROAD_BUILD_COST.stone), int(GameConstants.ROAD_BUILD_COST.wood)]
+			btn_road.disabled = not bool(r_chk.get("ok", false))
+			btn_road.tooltip_text = ("提升本地控制力目标 +%d，并加速我方部队过境" % GameConstants.ROAD_CONTROL_BONUS) if bool(r_chk.get("ok", false)) else str(r_chk.get("reason", ""))
+			IronTheme.style_button(btn_road, "default", false)
+			btn_road.pressed.connect(func() -> void: action_requested.emit({"type": "BUILD_ROAD", "hexId": hid}))
+			_drawer_body.add_child(btn_road)
 		var unrest := int(selected_hex.get("unrest", 0))
 		if unrest > 0:
 			var u_badge := IronTheme.make_badge("民怨 %d/%d" % [unrest, GameConstants.UNREST_OUTBREAK], "rust" if unrest >= GameConstants.UNREST_WARNING else "amber")
@@ -2065,7 +2111,7 @@ func _rebuild_drawer(
 			var leg_hid := str(active_legion.get("hexId", ""))
 			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
 			var dist_steps := HexMapEngine.hex_distance(leg_hex, selected_hex) if not leg_hex.is_empty() else 99
-			var can_reach := int(active_legion.get("size", 0)) > 0 and int(active_legion.get("movesLeft", 0)) > 0 and dist_steps == 1
+			var can_reach := int(active_legion.get("size", 0)) > 0 and HexMapEngine.legion_total_moves_left(active_legion) > 0 and dist_steps == 1
 			var is_attack := attack_ids.has(hid)
 
 			if leg_hid != hid and int(active_legion.get("size", 0)) > 0:
@@ -2126,7 +2172,7 @@ func _rebuild_drawer(
 				var reason := ""
 				if int(active_legion.get("size", 0)) <= 0:
 					reason = "所选军团尚无兵员，请先前往「军团与人物」征募。"
-				elif int(active_legion.get("movesLeft", 0)) <= 0:
+				elif HexMapEngine.legion_total_moves_left(active_legion) <= 0:
 					reason = "%s 本月机动力已耗尽，下月自动恢复。" % str(active_legion.get("name", ""))
 				else:
 					reason = "需位于相邻六边形格方可一步行军或进攻（当前距离 %d 格）。" % dist_steps

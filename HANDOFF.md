@@ -156,14 +156,20 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.7.0）
+## 7. 本版技术记录（0.7.1）
+
+- **真随机四档世界与魔材节奏**：`constants.gd` 新增 `WORLD_SIZE_ORDER` / `WORLD_SIZE_DEFS`（`small`/`medium`/`large`/`huge`）与 `EXTRA_SEATS`；`HexMapEngine.generate_world_hexes` 基于确定性随机种子生成双大陆群岛与各异势力布局，保证玩家周边分散刷新（两两距离 ≥ 2）的一产节点并缩减野外商业镇权重；`mana_refinery` 不再前置绑定 `alchemy_lab`，`alchemy_lab` 前移至地方领主，`manaCrystal` 于交易所 1 级开放。
+- **补给区维护与国内官道**：`MilitaryEngine.get_supply_zone` 划分 `domestic`（0.80）/ `frontier`（1.00）/ `foreign`（1.40）三档金币与粮草维护倍率；`TerritoryEngine.check_road` 与 `BUILD_ROAD` 支持国内修筑官道（控制力目标 `+12`）；`HexMapEngine` 与 `TurnEngine` 新增 `domesticMovesLeft`（`+1`）与 `roadMovesLeft`（`+2`）内线机动（禁止借内线加成跨出境）。
+- **附庸契约、资源进贡与自动贸易**：`WarEngine` 与 `TurnEngine` 实现四维附庸契约（金币贡赋、物资征贡、军事义务、自治权限，含收紧契约立即扣忠诚/好感及月度增减）与 `EconomyEngine` 附庸物资进贡池（汇入 `ledger.vassalResources`）；新增第 43 种指令 `SET_AUTO_TRADE` 与月末 `_step_auto_trades`，旧档自动补齐 `worldSize`、`autoTrades` 与 `vassalContract`；回归测试达 `1236 checks, 0 failures, 43 action types`。
+
+## 8. 历史技术记录（0.7.0 / 0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.7.0
 
 - **魔法线收紧**：`constants.gd` 新增魔兽苑 `griffin_aerie`（狮鹫前置），`MARKET_ACCESS_TIERS` 按市场 / 交易所 1~3 级分级开放物资商栈，`MAGIC_BUY_BUILDINGS` 限定法师塔或炼金室按等级每月限购魔材，存档新增 `magicPurchasedThisMonth`。
 - **疆域治理**：新增 `TerritoryEngine`（`territory.gd`）：独立影响力收支、`BUILD_OUTPOST` 哨站占地、帝国容量与超额惩罚、每格 `control` 控制力（产出系数 `0.3 + 0.7 × control / 100`）、地方长官自地方领主开放；NPC 改为按性格打分并走同一哨站规则扩张。
 - **战争目标与附庸叛乱**：新增 `WarEngine`（`war.gd`）与 `FABRICATE_CLAIM` / `PRESS_CLAIM` / `PEACE_DEAL` / `PACIFY_UNREST`（共 41 种指令）；`GameState.version` 升至 `3`，新增 `wars`、`claims`、地块 `occupierId` 与 `unrest`，v2 旧档的交战状态迁移为「索要赔款」战争；`atWarWithPlayer` 改由 `wars` 派生同步，NPC 只与交战方作战；叛乱势力以 `rebel-<回合>-<序号>` 动态生成。
 - **测试**：回归测试新增疆域治理与战争目标套件，120 月回放基线随规则更新。
-
-## 8. 历史技术记录（0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.6.3
 

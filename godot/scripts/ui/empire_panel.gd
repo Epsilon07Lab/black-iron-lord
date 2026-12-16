@@ -520,13 +520,31 @@ func _build_vassal_section(vassal_factions: Array) -> VBoxContainer:
 		var v: Dictionary = v_var
 		var vid := str(v.get("id", ""))
 		var loy := int(round(float(v.get("vassalLoyalty", 0))))
+		var csum := WarEngine.vassal_contract_summary(v)
+		var contract: Dictionary = csum.contract
+		var trib := EconomyEngine.compute_vassal_tribute_for(_state, v)
+		var loy_info := WarEngine.vassal_monthly_loyalty_delta(_state, v)
+		var loy_total := int(loy_info.total)
 		var vcard := PanelContainer.new()
 		vcard.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE_BORDER, 4, 1, 9, 7))
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 5)
+
 		var vh := HBoxContainer.new()
 		vh.add_theme_constant_override("separation", 6)
 		vh.add_child(IronTheme.make_label(str(v.get("name", "")), 13, IronTheme.INK_PRIMARY, true))
-		vh.add_child(IronTheme.make_badge("月贡 +%d 金" % int(v.get("tributeGold", 0)), "bronze"))
-		vh.add_child(IronTheme.make_badge("忠诚 %d%%" % loy, "rust" if loy < 40 else "moss"))
+		vh.add_child(IronTheme.make_badge("月贡 +%d 金" % int(trib.gold), "bronze"))
+		var res_parts: Array = []
+		var res_map: Dictionary = trib.resources
+		for rk in ["food", "wood", "stone", "iron", "magicMaterials"]:
+			var rv := int(res_map.get(rk, 0))
+			if rv > 0:
+				res_parts.append("%s+%d" % [IronTheme.res_name(rk), rv])
+		if not res_parts.is_empty():
+			vh.add_child(IronTheme.make_badge("物资 " + " ".join(res_parts), "steel"))
+		vh.add_child(IronTheme.make_badge("忠诚 %d%% (%+d/月)" % [loy, loy_total], "rust" if (loy < 40 or loy_total < 0) else "moss"))
+		var strictness := int(csum.strictness)
+		vh.add_child(IronTheme.make_badge(str(csum.stanceLabel), "moss" if strictness < 0 else ("rust" if strictness > 0 else "default")))
 		var vsp := Control.new()
 		vsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		vh.add_child(vsp)
@@ -537,21 +555,74 @@ func _build_vassal_section(vassal_factions: Array) -> VBoxContainer:
 		b_pac.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "pacify" }))
 		vh.add_child(b_pac)
 
+		var mil_def: Dictionary = csum.milDef
+		var levy_n := int(mil_def.get("levyCount", 20))
 		var b_lev := Button.new()
 		b_lev.text = "征召附庸军"
+		b_lev.disabled = levy_n <= 0
+		b_lev.tooltip_text = "当前契约免除军事义务" if levy_n <= 0 else "征调 %d 名轻步兵（忠诚 -%d，需忠诚 %d）" % [levy_n, int(mil_def.get("levyLoyaltyCost", 15)), int(mil_def.get("levyMinLoyalty", 30))]
 		IronTheme.style_button(b_lev, "steel", true)
 		b_lev.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "levy_troops" }))
 		vh.add_child(b_lev)
 
+		var auto_def: Dictionary = csum.autoDef
+		var allow_int := bool(auto_def.get("allowIntegrate", true))
 		var b_int := Button.new()
 		b_int.text = "整合吞并"
-		b_int.disabled = not can_integrate
-		b_int.tooltip_text = "忠诚达 80 并支付 200 金，将其领土并入版图（占用帝国容量）" if can_integrate else "晋升国王后方可整合吞并附庸"
+		b_int.disabled = (not can_integrate) or (not allow_int)
+		if not can_integrate:
+			b_int.tooltip_text = "晋升国王后方可整合吞并附庸"
+		elif not allow_int:
+			b_int.tooltip_text = "当前高度自治契约禁止整合，请先收回自治权限"
+		else:
+			b_int.tooltip_text = "忠诚达 %d 并支付 %d 金，将其领土并入版图（占用帝国容量）" % [int(auto_def.get("integrateMinLoyalty", 80)), int(auto_def.get("integrateGold", 200))]
 		IronTheme.style_button(b_int, "arcane", true)
 		b_int.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "integrate" }))
 		vh.add_child(b_int)
+		cv.add_child(vh)
 
-		vcard.add_child(vh)
+		var clauses := [
+			["金币贡赋", "goldTribute", [["exempt", "免税 (+2/月)"], ["light", "轻税 (+1/月)"], ["normal", "常税"], ["heavy", "重税 (-2/月)"]]],
+			["物资征贡", "resourceTribute", [["none", "免征"], ["light", "轻征 (-1/月)"], ["heavy", "重征 (-3/月)"]]],
+			["军事义务", "militaryObligation", [["exempt", "免役 (+1/月)"], ["standard", "常役"], ["strict", "严役 (-2/月)"]]],
+			["自治权限", "autonomy", [["charter", "高度自治 (+2/月)"], ["standard", "常规统辖"], ["centralized", "强力集权 (-2/月)"]]],
+		]
+		for cl in clauses:
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 4)
+			var lbl := IronTheme.make_label(str(cl[0]), 11, IronTheme.INK_MUTED)
+			lbl.custom_minimum_size = Vector2(58, 0)
+			row.add_child(lbl)
+			var ckey := str(cl[1])
+			var cur_val := str(contract.get(ckey, ""))
+			for opt in cl[2]:
+				var oval := str(opt[0])
+				var ob := Button.new()
+				ob.text = str(opt[1])
+				IronTheme.style_button(ob, "moss" if oval == cur_val else "ghost", true)
+				ob.tooltip_text = "越宽松越易顺从，越严苛越易不满；收紧契约会立刻降低忠诚与好感"
+				ob.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "set_contract", ckey: oval }))
+				row.add_child(ob)
+			cv.add_child(row)
+
+		if str(contract.get("resourceTribute", "none")) != "none":
+			var frow := HBoxContainer.new()
+			frow.add_theme_constant_override("separation", 4)
+			var flbl := IronTheme.make_label("进贡偏向", 11, IronTheme.INK_MUTED)
+			flbl.custom_minimum_size = Vector2(58, 0)
+			frow.add_child(flbl)
+			var cur_focus := str(contract.get("resourceFocus", "all"))
+			for fk in GameConstants.VASSAL_RESOURCE_FOCUS_KEYS:
+				var fkey := str(fk)
+				var fb := Button.new()
+				fb.text = "均衡" if fkey == "all" else IronTheme.res_name(fkey)
+				IronTheme.style_button(fb, "steel" if fkey == cur_focus else "ghost", true)
+				fb.tooltip_text = "均衡按各物资产出征贡；指定单项则集中翻倍征收该类物资"
+				fb.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "set_contract", "resourceFocus": fkey }))
+				frow.add_child(fb)
+			cv.add_child(frow)
+
+		vcard.add_child(cv)
 		box.add_child(vcard)
 	return box
 

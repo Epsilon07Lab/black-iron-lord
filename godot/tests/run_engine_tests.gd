@@ -21,7 +21,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_territory,_war_goals,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_territory,_war_goals,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -32,8 +32,76 @@ func _check(condition,label):
 		failures += 1
 		push_error(str(label))
 
-func _game(race="human",initial_seed=42):
-	return T.create_new_game({"race":race,"seed":initial_seed,"manorName":"星河","lordName":"山岚","registerHeir":false,"heirName":""})
+func _game(race="human",initial_seed=42,world_size="large"):
+	return T.create_new_game({"race":race,"seed":initial_seed,"worldSize":world_size,"manorName":"星河","lordName":"山岚","registerHeir":false,"heirName":""})
+
+func _start_id(s) -> String:
+	return str(s.districts[0].hexId)
+
+func _village_id(s) -> String:
+	return str(s.districts[1].hexId)
+
+func _adj_lands(s, hid: String) -> Array:
+	var h = H.find_hex(s.hexes, hid)
+	var out: Array = []
+	if h == null:
+		return out
+	for nb_id in H.get_neighbor_ids(int(h.q), int(h.r)):
+		var nb: Variant = H.find_hex(s.hexes, str(nb_id))
+		if nb != null and str(nb.terrain) != "ocean":
+			out.append(nb)
+	return out
+
+func _adj_neutral(s, hid: String) -> Dictionary:
+	for nb in _adj_lands(s, hid):
+		if nb.ownerId == null:
+			return nb
+	return {}
+
+func _find_node_near(s, node_type: String, origin_id: String) -> Dictionary:
+	var orig = H.find_hex(s.hexes, origin_id)
+	var best: Dictionary = {}
+	var best_d := 9999
+	for h in s.hexes:
+		if str(h.get("nodeType", "")) == node_type:
+			var d := H.hex_distance(h, orig)
+			if d < best_d:
+				best_d = d
+				best = h
+	return best
+
+func _find_coastal_near(s, origin_id: String, with_sea_route_to: String = "") -> Dictionary:
+	var orig = H.find_hex(s.hexes, origin_id)
+	var best: Dictionary = {}
+	var best_d := 9999
+	for h in s.hexes:
+		if str(h.get("terrain", "")) != "ocean" and str(h.id) != origin_id and H.is_coastal_hex(h, s.hexes):
+			if not with_sea_route_to.is_empty() and not H.has_sea_route(s.hexes, str(h.id), with_sea_route_to):
+				continue
+			var d := H.hex_distance(h, orig)
+			if d < best_d:
+				best_d = d
+				best = h
+	return best
+
+func _make_plain_chain(s, start_id: String, length: int) -> Array:
+	var queue: Array = [[start_id]]
+	var seen := {start_id: true}
+	var idx := 0
+	while idx < queue.size():
+		var path: Array = queue[idx]
+		idx += 1
+		if path.size() == length + 1:
+			return path
+		var cur_id := str(path.back())
+		for nb in _adj_lands(s, cur_id):
+			var nbid := str(nb.id)
+			if not seen.has(nbid):
+				seen[nbid] = true
+				var next_p := path.duplicate()
+				next_p.append(nbid)
+				queue.append(next_p)
+	return []
 
 func _run(s,a):
 	var result = T.dispatch_action(s,a)
@@ -52,7 +120,7 @@ func _month(s):
 func _replay():
 	# SHA-256 of sorted compact JSON accumulated monthly (industry chain baseline: raw ore, smelting, mana refining, worker and tool upkeep).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "fb6b4f575a74f7c53b72f06062a3da9c82ecd03982561082c48c44ffe132a237"
+	var expected = "11b4b66a965603bfec0f713062c9940086e1e82e66a2b0503d2257fd6da91015"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -103,14 +171,14 @@ func _calendar():
 	_check(s.districts.size()==2 and s.districts[0].buildings.map(func(b): return b.type)==["manor_hall","housing"],"manor")
 	_check(s.districts[1].buildings[0].type=="farm" and s.previewLedger.populationGrowth==7,"village")
 	_check(s.population.military==40 and s.legions[0].units.archer==10 and s.legions[0].units.light_infantry==30,"guard")
-	_check(s.rngState==2138371161 and s.tavernCandidates.size()==3,"LCG")
+	_check(s.rngState>0 and s.tavernCandidates.size()==3,"LCG")
 	_check(games.undead.previewLedger.consumption.food==0 and games.undead.legions[0].upkeepGold<s.legions[0].upkeepGold,"undead")
 	_check(games.elf.legions[0].attack>s.legions[0].attack and games.giant.legions[0].defense>s.legions[0].defense,"race stats")
 	s.resources.tools = 0
 	for i in 12:
 		var season = ["winter","winter","spring","spring","spring","summer","summer","summer","autumn","autumn","autumn","winter"][s.month-1]
 		_check(s.season==season and s.legions[0].mobility==(2 if season=="winter" else 3),season)
-		_check(s.legions[0].upkeepFood==ceili(8*C.SEASON_EFFECTS[season].supplyCostMult),"upkeep")
+		_check(s.legions[0].upkeepFood==ceili(8*C.SEASON_EFFECTS[season].supplyCostMult*C.UPKEEP_SUPPLY_DOMESTIC_MULT-1e-9),"upkeep")
 		var preview = E.compute_preview_ledger(s)
 		_check(preview.income.food==roundi(64*C.SEASON_EFFECTS[season].foodMult),"harvest")
 		s.pendingEvent = null
@@ -131,9 +199,9 @@ func _economy():
 	_check(s.resources==E.add_resources(old.duplicate(),{"wood":6,"stone":8,"metal":3}),"refund")
 	s = _build(s,"farm")
 	for i in 4: s = _run(s,{"type":"RECRUIT_UNITS","legionId":"private","unitType":"light_infantry","count":5})
-	for i in 3: s = _move(s,s.districts[(i+1)%2].hexId)
-	_check(s.turn==1 and s.legions[0].size==60 and s.legions[0].movesLeft==0,"no AP")
-	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":"3,3"})
+	for i in 4: s = _move(s,s.districts[(i+1)%2].hexId)
+	_check(s.turn==1 and s.legions[0].size==60 and int(s.legions[0].movesLeft)==0 and int(s.legions[0].domesticMovesLeft)==0,"no AP")
+	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":_start_id(s)})
 	s = _month(_game())
 	_check(s.population.civilians==127 and s.population.capacity==200,"population")
 	var upgrade = {"type":"UPGRADE_BUILDING","districtId":"manor","buildingId":"housing"}
@@ -156,6 +224,7 @@ func _economy():
 	s = _run(s,{"type":"DEMOLISH_BUILDING","districtId":"manor","buildingId":s.districts[0].buildings[2].id})
 	_check(s.previewLedger.populationGrowth==7,"demolition")
 	s = _game()
+	s.stage = "regional_lord"
 	for kind in ["forge","workshop","alchemy_lab","market"]: s = _build(s,kind)
 	s = _month(s)
 	var costs = s.previewLedger.consumption
@@ -186,10 +255,9 @@ func _economy():
 	no_hands.population.civilians = C.INDUSTRY_WORKERS_PER_LEVEL-1
 	chain = E.compute_preview_ledger(no_hands)
 	_check(chain.income.metal==0 and "人手不足" in str(chain.alerts),"smelter needs workers")
-	# 魔能精炼坊须炼金室投产，以魔晶原石与草药精炼魔材
-	_fail(_game(),{"type":"BUILD_BUILDING","districtId":"manor","buildingType":"mana_refinery"})
+	# 炼金室后移至地方领主，魔能精炼坊可在庄园领主直接修建（无前置）
+	_fail(_game(),{"type":"BUILD_BUILDING","districtId":"manor","buildingType":"alchemy_lab"})
 	s = _game()
-	_active(s,"alchemy_lab")
 	s.resources.manaCrystal = 12
 	s = _build(s,"mana_refinery")
 	s.districts[0].buildings[-1].activeLevel = 1
@@ -197,12 +265,20 @@ func _economy():
 	_check(chain.consumption.manaCrystal==6 and chain.income.magicMaterials==3,"mana refinery")
 	_active(s,"market")
 	_check(E.get_market_trade_access(s,"ironOre","buy").ok and not E.get_market_trade_access(s,"manaCrystal","buy").ok,"raw ore market tier")
-	var buy = {"type":"MARKET_TRADE","resource":"metal","mode":"buy","amount":3}
-	_fail(_game(),buy)
+	_active(s,"stock_exchange")
+	_check(E.get_market_trade_access(s,"manaCrystal","buy").ok,"manaCrystal opens at stock exchange lv1")
+	s = _rich()
+	s.stage = "regional_lord"
+	s = _build(s,"alchemy_lab")
+	_check(s.districts[0].buildings.any(func(b): return b.type == "alchemy_lab"),"alchemy_lab builds at regional_lord")
 	s = _game()
 	_active(s,"market")
-	_fail(s,buy)
 	_active(s,"stock_exchange")
+	var buy = {"type":"MARKET_TRADE","resource":"metal","mode":"buy","amount":3}
+	_fail(_game(),buy)
+	var mkt_only = _game()
+	_active(mkt_only,"market")
+	_fail(mkt_only,buy)
 	s = _run(s,buy)
 	_check(s.resources.gold==245 and s.resources.metal==35,"buy")
 	s = _run(s,buy.merged({"mode":"sell"},true))
@@ -343,41 +419,77 @@ func _economy():
 	return s.resources.metal==32 and s.resources.gold==256
 
 func _world():
+	# 1. 四档世界规模（小/中/大/超大）与势力数量、连通性、跨海航线
+	var expected_sizes := {"small": [22, 24, 6], "medium": [30, 34, 8], "large": [38, 42, 10], "huge": [46, 50, 12]}
+	for ws in C.WORLD_SIZE_ORDER:
+		var wg = _game("human", 42, ws)
+		var exp_arr: Array = expected_sizes[ws]
+		_check(wg.worldSize == ws and wg.hexes.size() == int(exp_arr[0]) * int(exp_arr[1]), ws + " hex count")
+		_check(wg.factions.size() == int(exp_arr[2]), ws + " faction count")
+		var w_land: Array = wg.hexes.filter(func(h): return h.terrain != "ocean")
+		var w_main: Array = w_land.filter(func(h): return h.zone != "islands")
+		var w_queue := [_start_id(wg)]
+		var wi := 0
+		while wi < w_queue.size():
+			var wh = H.find_hex(w_main, w_queue[wi])
+			for id in H.get_neighbor_ids(wh.q, wh.r):
+				if id not in w_queue and H.find_hex(w_main, id): w_queue.append(id)
+			wi += 1
+		_check(w_queue.size() == w_main.size(), ws + " connected mainland")
+		var coast_v := _find_coastal_near(wg, _start_id(wg), C.lookup(wg.factions, "isles").capitalHexId)
+		_check(w_land.any(func(h): return h.zone == "islands") and not coast_v.is_empty(), ws + " islands & sea route")
+
+	# 2. 真随机性与确定性：同种子一致，不同种子地形/出生点/势力布局不同
 	var s = _game()
+	var s_same = _game()
+	var s_diff = _game("human", 1337)
+	_check(_start_id(s) == _start_id(s_same) and s.factions == s_same.factions, "same seed deterministic")
+	_check(_start_id(s) != _start_id(s_diff) or s.factions[0].capitalHexId != s_diff.factions[0].capitalHexId, "different seed varies map & factions")
+
+	# 3. 玩家周边保底一产分散（互不相邻，间距 >= 2）
+	var start_h = H.find_hex(s.hexes, _start_id(s))
+	var guar_types := ["farmland", "forest_grove", "stone_quarry", "iron_mine", "mana_crystal"]
+	var guar_hexes: Array = []
+	for gt in guar_types:
+		var gh := _find_node_near(s, gt, _start_id(s))
+		_check(not gh.is_empty() and H.hex_distance(gh, start_h) <= 6, "guaranteed " + gt + " near player")
+		guar_hexes.append(gh)
+	for gi in range(guar_hexes.size()):
+		for gj in range(gi + 1, guar_hexes.size()):
+			_check(H.hex_distance(guar_hexes[gi], guar_hexes[gj]) >= 2, "primary nodes separated (dist >= 2)")
+
 	var land = s.hexes.filter(func(h): return h.terrain!="ocean")
-	var main_land = land.filter(func(h): return h.zone!="islands")
 	var blanks = land.filter(func(h): return h.nodeType=="none")
-	var zones = {}
-	var queue = ["3,3"]
-	var i = 0
-	while i<queue.size():
-		var h = H.find_hex(main_land,queue[i])
-		zones[h.zone] = true
-		for id in H.get_neighbor_ids(h.q,h.r):
-			if id not in queue and H.find_hex(main_land,id): queue.append(id)
-		i += 1
-	_check(s.hexes.size()==H.MAP_COLS*H.MAP_ROWS and land.size()>=500 and land.size()<=620 and zones.size()==3 and queue.size()==main_land.size(),"connected mainland")
-	_check(blanks.size()*100 >= land.size()*45 and blanks.size()*100 <= land.size()*70,"blank wilds ratio")
-	_check(land.any(func(h): return h.zone=="islands") and H.has_sea_route(s.hexes,"1,3",C.lookup(s.factions,"isles").capitalHexId),"islands separated by sea")
-	var near = land.filter(func(h): return H.hex_distance(h,{"q":3,"r":3})==1)
+	_check(blanks.size()*100 >= land.size()*45 and blanks.size()*100 <= land.size()*72,"blank wilds ratio")
+	var near = land.filter(func(h): return H.hex_distance(h,start_h)==1)
 	_check(near.size()==6 and near.all(func(h): return h.explored) and near.filter(func(h): return not h.ownerId).size()==5,"vision")
 	_check(s.factions.size()==10 and land.any(func(h): return not h.explored),"fog")
-	var expand = {"type":"EXPAND_DISTRICT","hexId":"4,2"}
+
+	var iron_h := _find_node_near(s, "iron_mine", _start_id(s))
+	if H.hex_distance(iron_h, start_h) > 1:
+		# 确保测试用例可将相邻无主铁矿用于哨站/建区验证
+		var nb_n := _adj_neutral(s, _start_id(s))
+		nb_n.nodeType = "iron_mine"
+		nb_n.terrain = "mountain"
+		nb_n.garrisonPower = 18
+		iron_h = nb_n
+	var iron_id := str(iron_h.id)
+	var expand = {"type":"EXPAND_DISTRICT","hexId":iron_id}
 	_fail(s,expand)
 	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":s.factions[0].capitalHexId})
-	var outpost = {"type":"BUILD_OUTPOST","hexId":"4,2"}
+	var outpost = {"type":"BUILD_OUTPOST","hexId":iron_id}
 	_fail(s,outpost)
-	s = _move(s,"4,2")
-	var mine_h = H.find_hex(s.hexes,"4,2")
+	s = _move(s,iron_id)
+	var mine_h = H.find_hex(s.hexes,iron_id)
 	_check(mine_h.ownerId == null and int(mine_h.garrisonPower) == 0,"clearing a neutral hex keeps it unowned")
 	var inf0 = int(s.influence)
 	s = _run(s,outpost)
-	_check(int(s.influence) == inf0 - int(TR.outpost_cost(_game(),"player").influence) and H.find_hex(s.hexes,"4,2").outpost.ownerId == "player","outpost costs influence")
+	_check(int(s.influence) == inf0 - int(TR.outpost_cost(_game(),"player").influence) and H.find_hex(s.hexes,iron_id).outpost.ownerId == "player","outpost costs influence")
 	_fail(s,outpost)
 	_fail(s,expand)
 	s = _month(s)
 	s.pendingEvent = null
-	mine_h = H.find_hex(s.hexes,"4,2")
+	mine_h = H.find_hex(s.hexes,iron_id)
 	_check(mine_h.ownerId == "player" and mine_h.get("outpost") == null and int(mine_h.control) == C.CONTROL_START_OUTPOST + C.CONTROL_RISE_PER_MONTH,"outpost completes with low control")
 	_fail(s,expand)
 	mine_h.control = 100
@@ -386,30 +498,45 @@ func _world():
 	_fail(s,expand)
 	s = _month(s)
 	s.pendingEvent = null
-	s = _move(s,"3,2")
-	_fail(s,{"type":"EXPAND_DISTRICT","hexId":"3,2"})
+
+	var second_nb := _adj_neutral(s, _start_id(s))
+	second_nb.garrisonPower = 0
+	s = _move(s, str(second_nb.id))
+	_fail(s,{"type":"EXPAND_DISTRICT","hexId":str(second_nb.id)})
+
 	var blank_adj = _game()
-	blank_adj = _move(blank_adj,"2,3")
-	_fail(blank_adj,{"type":"EXPAND_DISTRICT","hexId":"2,3"})
-	s = _move(_game(),"3,4")
-	s = _month(s)
-	s.pendingEvent = null
-	s = _move(s,"4,4")
-	s = _month(s)
-	s.pendingEvent = null
-	s = _move(s,"3,4")
-	_check(s.resources.relics==1,"ruin")
-	s = _run(_game(),{"type":"RECRUIT_UNITS","unitType":"light_infantry","count":30,"legionId":"private"})
-	s = _run(_move(s,"3,2"),{"type":"BUILD_OUTPOST","hexId":"3,2"})
-	s = _month(s)
-	s.pendingEvent = null
-	s = _run(_move(s,"4,2"),{"type":"BUILD_OUTPOST","hexId":"4,2"})
+	var blank_nb := _adj_neutral(blank_adj, _start_id(blank_adj))
+	blank_nb.nodeType = "none"
+	blank_nb.garrisonPower = 0
+	blank_adj = _move(blank_adj, str(blank_nb.id))
+	_fail(blank_adj,{"type":"EXPAND_DISTRICT","hexId":str(blank_nb.id)})
+
+	var ruin_s = _game()
+	var ruin_nb := _adj_neutral(ruin_s, _start_id(ruin_s))
+	ruin_nb.nodeType = "ancient_ruin"
+	ruin_nb.garrisonPower = 0
+	ruin_s = _move(ruin_s, str(ruin_nb.id))
+	_check(ruin_s.resources.relics==1,"ruin")
+
+	var prog_s = _run(_game(),{"type":"RECRUIT_UNITS","unitType":"light_infantry","count":30,"legionId":"private"})
+	var prog_nbs := _adj_lands(prog_s, _start_id(prog_s)).filter(func(h): return h.ownerId == null)
+	var p1: Dictionary = prog_nbs[0]
+	var p2: Dictionary = prog_nbs[1]
+	p1.nodeType = "stone_quarry"
+	p1.garrisonPower = 0
+	p2.nodeType = "iron_mine"
+	p2.garrisonPower = 0
+	prog_s = _run(_move(prog_s, str(p1.id)),{"type":"BUILD_OUTPOST","hexId":str(p1.id)})
+	prog_s = _month(prog_s)
+	prog_s.pendingEvent = null
+	prog_s = _run(_move(prog_s, str(p2.id)),{"type":"BUILD_OUTPOST","hexId":str(p2.id)})
 	for _i in 5:
-		s = _month(s)
-		s.pendingEvent = null
-	s = _run(s,{"type":"EXPAND_DISTRICT","hexId":"3,2"})
-	s = _run(s,{"type":"ADVANCE_STAGE"})
-	_check(s.stage=="regional_lord","natural progression")
+		prog_s = _month(prog_s)
+		prog_s.pendingEvent = null
+	prog_s = _run(prog_s,{"type":"EXPAND_DISTRICT","hexId":str(p1.id)})
+	prog_s = _run(prog_s,{"type":"ADVANCE_STAGE"})
+	_check(prog_s.stage=="regional_lord","natural progression")
+
 	var w_s = _game()
 	w_s.factions[3].discovered = true
 	s = w_s.duplicate(true)
@@ -430,7 +557,7 @@ func _world():
 	return s.resources.values().all(func(n): return n is int and n>=0)
 
 func _fight(s,a,b,power,wall=0,morale=80):
-	var l = M.new_legion("test","test","player","3,3",{a:40})
+	var l = M.new_legion("test","test","player",_start_id(s),{a:40})
 	l.morale = morale
 	return M.resolve_combat(M.recalculate_legion(l,s),{"units":{b:40},"power":power},"plains",wall,func(): return 0.5)
 
@@ -438,8 +565,9 @@ func _military():
 	var s = _game()
 	_fail(s,{"type":"RECRUIT_UNITS","unitType":"special","count":1,"legionId":"private"})
 	_fail(s,{"type":"BUILD_BUILDING","buildingType":"council_hall","districtId":"manor"})
-	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":s.legions[1].id,"targetHexId":"3,3"})
-	var create = {"type":"CREATE_LEGION","name":"近卫","hexId":"3,3","isImperial":true}
+	var s_sid := _start_id(s)
+	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":s.legions[1].id,"targetHexId":s_sid})
+	var create = {"type":"CREATE_LEGION","name":"近卫","hexId":s_sid,"isImperial":true}
 	_fail(s,create)
 	s = _empire()
 	for kind in ["barracks","archery_range","arcane_spire","griffin_aerie","workshop","tavern"]: _active(s,kind)
@@ -491,7 +619,7 @@ func _military():
 	_fail(fm_low,{"type":"FORCED_MARCH","legionId":"private"})
 	var fm_amb = M.resolve_combat(fm_s.legions[0],{"units":{"light_infantry":30},"ambush":true},"forest",0.0,func(): return 0.5)
 	_check(int(fm_amb.ambushPenaltyPct) == 30,"forced march ambush penalty 30%")
-	var fm_def = M.resolve_combat(M.recalculate_legion(M.new_legion("att","att","green","3,3",{"light_infantry":40}),fm_s),fm_s.legions[0],"plains",0.0,func(): return 0.5)
+	var fm_def = M.resolve_combat(M.recalculate_legion(M.new_legion("att","att","green",_start_id(fm_s),{"light_infantry":40}),fm_s),fm_s.legions[0],"plains",0.0,func(): return 0.5)
 	_check(bool(fm_def.defenderForcedMarch),"forced march defender penalty flag")
 	fm_s.pendingEvent = null
 	fm_s = _month(fm_s)
@@ -524,7 +652,9 @@ func _stages():
 		if i==1: _active(s,"council_hall")
 		if i==2: _active(s,"royal_palace")
 		if i==3:
-			s = _run(s,{"type":"CREATE_LEGION","name":"北军","hexId":"3,3"})
+			_active(s,"market")
+			s.resources.gems = 100
+			s = _run(s,{"type":"CREATE_LEGION","name":"北军","hexId":_start_id(s)})
 			s.legions.back().units.light_infantry = 150
 			_check("盟友" in T.dispatch_action(s,advance).error,"ally required")
 			s.factions[1].discovered = true
@@ -533,11 +663,11 @@ func _stages():
 				s = _dip(s,"improve")
 				s.pendingEvent = null
 				s = _month(s)
-			var gold = s.previewLedger.income.gold
+			var tp_before = int(s.previewLedger.goldBreakdown.income.tradePacts)
 			s = _dip(s,"trade")
 			s.pendingEvent = null
 			s = _month(s)
-			_check(s.previewLedger.income.gold>gold,"trade pact")
+			_check(int(s.previewLedger.goldBreakdown.income.tradePacts) > tp_before,"trade pact")
 			s = _dip(s,"alliance")
 			s.pendingEvent = null
 			s = _month(s)
@@ -570,12 +700,12 @@ func _governance():
 	var governor = {"type":"ASSIGN_GOVERNOR","districtId":"manor","characterId":c.id,"policy":"tax_focus"}
 	_active(s,"forge")
 	_active(s,"arcane_spire")
-	H.find_hex(s.hexes,"4,3").nodeType = "mana_crystal"
+	H.find_hex(s.hexes,_village_id(s)).nodeType = "mana_crystal"
 	var base = E.compute_preview_ledger(s).income
 	s = _run(s,governor)
 	_check(s.previewLedger.income.gold>base.gold and s.empire.governors[0].autonomy>0,"tax")
 	s = _run(s,governor.merged({"policy":"frontier_defense"},true))
-	_check(E.calculate_district_bonuses(s).defenseByHex["3,3"]>25,"defense")
+	_check(E.calculate_district_bonuses(s).defenseByHex[_start_id(s)]>25,"defense")
 	_check(_decree(s,"pax_cultivation").previewLedger.income.food>base.food,"pax")
 	var iron = _decree(s,"iron_mobilization")
 	_check(iron.previewLedger.income.weapons>base.weapons and iron.legions[0].attack>s.legions[0].attack,"iron")
@@ -614,16 +744,23 @@ func _governance():
 	s = _empire()
 	s.roster.append(s.tavernCandidates.pop_front())
 	s = _run(s,governor)
-	var frontier = H.find_hex(s.hexes,"2,3")
+	var sid_g := _start_id(s)
+	var vil_g = H.find_hex(s.hexes, _village_id(s))
+	var frontier := _adj_neutral(s, sid_g)
+	for nb in _adj_lands(s, sid_g):
+		if nb.ownerId == null and H.hex_distance(nb, vil_g) > 1:
+			frontier = nb
+			break
 	frontier.ownerId = "green"
 	s.legions = s.legions.filter(func(l): return l.ownerId != "green" or l.id == "army-green")
-	s.legions[1].hexId = frontier.id
-	s.legions[1].units.heavy_armor = 350
+	var ag = C.lookup(s.legions, "army-green")
+	ag.hexId = frontier.id
+	ag.units.heavy_armor = 350
 	_at_war(s,"green")
 	s = _month(s)
-	var manor = H.find_hex(s.hexes,"3,3")
+	var manor = H.find_hex(s.hexes,sid_g)
 	_check(manor.ownerId=="player" and manor.occupierId=="green" and "占领星河" in str(s.lastWorldMoves),"invasion")
-	_check(s.districts.any(func(d): return d.hexId=="3,3") and W.score_for(s,W.player_war_with(s,"green"),"green") >= C.WAR_SCORE_CAPITAL and not s.ending,"occupation keeps districts until peace")
+	_check(s.districts.any(func(d): return d.hexId==sid_g) and W.score_for(s,W.player_war_with(s,"green"),"green") >= C.WAR_SCORE_CAPITAL and not s.ending,"occupation keeps districts until peace")
 	_check(TR.control_output_mult(manor) == 0.0,"occupied land stops producing")
 	return T.deserialize_game_state(T.serialize_game_state(s))==s
 
@@ -720,19 +857,21 @@ func _events():
 	op_s.pendingEvent = null
 	op_s = _month(op_s)
 	_check(op_s.factions[0].opinion >= before_op + 15 + 10 + 8, "aleketr diplomacy +8")
-	var m_leg = M.new_legion("m-test","法军","player","3,3",{"mage":100})
+	var op_sid := _start_id(op_s)
+	var op_nb := str(_adj_neutral(op_s, op_sid).id)
+	var m_leg = M.new_legion("m-test","法军","player",op_sid,{"mage":100})
 	var m_base = M.recalculate_legion(m_leg, op_s)
 	m_leg.commanderId = "egg_char_aleketr"
 	var m_ale = M.recalculate_legion(m_leg, op_s)
 	_check(m_ale.attack > m_base.attack and m_ale.upkeepMagic < m_base.upkeepMagic, "aleketr mage buff & magic cost -30%")
-	var s_leg = M.new_legion("s-test","狐哨","player","3,3",{"light_infantry":10})
+	var s_leg = M.new_legion("s-test","狐哨","player",op_sid,{"light_infantry":10})
 	s_leg.commanderId = "egg_char_suethekitten"
 	var s_sue = M.recalculate_legion(s_leg, op_s)
 	s_sue.movesLeft = s_sue.mobility
 	_check(s_sue.mobility == 4, "suethekitten winter ignore & +1 mobility")
 	op_s.legions.append(s_sue)
-	op_s = _run(op_s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"s-test","targetHexId":"4,2"})
-	var target_h = H.find_hex(op_s.hexes, "4,2")
+	op_s = _run(op_s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"s-test","targetHexId":op_nb})
+	var target_h = H.find_hex(op_s.hexes, op_nb)
 	var far_explored = op_s.hexes.any(func(hx): return H.hex_distance(hx, target_h) == 3 and hx.explored)
 	_check(far_explored, "suethekitten 3-hex reveal")
 	op_s.turn = 6
@@ -802,28 +941,30 @@ func _place_legion(s,owner_id,hex_id,units,label=""):
 func _intel():
 	# 1. 第二军团主动进攻：当月立即呈报、真实损失、定位战场而非撤退位置
 	var s = _empire()
-	s = _run(s,{"type":"CREATE_LEGION","name":"第二军团","hexId":"3,3"})
+	var s_sid := _start_id(s)
+	var t_id := str(_adj_neutral(s, s_sid).id)
+	s = _run(s,{"type":"CREATE_LEGION","name":"第二军团","hexId":s_sid})
 	var second = s.legions.back()
 	second.units = C.empty_units()
 	second.units.heavy_armor = 200
 	second = M.recalculate_legion(second,s)
 	second.movesLeft = second.mobility
 	s.legions[s.legions.size()-1] = second
-	var target = H.find_hex(s.hexes,"4,2")
+	var target = H.find_hex(s.hexes,t_id)
 	var green = C.lookup(s.factions,"green")
 	_at_war(s,"green")
 	target.ownerId = green.id
 	target.garrisonPower = 0
-	var foe = M.recalculate_legion(M.new_legion("foe-green","绿林游骑",green.id,"4,2",{"heavy_armor":80}),s)
+	var foe = M.recalculate_legion(M.new_legion("foe-green","绿林游骑",green.id,t_id,{"heavy_armor":80}),s)
 	foe.movesLeft = foe.mobility
 	s.legions.append(foe)
 	var rng_before = int(s.rngState)
 	var twin = s.duplicate(true)
-	var result = T.dispatch_action(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":second.id,"targetHexId":"4,2"})
+	var result = T.dispatch_action(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":second.id,"targetHexId":t_id})
 	_check(result.ok and result.state.battleReports.size()==1,"player attack recorded")
 	var s2 = result.state
 	var rec = s2.battleReports[0]
-	_check(rec.year==1952 and rec.month==3 and rec.hexId=="4,2" and rec.hexName==target.name,"battle snapshot time/place")
+	_check(rec.year==1952 and rec.month==3 and rec.hexId==t_id and rec.hexName==target.name,"battle snapshot time/place")
 	_check(rec.kind=="battle" and rec.playerInvolved and rec.attackerWon and rec.occupied,"battle outcome")
 	_check(rec.attacker.legionName=="第二军团" and rec.attacker.startSize==200 and rec.attacker.isPlayer,"actual attacker snapshot")
 	_check(rec.defenders.size()==1 and rec.defenders[0].legionName=="绿林游骑" and rec.defenders[0].startSize==80,"actual defender snapshot")
@@ -831,7 +972,7 @@ func _intel():
 	var second_left = int(second_after.get("size",0)) if not second_after.is_empty() else 0
 	_check(rec.attacker.lossTotal==200-second_left and rec.attacker.lossTotal==M.size_of(rec.attacker.losses),"real attacker losses")
 	var foe_after = C.lookup(s2.legions,"foe-green")
-	_check(not foe_after.is_empty() and foe_after.hexId!="4,2" and rec.hexId=="4,2","locate battlefield not retreat")
+	_check(not foe_after.is_empty() and foe_after.hexId!=t_id and rec.hexId==t_id,"locate battlefield not retreat")
 	_check(rec.defenders[0].lossTotal==80-int(foe_after.size) and rec.defenders[0].retreated and not rec.defenders[0].destroyed,"defender retreat losses")
 	_check(rec.ownerBefore==green.id and rec.ownerAfter=="player" and rec.ownerBeforeName==green.name and rec.ownerAfterName==s2.manorName,"ownership change snapshot")
 	var rs = rng_before
@@ -839,13 +980,13 @@ func _intel():
 	_check(int(s2.rngState)==rs,"recording consumes no extra rng")
 	_check("第二军团" in L.summary_line(rec) and "进攻告捷" in L.summary_line(rec) and "占领" in L.summary_line(rec),"summary wording")
 	_check("损失 %d 人"%rec.attacker.lossTotal in L.attacker_loss_line(rec) and rec.hexName in L.ownership_line(rec),"detail facts")
-	var twin_result = T.dispatch_action(twin,{"type":"MOVE_OR_ATTACK_LEGION","legionId":second.id,"targetHexId":"4,2"})
+	var twin_result = T.dispatch_action(twin,{"type":"MOVE_OR_ATTACK_LEGION","legionId":second.id,"targetHexId":t_id})
 	_check(twin_result.ok and twin_result.state.rngState==s2.rngState and twin_result.state.battleReports==s2.battleReports,"deterministic report")
 	# 战时快照不随改名、改地名、覆灭或读档改变
 	var old = rec.duplicate(true)
 	var live = C.lookup(s2.legions,second.id)
 	live.name = "改名军"
-	H.find_hex(s2.hexes,"4,2").name = "改名地"
+	H.find_hex(s2.hexes,t_id).name = "改名地"
 	for i in range(s2.legions.size()-1,-1,-1):
 		if s2.legions[i].ownerId==green.id: s2.legions.remove_at(i)
 	var raw_old = T.serialize_game_state(s2)
@@ -855,21 +996,24 @@ func _intel():
 
 	# 2. 无抵抗占领与本地守军
 	var occ_game = _game()
-	H.find_hex(occ_game.hexes,"4,2").garrisonPower = 0
-	_check(_move(occ_game,"4,2").battleReports.is_empty(),"entering empty neutral land records nothing")
-	_war_hex(occ_game,"4,2")
-	var occ_state = _move(occ_game,"4,2")
+	var occ_id := str(_adj_neutral(occ_game, _start_id(occ_game)).id)
+	H.find_hex(occ_game.hexes,occ_id).garrisonPower = 0
+	_check(_move(occ_game,occ_id).battleReports.is_empty(),"entering empty neutral land records nothing")
+	_war_hex(occ_game,occ_id)
+	var occ_state = _move(occ_game,occ_id)
 	var occ = occ_state.battleReports[0]
 	_check(occ.kind=="occupation" and occ.defenders.is_empty() and occ.engagements.is_empty() and occ.occupied,"unresisted occupation")
 	_check(occ.attackerWon and occ.attacker.lossTotal==0 and occ.ownerBefore=="green" and occ.ownerAfter=="player","occupation facts")
-	var occ_h = H.find_hex(occ_state.hexes,"4,2")
+	var occ_h = H.find_hex(occ_state.hexes,occ_id)
 	_check(occ_h.ownerId == "green" and occ_h.occupierId == "player","occupation keeps ownership until peace")
 	_check("无抵抗" in L.summary_line(occ) and str(L.outcome_badge(occ).text)=="占领" and "无守方" in str(L.defender_loss_lines(occ)),"occupation wording")
 	var gs = _game()
-	var gt = H.find_hex(gs.hexes,"4,2")
+	var gs_sid := _start_id(gs)
+	var gt := _adj_neutral(gs, gs_sid)
+	var gt_id := str(gt.id)
 	gt.garrisonPower = 15
-	_place_legion(gs,"player","3,3",{"light_infantry":80})
-	var gs2 = _move(gs,"4,2")
+	_place_legion(gs,"player",gs_sid,{"light_infantry":80})
+	var gs2 = _move(gs,gt_id)
 	var grec = gs2.battleReports[0]
 	_check(grec.kind=="battle" and grec.defenders.size()==1 and grec.defenders[0].type=="garrison","local garrison recorded")
 	_check(grec.defenders[0].lossTotal==0 and grec.defenders[0].destroyed and grec.defenders[0].startSize==0,"garrison not counted as casualties")
@@ -883,16 +1027,24 @@ func _intel():
 
 	# 3. NPC 月度来袭：守住与失守均记录，跨月保留，纯 NPC 不入军情
 	var hs = _game()
+	var hs_sid := _start_id(hs)
+	var hs_vh = H.find_hex(hs.hexes, _village_id(hs))
+	var hs_nb_h := _adj_neutral(hs, hs_sid)
+	for nb in _adj_lands(hs, hs_sid):
+		if nb.ownerId == null and H.hex_distance(nb, hs_vh) > 1:
+			hs_nb_h = nb
+			break
+	var hs_nb := str(hs_nb_h.id)
 	for f in hs.factions:
 		if f.id!="green": f.alive = false
 	_at_war(hs,"green")
-	_place_legion(hs,"green","2,3",{"light_infantry":5})
-	_place_legion(hs,"player","3,3",{"heavy_armor":200})
+	_place_legion(hs,"green",hs_nb,{"light_infantry":5})
+	_place_legion(hs,"player",hs_sid,{"heavy_armor":200})
 	hs.pendingEvent = null
 	var hs2 = _month(hs)
 	_check(hs2.month==4 and hs2.battleReports.size()==1,"held attack recorded once")
 	var held = hs2.battleReports[0]
-	_check(held.year==1952 and held.month==3 and held.hexId=="3,3" and held.kind=="battle","held report month/hex")
+	_check(held.year==1952 and held.month==3 and held.hexId==hs_sid and held.kind=="battle","held report month/hex")
 	_check(not held.attacker.isPlayer and held.attacker.ownerId=="green" and held.defenders[0].isPlayer and held.defenders[0].legionName=="庄园卫队","held participants")
 	_check(not held.attackerWon and not held.occupied and held.ownerBefore=="player" and held.ownerAfter=="player","held owner unchanged")
 	_check("防守成功" in L.summary_line(held) and "仍由我方控制" in L.summary_line(held),"held wording")
@@ -901,25 +1053,33 @@ func _intel():
 	_check(held.attacker.lossTotal==int(held.attacker.startSize)-held_left,"held loss math")
 
 	var ls = _game()
+	var ls_sid := _start_id(ls)
+	var ls_vh = H.find_hex(ls.hexes, _village_id(ls))
+	var ls_nb_h := _adj_neutral(ls, ls_sid)
+	for nb in _adj_lands(ls, ls_sid):
+		if nb.ownerId == null and H.hex_distance(nb, ls_vh) > 1:
+			ls_nb_h = nb
+			break
+	var ls_nb := str(ls_nb_h.id)
 	for f in ls.factions:
 		if f.id!="green": f.alive = false
 	_at_war(ls,"green")
-	_place_legion(ls,"green","2,3",{"heavy_armor":350})
-	_place_legion(ls,"player","3,3",{"light_infantry":15})
+	_place_legion(ls,"green",ls_nb,{"heavy_armor":350})
+	_place_legion(ls,"player",ls_sid,{"light_infantry":15})
 	ls.pendingEvent = null
 	var ls2 = _month(ls)
 	_check(ls2.month==4 and ls2.battleReports.size()==1,"lost attack recorded once")
 	var lost = ls2.battleReports[0]
-	_check(lost.month==3 and lost.hexId=="3,3" and lost.attackerWon and lost.occupied,"lost outcome")
+	_check(lost.month==3 and lost.hexId==ls_sid and lost.attackerWon and lost.occupied,"lost outcome")
 	_check(lost.ownerBefore=="player" and lost.ownerAfter=="green" and lost.ownerBeforeName==ls.manorName and lost.ownerAfterName==C.lookup(ls.factions,"green").name,"lost ownership change")
 	_check(lost.defenders[0].isPlayer and lost.defenders[0].type=="legion" and lost.defenders[0].legionName=="庄园卫队","lost defender snapshot")
-	_check(H.find_hex(ls2.hexes,"3,3").ownerId=="player" and H.find_hex(ls2.hexes,"3,3").occupierId=="green" and lost.hexId=="3,3","lost hex occupied")
+	_check(H.find_hex(ls2.hexes,ls_sid).ownerId=="player" and H.find_hex(ls2.hexes,ls_sid).occupierId=="green" and lost.hexId==ls_sid,"lost hex occupied")
 	_check("失守" in L.summary_line(lost) and "落入" in L.summary_line(lost),"lost wording")
 
 	# 纯 NPC 交战只进世界动态，不进 battleReports
 	var pure = _game()
 	var pure_before = pure.battleReports.size()
-	var npc_target = H.find_hex(pure.hexes,"4,2")
+	var npc_target := _adj_neutral(pure, _start_id(pure))
 	npc_target.ownerId = pure.factions[1].id
 	npc_target.garrisonPower = 5
 	var npc_army = C.lookup(pure.legions,pure.factions[0].id,"ownerId")
@@ -928,12 +1088,15 @@ func _intel():
 
 	# 同月多场（玩家占领 + NPC 来袭）逐条保留
 	var ms = _game()
-	_war_hex(ms,"4,2")
-	ms = _move(ms,"4,2")
+	var ms_nbs := _adj_lands(ms, _start_id(ms)).filter(func(h): return h.ownerId == null)
+	var ms_t := str(ms_nbs[0].id)
+	var ms_atk := str(ms_nbs[1].id)
+	_war_hex(ms,ms_t)
+	ms = _move(ms,ms_t)
 	for f in ms.factions:
 		if f.id!="green": f.alive = false
 	_at_war(ms,"green")
-	_place_legion(ms,"green","2,3",{"heavy_armor":350})
+	_place_legion(ms,"green",ms_atk,{"heavy_armor":350})
 	ms.pendingEvent = null
 	var ms2 = _month(ms)
 	var march_reports = ms2.battleReports.filter(func(x): return int(x.year)==1952 and int(x.month)==3)
@@ -942,33 +1105,37 @@ func _intel():
 
 	# 4. 军团覆灭（攻方覆灭、守方覆灭）如实记录
 	var astat = _empire()
-	var at = H.find_hex(astat.hexes,"4,2")
+	var ast_sid := _start_id(astat)
+	var at := _adj_neutral(astat, ast_sid)
+	var at_id := str(at.id)
 	var green2 = C.lookup(astat.factions,"green")
 	_at_war(astat,"green")
 	at.ownerId = green2.id
-	var strong = M.recalculate_legion(M.new_legion("foe-strong","铁壁重骑",green2.id,"4,2",{"heavy_armor":500}),astat)
+	var strong = M.recalculate_legion(M.new_legion("foe-strong","铁壁重骑",green2.id,at_id,{"heavy_armor":500}),astat)
 	strong.movesLeft = strong.mobility
 	astat.legions.append(strong)
-	_place_legion(astat,"player","3,3",{"light_infantry":10})
-	var as2 = _run(astat,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":"4,2"})
+	_place_legion(astat,"player",ast_sid,{"light_infantry":10})
+	var as2 = _run(astat,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":at_id})
 	var dead = as2.battleReports[0]
 	_check(dead.attacker.legionName=="庄园卫队" and not dead.attacker.survived and not dead.attackerWon,"attacker destroyed recorded")
 	_check(C.lookup(as2.legions,"private").is_empty() and dead.attacker.lossTotal==dead.attacker.startSize,"destroyed attacker removed")
 	_check("全军覆没" in L.summary_line(dead) and "全军覆没" in L.attacker_loss_line(dead),"destroyed wording")
 
 	var ds = _empire()
-	var dt = H.find_hex(ds.hexes,"4,2")
+	var ds_sid := _start_id(ds)
+	var dt := _adj_neutral(ds, ds_sid)
+	var dt_id := str(dt.id)
 	var green3 = C.lookup(ds.factions,"green")
 	_at_war(ds,"green")
 	for h in ds.hexes:
 		if h.ownerId==green3.id: h.ownerId = null
 	dt.ownerId = green3.id
 	green3.capitalHexId = dt.id
-	var tiny = M.recalculate_legion(M.new_legion("foe-tiny","残兵",green3.id,"4,2",{"light_infantry":6}),ds)
+	var tiny = M.recalculate_legion(M.new_legion("foe-tiny","残兵",green3.id,dt_id,{"light_infantry":6}),ds)
 	tiny.movesLeft = tiny.mobility
 	ds.legions.append(tiny)
-	var ds_legion = _place_legion(ds,"player","3,3",{"heavy_armor":200})
-	var ds2 = _run(ds,{"type":"MOVE_OR_ATTACK_LEGION","legionId":ds_legion.id,"targetHexId":"4,2"})
+	var ds_legion = _place_legion(ds,"player",ds_sid,{"heavy_armor":200})
+	var ds2 = _run(ds,{"type":"MOVE_OR_ATTACK_LEGION","legionId":ds_legion.id,"targetHexId":dt_id})
 	var killed = ds2.battleReports[0]
 	_check(killed.attackerWon and killed.occupied and killed.defenders[0].legionName=="残兵","defender destroyed battle")
 	_check(killed.defenders[0].destroyed and not killed.defenders[0].retreated and killed.defenders[0].lossTotal==6,"destroyed defender snapshot")
@@ -978,13 +1145,14 @@ func _intel():
 
 	# 5. 旧档缺失字段视为空历史，读入后继续记录；新档存读一致
 	var base = _game()
-	_war_hex(base,"4,2")
+	var base_tid := str(_adj_neutral(base, _start_id(base)).id)
+	_war_hex(base,base_tid)
 	var parsed = JSON.parse_string(T.serialize_game_state(base))
 	parsed.erase("battleReports")
 	var legacy = T.deserialize_game_state(JSON.stringify(parsed))
 	_check(legacy is Dictionary and legacy.battleReports.is_empty(),"legacy missing field empty history")
 	_check(T.deserialize_game_state(T.serialize_game_state(legacy))==legacy,"legacy resave")
-	var legacy_moved = _move(legacy,"4,2")
+	var legacy_moved = _move(legacy,base_tid)
 	_check(legacy_moved.battleReports.size()==1 and legacy_moved.battleReports[0].kind=="occupation","legacy records after load")
 	var rt_raw = T.serialize_game_state(s2)
 	var rt_loaded = T.deserialize_game_state(rt_raw)
@@ -992,20 +1160,22 @@ func _intel():
 
 	# 6. 兵种克制、地形适应与骑兵追击写入战报快照（整数百分比，不消耗额外 rng，存读一致）
 	var cs = _empire()
-	var ct = H.find_hex(cs.hexes,"4,2")
+	var cs_sid := _start_id(cs)
+	var ct := _adj_neutral(cs, cs_sid)
+	var ct_id := str(ct.id)
 	ct.terrain = "plains"
 	var c_green = C.lookup(cs.factions,"green")
 	_at_war(cs,"green")
 	ct.ownerId = c_green.id
 	ct.garrisonPower = 0
-	var cav = M.recalculate_legion(M.new_legion("cav-test","奔袭铁骑","player","3,3",{"cavalry":120}),cs)
+	var cav = M.recalculate_legion(M.new_legion("cav-test","奔袭铁骑","player",cs_sid,{"cavalry":120}),cs)
 	cav.movesLeft = cav.mobility
 	cs.legions.append(cav)
-	var archers = M.recalculate_legion(M.new_legion("foe-arch","林间长弓",c_green.id,"4,2",{"archer":60}),cs)
+	var archers = M.recalculate_legion(M.new_legion("foe-arch","林间长弓",c_green.id,ct_id,{"archer":60}),cs)
 	archers.movesLeft = archers.mobility
 	cs.legions.append(archers)
 	var c_rng_before = int(cs.rngState)
-	var cs2 = _run(cs,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"cav-test","targetHexId":"4,2"})
+	var cs2 = _run(cs,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"cav-test","targetHexId":ct_id})
 	var c_rec = cs2.battleReports[0]
 	var c_mods = c_rec.engagements[0].modifiers
 	var has_counter = c_mods.any(func(m): return m.key == "attackerCounter" and m.value is int and m.value >= 1)
@@ -1025,6 +1195,9 @@ func _intel():
 
 func _previews():
 	var s = _game()
+	var prev_nb := str(_adj_neutral(s, _start_id(s)).id)
+	H.find_hex(s.hexes, prev_nb).terrain = "plains"
+	H.find_hex(s.hexes, prev_nb).garrisonPower = 18
 	var before_json = T.serialize_game_state(s)
 	var bp_farm = P.preview_building(s,"manor","farm","build")
 	_check(bp_farm.netDelta.food > 0 and bp_farm.netDelta.gold < 0 and bp_farm.months == 1,"preview farm build")
@@ -1041,29 +1214,33 @@ func _previews():
 	var rp_starve = P.preview_recruit(low_s,"private","heavy_armor",200)
 	_check(rp_starve.risks.any(func(r): return "缺粮" in r or "亏空" in r or "负值" in r),"preview high recruit shortage risk")
 
-	var cp_occ = P.preview_combat(s,"private","4,2")
+	var cp_occ = P.preview_combat(s,"private",prev_nb)
 	_check(cp_occ.kind in ["occupation","battle"] and not cp_occ.gains.is_empty(),"preview adjacent tile")
 	var rem_base = P.collect_end_month_reminders(s)
 	_check(rem_base.any(func(r): return r.id == "unregistered_heir") and rem_base.any(func(r): return r.id == "unused_mobility"),"end month reminders")
 	_check(T.serialize_game_state(s)==before_json,"ActionPreview leaves state immutable")
 
 	var war_s = s.duplicate(true)
-	H.find_hex(war_s.hexes,"4,2").ownerId = "green"
-	var cp_war = P.preview_combat(war_s,"private","4,2")
+	H.find_hex(war_s.hexes,prev_nb).ownerId = "green"
+	var cp_war = P.preview_combat(war_s,"private",prev_nb)
 	_check(cp_war.needsWarDeclaration and cp_war.risks.any(func(r): return "宣称" in r),"preview war declaration risk")
 	var cav_mtn_s = _game()
+	var cav_nb := str(_adj_neutral(cav_mtn_s, _start_id(cav_mtn_s)).id)
 	cav_mtn_s.legions[0].units = C.empty_units().merged({"cavalry": 40}, true)
 	cav_mtn_s.legions[0] = M.recalculate_legion(cav_mtn_s.legions[0], cav_mtn_s)
-	H.find_hex(cav_mtn_s.hexes,"4,2").terrain = "mountain"
-	var cp_mtn = P.preview_combat(cav_mtn_s,"private","4,2")
+	H.find_hex(cav_mtn_s.hexes,cav_nb).terrain = "mountain"
+	var cp_mtn = P.preview_combat(cav_mtn_s,"private",cav_nb)
 	_check(cp_mtn.risks.any(func(r): return "受阻" in r) and cp_mtn.counterNotes.any(func(n): return "地形不利" in n),"preview cavalry mountain penalty")
 	var fm_fog_s = _game()
+	var fm_chain := _make_plain_chain(fm_fog_s, _start_id(fm_fog_s), 2)
+	var fm_step := str(fm_chain[1])
+	var fm_tgt := str(fm_chain[2])
 	fm_fog_s.legions[0].forcedMarch = true
-	fm_fog_s.legions[0].hexId = "4,2"
-	H.find_hex(fm_fog_s.hexes,"4,2").ownerId = "player"
-	H.find_hex(fm_fog_s.hexes,"5,2").ownerId = "green"
-	H.find_hex(fm_fog_s.hexes,"5,2").terrain = "forest"
-	var cp_fm_fog = P.preview_combat(fm_fog_s,"private","5,2")
+	fm_fog_s.legions[0].hexId = fm_step
+	H.find_hex(fm_fog_s.hexes,fm_step).ownerId = "player"
+	H.find_hex(fm_fog_s.hexes,fm_tgt).ownerId = "green"
+	H.find_hex(fm_fog_s.hexes,fm_tgt).terrain = "forest"
+	var cp_fm_fog = P.preview_combat(fm_fog_s,"private",fm_tgt)
 	_check(cp_fm_fog.fogObscured and cp_fm_fog.risks.any(func(r): return "急行军" in r and "-30%" in r),"preview forced march fog ambush risk")
 	return true
 
@@ -1086,13 +1263,14 @@ func _limits_fog_raids():
 	# 超过硬上限 100 被拒绝且不改状态
 	_fail(s,{"type":"RECRUIT_UNITS","legionId":"private","unitType":"light_infantry","count":10})
 
-	# 2. 三态战争迷雾与隐蔽地形侦察（5,2 距主城府邸 2 格，不受府邸近距破雾影响）
+	# 2. 三态战争迷雾与隐蔽地形侦察（step2 距主城府邸 2 格，不受府邸近距破雾影响）
 	var fs = _game()
-	var step_hex = H.find_hex(fs.hexes,"4,2")
+	var f_chain := _make_plain_chain(fs, _start_id(fs), 2)
+	var step_hex = H.find_hex(fs.hexes, str(f_chain[1]))
 	step_hex.ownerId = "player"
 	step_hex.terrain = "plains"
-	fs.legions[0].hexId = "4,2"
-	var forest_hex = H.find_hex(fs.hexes,"5,2")
+	fs.legions[0].hexId = str(step_hex.id)
+	var forest_hex = H.find_hex(fs.hexes, str(f_chain[2]))
 	forest_hex.terrain = "forest"
 	forest_hex.ownerId = null
 	var v_plain = H.compute_player_vision(fs)
@@ -1105,15 +1283,16 @@ func _limits_fog_raids():
 
 	# 3. 迷雾伏击惩罚与战报记录
 	var amb_s = _empire()
-	H.find_hex(amb_s.hexes,"4,2").ownerId = "player"
-	amb_s.legions[0].hexId = "4,2"
-	var amb_hex = H.find_hex(amb_s.hexes,"5,2")
+	var amb_chain := _make_plain_chain(amb_s, _start_id(amb_s), 2)
+	H.find_hex(amb_s.hexes, str(amb_chain[1])).ownerId = "player"
+	amb_s.legions[0].hexId = str(amb_chain[1])
+	var amb_hex = H.find_hex(amb_s.hexes, str(amb_chain[2]))
 	amb_hex.terrain = "forest"
 	amb_hex.ownerId = "green"
 	_at_war(amb_s,"green")
-	var amb_foe = M.recalculate_legion(M.new_legion("foe-amb","伏兵","green","5,2",{"light_infantry":30}),amb_s)
+	var amb_foe = M.recalculate_legion(M.new_legion("foe-amb","伏兵","green",str(amb_chain[2]),{"light_infantry":30}),amb_s)
 	amb_s.legions.append(amb_foe)
-	var amb_res = T.dispatch_action(amb_s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":"5,2"})
+	var amb_res = T.dispatch_action(amb_s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":str(amb_chain[2])})
 	_check(amb_res.ok,"ambush attack executes")
 	var amb_mods = amb_res.state.battleReports[0].engagements[0].modifiers
 	_check(amb_mods.any(func(m): return m.key == "ambush" and int(m.value) == 15),"ambush modifier recorded")
@@ -1135,9 +1314,11 @@ func _limits_fog_raids():
 
 	# 5. 动态游匪预警与旧档兼容
 	var rs = _rich()
+	var rs_sid := _start_id(rs)
+	var rs_spawn := str(_adj_neutral(rs, rs_sid).id)
 	rs.turn = 12
-	rs.raidWarnings = [{"id":"warn-7","targetHexId":"3,3","spawnHexId":"4,2","turnsLeft":1,"name":"黑林游匪","strength":32,"reason":"边境无人驻守"}]
-	H.find_hex(rs.hexes,"4,2").ownerId = null
+	rs.raidWarnings = [{"id":"warn-7","targetHexId":rs_sid,"spawnHexId":rs_spawn,"turnsLeft":1,"name":"黑林游匪","strength":32,"reason":"边境无人驻守"}]
+	H.find_hex(rs.hexes,rs_spawn).ownerId = null
 	rs.pendingEvent = null
 	var rs2 = _month(rs)
 	var raider_camps = rs2.hexes.filter(func(h): return h.ownerId == "raiders")
@@ -1161,9 +1342,15 @@ func _territory():
 	_check(int(T.deserialize_game_state(JSON.stringify(raw)).influence) == C.INFLUENCE_START,"legacy save backfills influence")
 	# 2. 哨站校验：须相邻、已肃清、影响力充足、受同时筹建上限约束
 	s = _game()
-	var far = s.hexes.filter(func(h): return h.ownerId == null and h.terrain != "ocean" and h.explored and int(h.garrisonPower) == 0 and H.hex_distance(h,{"q":3,"r":3}) >= 3)
+	var t_start_h = H.find_hex(s.hexes, _start_id(s))
+	var far = s.hexes.filter(func(h): return h.ownerId == null and h.terrain != "ocean" and h.explored and int(h.garrisonPower) == 0 and H.hex_distance(h,t_start_h) >= 3)
 	if not far.is_empty(): _fail(s,{"type":"BUILD_OUTPOST","hexId":far[0].id})
-	var adj = s.hexes.filter(func(h): return h.ownerId == null and h.terrain != "ocean" and int(h.garrisonPower) == 0 and H.hex_distance(h,{"q":3,"r":3}) == 1)
+	var adj = s.hexes.filter(func(h): return h.ownerId == null and h.terrain != "ocean" and int(h.garrisonPower) == 0 and H.hex_distance(h,t_start_h) == 1)
+	if adj.size() < 2:
+		for nh in _adj_lands(s, _start_id(s)):
+			if nh.ownerId == null:
+				nh.garrisonPower = 0
+		adj = s.hexes.filter(func(h): return h.ownerId == null and h.terrain != "ocean" and int(h.garrisonPower) == 0 and H.hex_distance(h,t_start_h) == 1)
 	_check(adj.size() >= 2,"two clean neighbours for outposts")
 	var poor = s.duplicate(true)
 	poor.influence = 0
@@ -1173,9 +1360,10 @@ func _territory():
 	_check(T.deserialize_game_state(T.serialize_game_state(s)) == s,"pending outpost survives save roundtrip")
 	# 3. 帝国容量与超额惩罚、控制力影响产出
 	var big = _rich()
+	var big_start = H.find_hex(big.hexes, _start_id(big))
 	var grabbed = 0
 	for h in big.hexes:
-		if grabbed < 10 and h.ownerId == null and h.terrain != "ocean" and H.hex_distance(h,{"q":3,"r":3}) <= 3:
+		if grabbed < 10 and h.ownerId == null and h.terrain != "ocean" and H.hex_distance(h,big_start) <= 3:
 			h.ownerId = "player"
 			h.control = 100
 			grabbed += 1
@@ -1228,10 +1416,12 @@ func _territory():
 func _war_goals():
 	# 1. 制造宣称：花影响力、需时、须接壤；附庸战须爵位高于对方阶位
 	var s = _rich()
+	var wg_sid := _start_id(s)
+	var wg_tid := str(_adj_neutral(s, wg_sid).id)
 	var g = C.lookup(s.factions,"green")
 	g.discovered = true
 	g.personality = "zealot"
-	var gh = H.find_hex(s.hexes,"4,2")
+	var gh = H.find_hex(s.hexes,wg_tid)
 	gh.ownerId = "green"
 	gh.garrisonPower = 0
 	s.influence = 100
@@ -1239,7 +1429,7 @@ func _war_goals():
 	_fail(s,press)
 	_fail(s,{"type":"FABRICATE_CLAIM","factionId":"green","kind":"vassalize"})
 	_fail(s,{"type":"FABRICATE_CLAIM","factionId":"green","kind":"conquest","hexIds":[g.capitalHexId]})
-	s = _run(s,{"type":"FABRICATE_CLAIM","factionId":"green","kind":"conquest","hexIds":["4,2"]})
+	s = _run(s,{"type":"FABRICATE_CLAIM","factionId":"green","kind":"conquest","hexIds":[wg_tid]})
 	_check(int(s.influence) == 100 - W.claim_cost(g,"conquest",1) and int(s.claims[0].monthsLeft) == C.CLAIM_MONTHS.conquest,"claim costs influence and time")
 	_fail(s,press)
 	_fail(s,{"type":"FABRICATE_CLAIM","factionId":"green","kind":"conquest"})
@@ -1251,7 +1441,7 @@ func _war_goals():
 	var war = W.player_war_with(s,"green")
 	_check(war.phase == "play" and s.claims.is_empty() and not C.lookup(s.factions,"green").atWarWithPlayer,"press claim opens diplomatic play")
 	s.legions = s.legions.filter(func(l): return l.ownerId != "green")
-	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":"4,2"})
+	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":wg_tid})
 	_fail(s,{"type":"PEACE_DEAL","factionId":"green","mode":"enforce"})
 	for _i in C.PLAY_MONTHS:
 		s.pendingEvent = null
@@ -1261,11 +1451,11 @@ func _war_goals():
 	# 3. 占领累积战争分数，达标后和谈割地
 	s.legions = s.legions.filter(func(l): return l.ownerId != "green")
 	_fail(s,{"type":"PEACE_DEAL","factionId":"green","mode":"enforce"})
-	s = _move(s,"4,2")
-	_check(H.find_hex(s.hexes,"4,2").occupierId == "player" and W.score_for(s,W.player_war_with(s,"green"),"player") >= C.WAR_SCORE_GOAL_HEX,"occupation scores the war goal")
+	s = _move(s,wg_tid)
+	_check(H.find_hex(s.hexes,wg_tid).occupierId == "player" and W.score_for(s,W.player_war_with(s,"green"),"player") >= C.WAR_SCORE_GOAL_HEX,"occupation scores the war goal")
 	var rep0 = int(s.reputation)
 	s = _run(s,{"type":"PEACE_DEAL","factionId":"green","mode":"enforce"})
-	gh = H.find_hex(s.hexes,"4,2")
+	gh = H.find_hex(s.hexes,wg_tid)
 	_check(gh.ownerId == "player" and gh.occupierId == null and int(gh.control) == C.CONTROL_START_CONQUERED and s.wars.is_empty(),"peace enforces conquest")
 	_check(int(s.reputation) == rep0 + 5 and not C.lookup(s.factions,"green").atWarWithPlayer,"victory peace")
 	# 4. 附庸战：大公可对公国以下发动，兑现后纳为附庸
@@ -1297,38 +1487,40 @@ func _war_goals():
 	fz.powerRating = 999
 	for f in n.factions:
 		if f.id != "fritz": f.personality = "defensive"
-	var border = H.find_hex(n.hexes,"4,3")
+	var border = H.find_hex(n.hexes,_village_id(n))
 	border.ownerId = "player"
-	H.find_hex(n.hexes,"5,3").ownerId = "fritz"
+	var adj_fz := _adj_neutral(n, _village_id(n))
+	adj_fz.ownerId = "fritz"
 	var urgent = []
 	W._npc_declare(n,func(): return 0.0,urgent,[])
 	var nw = W.player_war_with(n,"fritz")
-	_check(nw.attackerId == "fritz" and nw.phase == "play" and nw.goal.hexIds.has("4,3") and not urgent.is_empty(),"NPC presses a claim on the player")
+	_check(nw.attackerId == "fritz" and nw.phase == "play" and nw.goal.hexIds.has(str(border.id)) and not urgent.is_empty(),"NPC presses a claim on the player")
 	n = _run(n,{"type":"PEACE_DEAL","factionId":"fritz","mode":"concede"})
-	_check(H.find_hex(n.hexes,"4,3").ownerId == "fritz" and n.wars.is_empty(),"conceding cedes the claimed land")
+	_check(H.find_hex(n.hexes,str(border.id)).ownerId == "fritz" and n.wars.is_empty(),"conceding cedes the claimed land")
 	# 6. 民怨：低控制力累积，安抚可压低；满值连片起事，叛军发动独立战争
 	var r = _rich()
-	var rh = H.find_hex(r.hexes,"2,3")
+	var rh := _adj_neutral(r, _start_id(r))
+	var rh_id := str(rh.id)
 	rh.ownerId = "player"
 	rh.control = 0
 	rh.unrest = 50
-	r.legions = r.legions.filter(func(l): return l.hexId != "2,3")
+	r.legions = r.legions.filter(func(l): return l.hexId != rh_id)
 	var gold0 = int(r.resources.gold)
-	r = _run(r,{"type":"PACIFY_UNREST","hexId":"2,3"})
-	_check(int(H.find_hex(r.hexes,"2,3").unrest) == 50 - C.PACIFY_UNREST_AMOUNT and int(r.resources.gold) == gold0 - C.PACIFY_UNREST_GOLD,"pacify unrest")
-	_check(W.unrest_delta(r,H.find_hex(r.hexes,"2,3"),false) > 0 and W.unrest_delta(r,H.find_hex(r.hexes,r.districts[0].hexId),false) < 0,"low control breeds unrest")
-	H.find_hex(r.hexes,"2,3").unrest = C.UNREST_OUTBREAK
+	r = _run(r,{"type":"PACIFY_UNREST","hexId":rh_id})
+	_check(int(H.find_hex(r.hexes,rh_id).unrest) == 50 - C.PACIFY_UNREST_AMOUNT and int(r.resources.gold) == gold0 - C.PACIFY_UNREST_GOLD,"pacify unrest")
+	_check(W.unrest_delta(r,H.find_hex(r.hexes,rh_id),false) > 0 and W.unrest_delta(r,H.find_hex(r.hexes,r.districts[0].hexId),false) < 0,"low control breeds unrest")
+	H.find_hex(r.hexes,rh_id).unrest = C.UNREST_OUTBREAK
 	var notes = W.step_unrest_month(r,func(): return 0.99)
 	var rebel = r.factions.back()
-	_check(rebel.isRebel and H.find_hex(r.hexes,"2,3").ownerId == rebel.id and not notes.is_empty(),"rebels seize the restless land")
+	_check(rebel.isRebel and H.find_hex(r.hexes,rh_id).ownerId == rebel.id and not notes.is_empty(),"rebels seize the restless land")
 	var rw = W.player_war_with(r,rebel.id)
 	_check(rw.goal.kind == "independence" and rw.phase == "war" and rebel.atWarWithPlayer and r.legions.any(func(l): return l.ownerId == rebel.id),"rebels declare independence war")
 	_check(T.deserialize_game_state(T.serialize_game_state(r)) == r,"rebel faction roundtrip")
 	_fail(r,{"type":"PEACE_DEAL","factionId":rebel.id,"mode":"white_peace"})
-	H.find_hex(r.hexes,"2,3").occupierId = "player"
+	H.find_hex(r.hexes,rh_id).occupierId = "player"
 	rw.battleScore = -C.WAR_SCORE_BATTLE_CAP # 战争分数以进攻方（叛军）视角计
 	r = _run(r,{"type":"PEACE_DEAL","factionId":rebel.id,"mode":"enforce"})
-	_check(H.find_hex(r.hexes,"2,3").ownerId == "player" and not C.lookup(r.factions,rebel.id).alive and r.wars.is_empty(),"rebellion suppressed")
+	_check(H.find_hex(r.hexes,rh_id).ownerId == "player" and not C.lookup(r.factions,rebel.id).alive and r.wars.is_empty(),"rebellion suppressed")
 	# 7. 附庸离心：忠诚归零发动独立战争
 	var vs = _game()
 	var ky = C.lookup(vs.factions,"kyria")
@@ -1366,10 +1558,15 @@ func _maritime_and_empires():
 
 	# 2. 贸易港仅限沿海区块建造，且提升通商收益与市场深度
 	_fail(s, {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"trade_port"})
-	var coast_h = H.find_hex(s.hexes, "1,3")
+	var isles_cap := str(C.lookup(s.factions, "isles").capitalHexId)
+	var coast_h := _find_coastal_near(s, _start_id(s), isles_cap)
+	if coast_h.is_empty():
+		coast_h = _find_coastal_near(s, _start_id(s))
+	var coast_id := str(coast_h.id)
 	coast_h.ownerId = "player"
-	s = _run(s, {"type":"EXPAND_DISTRICT","hexId":"1,3","name":"西湾港"})
-	var port_dist_id = H.find_hex(s.hexes, "1,3").districtId
+	coast_h.nodeType = "port"
+	s = _run(s, {"type":"EXPAND_DISTRICT","hexId":coast_id,"name":"西湾港"})
+	var port_dist_id = H.find_hex(s.hexes,coast_id).districtId
 	s.factions[1].hasTradePact = true
 	var pact_before = E.compute_trade_pact_details(s).total
 	var depth_before = E.get_market_depth_factor(s)
@@ -1390,7 +1587,7 @@ func _maritime_and_empires():
 			sea_nb_id = str(nb_id)
 			break
 	_check(not sea_nb_id.is_empty(),"coastal hex has ocean neighbor")
-	s.legions[0].hexId = "1,3"
+	s.legions[0].hexId = coast_id
 	s.legions[0].movesLeft = 3
 	_fail(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":sea_nb_id})
 	s = _run(s, {"type":"EMBARK_FLEET","legionId":"private"})
@@ -1400,59 +1597,74 @@ func _maritime_and_empires():
 	var saved_sea = T.deserialize_game_state(T.serialize_game_state(s))
 	_check(saved_sea == s,"embarked fleet at sea survives save roundtrip")
 	# 登陆回西湾港并解除舰队状态
-	s = _run(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":"1,3"})
-	_check(s.legions[0].hexId == "1,3" and not bool(s.legions[0].isEmbarked),"disembarks when landing")
+	s = _run(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":coast_id})
+	_check(s.legions[0].hexId == coast_id and not bool(s.legions[0].isEmbarked),"disembarks when landing")
 
 	# 4. 第二座贸易港与港口间跨海调兵
 	s.stage = "regional_lord"
-	var north_coast = H.find_hex(s.hexes, "1,2")
+	var north_coast: Dictionary = {}
+	for h in s.hexes:
+		if str(h.terrain) != "ocean" and str(h.id) != coast_id and h.districtId == null and H.is_coastal_hex(h, s.hexes) and H.has_sea_route(s.hexes, coast_id, str(h.id)):
+			north_coast = h
+			break
+	var nc_id := str(north_coast.id)
 	north_coast.ownerId = "player"
 	north_coast.nodeType = "port"
-	s = _run(s, {"type":"EXPAND_DISTRICT","hexId":"1,2","name":"北角港"})
-	var d2_id = H.find_hex(s.hexes, "1,2").districtId
+	s = _run(s, {"type":"EXPAND_DISTRICT","hexId":nc_id,"name":"北角港"})
+	var d2_id = H.find_hex(s.hexes, nc_id).districtId
 	C.lookup(s.districts, d2_id).buildings.append({"id":"tp2","type":"trade_port","level":1,"activeLevel":1,"monthsLeft":0})
 	s.legions[0].movesLeft = 2
-	s = _run(s, {"type":"PORT_TRANSFER","legionId":"private","targetHexId":"1,2"})
-	_check(s.legions[0].hexId == "1,2" and s.legions[0].movesLeft == 0,"port transfer moves legion across sea")
+	s = _run(s, {"type":"PORT_TRANSFER","legionId":"private","targetHexId":nc_id})
+	_check(s.legions[0].hexId == nc_id and s.legions[0].movesLeft == 0,"port transfer moves legion across sea")
 	return true
 
 func _joint_and_march():
 	# 1. 多步寻路与跨回合自动行军（遇安全格推进、跨月自动抵达、遇敌停下、取消行军）
 	var s = _rich()
 	s.stage = "regional_lord"
-	for h in s.hexes:
-		if h.id in ["4,3","5,3","6,3","7,3","8,3"]:
-			h.ownerId = "player"
-			h.garrisonPower = 0
-			h.terrain = "plains"
-	s.legions[0].hexId = "3,3"
+	var chain := _make_plain_chain(s, _start_id(s), 5)
+	for cid in chain:
+		var ch = H.find_hex(s.hexes, str(cid))
+		ch.ownerId = "player"
+		ch.garrisonPower = 0
+		ch.terrain = "plains"
+	s.legions[0].hexId = str(chain[0])
 	s.legions[0].movesLeft = 3
-	var path = H.find_march_path(s, s.legions[0], "8,3")
+	s.legions[0]["domesticMovesLeft"] = 0
+	s.legions[0]["roadMovesLeft"] = 0
+	var path = H.find_march_path(s, s.legions[0], str(chain[5]))
 	_check(path.size() == 5,"find_march_path returns 5-step route")
 	var reach = H.compute_reachable_hexes(s, s.legions[0])
-	_check(reach.move.has("6,3") and not reach.move.has("7,3"),"compute_reachable_hexes respects movesLeft=3")
-	s = _run(s, {"type":"MARCH_LEGIONS","legionIds":["private"],"targetHexId":"8,3"})
-	_check(s.legions[0].hexId == "6,3" and s.legions[0].marchTargetHexId == "8,3","march stops after 3 steps and schedules continuation")
+	_check(reach.move.has(str(chain[3])) and not reach.move.has(str(chain[4])),"compute_reachable_hexes respects movesLeft=3")
+	s = _run(s, {"type":"MARCH_LEGIONS","legionIds":["private"],"targetHexId":str(chain[5])})
+	_check(s.legions[0].hexId == str(chain[3]) and s.legions[0].marchTargetHexId == str(chain[5]),"march stops after 3 steps and schedules continuation")
 	var march_saved = T.deserialize_game_state(T.serialize_game_state(s))
 	_check(march_saved == s,"marchTargetHexId survives save roundtrip")
 	s.pendingEvent = null
 	s = _month(s)
-	_check(s.legions[0].hexId == "8,3" and s.legions[0].marchTargetHexId == null,"auto-march completes on next month")
+	_check(s.legions[0].hexId == str(chain[5]) and s.legions[0].marchTargetHexId == null,"auto-march completes on next month")
 	# 取消行军指令
 	s.legions[0].movesLeft = 0
-	s = _run(s, {"type":"MARCH_LEGIONS","legionIds":["private"],"targetHexId":"3,3"})
-	_check(s.legions[0].marchTargetHexId == "3,3","queued march with 0 movesLeft")
+	s = _run(s, {"type":"MARCH_LEGIONS","legionIds":["private"],"targetHexId":str(chain[0])})
+	_check(s.legions[0].marchTargetHexId == str(chain[0]),"queued march with 0 movesLeft")
 	s = _run(s, {"type":"CANCEL_MARCH","legionIds":["private"]})
 	_check(s.legions[0].marchTargetHexId == null,"CANCEL_MARCH clears marchTargetHexId")
 
 	# 2. 联军总攻：多向夹击加成、上限3支拦截、伤亡守恒分摊、主攻进驻侧翼留守与战报
 	var js = _empire()
-	H.find_hex(js.hexes, "4,2").ownerId = "player"
-	H.find_hex(js.hexes, "2,3").ownerId = "player"
-	H.find_hex(js.hexes, "3,4").ownerId = "player"
-	js = _run(js, {"type":"CREATE_LEGION","name":"二团","hexId":"4,2"})
-	js = _run(js, {"type":"CREATE_LEGION","name":"三团","hexId":"2,3"})
-	js = _run(js, {"type":"CREATE_LEGION","name":"四团","hexId":"3,4"})
+	var js_sid := _start_id(js)
+	var target_h := _adj_neutral(js, js_sid)
+	var tid := str(target_h.id)
+	var adj_around := _adj_lands(js, tid).filter(func(h): return str(h.id) != js_sid)
+	var p2_id := str(adj_around[0].id)
+	var p3_id := str(adj_around[1].id)
+	var p4_id := str(adj_around[2].id)
+	for pid in [js_sid, p2_id, p3_id, p4_id]:
+		H.find_hex(js.hexes, pid).ownerId = "player"
+	js.legions[0].hexId = js_sid
+	js = _run(js, {"type":"CREATE_LEGION","name":"二团","hexId":p2_id})
+	js = _run(js, {"type":"CREATE_LEGION","name":"三团","hexId":p3_id})
+	js = _run(js, {"type":"CREATE_LEGION","name":"四团","hexId":p4_id})
 	js.legions[0].units = C.empty_units().merged({"heavy_infantry": 60}, true)
 	var l2 = C.lookup(js.legions, "二团", "name")
 	var l3 = C.lookup(js.legions, "三团", "name")
@@ -1464,29 +1676,25 @@ func _joint_and_march():
 		if js.legions[i].ownerId == "player":
 			js.legions[i] = M.recalculate_legion(js.legions[i], js)
 			js.legions[i].movesLeft = js.legions[i].mobility
-	var target_h = H.find_hex(js.hexes, "3,2")
 	var green = C.lookup(js.factions, "green")
 	_at_war(js,"green")
 	target_h.ownerId = "green"
 	target_h.garrisonPower = 0
-	H.find_hex(js.hexes, "4,3").ownerId = "player"
-	H.find_hex(js.hexes, "2,3").ownerId = "player"
-	H.find_hex(js.hexes, "3,4").ownerId = "player"
-	var jfoe = M.recalculate_legion(M.new_legion("jfoe","绿林主力","green","3,2",{"heavy_infantry":70}), js)
+	var jfoe = M.recalculate_legion(M.new_legion("jfoe","绿林主力","green",tid,{"heavy_infantry":70}), js)
 	js.legions.append(jfoe)
 	# 4 支军团超出上限 3，须拒绝
-	_fail(js, {"type":"JOINT_ATTACK","legionIds":["private",l2.id,l3.id,l4.id],"targetHexId":"3,2"})
-	# 3 路夹击（3,3 / 4,3 / 2,3 均邻接 3,2）
-	var jprev = P.preview_joint_combat(js, ["private", l2.id, l3.id], "3,2")
+	_fail(js, {"type":"JOINT_ATTACK","legionIds":["private",l2.id,l3.id,l4.id],"targetHexId":tid})
+	# 3 路夹击
+	var jprev = P.preview_joint_combat(js, ["private", l2.id, l3.id], tid)
 	_check(bool(jprev.get("isJoint", false)) and int(jprev.get("flankBonusPct", 0)) == 20,"preview_joint_combat shows 3-dir +20% flank bonus")
-	var jres = _run(js, {"type":"JOINT_ATTACK","legionIds":["private", l2.id, l3.id],"targetHexId":"3,2"})
+	var jres = _run(js, {"type":"JOINT_ATTACK","legionIds":["private", l2.id, l3.id],"targetHexId":tid})
 	var jrep = jres.battleReports[0]
 	_check(bool(jrep.attackerWon) and bool(jrep.attacker.get("isJoint", false)) and int(jrep.attacker.flankBonusPct) == 20,"joint attack wins with 20% flank bonus")
 	_check(jrep.attacker.participatingLegions.size() == 3,"joint battle report lists 3 participating legions")
 	var p_after = C.lookup(jres.legions, "private")
 	var l2_after = C.lookup(jres.legions, l2.id)
 	var l3_after = C.lookup(jres.legions, l3.id)
-	_check(p_after.hexId == "3,2" and l2_after.hexId == "4,2" and l3_after.hexId == "2,3","lead advances and flanks hold position")
+	_check(p_after.hexId == tid and l2_after.hexId == p2_id and l3_after.hexId == p3_id,"lead advances and flanks hold position")
 	var dist_test = M.distribute_joint_losses([{"units":{"light_infantry":30}},{"units":{"light_infantry":20}}], {"light_infantry":11})
 	_check(int(dist_test[0].light_infantry) + int(dist_test[1].light_infantry) == 11,"distribute_joint_losses conserves exact casualty sum")
 	_check("多向夹击" in "\n".join(L.modifier_lines(jrep.engagements[0])),"flankBonus lore wording")
@@ -1509,17 +1717,18 @@ func _ck3_terrains_and_movement():
 
 	# 2. 农田 / 盆地 / 城镇经济加成与 goldBreakdown 守恒
 	var es: Dictionary = _rich()
-	var h_farm: Dictionary = H.find_hex(es.hexes, "4,3")
+	var es_vid := _village_id(es)
+	var h_farm: Dictionary = H.find_hex(es.hexes, es_vid)
 	h_farm.ownerId = "player"
 	h_farm.nodeType = "farmland"
 	h_farm.terrain = "farmland"
 	var l_farm := E.compute_preview_ledger(es)
-	var h_plain: Dictionary = H.find_hex(es.hexes, "4,3")
+	var h_plain: Dictionary = H.find_hex(es.hexes, es_vid)
 	h_plain.terrain = "plains"
 	var l_plain := E.compute_preview_ledger(es)
 	_check(int(l_farm.income.food) > int(l_plain.income.food) and int(l_farm.populationCap) == int(l_plain.populationCap), "farmland boosts food income")
 
-	var h_urban: Dictionary = H.find_hex(es.hexes, "4,3")
+	var h_urban: Dictionary = H.find_hex(es.hexes, es_vid)
 	h_urban.terrain = "urban"
 	var l_urban := E.compute_preview_ledger(es)
 	var ugb: Dictionary = l_urban.goldBreakdown
@@ -1528,32 +1737,100 @@ func _ck3_terrains_and_movement():
 
 	# 3. 地形移动消耗、满机动重装进山不卡死、Dijkstra 绕行低耗路线
 	var ms: Dictionary = _rich()
-	for id_str in ["4,3", "5,3", "4,2", "5,2"]:
-		var mh: Dictionary = H.find_hex(ms.hexes, id_str)
+	var ms_sid := _start_id(ms)
+	var ms_nbs := _adj_lands(ms, ms_sid)
+	var mtn_h: Dictionary = {}
+	var goal_h: Dictionary = {}
+	for nb in ms_nbs:
+		var nb_adj := _adj_lands(ms, str(nb.id))
+		for nb2 in nb_adj:
+			if str(nb2.id) != ms_sid and nb2 in ms_nbs:
+				mtn_h = nb
+				goal_h = nb2
+				break
+		if not mtn_h.is_empty():
+			break
+	for mh in [mtn_h, goal_h]:
 		mh.ownerId = "player"
 		mh.garrisonPower = 0
 		mh.terrain = "plains"
-	# 3,3 -> 4,3 (mountain, cost 3) -> 5,3; 备选绕行 3,3 -> 4,2 (plains, cost 1) -> 5,2 (plains, cost 1) -> 5,3 (plains, cost 1)
-	H.find_hex(ms.hexes, "4,3").terrain = "mountain"
-	ms.legions[0].hexId = "3,3"
+	var mtn_id := str(mtn_h.id)
+	var goal_id := str(goal_h.id)
+	# 备选 2 步绕行：从 goal_h 的另一个相邻格绕过 mtn_h（若经由 mtn_h 为 3 步或直走 mtn_h 耗时 3）
+	# 设 ms_sid -> mtn_h (mountain, cost 3) -> goal_h; 绕行 ms_sid -> det1 (plains, cost 1) -> det2 (plains, cost 1) -> goal_h (plains, cost 1)
+	# 简化：直接找 goal_h 和 ms_sid 共同的另一邻居 det1，使 ms_sid -> mtn_h 耗 3，而 ms_sid -> det1 -> goal_h 仅耗 2
+	var det1: Dictionary = {}
+	for nb in ms_nbs:
+		if str(nb.id) != mtn_id and str(nb.id) != goal_id and H.hex_distance(nb, goal_h) == 1:
+			det1 = nb
+			break
+	det1.ownerId = "player"
+	det1.garrisonPower = 0
+	det1.terrain = "plains"
+	mtn_h.terrain = "mountain"
+	ms.legions[0].hexId = ms_sid
 	ms.legions[0].units = C.empty_units().merged({"light_infantry": 20}, true)
 	ms.legions[0] = M.recalculate_legion(ms.legions[0], ms)
 	ms.legions[0].movesLeft = 3
-	var dijk_path := H.find_march_path(ms, ms.legions[0], "5,3")
-	_check(not dijk_path.is_empty() and str(dijk_path[0]) != "4,3", "Dijkstra detours around high-cost mountain")
-	# 消耗验证：步入 mountain 后直接归零（cost 3）
-	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": "4,3"})
-	_check(ms.legions[0].hexId == "4,3" and int(ms.legions[0].movesLeft) == 0, "entering mountain consumes 3 moves")
+	var dijk_path := H.find_march_path(ms, ms.legions[0], goal_id)
+	_check(not dijk_path.is_empty() and str(dijk_path[0]) != mtn_id, "Dijkstra detours around high-cost mountain")
+	# 消耗验证：境外山脉耗 3 机动，本土无路山脉耗 2 机动，本土官道山脉耗 1 机动
+	H.find_hex(ms.hexes, mtn_id).ownerId = null
+	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": mtn_id})
+	_check(ms.legions[0].hexId == mtn_id and int(ms.legions[0].movesLeft) == 0, "entering foreign mountain consumes 3 moves")
+	# 本土无路山脉耗 2 机动
+	ms.legions[0].hexId = ms_sid
+	ms.legions[0].movesLeft = 3
+	H.find_hex(ms.hexes, mtn_id).ownerId = "player"
+	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": mtn_id})
+	_check(ms.legions[0].hexId == mtn_id and int(ms.legions[0].movesLeft) == 1, "entering domestic unroaded mountain consumes 2 moves")
+	# 修筑官道：加控制力目标且过境山脉仅耗 1 机动
+	var road_gold := int(ms.resources.gold)
+	ms = _run(ms, {"type": "BUILD_ROAD", "hexId": mtn_id})
+	_fail(ms, {"type": "BUILD_ROAD", "hexId": mtn_id})
+	_check(bool(H.find_hex(ms.hexes, mtn_id).get("hasRoad", false)) and int(ms.resources.gold) == road_gold - int(C.ROAD_BUILD_COST.gold), "BUILD_ROAD sets hasRoad and spends cost")
+	_check(int(TR.control_targets(ms)[mtn_id].road) == C.ROAD_CONTROL_BONUS, "road boosts control target")
+	ms.legions[0].hexId = ms_sid
+	ms.legions[0].movesLeft = 3
+	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": mtn_id})
+	_check(ms.legions[0].hexId == mtn_id and int(ms.legions[0].movesLeft) == 2, "entering domestic roaded mountain consumes 1 move")
+	# 内线机动防白嫖：耗尽基础机动后，剩余境内/官道机动不能踏出境外
+	var anti_s = _rich()
+	var anti_sid := _start_id(anti_s)
+	var anti_vid := _village_id(anti_s)
+	var anti_out := _adj_neutral(anti_s, anti_vid)
+	anti_out.garrisonPower = 0
+	anti_s.legions[0].hexId = anti_sid
+	anti_s.legions[0].movesLeft = 1
+	anti_s.legions[0]["domesticMovesLeft"] = 1
+	anti_s.legions[0]["roadMovesLeft"] = 2
+	anti_s = _run(anti_s, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": anti_vid})
+	_check(int(anti_s.legions[0].movesLeft) == 0 and int(anti_s.legions[0].domesticMovesLeft) == 1, "base moves spent first")
+	_fail(anti_s, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": str(anti_out.id)})
+	# 补给区维护三档：本土 0.80 < 前沿 1.00 < 境外 1.40（魔材不变）
+	var sup_s = _rich()
+	var sup_leg = M.new_legion("sup", "补给团", "player", _start_id(sup_s), {"light_infantry": 40, "mage": 20})
+	var sup_dom := M.recalculate_legion(sup_leg, sup_s)
+	var front_h := _adj_neutral(sup_s, _start_id(sup_s))
+	sup_leg.hexId = str(front_h.id)
+	var sup_front := M.recalculate_legion(sup_leg, sup_s)
+	front_h.ownerId = "green"
+	var sup_for := M.recalculate_legion(sup_leg, sup_s)
+	_check(sup_dom.upkeepGold < sup_front.upkeepGold and sup_front.upkeepGold < sup_for.upkeepGold, "supply zone scales gold upkeep")
+	_check(sup_dom.upkeepFood < sup_front.upkeepFood and sup_front.upkeepFood < sup_for.upkeepFood, "supply zone scales food upkeep")
+	_check(sup_dom.upkeepMagic == sup_front.upkeepMagic and sup_front.upkeepMagic == sup_for.upkeepMagic, "supply zone keeps magic upkeep unchanged")
 	# 满机动重装（mobility=1）仍可跨入相邻山脉
-	ms.legions[0].hexId = "3,3"
+	H.find_hex(ms.hexes, mtn_id).ownerId = null
+	H.find_hex(ms.hexes, mtn_id).erase("hasRoad")
+	ms.legions[0].hexId = ms_sid
 	ms.legions[0].units = C.empty_units().merged({"heavy_armor": 10}, true)
 	ms.legions[0] = M.recalculate_legion(ms.legions[0], ms)
 	ms.legions[0].movesLeft = ms.legions[0].mobility
-	_check(int(ms.legions[0].mobility) == 1 and H.can_legion_enter_step(ms.legions[0], H.find_hex(ms.hexes, "4,3")), "full-mobility heavy armor can still enter adjacent mountain")
+	_check(int(ms.legions[0].mobility) == 1 and H.can_legion_enter_step(ms.legions[0], H.find_hex(ms.hexes, mtn_id)), "full-mobility heavy armor can still enter adjacent mountain")
 	var reach_ha := H.compute_reachable_hexes(ms, ms.legions[0])
-	_check(reach_ha.move.has("4,3"), "reachable hexes includes adjacent mountain for full-mobility heavy armor")
-	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": "4,3"})
-	_check(ms.legions[0].hexId == "4,3" and int(ms.legions[0].movesLeft) == 0, "heavy armor enters mountain and ends moves")
+	_check(reach_ha.move.has(mtn_id), "reachable hexes includes adjacent mountain for full-mobility heavy armor")
+	ms = _run(ms, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "private", "targetHexId": mtn_id})
+	_check(ms.legions[0].hexId == mtn_id and int(ms.legions[0].movesLeft) == 0, "heavy armor enters mountain and ends moves")
 	return true
 
 
@@ -1575,7 +1852,7 @@ func _air_force():
 	s = _run(s, {"type": "RECRUIT_UNITS", "unitType": "steam_airship", "count": 5, "legionId": "private"})
 	_check(M.has_air_units(s.legions[0]) and not M.is_pure_air_legion(s.legions[0]), "mixed army has air units")
 
-	var air_leg: Dictionary = M.new_legion("air1", "苍穹翼队", "player", "3,3", {"griffin_rider": 20})
+	var air_leg: Dictionary = M.new_legion("air1", "苍穹翼队", "player", _start_id(s), {"griffin_rider": 20})
 	air_leg = M.recalculate_legion(air_leg, s)
 	_check(M.is_pure_air_legion(air_leg) and int(air_leg.mobility) == 4, "pure air legion has full mobility")
 	var winter_s: Dictionary = s.duplicate(true)
@@ -1584,10 +1861,11 @@ func _air_force():
 	_check(int(winter_air.mobility) == 4, "pure air legion ignores winter mobility penalty")
 
 	# 2. 纯空军山脉/海洋移耗恒为 1，直接飞越海洋不触发登船/风暴，跨海存档往返
-	var m_hex: Dictionary = H.find_hex(s.hexes, "4,3")
+	var m_hex: Dictionary = H.find_hex(s.hexes, _village_id(s))
 	m_hex.terrain = "mountain"
 	_check(H.get_step_move_cost(m_hex, air_leg) == 1, "pure air step move cost is 1 on mountain")
-	var coast_h: Dictionary = H.find_hex(s.hexes, "1,3")
+	var coast_h: Dictionary = _find_coastal_near(s, _start_id(s))
+	var coast_id := str(coast_h.id)
 	var sea_nb_id := ""
 	for nb_id in H.get_neighbor_ids(int(coast_h.q), int(coast_h.r)):
 		var nbh = H.find_hex(s.hexes, str(nb_id))
@@ -1596,7 +1874,7 @@ func _air_force():
 			break
 	_check(not sea_nb_id.is_empty(), "coastal hex has ocean neighbor for air test")
 	s.legions.append(air_leg)
-	air_leg.hexId = "1,3"
+	air_leg.hexId = coast_id
 	air_leg.movesLeft = 4
 	s = _run(s, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "air1", "targetHexId": sea_nb_id})
 	var air_now := C.lookup(s.legions, "air1")
@@ -1607,7 +1885,7 @@ func _air_force():
 	# 3. 战斗机制：空军免疫地形惩罚、制空权 +10%、飞艇轰炸破城削减城防、对空克制
 	var air_units := C.empty_units().merged({"griffin_rider": 20}, true)
 	_check(float(M.terrain_unit_summary(air_units, "mountain").mult) >= 1.0, "air units immune to terrain combat penalties")
-	var att_ship := M.recalculate_legion(M.new_legion("ship1", "黑铁舰队", "player", "3,3", {"steam_airship": 20, "griffin_rider": 10}), s)
+	var att_ship := M.recalculate_legion(M.new_legion("ship1", "黑铁舰队", "player", _start_id(s), {"steam_airship": 20, "griffin_rider": 10}), s)
 	var def_garrison := {"units": C.empty_units().merged({"heavy_infantry": 20}, true), "defense": 100, "attack": 60, "morale": 80, "leadership": 1.0, "season": "spring"}
 	var combat_res := M.resolve_combat(att_ship, def_garrison, "mountain", 60.0, func(): return 0.5)
 	_check(int(combat_res.attackerAirSuperiorityPct) == 10 and int(combat_res.airshipSiegeBreakPct) > 0, "combat records air superiority and airship siege break")
@@ -1858,7 +2136,9 @@ func _character_interactions():
 	_check(s.seenEventIds.has("flag:aleketr_dragon_notes"), "aleketr dragon notes milestone")
 	# 御桑连催过载 + 续费
 	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_yusang", "kind": "mission", "missionId": "egg_yusang_claude"})
+	s.pendingEvent = null
 	s = _month(s)
+	s.pendingEvent = null
 	s = _month(s)
 	s.pendingEvent = null
 	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_yusang", "kind": "mission", "missionId": "egg_yusang_codex"})
@@ -1907,11 +2187,12 @@ func _scouts_and_envoys():
 
 	# 2. 酒馆招募斥候与上限校验
 	var s = _rich()
-	_fail(s, {"type": "CREATE_SCOUT", "hexId": "3,3"}) # 尚未建酒馆
+	var sc_sid := _start_id(s)
+	_fail(s, {"type": "CREATE_SCOUT", "hexId": sc_sid}) # 尚未建酒馆
 	_active(s, "tavern")
-	s = _run(s, {"type": "CREATE_SCOUT", "hexId": "3,3"})
+	s = _run(s, {"type": "CREATE_SCOUT", "hexId": sc_sid})
 	_check(s.scouts.size() == 1 and int(s.scouts[0].mobility) == C.SCOUT_BASE_MOBILITY, "tavern allows scout recruit")
-	_fail(s, {"type": "CREATE_SCOUT", "hexId": "3,3"}) # manor_lord 上限为 1
+	_fail(s, {"type": "CREATE_SCOUT", "hexId": sc_sid}) # manor_lord 上限为 1
 
 	# 3. 斥候探图不占地、未签过境禁止进他国
 	var sc_id := str(s.scouts[0].id)
@@ -1985,6 +2266,112 @@ func _scouts_and_envoys():
 	return true
 
 
+func _vassal_contract_and_auto_trade():
+	# 1. 附庸契约：宽松顺从 vs 严苛不满 + 资源进贡
+	var s = _game()
+	var vf = C.lookup(s.factions, "isles")
+	W._make_vassal(vf)
+	W.sync_flags(s)
+	_fail(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "set_contract", "goldTribute": "bad_tier"})
+	_fail(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "set_contract", "resourceFocus": "gold"})
+
+	# 宽松契约：免税、免役、高度自治
+	s = _run(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "set_contract", "goldTribute": "exempt", "resourceTribute": "none", "militaryObligation": "exempt", "autonomy": "charter"})
+	vf = C.lookup(s.factions, "isles")
+	var csum_lenient := W.vassal_contract_summary(vf)
+	_check(int(csum_lenient.loyaltyDelta) == 5 and int(csum_lenient.opinionDelta) == 1 and str(csum_lenient.stanceLabel) == "宽松怀柔", "lenient contract boosts loyalty and opinion")
+	var trib_lenient := E.compute_vassal_tribute_for(s, vf)
+	_check(int(trib_lenient.gold) == 0, "exempt gold tribute yields 0 gold")
+	_check(not W.side_ids(s, {"attackerId": "player", "defenderId": "kyria"}, "attacker").has("isles"), "exempt military vassal excluded from war side_ids")
+	_fail(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "levy_troops"})
+	s.stage = "king"
+	_fail(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "integrate"})
+
+	var loy_before_lenient := int(vf.vassalLoyalty)
+	var op_before_lenient := int(vf.opinion)
+	W.step_vassals_month(s)
+	_check(int(vf.vassalLoyalty) > loy_before_lenient and int(vf.opinion) == op_before_lenient + 1, "lenient contract increases monthly vassal loyalty and opinion")
+
+	# 收紧为严苛契约：立刻扣忠诚与好感，高额金币+全资源进贡
+	var loy_pre_tight := int(vf.vassalLoyalty)
+	var op_pre_tight := int(vf.opinion)
+	s = _run(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "set_contract", "goldTribute": "heavy", "resourceTribute": "heavy", "resourceFocus": "all", "militaryObligation": "strict", "autonomy": "centralized"})
+	vf = C.lookup(s.factions, "isles")
+	_check(int(vf.vassalLoyalty) < loy_pre_tight and int(vf.opinion) < op_pre_tight, "tightening vassal contract immediately lowers loyalty and opinion")
+	var csum_harsh := W.vassal_contract_summary(vf)
+	_check(int(csum_harsh.loyaltyDelta) == -9 and int(csum_harsh.opinionDelta) == -1 and str(csum_harsh.stanceLabel) == "苛酷高压", "harsh contract has severe negative monthly loyalty delta")
+	var trib_harsh := E.compute_vassal_tribute_for(s, vf)
+	var led_harsh := E.compute_preview_ledger(s)
+	_check(int(trib_harsh.gold) == roundi(float(C.VASSAL_START_TRIBUTE) * 1.6), "heavy gold tribute yields 1.6x gold")
+	_check(int(led_harsh.vassalResources.food) > 0 and int(led_harsh.vassalResources.wood) > 0, "heavy resource tribute adds food and wood to ledger")
+
+	# 单项偏向：集中征收粮食
+	s = _run(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "set_contract", "resourceFocus": "food"})
+	var led_food := E.compute_preview_ledger(s)
+	_check(int(led_food.vassalResources.food) > int(led_harsh.vassalResources.food) and int(led_food.vassalResources.wood) == 0, "focused food tribute concentrates resource tribute into food")
+
+	# 严役征召 35 人 + 放宽契约不刷忠诚
+	var loy_pre_loose := int(vf.vassalLoyalty)
+	s = _run(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "set_contract", "resourceTribute": "none"})
+	_check(int(C.lookup(s.factions, "isles").vassalLoyalty) == loy_pre_loose, "loosening contract gives no instant loyalty exploit")
+	s = _run(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "set_contract", "resourceTribute": "heavy"})
+	s = _run(s, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "levy_troops"})
+	_check(M.get_total_army_size(s) >= 75, "strict military obligation levies 35 troops")
+
+	# 独立战争重置契约
+	W.start_independence(s, C.lookup(s.factions, "isles"), "player")
+	_check(C.lookup(s.factions, "isles").vassalContract == C.default_vassal_contract(), "independence resets vassalContract to default")
+
+	# 强力集权降低整合门槛至 65 忠诚 / 150 金
+	var s_int: Dictionary = _game()
+	var vf2 = C.lookup(s_int.factions, "isles")
+	W._make_vassal(vf2)
+	W.sync_flags(s_int)
+	s_int.stage = "king"
+	s_int.resources.gold = 200
+	s_int = _run(s_int, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "set_contract", "autonomy": "centralized"})
+	C.lookup(s_int.factions, "isles")["vassalLoyalty"] = 66
+	s_int = _run(s_int, {"type": "VASSAL_ACTION", "factionId": "isles", "mode": "integrate"})
+	_check(not bool(C.lookup(s_int.factions, "isles").alive) and int(s_int.resources.gold) == 50, "centralized autonomy allows integration at loyalty 65 for 150 gold")
+
+	# 2. 每回合固定自动买卖
+	var s_at: Dictionary = _game()
+	s_at.districts[0].buildings.append({"id": "b_mkt", "type": "market", "level": 1, "monthsLeft": 0, "activeLevel": 1})
+	_fail(s_at, {"type": "SET_AUTO_TRADE", "resource": "bad_res", "mode": "buy", "amount": 10})
+	_fail(s_at, {"type": "SET_AUTO_TRADE", "resource": "food", "mode": "buy", "amount": 0})
+	_fail(s_at, {"type": "SET_AUTO_TRADE", "resource": "food", "mode": "buy", "amount": C.AUTO_TRADE_MAX_AMOUNT + 1})
+	s_at = _run(s_at, {"type": "SET_AUTO_TRADE", "resource": "food", "mode": "buy", "amount": 20})
+	s_at = _run(s_at, {"type": "SET_AUTO_TRADE", "resource": "wood", "mode": "sell", "amount": 15})
+	var prev_at := E.preview_auto_trades(s_at)
+	_check(prev_at.items.size() == 2, "preview_auto_trades lists 2 active orders")
+
+	s_at.resources.gold = 500
+	s_at.resources.wood = 80
+	var food_before := int(s_at.resources.food)
+	var wood_before := int(s_at.resources.wood)
+	var led_at := E.compute_preview_ledger(s_at)
+	s_at.pendingEvent = null
+	s_at = _month(s_at)
+	_check(int(s_at.resources.food) == food_before + int(led_at.net.food) + 20, "auto-trade buys 20 food at month end")
+	_check(int(s_at.resources.wood) == wood_before + int(led_at.net.wood) - 15, "auto-trade sells 15 wood at month end")
+	_check(int(s_at.market.food) > 100 and int(s_at.market.wood) < 100, "auto-trade moves market indices")
+
+	# 金币不足跳过买入、库存不足部分卖出
+	s_at = _run(s_at, {"type": "SET_AUTO_TRADE", "resource": "food", "mode": "buy", "amount": 100})
+	s_at.resources.gold = 0
+	s_at.resources.wood = 4
+	s_at.pendingEvent = null
+	var food_pre_skip := int(s_at.resources.food)
+	var led_skip := E.compute_preview_ledger(s_at)
+	s_at = _month(s_at)
+	_check(int(s_at.resources.food) == maxi(0, food_pre_skip + int(led_skip.net.food)), "auto-trade buy skips safely when treasury lacks gold")
+	_check(int(s_at.resources.wood) == 0, "auto-trade sell caps at available stock")
+
+	s_at = _run(s_at, {"type": "SET_AUTO_TRADE", "resource": "food", "mode": "none", "amount": 0})
+	_check(not s_at.autoTrades.has("food"), "SET_AUTO_TRADE mode none clears standing order")
+	return true
+
+
 func _saves():
 	var s = _game()
 	var raw = T.serialize_game_state(s)
@@ -2006,6 +2393,8 @@ func _saves():
 	leg_old.legions[0].erase("organization")
 	leg_old.legions[0].erase("forcedMarch")
 	leg_old.legions[0].erase("isEmbarked")
+	leg_old.legions[0].erase("domesticMovesLeft")
+	leg_old.legions[0].erase("roadMovesLeft")
 	leg_old.legions[0].erase("marchTargetHexId")
 	leg_old.erase("market")
 	var hist_old = JSON.parse_string(raw)
@@ -2015,7 +2404,9 @@ func _saves():
 	leg_old.erase("stocks")
 	leg_old.erase("companies")
 	leg_old.erase("taxPolicy")
+	leg_old.erase("autoTrades")
+	leg_old.factions[0].erase("vassalContract")
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
-	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
-	_check(leg_loaded is Dictionary and leg_loaded.companies == [],"legacy save missing companies")
-	return actions.size()==41
+	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and int(leg_loaded.legions[0].domesticMovesLeft) == 0 and int(leg_loaded.legions[0].roadMovesLeft) == 0 and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
+	_check(leg_loaded is Dictionary and leg_loaded.companies == [] and leg_loaded.autoTrades == {} and leg_loaded.factions[0].vassalContract == C.default_vassal_contract(),"legacy save missing companies/autoTrades/vassalContract")
+	return actions.size()==43

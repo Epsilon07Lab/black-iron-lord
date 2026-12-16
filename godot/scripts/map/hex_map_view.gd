@@ -243,7 +243,7 @@ class HexCanvas extends Control:
 						var hit_id := _pick_hex_at(mb.position)
 						if not hit_id.is_empty():
 							hex_clicked.emit(hit_id)
-							hex_left_clicked.emit(hit_id, mb.shift_pressed)
+						hex_left_clicked.emit(hit_id, mb.shift_pressed)
 				accept_event()
 				return
 		elif event is InputEventMouseMotion:
@@ -727,13 +727,14 @@ class HexCanvas extends Control:
 		var token_h := clampf(18.0 * z, 14.0, 26.0)
 		var ty := (sc.y - token_h * 0.5) if is_sea else (sc.y + 1.5 * z)
 		var rect := Rect2(sc.x - token_w * 0.5, ty, token_w, token_h)
+		draw_rect(Rect2(rect.position + Vector2(1.5, 2.0), rect.size), Color(0.02, 0.02, 0.03, 0.65), true)
 
 		var bg_col := Color("#1f4e73") if is_sea else (Color("#40311d") if any_imp else Color("#2c251c"))
 		if total_size <= 0:
 			bg_col = Color("#1e2329")
 		var bd_col := Color("#8fd0f5") if is_sea else (Color("#f5cb73") if any_active else (IronTheme.BRONZE_BRIGHT if any_imp else IronTheme.BRONZE))
 		draw_rect(rect, bg_col, true)
-		draw_rect(rect, bd_col, false, 1.8 if any_active else 1.2)
+		draw_rect(rect, bd_col, false, 2.0 if any_active else 1.4)
 
 		# 左侧兵种图标（简化矢量）
 		var icon_c := rect.position + Vector2(8.0 * z, token_h * 0.5)
@@ -1034,10 +1035,24 @@ func _on_reset_view() -> void:
 
 func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = false) -> void:
 	var first_time := _state.is_empty()
+	var campaign_changed := first_time or int(_state.get("seed", -1)) != int(state.get("seed", -2)) or str(_state.get("manorName", "")) != str(state.get("manorName", ""))
 	_state = state
+	if campaign_changed:
+		_active_legion_id = ""
+		_selected_legion_ids.clear()
 	if not selected_hex_id.is_empty():
 		_selected_hex_id = selected_hex_id
 	_refresh_all(first_time or force_fit)
+
+
+func clear_unit_selection() -> void:
+	_active_legion_id = ""
+	_selected_legion_ids.clear()
+	if _canvas != null:
+		_canvas.hover_routes = []
+		_canvas.hover_badge_text = ""
+	if not _state.is_empty():
+		_refresh_all(false)
 
 
 func focus_hex(hex_id: String) -> void:
@@ -1096,6 +1111,11 @@ func _is_hex_hostile_for_player(hex: Dictionary) -> bool:
 
 
 func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
+	if hid.is_empty():
+		_active_legion_id = ""
+		_selected_legion_ids.clear()
+		_refresh_all(false)
+		return
 	var here: Array = []
 	for l_var in _get_player_legions():
 		if str((l_var as Dictionary).get("hexId", "")) == hid:
@@ -1104,10 +1124,9 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 		if shift_pressed:
 			var first_id := str((here[0] as Dictionary).get("id", ""))
 			if _selected_legion_ids.has(first_id):
-				if _selected_legion_ids.size() > 1:
-					_selected_legion_ids.erase(first_id)
-					if _active_legion_id == first_id:
-						_active_legion_id = _selected_legion_ids[0]
+				_selected_legion_ids.erase(first_id)
+				if _active_legion_id == first_id:
+					_active_legion_id = _selected_legion_ids[0] if not _selected_legion_ids.is_empty() else ""
 			else:
 				_selected_legion_ids.append(first_id)
 				_active_legion_id = first_id
@@ -1120,6 +1139,9 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 						break
 			_active_legion_id = pick_id
 			_selected_legion_ids = [pick_id]
+	else:
+		_active_legion_id = ""
+		_selected_legion_ids.clear()
 	_selected_hex_id = hid
 	hex_selected.emit(hid)
 	_refresh_all(false)
@@ -1321,29 +1343,21 @@ func _refresh_all(fit_camera: bool) -> void:
 			legions_by_hex[lhid] = []
 		(legions_by_hex[lhid] as Array).append(ld)
 
-	# 清理已不存在的编组 ID
+	# 清理已不存在的编组 ID（不自动默认选中，须由玩家显式选中）
 	var valid_sel: Array[String] = []
 	for sid in _selected_legion_ids:
 		if player_legion_by_id.has(sid) and not valid_sel.has(sid):
 			valid_sel.append(sid)
 	_selected_legion_ids = valid_sel
 
-	# 解析当前选中军团
 	var active_legion: Dictionary = {}
-	for pl in player_legions:
-		if str((pl as Dictionary).get("id", "")) == _active_legion_id:
-			active_legion = pl
-			break
-	if active_legion.is_empty():
-		for pl in player_legions:
-			if int((pl as Dictionary).get("movesLeft", 0)) > 0:
-				active_legion = pl
-				break
-	if active_legion.is_empty() and player_legions.size() > 0:
-		active_legion = player_legions[0]
-	_active_legion_id = str(active_legion.get("id", ""))
-	if _selected_legion_ids.is_empty() and not _active_legion_id.is_empty():
-		_selected_legion_ids = [_active_legion_id]
+	if not _active_legion_id.is_empty() and player_legion_by_id.has(_active_legion_id):
+		active_legion = player_legion_by_id[_active_legion_id]
+	elif not _selected_legion_ids.is_empty():
+		_active_legion_id = _selected_legion_ids[0]
+		active_legion = player_legion_by_id.get(_active_legion_id, {})
+	else:
+		_active_legion_id = ""
 
 	# 解析当前选中地块
 	var selected_hex: Dictionary = {}
@@ -1497,6 +1511,8 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 				action_requested.emit({"type": "CANCEL_MARCH", "legionIds": [lid_fm]})
 			)
 			_legion_box.add_child(btn_cm)
+	else:
+		_legion_box.add_child(IronTheme.make_label("点击地图兵棋或下方军团选中指挥", 11, IronTheme.INK_MUTED))
 
 	if _selected_legion_ids.size() > 1:
 		var btn_single := Button.new()
@@ -1538,10 +1554,9 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 					_selected_legion_ids.append(lid)
 				_active_legion_id = lid
 			else:
-				if _selected_legion_ids.size() > 1:
-					_selected_legion_ids.erase(lid)
-					if _active_legion_id == lid:
-						_active_legion_id = _selected_legion_ids[0]
+				_selected_legion_ids.erase(lid)
+				if _active_legion_id == lid:
+					_active_legion_id = _selected_legion_ids[0] if not _selected_legion_ids.is_empty() else ""
 			_refresh_all(false)
 		)
 		chip.add_child(chk)
@@ -1573,7 +1588,7 @@ func _rebuild_legend(factions: Array) -> void:
 	_add_legend_dot(IronTheme.RUST, IronTheme.RUST_BRIGHT, "荒野游匪/袭警")
 	_add_legend_dot(Color("#245d87"), Color("#9ed4f5"), "舰队 / 贸易港")
 	_add_legend_dot(Color("#15212d"), Color("#1f3142"), "五海")
-	_legend_box.add_child(IronTheme.make_label("操作：左键选兵 · Shift+左键编组 · 右键直控行军/联军总攻 · Tab切待命", 11, IronTheme.BRONZE_BRIGHT))
+	_legend_box.add_child(IronTheme.make_label("操作：左键点兵棋选中 · 左键空白处取消选中 · Shift+左键编组 · 右键行军/联军总攻 · Tab切待命", 11, IronTheme.BRONZE_BRIGHT))
 	var shown := 0
 	for f in factions:
 		var fd: Dictionary = f
@@ -1790,7 +1805,9 @@ func _rebuild_drawer(
 			_drawer_body.add_child(btn_sail)
 	elif terrain != "ocean":
 		_drawer_body.add_child(HSeparator.new())
-		if not active_legion.is_empty():
+		if active_legion.is_empty():
+			_drawer_body.add_child(IronTheme.make_label("未选中部队：左键点击地图兵棋（或上方军团栏）选中后，右键目标格即可行军或发起总攻；左键点击空白处取消选中。", 11, IronTheme.INK_SECONDARY, false, true))
+		else:
 			var leg_hid := str(active_legion.get("hexId", ""))
 			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
 			var dist_steps := HexMapEngine.hex_distance(leg_hex, selected_hex) if not leg_hex.is_empty() else 99

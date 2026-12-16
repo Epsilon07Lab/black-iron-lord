@@ -559,6 +559,8 @@ func _on_start_game(config: Dictionary) -> void:
 	var dists: Array = created.get("districts", [])
 	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""
 	_active_tab = "map"
+	if _hex_map_view != null:
+		_hex_map_view.clear_unit_selection()
 	_intel_panel.reset_for_state(created)
 	_modals.hide_settings()
 	_modals.hide_ending()
@@ -753,11 +755,13 @@ func _play_action_sfx(
 			_audio_manager.play_sfx("build")
 		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER":
 			_audio_manager.play_sfx("recruit")
-		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH":
+		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH", "MARCH_LEGIONS", "JOINT_ATTACK", "PORT_TRANSFER":
 			if has_new_report and newest_kind == "battle":
 				_audio_manager.play_sfx("battle")
 			else:
 				_audio_manager.play_sfx("march")
+		"EMBARK_FLEET", "CANCEL_MARCH":
+			_audio_manager.play_sfx("march")
 		"MARKET_TRADE", "TRADE_STOCK":
 			_audio_manager.play_sfx("coin")
 		"ADVANCE_STAGE":
@@ -811,6 +815,8 @@ func _on_load_from_slot(slot_id: String) -> void:
 	var dists: Array = st.get("districts", [])
 	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""
 	_active_tab = "map"
+	if _hex_map_view != null:
+		_hex_map_view.clear_unit_selection()
 	_intel_panel.reset_for_state(st)
 	_modals.hide_settings()
 	_modals.hide_battle_report()

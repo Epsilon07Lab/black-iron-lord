@@ -69,6 +69,11 @@ static func calculate_district_bonuses(s):
 	var territory_gold := 0.0
 	var building_gold := 0.0
 	var industry_gold := 0.0
+	# 按建筑类型记录本月实际运转等级、金币产出与维护费，供公司划转核算
+	var type_levels := {}
+	var type_bldg_gold := {}
+	var type_ind_gold := {}
+	var type_upkeep := {}
 	var yusang_active = _has_active_officer(s, "egg_char_yusang")
 	var apxia_active = _has_active_officer(s, "egg_char_apxia")
 	for h in s.hexes:
@@ -109,6 +114,7 @@ static func calculate_district_bonuses(s):
 			var info = C.BUILDING_DEFS[b.type]
 			defense[h.id] += info.defenseBonus*level
 			bldg_upkeep += info.upkeepGold*level
+			type_upkeep[b.type] = int(type_upkeep.get(b.type, 0)) + int(info.upkeepGold) * level
 			if b.type == "city_wall": order += level
 			if b.type == "housing":
 				capacity += C.HOUSING_LEVELS[level].cap
@@ -124,6 +130,8 @@ static func calculate_district_bonuses(s):
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
 					income.gold += 10 * level
 				building_gold += float(income.gold) - g_before_bldg
+				type_bldg_gold[b.type] = float(type_bldg_gold.get(b.type, 0.0)) + float(income.gold) - g_before_bldg
+				type_levels[b.type] = int(type_levels.get(b.type, 0)) + level
 	# Reserve raw materials batch by batch, using this month's harvest first.
 	var available = add_resources(s.resources.duplicate(),income)
 	for k in available: available[k] = roundi(available[k])
@@ -152,6 +160,8 @@ static func calculate_district_bonuses(s):
 			var g_before_ind := float(income.gold)
 			_produce(s,income,info.produces,factory_factor,batch.tax,false)
 			industry_gold += float(income.gold) - g_before_ind
+			type_ind_gold[info.type] = float(type_ind_gold.get(info.type, 0.0)) + float(income.gold) - g_before_ind
+			type_levels[info.type] = int(type_levels.get(info.type, 0)) + 1
 			if info.type == "alchemy_lab": labs += 1
 	var building_upkeep_gold := roundi(bldg_upkeep * (0.8 if yusang_active else 1.0))
 	costs.gold += building_upkeep_gold
@@ -166,7 +176,9 @@ static func calculate_district_bonuses(s):
 	return {"income":income,"consumption":costs,"populationCap":capacity,"populationGrowth":roundi(growth),
 		"orderDelta":order,"defenseByHex":defense,"alchemy":labs,"alerts":alerts,
 		"territoryGold":territory_gold,"buildingGold":building_gold,"industryGold":industry_gold,
-		"buildingUpkeepGold":building_upkeep_gold}
+		"buildingUpkeepGold":building_upkeep_gold,
+		"typeLevels":type_levels,"typeBuildingGold":type_bldg_gold,"typeIndustryGold":type_ind_gold,
+		"typeUpkeep":type_upkeep,"upkeepMult":0.8 if yusang_active else 1.0}
 
 static func get_total_trade_port_levels(state: Dictionary) -> int:
 	var total := 0
@@ -404,7 +416,9 @@ static func compute_quarterly_dividends(state: Dictionary) -> Dictionary:
 			items.append({"stockId": sid, "name": str(def.name), "gold": div_g})
 	return {"isQuarterEnd": is_q, "total": total, "items": items}
 
-static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> void:
+static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> Array:
+	var notes: Array = []
+	var ex := get_exchange(state)
 	if not (state.get("stocks") is Dictionary):
 		state["stocks"] = C.default_stocks()
 	var stocks: Dictionary = state["stocks"]
@@ -471,6 +485,34 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 	var food_short := bool(ledger_data.get("foodShortage", false))
 	var net_magic := int((ledger_data.get("net", {}) as Dictionary).get("magicMaterials", 0))
 
+	# 市场大势：情绪向 30 月全市场周期回归，叠加确定性噪声（不消耗 rngState）与时局冲击；过热易崩盘
+	var seed_off := posmod(int(state.get("seed", 0)), 30)
+	var m_phase := posmod(cur_turn + seed_off, 30)
+	var m_cycle := 35.0 * (1.0 - 4.0 * absf(float(m_phase) / 30.0 - 0.5))
+	var sent := float(ex.get("sentiment", 0)) * 0.6 + m_cycle * 0.4 + (market_noise(state, 11) - 0.5) * 20.0
+	if war_declared: sent -= 15.0
+	if peace_made: sent += 8.0
+	if food_short: sent -= 6.0
+	sent -= float(mini(3, active_wars)) * 2.0
+	sent += float(mini(4, trade_pacts))
+	if any_build: sent += 2.0
+	match tax_lv:
+		"low": sent += 2.0
+		"high": sent -= 2.0
+		"extortion": sent -= 4.0
+	sent = clampf(sent, -100.0, 100.0)
+	var crash := false
+	var cooldown := maxi(0, int(ex.get("crashCooldown", 0)) - 1)
+	if cooldown <= 0 and (sent <= -70.0 or (sent >= float(C.STOCK_BUBBLE_LINE) and market_noise(state, 29) < (sent - 40.0) / 100.0)):
+		crash = true
+		cooldown = C.STOCK_CRASH_COOLDOWN
+		notes.append("股市崩盘：%s，恐慌踩踏，各股齐跌" % ("泡沫破裂" if sent > 0.0 else "时局惊变"))
+		sent = -60.0
+	ex["sentiment"] = roundi(sent)
+	ex["crashCooldown"] = cooldown
+	var trades_now: Dictionary = ex.get("monthTrades", {}) if ex.get("monthTrades", {}) is Dictionary else {}
+	var trades_prev: Dictionary = ex.get("lastMonthTrades", {}) if ex.get("lastMonthTrades", {}) is Dictionary else {}
+
 	for sid_var in C.STOCK_ORDER:
 		var sid := str(sid_var)
 		var def: Dictionary = C.STOCK_DEFS[sid]
@@ -480,6 +522,7 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 		var pct_delta := (float(base_p - cur_p) / float(maxi(1, base_p))) * 12.0
 		var reasons: Array[String] = []
 		var eligible := true
+		var policy := 0.0
 
 		match sid:
 			"iron_arms":
@@ -488,15 +531,18 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("列强战事军械需求")
 				if war_declared:
 					pct_delta += 9.0
+					policy += 9.0
 					reasons.append("新开战端")
 				if battles_this_turn > 0:
 					pct_delta += float(mini(3, battles_this_turn)) * 4.0
 					reasons.append("前线交锋消耗")
 				if recruited:
 					pct_delta += 4.0
+					policy += 4.0
 					reasons.append("扩军征募")
 				if built_military:
 					pct_delta += 5.0
+					policy += 5.0
 					reasons.append("扩建军工")
 				if decree == "iron_mobilization":
 					pct_delta += 6.0
@@ -505,9 +551,11 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					pct_delta += 3.0
 				if peace_made:
 					pct_delta -= 8.0
+					policy -= 8.0
 					reasons.append("停战减产")
 				if disbanded:
 					pct_delta -= 4.0
+					policy -= 4.0
 					reasons.append("裁撤军备")
 				if active_wars == 0 and battles_this_turn == 0 and not recruited:
 					pct_delta -= 2.5
@@ -530,6 +578,7 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("抛粮压价")
 				if built_farm:
 					pct_delta += 4.0
+					policy += 4.0
 					reasons.append("兴修农田")
 				if decree == "pax_cultivation":
 					pct_delta += 5.0
@@ -549,6 +598,7 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					pct_delta += 2.5
 				if built_trade:
 					pct_delta += 6.0
+					policy += 6.0
 					reasons.append("兴建商市")
 				var port_lv_stock := get_total_trade_port_levels(state)
 				if port_lv_stock > 0:
@@ -559,6 +609,7 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("通商敕令")
 				if war_declared:
 					pct_delta -= 10.0
+					policy -= 10.0
 					reasons.append("战火阻断商路")
 					eligible = false
 				if war_tax and active_wars > 0:
@@ -575,9 +626,11 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 			"arcane_spire_co":
 				if built_magic:
 					pct_delta += 7.0
+					policy += 7.0
 					reasons.append("兴建魔导设施")
 				if explored_ruin:
 					pct_delta += 6.0
+					policy += 6.0
 					reasons.append("遗迹秘法现世")
 				if int(market.get("magicMaterials", 100)) >= 115:
 					pct_delta += 5.0
@@ -596,12 +649,15 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("开春动工")
 				if expanded:
 					pct_delta += 7.0
+					policy += 7.0
 					reasons.append("开拓新区块")
 				if any_build:
 					pct_delta += 4.0
+					policy += 4.0
 					reasons.append("大兴土木")
 				if built_infra:
 					pct_delta += 5.0
+					policy += 5.0
 					reasons.append("矿冶扩产")
 				if int(market.get("metal", 100)) >= 115:
 					pct_delta += 4.0
@@ -611,6 +667,7 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 					reasons.append("矿料滞销")
 				if demolished:
 					pct_delta -= 6.0
+					policy -= 6.0
 					reasons.append("拆建缩减")
 					eligible = false
 
@@ -626,7 +683,27 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 			elif cyc <= -2.5:
 				reasons.append("行业景气回落")
 
-		pct_delta = clampf(pct_delta, -25.0, 28.0)
+		pct_delta += sent * C.STOCK_SENTIMENT_PCT
+		if crash:
+			pct_delta -= 20.0
+			reasons.push_front("崩盘踩踏")
+		elif sent >= float(C.STOCK_BULL_LINE):
+			reasons.append("牛市人气")
+		elif sent <= -float(C.STOCK_BULL_LINE):
+			reasons.append("熊市低迷")
+		# 内幕交易：近两月手动买入（卖出）后，本月又亲自推出利好（利空）本行业的举措，可能被钱庄监察揭发
+		var traded := int(trades_now.get(sid, 0)) + int(trades_prev.get(sid, 0))
+		if traded != 0 and absf(policy) >= C.INSIDER_PUSH_MIN and (traded > 0) == (policy > 0.0):
+			var risk := minf(0.6, C.INSIDER_BASE_RISK + float(absi(traded)) / 400.0)
+			if market_noise(state, 101 + C.STOCK_ORDER.find(sid)) < risk:
+				var fine := roundi(float(absi(traded) * cur_p) * float(C.INSIDER_FINE_PCT) / 100.0)
+				var res: Dictionary = state.get("resources", {})
+				res["gold"] = max(0, res.get("gold", 0) - fine)
+				state["reputation"] = clampi(int(state.get("reputation", 0)) - C.INSIDER_REPUTATION, -100, 100)
+				notes.append("内幕交易败露：%s成交后随即推出相关举措，罚没 %d 金、声望 -%d" % [str(def.name), fine, C.INSIDER_REPUTATION])
+				trades_now.erase(sid)
+				trades_prev.erase(sid)
+		pct_delta = clampf(pct_delta, -35.0 if crash else -25.0, 28.0)
 		var next_p := clampi(roundi(float(cur_p) * (1.0 + pct_delta / 100.0)), int(def.minPrice), int(def.maxPrice))
 		if next_p == cur_p and absf(pct_delta) >= 3.0:
 			next_p = clampi(cur_p + (1 if pct_delta > 0.0 else -1), int(def.minPrice), int(def.maxPrice))
@@ -645,9 +722,144 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> voi
 			"dividendEligible": eligible and next_p >= base_p,
 			"history": history,
 		}
+	ex["lastMonthTrades"] = trades_now
+	ex["monthTrades"] = {}
+	notes.append_array(_run_stock_orders(state))
+	notes.append_array(_margin_call(state))
+	return notes
 
-static func company_profit(state: Dictionary, company: Dictionary) -> int:
-	var sec: Dictionary = C.COMPANY_SECTORS.get(str(company.get("sector", "")), {})
+static func market_noise(state: Dictionary, salt: int) -> float:
+	# 由种子、回合与盐值派生的确定性噪声 [0,1)，不推进 rngState，避免打乱事件随机序列
+	var x := (int(state.get("seed", 0)) * 73856093 + int(state.get("turn", 1)) * 19349663 + salt * 83492791) & 0xFFFFFFFF
+	for i in 3:
+		x = (1664525 * x + 1013904223) & 0xFFFFFFFF
+	return float(x) / 4294967296.0
+
+static func get_exchange(state: Dictionary) -> Dictionary:
+	if not (state.get("exchange") is Dictionary):
+		state["exchange"] = C.default_exchange()
+	return state["exchange"]
+
+static func stock_holdings_value(state: Dictionary) -> int:
+	var total := 0
+	var stocks: Dictionary = state.get("stocks", {}) if state.get("stocks", {}) is Dictionary else {}
+	for sid in C.STOCK_ORDER:
+		var st: Dictionary = stocks.get(sid, {}) if stocks.get(sid, {}) is Dictionary else {}
+		total += int(st.get("shares", 0)) * int(st.get("price", (C.STOCK_DEFS[sid] as Dictionary).basePrice))
+	return total
+
+static func margin_interest_pct(state: Dictionary) -> float:
+	return float(C.MARGIN_INTEREST_PCT_BY_LEVEL.get(clampi(get_stock_exchange_level(state), 1, 3), 2.0))
+
+static func margin_interest(state: Dictionary) -> int:
+	var ex: Dictionary = state.get("exchange", {}) if state.get("exchange", {}) is Dictionary else {}
+	var debt := int(ex.get("marginDebt", 0))
+	return ceili(float(debt) * margin_interest_pct(state) / 100.0) if debt > 0 else 0
+
+static func margin_capacity(state: Dictionary) -> int:
+	var ex: Dictionary = state.get("exchange", {}) if state.get("exchange", {}) is Dictionary else {}
+	return maxi(0, floori(float(stock_holdings_value(state)) * float(C.MARGIN_LTV_PCT) / 100.0) - int(ex.get("marginDebt", 0)))
+
+static func apply_stock_trade(state: Dictionary, sid: String, mode: String, sh: int) -> Dictionary:
+	# 按报价成交并更新持仓、均价与股价；买入从国库扣款，卖出入账（已扣印花税）。失败时不改动状态
+	if not (state.get("stocks") is Dictionary):
+		state["stocks"] = C.default_stocks()
+	var st: Dictionary = state.stocks.get(sid, C.default_stocks()[sid])
+	var cur_sh := int(st.get("shares", 0))
+	if mode == "buy" and cur_sh + sh > C.STOCK_MAX_SHARES:
+		return {"ok": false, "error": "单只股票最多持有 %d 股" % C.STOCK_MAX_SHARES}
+	if mode == "sell" and cur_sh < sh:
+		return {"ok": false, "error": "持有股数不足"}
+	var q := quote_stock_trade(state, sid, mode, sh)
+	if not bool(q.get("ok", false)):
+		return {"ok": false, "error": "交易报价失败"}
+	var res: Dictionary = state.resources
+	if mode == "buy":
+		if float(res.get("gold", 0)) < float(q.netGold):
+			return {"ok": false, "error": "国库金币不足"}
+		res["gold"] = res.gold - int(q.netGold)
+		var total_cost := cur_sh * int(st.get("avgCost", 0)) + int(q.netGold)
+		st["shares"] = cur_sh + sh
+		st["avgCost"] = roundi(float(total_cost) / float(maxi(1, cur_sh + sh)))
+	else:
+		res["gold"] = res.get("gold", 0) + int(q.netGold)
+		st["shares"] = cur_sh - sh
+		if cur_sh - sh <= 0:
+			st["avgCost"] = 0
+	st["price"] = int(q.endPrice)
+	state.stocks[sid] = st
+	return {"ok": true, "quote": q}
+
+static func _run_stock_orders(state: Dictionary) -> Array:
+	# 月末条件委托：按收盘价检查止盈 / 止损（触发即清仓并撤销该价位）与定投（金币或额度不足则跳过）
+	var notes: Array = []
+	var ex := get_exchange(state)
+	var orders: Dictionary = ex.get("orders", {}) if ex.get("orders", {}) is Dictionary else {}
+	for sid in C.STOCK_ORDER:
+		if not (orders.get(sid) is Dictionary):
+			continue
+		var o: Dictionary = orders[sid]
+		var sname := str((C.STOCK_DEFS[sid] as Dictionary).name)
+		var st: Dictionary = state.stocks.get(sid, {})
+		var held := int(st.get("shares", 0))
+		var price := int(st.get("price", 0))
+		var tp := int(o.get("takeProfit", 0))
+		var sl := int(o.get("stopLoss", 0))
+		if held > 0 and ((tp > 0 and price >= tp) or (sl > 0 and price <= sl)):
+			var hit_tp := tp > 0 and price >= tp
+			var r := apply_stock_trade(state, sid, "sell", held)
+			if bool(r.ok):
+				notes.append("%s委托触发：卖出 %s %d 股，得 %d 金" % ["止盈" if hit_tp else "止损", sname, held, int(r.quote.netGold)])
+				o["takeProfit"] = 0
+				o["stopLoss"] = 0
+		var dca := int(o.get("dca", 0))
+		if dca > 0:
+			var n := mini(dca, C.STOCK_MAX_SHARES - int((state.stocks[sid] as Dictionary).get("shares", 0)))
+			if n > 0:
+				var r2 := apply_stock_trade(state, sid, "buy", n)
+				if bool(r2.ok):
+					notes.append("定投买入 %s %d 股，耗 %d 金" % [sname, n, int(r2.quote.netGold)])
+		if int(o.get("takeProfit", 0)) <= 0 and int(o.get("stopLoss", 0)) <= 0 and int(o.get("dca", 0)) <= 0:
+			orders.erase(sid)
+	ex["orders"] = orders
+	return notes
+
+static func _margin_call(state: Dictionary) -> Array:
+	# 融资负债超过持仓市值 70% 时强制平仓（先卖市值最大的持仓），所得直接偿债，直至回到 50% 以内
+	var ex := get_exchange(state)
+	var debt := int(ex.get("marginDebt", 0))
+	if debt <= 0:
+		return []
+	if float(debt) <= float(stock_holdings_value(state)) * float(C.MARGIN_CALL_PCT) / 100.0:
+		return []
+	var sold: Array = []
+	var guard := 0
+	while debt > 0 and float(debt) > float(stock_holdings_value(state)) * float(C.MARGIN_LTV_PCT) / 100.0 and guard < 20:
+		guard += 1
+		var best := ""
+		var best_v := 0
+		for sid in C.STOCK_ORDER:
+			var st: Dictionary = state.stocks.get(sid, {})
+			var v := int(st.get("shares", 0)) * int(st.get("price", 0))
+			if v > best_v:
+				best_v = v
+				best = sid
+		if best == "":
+			break
+		var held := int((state.stocks[best] as Dictionary).shares)
+		var n := mini(held, maxi(1, ceili(float(held) / 2.0)))
+		var r := apply_stock_trade(state, best, "sell", n)
+		if not bool(r.ok):
+			break
+		var pay := mini(int(r.quote.netGold), debt)
+		state.resources["gold"] = state.resources.gold - pay
+		debt -= pay
+		sold.append("%s %d 股" % [str((C.STOCK_DEFS[best] as Dictionary).name), n])
+	ex["marginDebt"] = debt
+	return ["追加保证金不足，强制平仓 %s，余债 %d 金" % ["、".join(sold), debt]] if not sold.is_empty() else []
+
+static func company_sector_levels(state: Dictionary, sector: String) -> int:
+	var sec: Dictionary = C.COMPANY_SECTORS.get(sector, {})
 	if sec.is_empty():
 		return 0
 	var types: Array = sec.buildings
@@ -658,43 +870,215 @@ static func company_profit(state: Dictionary, company: Dictionary) -> int:
 		for b_var in (d_var as Dictionary).get("buildings", []):
 			if b_var is Dictionary and str((b_var as Dictionary).get("type", "")) in types:
 				levels += int((b_var as Dictionary).get("activeLevel", 0))
+	return levels
+
+static func company_found_cost(state: Dictionary, sector: String) -> int:
+	return C.COMPANY_FOUND_COST + C.COMPANY_FOUND_COST_PER_LEVEL * company_sector_levels(state, sector)
+
+static func get_company_cap(state: Dictionary) -> int:
+	return int(C.COMPANY_CAPS_BY_STAGE.get(str(state.get("stage", "manor_lord")), 1))
+
+static func company_finance(state: Dictionary, company: Dictionary, bonuses: Dictionary = {}, steady: bool = false) -> Dictionary:
+	# 公司接手本行业已注资建筑的经营：其金币产出与维护费从国库划到公司账上（实物产出仍归领地），
+	# 另得商业化收益、付管理费。steady = 按满爬坡、全部建筑已注资估算（创办前预览用）
+	var sec: Dictionary = C.COMPANY_SECTORS.get(str(company.get("sector", "")), {})
+	var out := {"levels": 0, "fundedLevels": 0, "transferBuildingGold": 0, "transferIndustryGold": 0, "transferUpkeep": 0,
+		"premium": 0, "overhead": 0, "revenue": 0, "cost": 0, "profit": 0, "tax": 0, "netProfit": 0, "rampPct": 100}
+	if sec.is_empty():
+		return out
+	var b: Dictionary = bonuses if bonuses.has("typeLevels") else calculate_district_bonuses(state)
+	var op_levels := 0
+	var bldg_gold := 0.0
+	var ind_gold := 0.0
+	var upkeep := 0.0
+	for t in sec.buildings:
+		op_levels += int((b.typeLevels as Dictionary).get(t, 0))
+		bldg_gold += float((b.typeBuildingGold as Dictionary).get(t, 0.0))
+		ind_gold += float((b.typeIndustryGold as Dictionary).get(t, 0.0))
+		upkeep += float((b.typeUpkeep as Dictionary).get(t, 0))
+	upkeep *= float(b.get("upkeepMult", 1.0))
+	var funded := op_levels if steady else mini(op_levels, int(company.get("fundedLevels", op_levels)))
+	var share := float(funded) / float(op_levels) if op_levels > 0 else 0.0
 	var sdef: Dictionary = C.STOCK_DEFS[str(sec.stockId)]
 	var stocks: Dictionary = state.get("stocks", {}) if state.get("stocks", {}) is Dictionary else {}
 	var sprice := int((stocks.get(str(sec.stockId), {}) as Dictionary).get("price", sdef.basePrice)) if stocks.get(str(sec.stockId), {}) is Dictionary else int(sdef.basePrice)
 	var sentiment := clampf(float(sprice) / float(maxi(1, int(sdef.basePrice))), 0.6, 1.6)
-	return maxi(0, roundi(float(6 + 5 * levels) * sentiment))
+	var ramp := 1.0 if steady else minf(1.0, float(company_age_months(state, company) + 1) / float(C.COMPANY_RAMP_MONTHS))
+	out.levels = op_levels
+	out.fundedLevels = funded
+	out.transferBuildingGold = roundi(bldg_gold * share)
+	out.transferIndustryGold = roundi(ind_gold * share)
+	out.transferUpkeep = roundi(upkeep * share)
+	out.premium = roundi(float(C.COMPANY_PREMIUM_BASE + C.COMPANY_PREMIUM_PER_LEVEL * funded) * sentiment * ramp)
+	out.overhead = C.COMPANY_OVERHEAD_BASE + C.COMPANY_OVERHEAD_PER_LEVEL * funded
+	out.revenue = int(out.transferBuildingGold) + int(out.transferIndustryGold) + int(out.premium)
+	out.cost = int(out.transferUpkeep) + int(out.overhead)
+	out.profit = int(out.revenue) - int(out.cost)
+	# 企业所得税：盈利 × 20% × 税率档倍数（轻税 0.8 ~ 苛税 1.5）
+	var tax_pol: Dictionary = state.get("taxPolicy", {}) if state.get("taxPolicy", {}) is Dictionary else {}
+	var tdef: Dictionary = C.TAX_LEVELS.get(str(tax_pol.get("level", "normal")), C.TAX_LEVELS.normal)
+	out.tax = roundi(float(maxi(0, int(out.profit))) * float(C.COMPANY_TAX_PCT) / 100.0 * float(tdef.taxMult))
+	out.netProfit = int(out.profit) - int(out.tax)
+	out.rampPct = roundi(ramp * 100.0)
+	return out
 
-static func company_fair_price(state: Dictionary, company: Dictionary) -> int:
-	# 公司公允估值（金）= 创办成本 × 2 + 月利润 × 36；出售 / 回购 p% 股份按估值 × p / 100 计价
-	return C.COMPANY_FOUND_COST * 2 + company_profit(state, company) * 36
+static func company_profit(state: Dictionary, company: Dictionary, bonuses: Dictionary = {}) -> int:
+	return int(company_finance(state, company, bonuses).profit)
 
-static func company_player_income(state: Dictionary) -> Dictionary:
+static func company_unfunded_levels(state: Dictionary, company: Dictionary) -> int:
+	return maxi(0, company_sector_levels(state, str(company.get("sector", ""))) - int(company.get("fundedLevels", 0)))
+
+static func company_age_months(state: Dictionary, company: Dictionary) -> int:
+	return maxi(0, int(state.get("turn", 1)) - int(company.get("foundedTurn", state.get("turn", 1))))
+
+static func company_fair_price(state: Dictionary, company: Dictionary, extra_months: int = 0, bonuses: Dictionary = {}) -> int:
+	# 公司公允估值（金）= 净资产（出资 + 留存 − 累计亏损）+ 税后月利 × 市盈倍数；倍数 = min(36, 3 × 经营月数)，
+	# 刚创办的公司没有盈利记录，只值本金；亏损时按至多 6 个月亏损折价。出售 / 回购 p% 股份按估值 × p / 100 计价
+	var age := company_age_months(state, company) + maxi(0, extra_months)
+	var multiple := mini(C.COMPANY_PE_MAX_MONTHS, C.COMPANY_PE_RAMP_PER_MONTH * age)
+	var capital := maxi(1, int(company.get("capital", C.COMPANY_FOUND_COST)))
+	var fin := company_finance(state, company, bonuses)
+	if int(fin.profit) < 0:
+		return maxi(1, capital + int(fin.profit) * mini(multiple, C.COMPANY_LOSS_VALUE_MONTHS))
+	return capital + int(fin.netProfit) * multiple
+
+static func company_player_income(state: Dictionary, bonuses: Dictionary = {}) -> Dictionary:
+	# 盈利先缴企业所得税入国库，税后按分红政策派发（你按持股分得），其余留存进公司净资产；
+	# 亏损由公司净资产承担，不从国库扣。划转的建筑金币与维护费另行汇总，供账本从国库项目中扣除
 	var total := 0
 	var items: Array = []
+	var t_bldg := 0
+	var t_ind := 0
+	var t_up := 0
+	var b: Dictionary = bonuses if bonuses.has("typeLevels") else calculate_district_bonuses(state)
 	for c_var in state.get("companies", []):
 		if not (c_var is Dictionary):
 			continue
 		var c: Dictionary = c_var
-		var gross := company_profit(state, c)
-		var mine := roundi(float(gross) * float(100 - int(c.get("publicPct", 0))) / 100.0)
-		total += mine
-		items.append({"companyId": str(c.get("id", "")), "name": str(c.get("name", "")), "profit": gross, "gold": mine})
-	return {"total": total, "items": items}
+		var fin := company_finance(state, c, b)
+		var gross := int(fin.profit)
+		var net := int(fin.netProfit)
+		var payout := clampi(int(c.get("payoutPct", 100)), 0, 100)
+		var dist := roundi(float(maxi(0, net)) * float(payout) / 100.0)
+		var mine := roundi(float(dist) * float(100 - int(c.get("publicPct", 0))) / 100.0)
+		total += mine + int(fin.tax)
+		t_bldg += int(fin.transferBuildingGold)
+		t_ind += int(fin.transferIndustryGold)
+		t_up += int(fin.transferUpkeep)
+		items.append({"companyId": str(c.get("id", "")), "name": str(c.get("name", "")), "profit": gross, "gold": mine + int(fin.tax),
+			"tax": int(fin.tax), "netProfit": net, "dividend": mine, "retained": maxi(0, net) - dist,
+			"revenue": int(fin.revenue), "cost": int(fin.cost), "capital": int(c.get("capital", C.COMPANY_FOUND_COST))})
+	return {"total": total, "items": items, "transferBuildingGold": t_bldg, "transferIndustryGold": t_ind, "transferUpkeep": t_up}
 
-static func step_companies_month(state: Dictionary) -> void:
+static func _bankrupt_company(state: Dictionary, c: Dictionary, notes: Array) -> void:
+	# 破产后果：声望受损；已上市另伤民心；交易所信用受损期间不得创办公司；持股外国势力好感下降
+	var listed := bool(c.get("listed", false)) and int(c.get("publicPct", 0)) > 0
+	state["reputation"] = clampi(int(state.get("reputation", 0)) - C.COMPANY_BANKRUPT_REPUTATION, -100, 100)
+	if listed and state.get("population") is Dictionary:
+		state.population["order"] = clampi(int(state.population.get("order", 75)) - C.COMPANY_BANKRUPT_ORDER, 0, 100)
+	var fh: Dictionary = c.get("foreignHolders", {}) if c.get("foreignHolders", {}) is Dictionary else {}
+	for fid in fh.keys():
+		var f := C.lookup(state.get("factions", []), str(fid))
+		if not f.is_empty():
+			f["opinion"] = clampi(int(f.get("opinion", 0)) - 10, -100, 100)
+	get_exchange(state)["creditBanUntil"] = int(state.get("turn", 1)) + C.COMPANY_BANKRUPT_BAN_MONTHS
+	notes.append("%s资不抵债宣告破产，所辖产业收归国库%s；声望 -%d，%d 个月内不得再创办公司" % [
+		str(c.get("name", "")), "，公众股东血本无归、治安 -%d" % C.COMPANY_BANKRUPT_ORDER if listed else "",
+		C.COMPANY_BANKRUPT_REPUTATION, C.COMPANY_BANKRUPT_BAN_MONTHS])
+
+static func step_companies_month(state: Dictionary, ledger_data: Dictionary = {}) -> Array:
+	# 本月盈利留存转入净资产、亏损冲减净资产，耗尽即破产；季末发布季报；外国势力认购或撤资；返回月报提示
 	var stocks: Dictionary = state.get("stocks", {}) if state.get("stocks", {}) is Dictionary else {}
+	var bonuses: Dictionary = calculate_district_bonuses(state)
+	var month_items := {}
+	var gb: Variant = ledger_data.get("goldBreakdown", {})
+	if gb is Dictionary and (gb as Dictionary).get("companyItems", []) is Array:
+		for it in (gb as Dictionary).companyItems:
+			if it is Dictionary:
+				month_items[str((it as Dictionary).get("companyId", ""))] = it
+	var cur_items: Array = company_player_income(state, bonuses).items
+	var is_quarter := int(state.get("month", 3)) in [3, 6, 9, 12]
+	var notes: Array = []
+	var keep: Array = []
 	for c_var in state.get("companies", []):
 		if not (c_var is Dictionary):
 			continue
 		var c: Dictionary = c_var
 		var sec: Dictionary = C.COMPANY_SECTORS.get(str(c.get("sector", "")), {})
-		var fair := company_fair_price(state, c)
+		var cid := str(c.get("id", ""))
+		var item: Dictionary = month_items.get(cid, {})
+		if item.is_empty():
+			for ci in cur_items:
+				if str(ci.companyId) == cid:
+					item = ci
+		var month_p := int(item.get("profit", 0))
+		var net_p := int(item.get("netProfit", month_p))
+		if month_p < 0:
+			c["capital"] = int(c.get("capital", C.COMPANY_FOUND_COST)) + month_p
+			if int(c.capital) <= 0:
+				_bankrupt_company(state, c, notes)
+				continue
+			notes.append("%s本月亏损 %d 金，净资产余 %d 金" % [str(c.get("name", "")), -month_p, int(c.capital)])
+		else:
+			c["capital"] = int(c.get("capital", C.COMPANY_FOUND_COST)) + int(item.get("retained", 0))
+		keep.append(c)
+		var listed := bool(c.get("listed", false))
+		var price_mult := 1.0
+		# 季报：季度税后利润对比上季水平，上市公司超预期 / 不及预期时股价跳涨 / 跳水
+		c["quarterProfit"] = int(c.get("quarterProfit", 0)) + net_p
+		if is_quarter:
+			var q := int(c.quarterProfit)
+			if listed and c.has("reportedProfit"):
+				var expected := int(c.reportedProfit) * 3
+				var surprise := float(q - expected) * 100.0 / float(maxi(10, absi(expected)))
+				if surprise >= float(C.COMPANY_REPORT_SURPRISE_PCT):
+					price_mult *= 1.08
+					notes.append("%s季报超预期：季度税后利润 %d 金（预期 %d），股价跳涨" % [str(c.get("name", "")), q, expected])
+				elif surprise <= -float(C.COMPANY_REPORT_SURPRISE_PCT):
+					price_mult *= 0.9
+					notes.append("%s季报不及预期：季度税后利润 %d 金（预期 %d），股价跳水" % [str(c.get("name", "")), q, expected])
+			c["reportedProfit"] = roundi(float(q) / 3.0)
+			c["quarterProfit"] = 0
+		# 外国势力持股：交战即抛售撤资；持股 ≥10% 的势力好感逐月上升；盈利上市公司每月至多被认购一次
+		var fh: Dictionary = (c.get("foreignHolders", {}) as Dictionary).duplicate() if c.get("foreignHolders", {}) is Dictionary else {}
+		for fid in fh.keys():
+			var f := C.lookup(state.get("factions", []), str(fid))
+			if f.is_empty() or not bool(f.get("alive", false)):
+				fh.erase(fid)
+			elif bool(f.get("atWarWithPlayer", false)):
+				notes.append("%s因战事抛售所持%s %d%% 股份撤资，股价重挫" % [str(f.get("name", fid)), str(c.get("name", "")), int(fh[fid])])
+				fh.erase(fid)
+				price_mult *= 0.85
+			elif int(fh[fid]) >= 10:
+				f["opinion"] = mini(100, int(f.get("opinion", 0)) + 1)
+		if listed and net_p > 0:
+			var held := 0
+			for v in fh.values():
+				held += int(v)
+			if int(c.get("publicPct", 0)) - held >= C.FOREIGN_STAKE_STEP:
+				var factions: Array = state.get("factions", [])
+				var sec_idx := C.COMPANY_SECTOR_ORDER.find(str(c.get("sector", "")))
+				for fi in factions.size():
+					var f: Dictionary = factions[fi]
+					var fid := str(f.get("id", ""))
+					if not bool(f.get("alive", false)) or bool(f.get("atWarWithPlayer", false)) or not bool(f.get("contacted", true)) or bool(f.get("isRebel", false)):
+						continue
+					if int(f.get("opinion", 0)) < C.FOREIGN_MIN_OPINION or int(fh.get(fid, 0)) + C.FOREIGN_STAKE_STEP > C.FOREIGN_STAKE_MAX:
+						continue
+					if market_noise(state, 300 + fi * 13 + sec_idx) < 0.12:
+						fh[fid] = int(fh.get(fid, 0)) + C.FOREIGN_STAKE_STEP
+						price_mult *= 1.03
+						notes.append("%s认购%s %d%% 流通股（合计 %d%%）" % [str(f.get("name", fid)), str(c.get("name", "")), C.FOREIGN_STAKE_STEP, int(fh[fid])])
+						break
+		c["foreignHolders"] = fh
+		# 月结时本月经营已完成（turn 尚未 +1），按多经营 1 个月估值
+		var fair := company_fair_price(state, c, 1, bonuses)
 		var cur := maxi(1, int(c.get("price", fair)))
 		var next := fair
-		if bool(c.get("listed", false)):
-			# 上市后股价向公允价回归，并跟随同行业股票当月涨跌
+		if listed:
+			# 上市后股价向公允价回归，跟随同行业股票当月涨跌，再叠加季报与外资进出的冲击
 			var sec_chg := int((stocks.get(str(sec.get("stockId", "")), {}) as Dictionary).get("changePct", 0)) if stocks.get(str(sec.get("stockId", "")), {}) is Dictionary else 0
-			next = maxi(1, roundi(float(cur) + float(fair - cur) * 0.35 + float(cur) * float(sec_chg) * 0.005))
+			next = maxi(1, roundi((float(cur) + float(fair - cur) * 0.35 + float(cur) * float(sec_chg) * 0.005) * price_mult))
 		var history: Array = (c.get("history", []) as Array).duplicate() if c.get("history", []) is Array else []
 		history.append(cur)
 		if history.size() > C.STOCK_HISTORY_MONTHS:
@@ -703,7 +1087,9 @@ static func step_companies_month(state: Dictionary) -> void:
 		c["prevPrice"] = cur
 		c["price"] = next
 		c["changePct"] = roundi(float(next - cur) / float(cur) * 100.0)
-		c["profit"] = company_profit(state, c)
+		c["profit"] = month_p
+	state["companies"] = keep
+	return notes
 
 static func compute_preview_ledger(state: Dictionary) -> Dictionary:
 	return ledger(state,calculate_district_bonuses(state))
@@ -731,15 +1117,16 @@ static func ledger(s,bonuses):
 	var trade_info := compute_trade_pact_details(s)
 	var trade_g := int(trade_info.total)
 	var trib_g := int(vassal_trib.goldTotal)
+	# 公司经营的建筑：金币产出与维护费划到公司账上，国库只按持股分得公司盈利
+	var comp_info := company_player_income(s, bonuses)
+	var comp_g := int(comp_info.total)
 	var terr_g := roundi(float(bonuses.get("territoryGold", 0.0)) * gold_tax_mult)
-	var bldg_g := roundi(float(bonuses.get("buildingGold", 0.0)) * gold_tax_mult)
-	var ind_g := roundi(float(bonuses.get("industryGold", 0.0)))
+	var bldg_g := maxi(0, roundi((float(bonuses.get("buildingGold", 0.0)) - float(comp_info.transferBuildingGold)) * gold_tax_mult))
+	var ind_g := maxi(0, roundi(float(bonuses.get("industryGold", 0.0)) - float(comp_info.transferIndustryGold)))
 	var owned = s.hexes.filter(func(h): return h.ownerId == "player").size()
 	var war_tax_g := roundi((float(start) * 0.15 + float(owned) * 4.0) * float(attitude.taxEff)) if war_tax_active else 0
 	var div_info := compute_quarterly_dividends(s)
 	var div_g := int(div_info.total) if bool(div_info.isQuarterEnd) else 0
-	var comp_info := company_player_income(s)
-	var comp_g := int(comp_info.total)
 	var off_up := 0
 	for c in s.roster: off_up += int(c.upkeepGold)
 	var cap_info := TR.empire_capacity(s)
@@ -758,12 +1145,13 @@ static func ledger(s,bonuses):
 	for sc_var in s.get("scouts", []):
 		if sc_var is Dictionary:
 			army_up += int((sc_var as Dictionary).get("upkeepGold", C.SCOUT_UPKEEP_GOLD))
-	var bldg_up := int(bonuses.get("buildingUpkeepGold", int(costs.gold)))
+	var bldg_up := maxi(0, int(bonuses.get("buildingUpkeepGold", int(costs.gold))) - int(comp_info.get("transferUpkeep", 0)))
 	var vassal_res: Dictionary = vassal_trib.total
 	for k in C.RESOURCE_KEYS:
 		income[k] = roundi(income[k]) + int(vassal_res.get(k, 0))
 	income["gold"] = terr_g + bldg_g + ind_g + trade_g + trib_g + war_tax_g + div_g + comp_g
-	costs["gold"] = bldg_up + off_up + army_up + admin_up
+	var interest_g := margin_interest(s)
+	costs["gold"] = bldg_up + off_up + army_up + admin_up + interest_g
 	var net = {}
 	for k in C.RESOURCE_KEYS:
 		net[k] = income[k]-costs[k]
@@ -791,6 +1179,9 @@ static func ledger(s,bonuses):
 		alerts.append("兵力超出软上限（%d/%d），军费 +%d%%、治安 -%d/月" % [fl.current, fl.softCap, roundi((fl_mult-1.0)*100.0), fl.orderPenalty])
 	if int(round(float(s.population.get("order", 75)))) < 45:
 		alerts.append("臣民「%s」（%s）" % [str(attitude.label), str(attitude.desc)])
+	for it in comp_info.items:
+		if int(it.profit) < 0:
+			alerts.append("%s本月预计亏损 %d 金（净资产 %d 金），耗尽即破产" % [str(it.name), -int(it.profit), int(it.capital)])
 	if shortage: alerts.append("缺粮，人口流失")
 	if deficit: alerts.append("国库亏空，军心动摇")
 	if s.resources.magicMaterials+net.magicMaterials < 0: alerts.append("魔材短缺，魔法部队士气受损")
@@ -799,7 +1190,7 @@ static func ledger(s,bonuses):
 	if shortage: growth = int(start*0.97)-start
 	var gold_breakdown := {
 		"income": {"territory": terr_g, "buildings": bldg_g, "industry": ind_g, "tradePacts": trade_g, "tribute": trib_g, "warTax": war_tax_g, "dividends": div_g, "companies": comp_g},
-		"expenses": {"buildings": bldg_up, "officers": off_up, "army": army_up, "admin": admin_up},
+		"expenses": {"buildings": bldg_up, "officers": off_up, "army": army_up, "admin": admin_up, "interest": interest_g},
 		"tradePactCount": int(trade_info.count),
 		"tradePactItems": trade_info.items,
 		"dividendItems": div_info.items if bool(div_info.isQuarterEnd) else [],

@@ -537,7 +537,7 @@ static func format_gold_breakdown_tooltip(ledger: Dictionary) -> String:
 	if int(inc.get("tribute", 0)) > 0: inc_parts.append("臣属岁贡 +%d" % int(inc.get("tribute", 0)))
 	if int(inc.get("warTax", 0)) > 0: inc_parts.append("战争税 +%d" % int(inc.get("warTax", 0)))
 	if int(inc.get("dividends", 0)) > 0: inc_parts.append("股市分红 +%d" % int(inc.get("dividends", 0)))
-	if int(inc.get("companies", 0)) > 0: inc_parts.append("公司利润 +%d" % int(inc.get("companies", 0)))
+	if int(inc.get("companies", 0)) > 0: inc_parts.append("公司分红与企业税 +%d" % int(inc.get("companies", 0)))
 	lines.append("收入：" + (" · ".join(inc_parts) if not inc_parts.is_empty() else "0"))
 	var exp_parts: Array[String] = []
 	if int(exp.get("buildings", 0)) > 0: exp_parts.append("建筑维护 -%d" % int(exp.get("buildings", 0)))
@@ -546,6 +546,7 @@ static func format_gold_breakdown_tooltip(ledger: Dictionary) -> String:
 		var fl_pct := int(gb.get("forceLimitMultPct", 100))
 		exp_parts.append("军团军饷 -%d%s" % [int(exp.get("army", 0)), ("(超编×%.2f)" % (float(fl_pct) / 100.0)) if fl_pct > 100 else ""])
 	if int(exp.get("admin", 0)) > 0: exp_parts.append("疆域行政 -%d" % int(exp.get("admin", 0)))
+	if int(exp.get("interest", 0)) > 0: exp_parts.append("融资利息 -%d" % int(exp.get("interest", 0)))
 	lines.append("支出：" + (" · ".join(exp_parts) if not exp_parts.is_empty() else "0"))
 	var net_g := int((ledger.get("net", {}) as Dictionary).get("gold", 0))
 	lines.append("月净变动：%s" % fmt_signed(float(net_g)))
@@ -572,6 +573,7 @@ static func format_gold_breakdown_compact(ledger: Dictionary) -> String:
 	if int(exp.get("officers", 0)) > 0: ep.append("俸-%d" % int(exp.get("officers", 0)))
 	if int(exp.get("army", 0)) > 0: ep.append("军-%d" % int(exp.get("army", 0)))
 	if int(exp.get("admin", 0)) > 0: ep.append("政-%d" % int(exp.get("admin", 0)))
+	if int(exp.get("interest", 0)) > 0: ep.append("息-%d" % int(exp.get("interest", 0)))
 	return "金收：%s ｜ 支：%s" % [" ".join(ip) if not ip.is_empty() else "0", " ".join(ep) if not ep.is_empty() else "0"]
 
 

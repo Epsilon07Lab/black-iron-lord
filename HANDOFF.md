@@ -156,13 +156,20 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.7.1）
+## 7. 本版技术记录（0.7.2）
+
+- **公司经营重做**：`EconomyEngine.company_finance` 按本行业建筑实际运转等级核算：`calculate_district_bonuses` 新增按类型统计的 `typeLevels` / `typeBuildingGold` / `typeIndustryGold` / `typeUpkeep`，已注资（`fundedLevels`）部分的金币产出与维护费从国库划入公司，另计商业化收益（`(10 + 7×级) × 行情 × 爬坡`）与管理费（`10 + 3×级`），消除重复计算；创办出资 `150 + 60×级`，爵位上限 `COMPANY_CAPS_BY_STAGE`（1/1/2/2/3），估值 `capital + 税后月利 × min(36, 3×经营月)`，满 6 个月且盈利方可上市。
+- **税、分红、季报、破产与外资**：企业税 `20% × taxMult` 全额入库；`payoutPct`（0/50/100）决定派发与留存；季末对比 `reportedProfit` 发布季报；`capital` 耗尽即破产（声望 −8、上市治安 −5、`exchange.creditBanUntil` 禁办 12 月）；`foreignHolders` 由好感 ≥10 的势力认购、交战撤资。新增指令 `EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`。
+- **股市深化**：新增顶层 `exchange`（情绪、崩盘冷却、融资负债、条件委托、近两月手动成交）；`step_stocks_month` 改为返回月报提示，情绪随 30 月周期与时局冲击变动并带动各股，过热或恐慌触发崩盘；内幕交易核查、条件委托（`SET_STOCK_ORDER`）与融资强平（`MARGIN_LOAN`，利息计入 `goldBreakdown.expenses.interest`）。股市随机性统一用 `market_noise`（种子 + 回合派生）而不推进 `rngState`。
+- **测试**：回归测试达 `1277 checks, 0 failures, 47 action types`；120 月回放基线重定，经核对关闭情绪并剔除 `exchange` 与 `interest` 后与旧基线一致。
+
+## 8. 历史技术记录（0.7.1 / 0.7.0 / 0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
+
+### 0.7.1
 
 - **真随机四档世界与魔材节奏**：`constants.gd` 新增 `WORLD_SIZE_ORDER` / `WORLD_SIZE_DEFS`（`small`/`medium`/`large`/`huge`）与 `EXTRA_SEATS`；`HexMapEngine.generate_world_hexes` 基于确定性随机种子生成双大陆群岛与各异势力布局，保证玩家周边分散刷新（两两距离 ≥ 2）的一产节点并缩减野外商业镇权重；`mana_refinery` 不再前置绑定 `alchemy_lab`，`alchemy_lab` 前移至地方领主，`manaCrystal` 于交易所 1 级开放。
 - **补给区维护与国内官道**：`MilitaryEngine.get_supply_zone` 划分 `domestic`（0.80）/ `frontier`（1.00）/ `foreign`（1.40）三档金币与粮草维护倍率；`TerritoryEngine.check_road` 与 `BUILD_ROAD` 支持国内修筑官道（控制力目标 `+12`）；`HexMapEngine` 与 `TurnEngine` 新增 `domesticMovesLeft`（`+1`）与 `roadMovesLeft`（`+2`）内线机动（禁止借内线加成跨出境）。
 - **附庸契约、资源进贡与自动贸易**：`WarEngine` 与 `TurnEngine` 实现四维附庸契约（金币贡赋、物资征贡、军事义务、自治权限，含收紧契约立即扣忠诚/好感及月度增减）与 `EconomyEngine` 附庸物资进贡池（汇入 `ledger.vassalResources`）；新增第 43 种指令 `SET_AUTO_TRADE` 与月末 `_step_auto_trades`，旧档自动补齐 `worldSize`、`autoTrades` 与 `vassalContract`；回归测试达 `1236 checks, 0 failures, 43 action types`。
-
-## 8. 历史技术记录（0.7.0 / 0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.7.0
 

@@ -10,9 +10,12 @@ extends Control
 
 signal hex_selected(hex_id: String)
 signal action_requested(action: Dictionary)
+signal country_inspect_requested(faction_id: String)
 signal jump_to_district(district_id: String)
 signal jump_to_military()
 signal map_layer_changed(layer: String)
+
+enum ContextAction { FABRICATE_CLAIM, INSPECT_COUNTRY }
 
 const HEX_SIZE := 32.0
 const SQRT3 := 1.7320508075688772
@@ -112,7 +115,7 @@ const NODE_SHORT_TAG: Dictionary = {
 class HexCanvas extends Control:
 	signal hex_clicked(hex_id: String)
 	signal hex_left_clicked(hex_id: String, shift_pressed: bool)
-	signal hex_right_clicked(hex_id: String)
+	signal hex_right_clicked(hex_id: String, viewport_position: Vector2)
 	signal hex_hover_changed(hex_id: String)
 
 	var visible_hexes: Array = []
@@ -342,13 +345,12 @@ class HexCanvas extends Control:
 					_drag_last_pos = mb.position
 					_drag_moved = false
 				else:
-					var was_drag_r := _drag_moved
-					var btn_r := _drag_button
+					var is_right_click := mb.button_index == MOUSE_BUTTON_RIGHT and _dragging and _drag_button == MOUSE_BUTTON_RIGHT and not _drag_moved and mb.position.distance_to(_drag_start_pos) <= 6.0
 					_dragging = false
-					if btn_r == MOUSE_BUTTON_RIGHT and not was_drag_r:
+					if is_right_click:
 						var hit_r := _pick_hex_at(mb.position)
 						if not hit_r.is_empty():
-							hex_right_clicked.emit(hit_r)
+							hex_right_clicked.emit(hit_r, get_global_transform_with_canvas() * mb.position)
 				accept_event()
 				return
 			if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -1273,6 +1275,9 @@ var _legion_box: HFlowContainer
 var _legion_roster_panel: PanelContainer
 var _legion_chips_box: VBoxContainer
 var _canvas: HexCanvas
+var _foreign_hex_menu: PopupMenu
+var _context_hex_id := ""
+var _context_faction_id := ""
 var _drawer_body: VBoxContainer
 var _world_moves_box: VBoxContainer
 var _map_overlays: VBoxContainer
@@ -1376,12 +1381,14 @@ func _init() -> void:
 
 func _ready() -> void:
 	_build_ui()
+	_build_foreign_hex_menu()
 	_build_tile_hover()
 	_build_unit_reference_popup()
 	visibility_changed.connect(func() -> void:
 		if not is_visible_in_tree():
 			_canvas.clear_hover()
 			_clear_tile_hover()
+			_foreign_hex_menu.hide()
 			_set_world_moves_open(false)
 			_hide_unit_reference()
 	)
@@ -1673,8 +1680,13 @@ func _build_claim_marks() -> Dictionary:
 		return marks
 	for c_var in WarEngine.claims(_state):
 		if c_var is Dictionary and str((c_var as Dictionary).get("kind", "")) == "conquest":
-			for hid in (c_var as Dictionary).get("hexIds", []):
-				marks[str(hid)] = "claim"
+			var claim: Dictionary = c_var
+			var fid := str(claim.get("factionId", ""))
+			for target in claim.get("hexIds", []):
+				var hid := str(target)
+				var hex: Dictionary = _canvas.hex_by_id.get(hid, {})
+				if not hex.is_empty() and str(hex.get("ownerId", "")) == fid:
+					marks[hid] = "claim"
 	for w_var in WarEngine.wars(_state):
 		if not w_var is Dictionary:
 			continue
@@ -1717,6 +1729,8 @@ func _on_reset_view() -> void:
 
 
 func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = false) -> void:
+	if is_instance_valid(_foreign_hex_menu):
+		_foreign_hex_menu.hide()
 	var first_time := _state.is_empty()
 	var campaign_changed := first_time or int(_state.get("seed", -1)) != int(state.get("seed", -2)) or str(_state.get("manorName", "")) != str(state.get("manorName", ""))
 	_state = state
@@ -1845,7 +1859,7 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 	_refresh_all(false)
 
 
-func _on_right_clicked(hid: String) -> void:
+func _on_right_clicked(hid: String, viewport_position: Vector2) -> void:
 	if _state.is_empty():
 		return
 	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
@@ -1856,6 +1870,7 @@ func _on_right_clicked(hid: String) -> void:
 		return
 	var selected := _get_selected_legions()
 	if selected.is_empty():
+		_open_foreign_hex_menu(target_h, viewport_position)
 		return
 	var is_hostile := _is_hex_hostile_for_player(target_h)
 	var adj_ready: Array[String] = []
@@ -1882,6 +1897,70 @@ func _on_right_clicked(hid: String) -> void:
 			ids.append(str((l_var as Dictionary).get("id", "")))
 	if not ids.is_empty():
 		action_requested.emit({"type": "MARCH_LEGIONS", "legionIds": ids, "targetHexId": hid})
+
+
+func _build_foreign_hex_menu() -> void:
+	_foreign_hex_menu = PopupMenu.new()
+	_foreign_hex_menu.name = "ForeignHexContextMenu"
+	_foreign_hex_menu.add_theme_font_override("font", IronTheme.get_font(false))
+	_foreign_hex_menu.add_theme_font_size_override("font_size", 14)
+	_foreign_hex_menu.add_theme_color_override("font_color", IronTheme.INK_PRIMARY)
+	_foreign_hex_menu.add_theme_color_override("font_disabled_color", IronTheme.INK_SECONDARY)
+	_foreign_hex_menu.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 1, 10, 7))
+	_foreign_hex_menu.add_item("制造宣称", ContextAction.FABRICATE_CLAIM)
+	_foreign_hex_menu.add_item("查看国家", ContextAction.INSPECT_COUNTRY)
+	_foreign_hex_menu.id_pressed.connect(_on_foreign_hex_menu_item)
+	add_child(_foreign_hex_menu)
+
+
+func _inspectable_hex_faction(hex: Dictionary) -> String:
+	var hid := str(hex.get("id", ""))
+	if hid.is_empty() or str(hex.get("terrain", "ocean")) == "ocean":
+		return ""
+	if not bool(hex.get("explored", false)) and not _canvas.vision_visible.has(hid):
+		return ""
+	var owner: Variant = hex.get("ownerId")
+	if owner == null or str(owner) in ["", "player", "raiders"]:
+		return ""
+	var fid := str(owner)
+	var faction := GameConstants.lookup(_state.get("factions", []), fid)
+	if faction.is_empty() or not bool(faction.get("alive", false)) or not bool(faction.get("discovered", true)):
+		return ""
+	return fid
+
+
+func _open_foreign_hex_menu(hex: Dictionary, viewport_position: Vector2) -> void:
+	var fid := _inspectable_hex_faction(hex)
+	if fid.is_empty():
+		return
+	var hid := str(hex.id)
+	var check := WarEngine.check_claim(_state, fid, "conquest", [hid])
+	var can_claim := bool(check.get("ok", false))
+	var reason := str(check.get("reason", ""))
+	var claim_index := _foreign_hex_menu.get_item_index(ContextAction.FABRICATE_CLAIM)
+	_foreign_hex_menu.set_item_text(claim_index, ("制造宣称（%d 影响力）" % int(check.cost)) if can_claim else "制造宣称 · " + reason)
+	_foreign_hex_menu.set_item_disabled(claim_index, not can_claim)
+	_foreign_hex_menu.set_item_tooltip(claim_index, ("耗 %d 影响力，%d 个月后就绪" % [int(check.cost), int(GameConstants.CLAIM_MONTHS.conquest)]) if can_claim else reason)
+	_context_hex_id = hid
+	_context_faction_id = fid
+	_foreign_hex_menu.popup_on_parent(Rect2i(Vector2i(viewport_position), Vector2i.ONE))
+
+
+func _on_foreign_hex_menu_item(id: int) -> void:
+	var hid := _context_hex_id
+	var fid := _context_faction_id
+	_context_hex_id = ""
+	_context_faction_id = ""
+	var hex: Dictionary = _canvas.hex_by_id.get(hid, {})
+	if fid.is_empty() or _inspectable_hex_faction(hex) != fid:
+		return
+	match id:
+		ContextAction.FABRICATE_CLAIM:
+			var check := WarEngine.check_claim(_state, fid, "conquest", [hid])
+			if bool(check.get("ok", false)):
+				action_requested.emit({"type": "FABRICATE_CLAIM", "factionId": fid, "kind": "conquest", "hexIds": [hid]})
+		ContextAction.INSPECT_COUNTRY:
+			country_inspect_requested.emit(fid)
 
 
 func _build_tile_hover() -> void:

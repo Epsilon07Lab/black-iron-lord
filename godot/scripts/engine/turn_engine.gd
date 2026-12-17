@@ -950,12 +950,10 @@ static func _step_auto_replenish(s: Dictionary, ledger: Dictionary) -> bool:
 
 # 以就绪的宣称发难：进入外交博弈，双方调兵，期满未让步即开战
 static func _press_claim(s: Dictionary, fid: String) -> Variant:
+	var check := W.check_press_claim(s, fid)
+	if not bool(check.ok): return _error(str(check.reason))
 	var f := C.lookup(s.factions, fid)
-	if f.is_empty() or not bool(f.get("alive", false)): return _error("势力已不存在")
-	if not W.player_war_with(s, fid).is_empty(): return _error("双方已处于外交博弈或交战中")
 	var claim := W.ready_claim(s, fid)
-	if claim.is_empty(): return _error("须先对该国制造宣称并待其就绪")
-	if bool(f.isVassalOfPlayer) or bool(f.hasAlliance): return _error("不能对盟友或臣属发难")
 	var had_nap := int(f.get("nonAggressionMonths", 0)) > 0
 	f.hasTradePact = false
 	f.hasScoutTransit = false
@@ -973,9 +971,11 @@ static func _press_claim(s: Dictionary, fid: String) -> Variant:
 				sc["hexId"] = cap_id
 				sc["restMonthsLeft"] = 1
 				sc["movesLeft"] = 0
-	var w := W.start_war(s, "player", fid, {"kind": str(claim.kind), "hexIds": (claim.hexIds as Array).duplicate()}, C.PLAY_MONTHS)
-	return "向%s递交宣战书（目标：%s），外交博弈 %d 个月后开战%s" % [
+	var w := W.start_war(s, "player", fid, {"kind": str(claim.kind), "hexIds": check.hexIds}, C.PLAY_MONTHS)
+	var notice := "向%s递交宣战书（目标：%s），外交博弈 %d 个月后开战%s" % [
 		str(f.name), W.goal_text(s, w), C.PLAY_MONTHS, "（撕毁互不侵犯条约，信誉大跌）" if had_nap else ""]
+	var invalid_count := (check.invalidHexIds as Array).size()
+	return notice + "；%d 处已失效的宣称目标未列入" % invalid_count if invalid_count > 0 else notice
 
 static func _diplomacy(s,a):
 	var f = C.lookup(s.factions,a.get("factionId"))

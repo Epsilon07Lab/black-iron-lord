@@ -280,9 +280,14 @@ static func check_claim(s: Dictionary, fid: String, kind: String, hex_ids: Array
 		return {"ok": false, "reason": "不能对盟友或臣属制造宣称"}
 	if not player_war_with(s, fid).is_empty():
 		return {"ok": false, "reason": "双方已处于外交博弈或交战中"}
+	var replaces_stale := false
 	for c in claims(s):
-		if str(c.get("factionId", "")) == fid:
+		if str(c.get("factionId", "")) != fid:
+			continue
+		if str(c.get("kind", "")) != "conquest" or not (_claim_target_ownership(s, fid, c).hexIds as Array).is_empty():
 			return {"ok": false, "reason": "已对该国持有宣称"}
+		# 全部失效的旧领土宣称仅在成功造出新宣称时被替换。
+		replaces_stale = true
 	var ids: Array = []
 	if kind == "conquest":
 		var cands := conquest_candidates(s, "player", fid)
@@ -302,17 +307,21 @@ static func check_claim(s: Dictionary, fid: String, kind: String, hex_ids: Array
 	var cost := claim_cost(f, kind, ids.size())
 	if int(s.get("influence", 0)) < cost:
 		return {"ok": false, "reason": "影响力不足（需 %d）" % cost, "cost": cost}
-	return {"ok": true, "reason": "", "cost": cost, "hexIds": ids}
+	return {"ok": true, "reason": "", "cost": cost, "hexIds": ids, "replacesStaleClaim": replaces_stale}
 
 
 static func fabricate_claim(s: Dictionary, fid: String, kind: String, chk: Dictionary) -> String:
 	var f := C.lookup(s.factions, fid)
 	s.influence = int(s.influence) - int(chk.cost)
+	var replaced_stale := bool(chk.get("replacesStaleClaim", false))
+	if replaced_stale:
+		s.claims = claims(s).filter(func(c): return str(c.get("factionId", "")) != fid)
 	s.claims.append({"id": "claim-%d-%s" % [int(s.turn), fid], "factionId": fid, "kind": kind,
 		"hexIds": chk.hexIds, "monthsLeft": int(C.CLAIM_MONTHS[kind])})
 	f.opinion = int(f.opinion) - C.CLAIM_OPINION_HIT
 	update_relation(f)
-	return "着手对%s制造%s宣称（耗 %d 影响力，%d 个月后就绪）" % [str(f.name), "领土" if kind == "conquest" else "附庸", int(chk.cost), int(C.CLAIM_MONTHS[kind])]
+	var notice := "着手对%s制造%s宣称（耗 %d 影响力，%d 个月后就绪）" % [str(f.name), "领土" if kind == "conquest" else "附庸", int(chk.cost), int(C.CLAIM_MONTHS[kind])]
+	return notice + "；已替换该国失效的旧宣称" if replaced_stale else notice
 
 
 static func ready_claim(s: Dictionary, fid: String) -> Dictionary:
@@ -320,6 +329,50 @@ static func ready_claim(s: Dictionary, fid: String) -> Dictionary:
 		if str(c.get("factionId", "")) == fid and int(c.get("monthsLeft", 1)) <= 0:
 			return c
 	return {}
+
+
+# 成熟宣称仍需复核归属；此处分辨的是所有权而非临时占领。
+static func _claim_target_ownership(s: Dictionary, fid: String, claim: Dictionary) -> Dictionary:
+	var ids: Array = claim.get("hexIds", [])
+	if str(claim.get("kind", "")) != "conquest":
+		return {"hexIds": ids.duplicate(), "invalidHexIds": []}
+	var index := TR.hex_index(s)
+	var kept: Array = []
+	var invalid: Array = []
+	for hid in ids:
+		var h: Dictionary = index.get(str(hid), {})
+		if not h.is_empty() and str(h.get("ownerId", "")) == fid:
+			kept.append(hid)
+		else:
+			invalid.append(hid)
+	return {"hexIds": kept, "invalidHexIds": invalid}
+
+
+# 只读校验。即使不能发难，也返回这份宣称的地块归属结果供详情页使用。
+static func check_press_claim(s: Dictionary, fid: String) -> Dictionary:
+	var claim := ready_claim(s, fid)
+	var ready := not claim.is_empty()
+	if not ready:
+		for candidate in claims(s):
+			if str(candidate.get("factionId", "")) == fid:
+				claim = candidate
+				break
+	var result := _claim_target_ownership(s, fid, claim)
+	var f := C.lookup(s.factions, fid)
+	var reason := ""
+	if f.is_empty() or not bool(f.get("alive", false)):
+		reason = "势力已不存在"
+	elif not player_war_with(s, fid).is_empty():
+		reason = "双方已处于外交博弈或交战中"
+	elif not ready:
+		reason = "须先对该国制造宣称并待其就绪"
+	elif bool(f.isVassalOfPlayer) or bool(f.hasAlliance):
+		reason = "不能对盟友或臣属发难"
+	elif str(claim.get("kind", "")) == "conquest" and (result.hexIds as Array).is_empty():
+		reason = "宣称地块已全部失效，请重新制造宣称"
+	result["ok"] = reason.is_empty()
+	result["reason"] = reason
+	return result
 
 
 static func start_war(s: Dictionary, attacker: String, defender: String, goal: Dictionary, play_months: int) -> Dictionary:
@@ -333,13 +386,31 @@ static func start_war(s: Dictionary, attacker: String, defender: String, goal: D
 	return w
 
 
+# 玩家至少曾经探索或当前能看见的地块才可以显示其名称。
+static func claim_target_label(hex: Dictionary, player_visible: Dictionary) -> String:
+	if hex.is_empty() or (not bool(hex.get("explored", false)) and not player_visible.has(str(hex.get("id", "")))):
+		return "未探明地块"
+	var hex_name := str(hex.get("name", ""))
+	return "未命名地块" if hex_name.is_empty() else hex_name
+
+
 static func goal_text(s: Dictionary, war: Dictionary) -> String:
 	var goal: Dictionary = war.get("goal", {})
 	match str(goal.get("kind", "")):
 		"conquest":
 			var names: Array = []
+			var player_involved := str(war.get("attackerId", "")) == "player" or str(war.get("defenderId", "")) == "player"
+			var player_visible: Dictionary = {}
+			var vision_checked := false
 			for hid in goal.get("hexIds", []):
-				names.append(str(C.lookup(s.hexes, str(hid)).get("name", hid)))
+				var hex := C.lookup(s.hexes, str(hid))
+				if not player_involved:
+					names.append(str(hex.get("name", hid)))
+					continue
+				if not vision_checked and not hex.is_empty() and not bool(hex.get("explored", false)):
+					player_visible = H.compute_player_vision(s).get("visible", {})
+					vision_checked = true
+				names.append(claim_target_label(hex, player_visible))
 			return "割让" + "、".join(names)
 		"vassalize":
 			return "纳为附庸"

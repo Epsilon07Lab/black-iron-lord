@@ -197,8 +197,154 @@ func _test() -> void:
 	if _diplomacy_actions != [{"type": "FABRICATE_CLAIM", "factionId": legacy_fid, "kind": "conquest", "hexIds": [legacy_targets[0]]}] or _state().claims.size() != 2:
 		_fail("The old diplomacy claim button did not submit its existing action: " + str(_diplomacy_actions))
 		return
-	print("Foreign map right-click, legion, scout, pan, exact claim, country locator and old diplomacy input passed.")
+	if not await _claim_visibility_and_session_regressions(menu, target, other, legacy_fid):
+		return
+	print("Foreign diplomacy UI passed: right-click, old orders, fog, claim ownership, scroll, load and fresh campaign.")
 	quit(0)
+
+
+func _claim_visibility_and_session_regressions(menu: PopupMenu, target: String, lost: String, other_fid: String) -> bool:
+	const SECRET := "验收专用未探明真名"
+	var state := _state()
+	var vision := HexMapEngine.compute_player_vision(state)
+	var hidden: Dictionary = {}
+	for tile: Dictionary in state.hexes:
+		if tile.ownerId == null and tile.terrain != "ocean" and HexMapEngine.get_hex_visibility(tile, vision) == "unexplored":
+			hidden = tile
+			break
+	if hidden.is_empty():
+		return _check_extra(false, "Expected an unexplored tile outside current vision.")
+	# Model a stored claim on a plot no longer known by the player (e.g. a legacy save).
+	hidden.ownerId = GREEN
+	hidden.name = SECRET
+	var hidden_id := str(hidden.id)
+	var own: Dictionary = state.claims.filter(func(c: Dictionary) -> bool: return c.factionId == GREEN)[0]
+	own.hexIds = [target, hidden_id]
+	own.monthsLeft = 0
+	var nation := GameConstants.lookup(state.factions, GREEN)
+	var caption := str(nation.name) + "　查看详情"
+	if not await _click_control(_nav_button("map")) or not await _click_control(_find_button(_map, "世界")):
+		return _check_extra(false, "Cannot switch to the world map for the fog check.")
+	var old_menu_actions := _map_actions.size()
+	var old_inspects := _countries.size()
+	await _click_hex(hidden_id, MOUSE_BUTTON_RIGHT)
+	if menu.visible or _map_actions.size() != old_menu_actions or _countries.size() != old_inspects:
+		return _check_extra(false, "Right-click exposed an unexplored foreign tile.")
+	if not await _click_control(_nav_button("empire")):
+		return _check_extra(false, "Cannot open diplomacy for the hidden claim check.")
+	if not await _click_control(_find_button(_empire, "返回国家列表")) or not await _click_control(_find_button(_empire, caption)):
+		return _check_extra(false, "Cannot reach the claim detail for the hidden plot.")
+	var locate_count := 0
+	for node in _empire.find_children("*", "Button", true, false):
+		if (node as Button).is_visible_in_tree() and (node as Button).text == "定位":
+			locate_count += 1
+	if _visible_text_contains(_empire, SECRET) or not _visible_text_contains(_empire, "未探明地块") or locate_count != 1:
+		return _check_extra(false, "Unexplored claim must show a generic label, never the true name or an extra locator.")
+
+	# Claim page survives normal refreshes, but all-lost targeting is disabled.
+	var scroll := _empire.get("_scroll") as ScrollContainer
+	var detail_scroll := scroll.scroll_vertical
+	var old_target := GameConstants.lookup(state.hexes, target)
+	var lost_tile := GameConstants.lookup(state.hexes, lost)
+	old_target.ownerId = other_fid
+	lost_tile.ownerId = "player"
+	own.hexIds = [target, lost]
+	var before := TurnEngine.serialize_game_state(state)
+	_game.call("_refresh_desk", false)
+	await _settle()
+	var press := _empire.find_child("ClaimPressButton", true, false) as Button
+	if _find_button(_empire, "返回国家列表") == null or scroll.scroll_vertical != detail_scroll:
+		return _check_extra(false, "Same-campaign refresh reset the country detail or its scroll.")
+	if press == null or not press.disabled or not _visible_text_contains(_empire, "已全部失效") or TurnEngine.serialize_game_state(_state()) != before:
+		return _check_extra(false, "All transferred targets must be indicated, block press and leave state unchanged.")
+
+	# A real save/load of the same campaign must clear its old country selection.
+	var save_manager: SaveManager = _game.get("_save_manager")
+	if not save_manager.save_game("slot_1", state).ok:
+		return _check_extra(false, "Could not create the isolated same-campaign save fixture.")
+	var title: TitleScreen = _game.get("_title_screen")
+	var starting_config: Dictionary = (_game.get("_last_config") as Dictionary).duplicate(true)
+	title.load_save_requested.emit("slot_1")
+	await _settle(0.3)
+	if is_same(_state(), state) or _state().seed != state.seed or not await _click_control(_nav_button("empire")):
+		return _check_extra(false, "The existing save did not actually load.")
+	if _find_button(_empire, "返回国家列表") != null or _find_button(_empire, caption) == null or scroll.scroll_vertical != 0:
+		return _check_extra(false, "Loading the same campaign must reset country detail and list scroll.")
+	state = _state()
+	for faction: Dictionary in state.factions:
+		faction.discovered = true
+	# Real late-game lists can grow after new nations rise; force enough known
+	# rows that the test cannot pass with a zero scroll at any window scale.
+	var template := GameConstants.lookup(state.factions, GREEN)
+	for i in range(18):
+		var extra := template.duplicate(true)
+		extra.id = "scroll-fixture-%02d" % i
+		extra.name = "滚动验收国 %02d" % i
+		state.factions.append(extra)
+	_game.call("_refresh_desk", false)
+	await _settle()
+	var last_row: Button
+	for node in _empire.find_children("*", "Button", true, false):
+		var row := node as Button
+		if row.is_visible_in_tree() and row.text.ends_with("　查看详情"):
+			last_row = row
+	if last_row == null:
+		return _check_extra(false, "No country row is available for the scroll test.")
+	scroll.ensure_control_visible(last_row)
+	await _settle()
+	var list_scroll := scroll.scroll_vertical
+	if list_scroll <= 0 or not await _click_control(last_row) or not await _click_control(_find_button(_empire, "返回国家列表")) or scroll.scroll_vertical != list_scroll:
+		return _check_extra(false, "Returning from a country must restore the list's pre-entry scroll (%d → %d)." % [list_scroll, scroll.scroll_vertical])
+
+	# Restore just one original target; the real button must present a valid partial press.
+	GameConstants.lookup(state.hexes, target).ownerId = GREEN
+	_game.call("_refresh_desk", false)
+	await _settle()
+	if not await _click_control(_find_button(_empire, caption)):
+		return _check_extra(false, "Cannot reopen the partially valid country claim.")
+	press = _empire.find_child("ClaimPressButton", true, false) as Button
+	if press == null or press.disabled or not _visible_text_contains(_empire, "只包含其余 1 块有效地块"):
+		return _check_extra(false, "Partial target transfer must warn without disabling the remaining legal press.")
+	if not await _click_control(press):
+		return _check_extra(false, "Real press-button click was unavailable.")
+	var war := WarEngine.player_war_with(_state(), GREEN)
+	if war.get("phase") != "play" or (war.get("goal", {}) as Dictionary).get("hexIds") != [target]:
+		return _check_extra(false, "Press button did not leave the transferred plot out of the war goal.")
+
+	# The title entry is also tested with the same seed, so checking only seed
+	# changes cannot accidentally pass the fresh-campaign reset.
+	starting_config["enableTutorial"] = false
+	title.start_game_requested.emit(starting_config)
+	await _settle(0.4)
+	state = _state()
+	if state.turn != 1 or not state.claims.is_empty() or not state.wars.is_empty() or state.seed != starting_config.seed:
+		return _check_extra(false, "The fresh campaign didn't restart with identical starting options.")
+	GameConstants.lookup(state.factions, GREEN).discovered = true
+	if not await _click_control(_nav_button("empire")) or _find_button(_empire, "返回国家列表") != null or _find_button(_empire, caption) == null:
+		return _check_extra(false, "Reopening the same-seed campaign must clear old country detail, even for a newly discovered country.")
+	return true
+
+
+func _visible_text_contains(parent: Node, fragment: String) -> bool:
+	for child in parent.find_children("*", "Control", true, false):
+		var control := child as Control
+		if not control.is_visible_in_tree():
+			continue
+		if control.tooltip_text.contains(fragment):
+			return true
+		if control is Label and (control as Label).text.contains(fragment):
+			return true
+		if control is Button and (control as Button).text.contains(fragment):
+			return true
+		if control is RichTextLabel and (control as RichTextLabel).get_parsed_text().contains(fragment):
+			return true
+	return false
+
+
+func _check_extra(ok: bool, message: String) -> bool:
+	if not ok:
+		_fail(message)
+	return ok
 
 
 func _state() -> Dictionary:

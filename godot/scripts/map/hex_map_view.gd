@@ -1680,8 +1680,13 @@ func _build_claim_marks() -> Dictionary:
 		return marks
 	for c_var in WarEngine.claims(_state):
 		if c_var is Dictionary and str((c_var as Dictionary).get("kind", "")) == "conquest":
-			for hid in (c_var as Dictionary).get("hexIds", []):
-				marks[str(hid)] = "claim"
+			var claim: Dictionary = c_var
+			var fid := str(claim.get("factionId", ""))
+			for target in claim.get("hexIds", []):
+				var hid := str(target)
+				var hex: Dictionary = _canvas.hex_by_id.get(hid, {})
+				if not hex.is_empty() and str(hex.get("ownerId", "")) == fid:
+					marks[hid] = "claim"
 	for w_var in WarEngine.wars(_state):
 		if not w_var is Dictionary:
 			continue

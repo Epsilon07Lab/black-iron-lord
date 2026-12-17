@@ -808,7 +808,8 @@ static func unrest_delta(s: Dictionary, h: Dictionary, over_capacity: bool) -> i
 
 static func spawn_rebels(s: Dictionary, overlord: String, hex_ids: Array) -> Dictionary:
 	var seed_h := C.lookup(s.hexes, str(hex_ids[0]))
-	var region := str(seed_h.name).split("·")[0]
+	# 去掉「铁矿」「农庄」等节点后缀，叛军以地名本身为号（旧档的「类型·坐标」名取点号前半）。
+	var region := str(seed_h.name).split("·")[0].trim_suffix(str(H.NODE_PLACE_SUFFIX.get(str(seed_h.get("nodeType", "")), "")))
 	var fid := "rebel-%d-%d" % [int(s.turn), s.factions.size()]
 	var race := str(s.race) if overlord == "player" else str(C.lookup(s.factions, overlord).get("race", "human"))
 	var suffix: String = ["义民同盟", "自由邦", "独立军", "起义领"][s.factions.size() % 4]

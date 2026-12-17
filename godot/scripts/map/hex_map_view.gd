@@ -66,11 +66,15 @@ const RELATION_LAYER_COLORS: Dictionary = {
 	"neutral": Color("#8a9096"), "tense": Color("#d0a040"), "hostile": Color("#c94f3c"),
 }
 const RESOURCE_LAYER_GROUPS: Array = [
-	["粮食", Color("#c9ad45"), ["farmland", "village", "spice_estate"]],
-	["木石铁", Color("#6f9bb8"), ["forest_grove", "stone_quarry", "iron_mine"]],
-	["金银魔晶", Color("#b874c8"), ["gold_mine", "silver_mine", "mana_crystal"]],
-	["据点", Color("#d0704f"), ["manor_seat", "city", "port", "fortress", "ancient_ruin"]],
+	["粮食", Color("#c9ad45")], ["木石铁", Color("#6f9bb8")], ["金银魔晶", Color("#b874c8")], ["据点", Color("#d0704f")],
 ]
+# 节点类型 → RESOURCE_LAYER_GROUPS 下标
+const RESOURCE_GROUP_OF: Dictionary = {
+	"farmland": 0, "village": 0, "spice_estate": 0,
+	"forest_grove": 1, "stone_quarry": 1, "iron_mine": 1,
+	"gold_mine": 2, "silver_mine": 2, "mana_crystal": 2,
+	"manor_seat": 3, "city": 3, "port": 3, "fortress": 3, "ancient_ruin": 3,
+}
 const LAYER_DIM := Color(0.13, 0.15, 0.17, 0.55)
 const CONTROL_LOW := Color("#c94f3c")
 const CONTROL_MID := Color("#d0a040")
@@ -401,6 +405,8 @@ class HexCanvas extends Control:
 
 		var highlight_queue: Array = []
 		var border_queue: Array = []
+		# 专题图层自带着色，只保留国界线，不再叠加势力色块。
+		var owner_tint := layer_mode == "political" or layer_mode == "supply"
 
 		# 地区模式用附近地块取景，但画布也绘制外围地块的迷雾轮廓。
 		var frame_center := focus_rect().get_center() + pan_offset - camera_center * zoom_level
@@ -471,8 +477,6 @@ class HexCanvas extends Control:
 			elif not detailed and not is_ocean:
 				_draw_atlas_glyph(terrain, sc, is_visible_now)
 
-			# 专题图层自带着色，只保留国界线，不再叠加势力色块。
-			var owner_tint := layer_mode == "political" or layer_mode == "supply"
 			if not is_ocean and is_player:
 				if owner_tint:
 					var tint_poly := build_hex_polygon(sc, r_tint)
@@ -520,7 +524,7 @@ class HexCanvas extends Control:
 					draw_polyline(PackedVector2Array([poly[1], poly[2], poly[3]]), Color(0.04, 0.08, 0.11, 0.47), 1.4, true)
 				_draw_coastal_ink(hid, q, r, poly)
 
-			if claim_marks.has(hid) and not is_ocean:
+			if claim_marks.has(hid):
 				_draw_claim_mark(str(claim_marks[hid]), sc, r_tint, font_bold)
 
 			# 已建领地区块内框
@@ -1436,7 +1440,6 @@ func _build_ui() -> void:
 	IronTheme.style_button(_layer_select, "default", true)
 	tb.add_child(_layer_select)
 
-
 	var spacer := Control.new()
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1561,9 +1564,7 @@ func _set_map_layer(layer: String) -> void:
 	if _map_layer == layer:
 		return
 	_map_layer = layer
-	for i in range(MAP_LAYERS.size()):
-		if str((MAP_LAYERS[i] as Array)[0]) == layer and _layer_select.selected != i:
-			_layer_select.select(i)
+	_layer_select.select(MAP_LAYERS.map(func(d: Array) -> String: return d[0]).find(layer))
 	_update_mode_buttons()
 	_rebuild_layer_legend()
 	_refresh_all(false)
@@ -1575,14 +1576,11 @@ func get_layer_selector() -> Control:
 
 
 func _rebuild_layer_legend() -> void:
-	if _layer_legend == null:
-		return
-	for child in _layer_legend.get_children():
-		child.queue_free()
+	IronTheme.clear_children(_layer_legend)
 	var entries: Array = []
 	match _map_layer:
 		"control":
-			entries = [["低 (<40)", CONTROL_LOW], ["中", CONTROL_MID], ["高 (≥80)", CONTROL_HIGH]]
+			entries = [["低", CONTROL_LOW], ["中", CONTROL_MID], ["高", CONTROL_HIGH]]
 		"race":
 			for race_id in RACE_LAYER_COLORS.keys():
 				entries.append([_race_label(str(race_id)), RACE_LAYER_COLORS[race_id]])
@@ -1634,10 +1632,6 @@ func _build_layer_colors(hexes: Array, faction_by_id: Dictionary) -> Dictionary:
 	var colors := {}
 	if _map_layer in ["political", "terrain", "supply"]:
 		return colors
-	var resource_color := {}
-	for group in RESOURCE_LAYER_GROUPS:
-		for node_type in group[2]:
-			resource_color[node_type] = group[1]
 	var player_race := str(_state.get("race", "human"))
 	for h_var in hexes:
 		var h: Dictionary = h_var
@@ -1657,9 +1651,9 @@ func _build_layer_colors(hexes: Array, faction_by_id: Dictionary) -> Dictionary:
 				if RACE_LAYER_COLORS.has(race):
 					c = Color(RACE_LAYER_COLORS[race], 0.74)
 			"resource":
-				var node_type := str(h.get("nodeType", "none"))
-				if resource_color.has(node_type):
-					c = Color(resource_color[node_type], 0.70)
+				var group: Variant = RESOURCE_GROUP_OF.get(str(h.get("nodeType", "none")), null)
+				if group != null:
+					c = Color((RESOURCE_LAYER_GROUPS[group] as Array)[1], 0.70)
 			"diplomacy":
 				if owner == "player":
 					c = Color(IronTheme.BRONZE_BRIGHT, 0.66)
@@ -2898,7 +2892,7 @@ func _rebuild_drawer(
 
 	# 控制力（我方领土）/ 哨站（无主之地）
 	if is_player and terrain != "ocean":
-		var ct: Dictionary = TerritoryEngine.control_targets(_state).get(hid, {})
+		var ct: Dictionary = TerritoryEngine.control_targets(_state, hex_by_id).get(hid, {})
 		var cur_c := TerritoryEngine.control_of(selected_hex)
 		var c_badge := IronTheme.make_badge("控制力 %d/100 · 趋向 %d" % [cur_c, int(ct.get("target", cur_c))], "moss" if cur_c >= 60 else ("amber" if cur_c >= GameConstants.CONTROL_LOW else "rust"))
 		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d ＋ 官道 %d － 超出帝国容量 %d\n当前产出 ×%d%%；控制力达 %d 方可开辟区块" % [
@@ -2910,7 +2904,7 @@ func _rebuild_drawer(
 			r_badge.tooltip_text = "我方部队在已通官道领土内步进仅耗 1 点机动，并享有额外内线加速"
 			_drawer_body.add_child(r_badge)
 		else:
-			var r_chk := TerritoryEngine.check_road(_state, hid)
+			var r_chk := TerritoryEngine.check_road(_state, hid, hex_by_id)
 			var btn_road := Button.new()
 			btn_road.text = "修筑官道（%d金·%d石·%d木）" % [int(GameConstants.ROAD_BUILD_COST.gold), int(GameConstants.ROAD_BUILD_COST.stone), int(GameConstants.ROAD_BUILD_COST.wood)]
 			btn_road.disabled = not bool(r_chk.get("ok", false))
@@ -2936,7 +2930,7 @@ func _rebuild_drawer(
 			var op_name := "我方" if op_owner == "player" else str((faction_by_id.get(op_owner, {}) as Dictionary).get("name", "他国"))
 			_drawer_body.add_child(IronTheme.make_badge("%s哨站筹建中 · %d 月后落成" % [op_name, int((op as Dictionary).get("monthsLeft", 1))], "amber" if op_owner != "player" else "moss"))
 		else:
-			var chk := TerritoryEngine.check_outpost(_state, hid, "player")
+			var chk := TerritoryEngine.check_outpost(_state, hid, "player", hex_by_id)
 			var op_cost: Dictionary = chk.get("cost", {})
 			var btn_op := Button.new()
 			btn_op.text = "建立哨站（%d 金 · %d 影响力）" % [int(op_cost.get("gold", 0)), int(op_cost.get("influence", 0))]

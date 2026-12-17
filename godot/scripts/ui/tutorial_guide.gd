@@ -542,12 +542,7 @@ func _is_step_done(step: Dictionary) -> bool:
 		"map_layers":
 			return bool(_completed_actions.get("CHANGE_MAP_LAYER", false))
 		"exchange_market":
-			if bool(_visited_tabs.get("exchange", false)):
-				return true
-			for act_k in ["MARKET_TRADE", "SET_AUTO_TRADE", "FOUND_COMPANY", "TRADE_STOCK", "TRADE_COMPANY"]:
-				if bool(_completed_actions.get(act_k, false)):
-					return true
-			return false
+			return bool(_visited_tabs.get("exchange", false))
 		"intel_reports":
 			return bool(_completed_actions.get("VIEW_BATTLE_REPORT", false)) or bool(_completed_actions.get("LOCATE_BATTLE_REPORT", false))
 		"territory_build":

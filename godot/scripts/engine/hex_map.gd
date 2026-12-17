@@ -827,12 +827,9 @@ static func _compose_place_name(race: String, terrain: String, node_type: String
 		suffix = str(suffixes[(suffixes.find(suffix) + 1) % suffixes.size()])
 	return prefix + suffix + str(NODE_PLACE_SUFFIX.get(node_type, ""))
 
-static func _assign_place_names(tiles: Array, coord_of: Dictionary, capitals: Dictionary, seats: Array, start: Dictionary, player_race: String, seed_val: int) -> void:
+static func _assign_place_names(tiles: Array, by_id: Dictionary, coord_of: Dictionary, capitals: Dictionary, seats: Array, start: Dictionary, player_race: String, seed_val: int) -> void:
 	var anchors: Array = [{"hex": start, "race": player_race}]
 	var race_of_owner := {"player": player_race}
-	var by_id := {}
-	for h_var in tiles:
-		by_id[str((h_var as Dictionary).id)] = h_var
 	for seat in seats:
 		var fid := str(seat[0])
 		race_of_owner[fid] = str(seat[4])
@@ -1447,7 +1444,7 @@ static func generate_seeded(race, manor_name, random, world_size: String = "medi
 		occupied_anchors.append(cap_h)
 
 	_seed_faction_territories(tiles, capitals, ordered_seats, start)
-	_assign_place_names(tiles, coord_of, capitals, ordered_seats, start, str(race), elev_seed ^ moist_seed)
+	_assign_place_names(tiles, by_id, coord_of, capitals, ordered_seats, start, str(race), elev_seed ^ moist_seed)
 	return {
 		"hexes": tiles,
 		"playerStartHexId": str(start.id),

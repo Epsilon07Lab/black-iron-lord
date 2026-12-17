@@ -21,7 +21,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_war_goals,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_war_goals,_targeted_territorial_claims,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -1554,6 +1554,95 @@ func _territory():
 	var rich_f = C.lookup(_game().factions,"kyria")
 	_check(TR.score_expansion_hex(rich_f,{"nodeType":"port","terrain":"plains","garrisonPower":0},0) > TR.score_expansion_hex(C.lookup(_game().factions,"fritz"),{"nodeType":"port","terrain":"plains","garrisonPower":0},0),"mercantile values ports")
 	return true
+
+func _targeted_territorial_claims():
+	# Use a real campaign state, with four known foreign plots on the player's border.
+	var s = _rich()
+	const FID := "green"
+	var fac := C.lookup(s.factions, FID)
+	fac.discovered = true
+	fac.hasAlliance = false
+	fac.isVassalOfPlayer = false
+	s.influence = 100
+	var frontier: Array = []
+	var seen := {}
+	for home in s.hexes:
+		if home.ownerId != "player":
+			continue
+		for nb in _adj_lands(s, str(home.id)):
+			if nb.ownerId == null and not seen.has(nb.id):
+				frontier.append(str(nb.id))
+				seen[nb.id] = true
+	if frontier.size() < 4:
+		_check(false, "targeted claim fixture expects four neutral border tiles")
+		return false
+	var ids := frontier.slice(0, 4)
+	for id in ids:
+		H.find_hex(s.hexes, id).ownerId = FID
+	var ranked := W.conquest_candidates(s, "player", FID)
+	var clicked := str(ids[0]) if ranked[0] != ids[0] else str(ids[1])
+	var claim := {"type":"FABRICATE_CLAIM","factionId":FID,"kind":"conquest","hexIds":[clicked]}
+
+	# The selected border hex need not be the engine's default best candidate.
+	var single = _run(s, claim)
+	var expected_cost := W.claim_cost(fac, "conquest", 1)
+	var expected: Dictionary = {
+		"id": "claim-%d-%s" % [int(s.turn), FID], "factionId": FID, "kind": "conquest",
+		"hexIds": [clicked], "monthsLeft": int(C.CLAIM_MONTHS.conquest)
+	}
+	_check(single.claims == [expected], "exact clicked hex becomes the sole claim target")
+	_check(int(single.influence) == 100 - expected_cost and s.claims.is_empty() and s.influence == 100,
+		"single target uses existing cost and leaves original state unchanged")
+	var round_trip: Variant = T.deserialize_game_state(T.serialize_game_state(single))
+	_check(round_trip is Dictionary and round_trip.version == s.version and round_trip.claims == [expected],
+		"targeted claim survives the existing save format without a version change")
+	_reject_territorial_claim(single, FID, [ids[2]], "持有宣称")
+
+	# Keep the legacy multi-plot action and its exact three-plot limit.
+	var triple = _run(s, {"type":"FABRICATE_CLAIM","factionId":FID,"kind":"conquest","hexIds":ids.slice(0, 3)})
+	_check(triple.claims.size() == 1 and triple.claims[0].hexIds == ids.slice(0, 3)
+		and int(triple.influence) == 100 - W.claim_cost(fac, "conquest", 3), "old three-plot claim remains valid")
+	_reject_territorial_claim(s, FID, ids, "最多宣称 3 块")
+	_reject_territorial_claim(s, FID, [clicked, clicked], "接壤的非首府")
+
+	# Force a capital on the border, so the rejection cannot be due to distance.
+	var capital_case: Dictionary = s.duplicate(true)
+	C.lookup(capital_case.factions, FID).capitalHexId = clicked
+	_reject_territorial_claim(capital_case, FID, [clicked], "接壤的非首府")
+
+	# Keep other valid border targets, but remove player adjacency from the clicked one.
+	var remote_case: Dictionary = s.duplicate(true)
+	var target: Dictionary = H.find_hex(remote_case.hexes, clicked)
+	for nb in _adj_lands(remote_case, clicked):
+		if nb.ownerId == "player":
+			nb.ownerId = null
+	_check(target.ownerId == FID and not W.conquest_candidates(remote_case, "player", FID).has(clicked),
+		"distance fixture still has a foreign clicked tile but no player adjacency")
+	_reject_territorial_claim(remote_case, FID, [clicked], "接壤")
+
+	for flag in ["hasAlliance", "isVassalOfPlayer"]:
+		var protected_case: Dictionary = s.duplicate(true)
+		C.lookup(protected_case.factions, FID)[flag] = true
+		_reject_territorial_claim(protected_case, FID, [clicked], "盟友或臣属")
+	for months: int in [0, C.PLAY_MONTHS]:
+		var war_case: Dictionary = s.duplicate(true)
+		W.start_war(war_case, "player", FID, {"kind": "conquest", "hexIds": [clicked]}, months)
+		_reject_territorial_claim(war_case, FID, [clicked], "外交博弈或交战")
+	var poor: Dictionary = s.duplicate(true)
+	poor.influence = expected_cost - 1
+	_reject_territorial_claim(poor, FID, [clicked], "影响力不足")
+	poor.influence = expected_cost
+	var exact = _run(poor, claim)
+	_check(exact.influence == 0, "exact cost must suffice")
+	return true
+
+
+func _reject_territorial_claim(s: Dictionary, fid: String, ids: Array, reason: String) -> void:
+	var before := T.serialize_game_state(s)
+	var result := T.dispatch_action(s, {"type":"FABRICATE_CLAIM","factionId":fid,"kind":"conquest","hexIds":ids})
+	_check(not result.ok and str(result.error).contains(reason) and is_same(s, result.state)
+		and before == T.serialize_game_state(s), "claim rejection unchanged (%s): %s" % [reason, result.error])
+
 
 func _war_goals():
 	# 1. 制造宣称：花影响力、需时、须接壤；附庸战须爵位高于对方阶位

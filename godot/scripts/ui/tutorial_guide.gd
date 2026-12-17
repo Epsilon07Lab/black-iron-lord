@@ -3,7 +3,8 @@ extends Control
 
 # ============================================================================
 # 《黑铁领主》非阻塞交互式新手教程引导浮层
-# - 7 步核心引导：界面总览 → 地图开疆 → 领地建设 → 军团与继承人 → 外交晋升 → 推进下月 → 启程
+# - 11 步核心引导：界面总览 → 开局路线 → 地图开疆 → 地图图层 → 情报战报 → 领地建设 → 黑铁交易所
+#   → 军团与继承人 → 外交晋升 → 推进下月 → 启程
 # - 支持目标控件高亮脉冲框、智能防遮挡定位、标题栏拖拽、收起胶囊与跳过
 # - 独立持久化于 user://tutorial_config.json（原子写入，不改动 GameState）
 # ============================================================================
@@ -31,9 +32,9 @@ const STEPS: Array[Dictionary] = [
 		"id": "overview",
 		"badge": "基础界面",
 		"title": "认识战略案台与月度节奏",
-		"body": "本作采用「无行动点（AP）」的月度回合制，每回合即一个月。上方状态栏展示 13 项资源存量与括号内的下月预计净变动（绿增红减）；右侧栏上方为「情报官 · 本月军情」（按月回看我方战事），下方为「皇家史官编年史」（收支账本与预警）。",
-		"objective": "浏览顶部资源栏与右侧情报/编年史栏，随时点击「下一步」进入实战。",
-		"tip": "鼠标悬停任意资源或徽章可查看详细说明与季节系数。",
+		"body": "本作采用「无行动点（AP）」的月度回合制，每回合即一个月。上方状态栏展示 13 项资源存量与下月预计净变动（绿增红减）；左栏切换地图、领地、交易所、军团与外交五大页签；右侧战役侧栏分为「地块详情」「军团编队」「军情与编年」三个页签。",
+		"objective": "浏览顶部资源栏与左右两侧栏，随时点击「下一步」进入实战。",
+		"tip": "鼠标悬停任意资源或徽章可查看详细说明与季节系数；两侧栏可用「收起」让出更大地图。",
 		"required_tab": "",
 		"target_key": "top_bar",
 		"optional": true,
@@ -55,17 +56,28 @@ const STEPS: Array[Dictionary] = [
 		"title": "兵棋位置、行军肃清与哨站开疆",
 		"body": "地图上以盾徽/舰船兵棋直接标出全部部队位置（默认未选中）。左键点击我方兵棋（或顶部军团栏）即可选中并显示绿/红可达范围；选中后悬停查看路线，右键目标格直接行军、跨月远征或发起攻占；左键点击无部队空白处（或按 Esc）即可取消选中。",
 		"objective": "左键选中我方庄园卫队兵棋，再右键相邻地块完成首次行军或肃清。",
-		"tip": "军团进入无主之地只会肃清守军；在地块详情中花费金币与影响力「建立哨站」，下月方纳入版图。新领地控制力较低，驻军或委派地方长官可加快巩固。Shift+左键可编组最多 3 支联军夹击；按 Tab 选中下一支待命部队。",
+		"tip": "军团进入无主之地只会肃清守军；在地块详情中花费金币与影响力「建立哨站」，下月方纳入版图。新领地控制力较低，驻军或委派地方长官可加快巩固。Shift+左键可编组最多 3 支联军夹击；按 Tab 选中下一支待命部队；右栏「军团编队」可改名、分组并开启自动补员。",
 		"required_tab": "map",
 		"target_key": "map_workspace",
+		"optional": false,
+	},
+	{
+		"id": "map_layers",
+		"badge": "地图图层",
+		"title": "地图图层与宣称标记",
+		"body": "地图左上角的下拉框可切换七种图层：【政治】势力疆域；【地形】只看山川林泽；【控制力】我方各地统治是否稳固；【种族】各地统治者的种族；【资源】粮食、木石铁、金银魔晶与据点分布；【外交】各国对我方的态度；【补给】驻军维护费的本土/前沿/境外分区。专题图层在左下角附有图例。",
+		"objective": "在地图左上角的下拉框中切换到任意一种专题图层（如「控制力」或「外交」）。",
+		"tip": "金色斜纹「宣」为我方已宣称的地块，红色斜纹「索」为敌国在战争中索要的我方领土，政治与外交图层均会标出。地名随当地种族风格而定。",
+		"required_tab": "map",
+		"target_key": "map_layer_select",
 		"optional": false,
 	},
 	{
 		"id": "intel_reports",
 		"badge": "情报战报",
 		"title": "情报官军情与单场战报",
-		"body": "右侧上方常驻「情报官 · 本月军情」，按月记录与我方相关的交战与占领消息（可用 ◀ ▶ 回看历史月份）。每条军情支持一键「定位」至地图交战格，或点击「查看战报」展开各兵种伤亡、士气与地形/克制修正明细。",
-		"objective": "点击右侧「情报官 · 本月军情」中任意军情的「查看战报」或「定位」。",
+		"body": "右栏「军情与编年」页签上方为「情报官 · 本月军情」，按月记录与我方相关的交战与占领消息（可用 ◀ ▶ 回看历史月份），下方为「皇家史官编年史」收支账本与预警。每条军情支持一键「定位」至地图交战格，或点击「查看战报」展开各兵种伤亡、士气与地形/克制修正明细。",
+		"objective": "在右栏「军情与编年」中点击任意军情的「查看战报」或「定位」。",
 		"tip": "若尚未触发战事，可先回到上一步向相邻有守军的荒野格行军肃清；纯列强互打不会刷屏占用我方军情。",
 		"required_tab": "",
 		"target_key": "intel_panel",
@@ -83,6 +95,17 @@ const STEPS: Array[Dictionary] = [
 		"optional": false,
 	},
 	{
+		"id": "exchange_market",
+		"badge": "黑铁交易所",
+		"title": "物资商栈、自动贸易与股市",
+		"body": "「黑铁交易所」页签分为三块：【物资商栈】按实时行情买卖物资，缺粮缺料时应急；【每月自动贸易】挂出常驻买卖委托，月末自动成交，国库或库存不足时自动跳过；【股市行情】可创办公司，经营满 6 个月且盈利后上市，也可买卖各家股票。",
+		"objective": "前往「黑铁交易所」页签，看看物资行情与每月自动贸易委托。",
+		"tip": "行情随行业景气与季节起伏，先看走势再出手；魔材交易要等交易所升至三级才开放。",
+		"required_tab": "exchange",
+		"target_key": "exchange_workspace",
+		"optional": false,
+	},
+	{
 		"id": "military_heir",
 		"badge": "军团人物",
 		"title": "军团编制、酒馆与继承人",
@@ -97,7 +120,7 @@ const STEPS: Array[Dictionary] = [
 		"id": "empire_diplomacy",
 		"badge": "外交晋升",
 		"title": "爵位进阶与列强外交",
-		"body": "在「外交与帝国」页签可追踪五阶段晋升（庄园领主→地方领主→大公→国王→皇帝）及 10 大列强与既有大帝国动向。攻打他国前须花影响力「宣称」领土或附庸战目标，就绪后发难进入外交博弈，期满开战；占领累积战争分数，和谈时兑现。加冕称帝后不会结束游戏，而是开启枢密院、帝国法令、行省总督与世界霸权新纪元！",
+		"body": "在「外交与帝国」页签可追踪五阶段晋升（庄园领主→地方领主→大公→国王→皇帝）及 10 大列强与既有大帝国动向。攻打他国前须花影响力「宣称」领土或附庸战目标，宣称的地块会在地图上以金色斜纹「宣」标出；就绪后发难进入外交博弈，期满开战；占领累积战争分数，和谈时兑现。加冕称帝后不会结束游戏，而是开启枢密院、帝国法令、行省总督与世界霸权新纪元！",
 		"objective": "前往「外交与帝国」页签，查看爵位晋升条件与列强外交关系。",
 		"tip": "赠礼改善关系后可缔结通商或同盟，降低多线受敌风险。",
 		"required_tab": "empire",
@@ -119,7 +142,7 @@ const STEPS: Array[Dictionary] = [
 		"id": "complete",
 		"badge": "启程寄语",
 		"title": "黑铁基业已启",
-		"body": "您已掌握核心治国循环：地图开疆 → 查情报战报 → 区块建设 → 扩军招贤 → 外交晋升 → 推进月度。之后可随时点击顶部「新手引导」按钮重温本指南，或在「存档/设置」中配置外部 AI 史官润色编年史。",
+		"body": "您已掌握核心治国循环：地图开疆 → 切换图层看局势 → 查情报战报 → 区块建设 → 交易所调剂物资 → 扩军招贤 → 外交晋升 → 推进月度。之后可随时点击顶部「新手引导」按钮重温本指南，或在「存档/设置」中配置外部 AI 史官润色编年史。",
 		"objective": "祝领主武运昌隆，统御第四纪元双大陆秩序！",
 		"tip": "点击「完成引导」后新开局将不再自动弹出本窗口，仍可手动打开。",
 		"required_tab": "",
@@ -516,6 +539,10 @@ func _is_step_done(step: Dictionary) -> bool:
 				if str((h_var as Dictionary).get("ownerId", "")) == "player":
 					owned += 1
 			return owned > 2
+		"map_layers":
+			return bool(_completed_actions.get("CHANGE_MAP_LAYER", false))
+		"exchange_market":
+			return bool(_visited_tabs.get("exchange", false))
 		"intel_reports":
 			return bool(_completed_actions.get("VIEW_BATTLE_REPORT", false)) or bool(_completed_actions.get("LOCATE_BATTLE_REPORT", false))
 		"territory_build":
@@ -670,6 +697,7 @@ func _reposition_card() -> void:
 		return
 
 	_card.custom_minimum_size = Vector2(CARD_WIDTH, 0)
+	_prime_wrap_widths()
 	_card.reset_size()
 	var card_sz := Vector2(CARD_WIDTH, maxf(220.0, _card.get_combined_minimum_size().y))
 	_card.size = card_sz
@@ -698,6 +726,18 @@ func _reposition_card() -> void:
 		pos = Vector2(safe_right - card_sz.x - 14.0, vp.y - card_sz.y - 18.0)
 
 	_card.position = _clamp_card_pos(pos, card_sz, vp)
+
+
+# 自动换行的 Label 按自身当前宽度计算最小高度。卡片首次弹出时尚未排版，宽度为 0，
+# 会逐字换行把卡片撑到数千像素高；测量前先按卡片内宽给它们定宽。
+func _prime_wrap_widths() -> void:
+	var inner_w := CARD_WIDTH - _card.get_theme_stylebox("panel").get_minimum_size().x
+	var obj_w := inner_w - _obj_panel.get_theme_stylebox("panel").get_minimum_size().x
+	for pair: Array in [[_title_lbl, inner_w], [_body_lbl, inner_w], [_tip_lbl, inner_w], [_obj_lbl, obj_w]]:
+		var lbl: Label = pair[0]
+		lbl.size = Vector2(float(pair[1]), lbl.size.y)
+		# Label 改宽度时不会主动刷新最小尺寸缓存，需手动通知父容器重算。
+		lbl.update_minimum_size()
 
 
 func _clamp_card_pos(pos: Vector2, card_sz: Vector2, vp: Vector2) -> Vector2:

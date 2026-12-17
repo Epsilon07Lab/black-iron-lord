@@ -118,9 +118,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world and v0.7.2 economy baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.7.2 economy and race place-name baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "deb6391691bc6d632e1bb30e809791b1ac3dba9ecbfffb4fe245c79f33dd8a4a"
+	var expected = "3f710f082aa7179b298058a6860d6e3c51a5c2a558446921d9504788b8c29dd2"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)

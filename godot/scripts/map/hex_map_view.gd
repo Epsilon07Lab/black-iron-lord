@@ -12,6 +12,7 @@ signal hex_selected(hex_id: String)
 signal action_requested(action: Dictionary)
 signal jump_to_district(district_id: String)
 signal jump_to_military()
+signal map_layer_changed(layer: String)
 
 const HEX_SIZE := 32.0
 const SQRT3 := 1.7320508075688772
@@ -44,6 +45,40 @@ const SUPPLY_ZONES: Dictionary = {
 	"frontier": {"name": "前沿", "color": Color("#bd9760"), "mult": GameConstants.UPKEEP_SUPPLY_FRONTIER_MULT},
 	"foreign": {"name": "境外", "color": Color("#ba697c"), "mult": GameConstants.UPKEEP_SUPPLY_FOREIGN_MULT},
 }
+
+# 地图图层：政治为默认视图，其余为专题着色。顺序即下拉菜单顺序。
+const MAP_LAYERS: Array = [
+	["political", "政治", "势力疆域与国界"],
+	["terrain", "地形", "只看地形，隐去势力色块，保留国界线"],
+	["control", "控制力", "我方各地控制力：越低产出越少、越易生乱"],
+	["race", "种族", "各地统治者的种族分布"],
+	["resource", "资源", "按产出类别标出资源节点"],
+	["diplomacy", "外交", "各国对我方的关系；金纹为我方宣称，红纹为敌方索要的我方领土"],
+	["supply", "补给", "当前可见地块的驻军维护费变化，迷雾内不显示实时补给。基准花 10 时，本土花 8，前沿花 10，境外和海上花 14；不表示可通行。"],
+]
+const RACE_LAYER_COLORS: Dictionary = {
+	"human": Color("#d2b06a"), "elf": Color("#4fae78"), "giant": Color("#7aa0c0"),
+	"undead": Color("#8f86a8"), "vampire": Color("#b2405e"), "goblin": Color("#c98a3a"),
+}
+const RACE_FALLBACK_LABELS: Dictionary = {"vampire": "血族", "goblin": "地精"}
+const RELATION_LAYER_COLORS: Dictionary = {
+	"vassal": Color("#9a74d0"), "allied": Color("#4f8fd0"), "friendly": Color("#5fae7a"),
+	"neutral": Color("#8a9096"), "tense": Color("#d0a040"), "hostile": Color("#c94f3c"),
+}
+const RESOURCE_LAYER_GROUPS: Array = [
+	["粮食", Color("#c9ad45")], ["木石铁", Color("#6f9bb8")], ["金银魔晶", Color("#b874c8")], ["据点", Color("#d0704f")],
+]
+# 节点类型 → RESOURCE_LAYER_GROUPS 下标
+const RESOURCE_GROUP_OF: Dictionary = {
+	"farmland": 0, "village": 0, "spice_estate": 0,
+	"forest_grove": 1, "stone_quarry": 1, "iron_mine": 1,
+	"gold_mine": 2, "silver_mine": 2, "mana_crystal": 2,
+	"manor_seat": 3, "city": 3, "port": 3, "fortress": 3, "ancient_ruin": 3,
+}
+const LAYER_DIM := Color(0.13, 0.15, 0.17, 0.55)
+const CONTROL_LOW := Color("#c94f3c")
+const CONTROL_MID := Color("#d0a040")
+const CONTROL_HIGH := Color("#5fae7a")
 
 const ATLAS_DETAIL_ZOOM := 0.62
 const ALL_NODE_LABELS_ZOOM := 0.73
@@ -113,6 +148,10 @@ class HexCanvas extends Control:
 	var _atlas_coast_edges: Dictionary = {}
 	var _tile_surface_colors: Dictionary = {}
 	var supply_zones: Dictionary = {}
+	# 专题图层：layer_colors 的 alpha 表示向专题色混合的比例；claim_marks 标出宣称与被索要地块。
+	var layer_mode: String = "political"
+	var layer_colors: Dictionary = {}
+	var claim_marks: Dictionary = {}
 
 	var camera_center: Vector2 = Vector2.ZERO
 	var pan_offset: Vector2 = Vector2.ZERO
@@ -366,6 +405,8 @@ class HexCanvas extends Control:
 
 		var highlight_queue: Array = []
 		var border_queue: Array = []
+		# 专题图层自带着色，只保留国界线，不再叠加势力色块。
+		var owner_tint := layer_mode == "political" or layer_mode == "supply"
 
 		# 地区模式用附近地块取景，但画布也绘制外围地块的迷雾轮廓。
 		var frame_center := focus_rect().get_center() + pan_offset - camera_center * zoom_level
@@ -437,17 +478,20 @@ class HexCanvas extends Control:
 				_draw_atlas_glyph(terrain, sc, is_visible_now)
 
 			if not is_ocean and is_player:
-				var tint_poly := build_hex_polygon(sc, r_tint)
-				draw_colored_polygon(tint_poly, Color(0.76, 0.64, 0.37, 0.14))
+				if owner_tint:
+					var tint_poly := build_hex_polygon(sc, r_tint)
+					draw_colored_polygon(tint_poly, Color(0.76, 0.64, 0.37, 0.14))
 				border_queue.append({"sc": sc, "q": q, "r": r, "owner": "player", "color": IronTheme.BRONZE_BRIGHT})
 			elif not is_ocean and is_raider_camp and is_visible_now:
-				var tint_poly := build_hex_polygon(sc, r_tint)
-				draw_colored_polygon(tint_poly, Color(0.722, 0.290, 0.224, 0.28))
+				if owner_tint:
+					var tint_poly := build_hex_polygon(sc, r_tint)
+					draw_colored_polygon(tint_poly, Color(0.722, 0.290, 0.224, 0.28))
 			elif not is_ocean and not owner_fac.is_empty():
-				var fcol := Color(str(owner_fac.get("color", "#b84a39")))
-				fcol.a = 0.19 if is_visible_now else 0.13
-				var tint_poly := build_hex_polygon(sc, r_tint)
-				draw_colored_polygon(tint_poly, fcol)
+				if owner_tint:
+					var fcol := Color(str(owner_fac.get("color", "#b84a39")))
+					fcol.a = 0.19 if is_visible_now else 0.13
+					var tint_poly := build_hex_polygon(sc, r_tint)
+					draw_colored_polygon(tint_poly, fcol)
 				var bcol := Color(str(owner_fac.get("color", "#b84a39"))).lightened(0.15)
 				if not is_visible_now:
 					bcol.a = 0.85
@@ -479,6 +523,9 @@ class HexCanvas extends Control:
 					draw_polyline(PackedVector2Array([poly[4], poly[5], poly[0]]), Color(0.78, 0.88, 0.94, 0.19), 1.05, true)
 					draw_polyline(PackedVector2Array([poly[1], poly[2], poly[3]]), Color(0.04, 0.08, 0.11, 0.47), 1.4, true)
 				_draw_coastal_ink(hid, q, r, poly)
+
+			if claim_marks.has(hid):
+				_draw_claim_mark(str(claim_marks[hid]), sc, r_tint, font_bold)
 
 			# 已建领地区块内框
 			if hex.get("districtId", null) != null and str(hex.get("districtId", "")) != "":
@@ -652,6 +699,24 @@ class HexCanvas extends Control:
 			draw_rect(brect, hover_badge_color, false, 1.4)
 			_draw_centered_text(font_bold, Vector2(hsc.x, brect.position.y + 14.0), hover_badge_text, 11, hover_badge_color, false)
 
+	# 我方宣称画金色斜纹，被敌方索要画红色斜纹，放大后附「宣」「索」字样。
+	func _draw_claim_mark(kind: String, sc: Vector2, r_tint: float, font: Font) -> void:
+		var col := Color("#e8c45a") if kind == "claim" else Color("#e0604c")
+		var inner := build_hex_polygon(sc, r_tint * 0.92)
+		var loop := inner.duplicate()
+		loop.append(inner[0])
+		draw_polyline(loop, col, clampf(2.0 * zoom_level, 1.2, 3.0), true)
+		var stripe := Color(col, 0.42)
+		for k in range(-2, 3):
+			var off := float(k) * r_tint * 0.34
+			draw_line(sc + Vector2(-r_tint * 0.45, off + r_tint * 0.20), sc + Vector2(r_tint * 0.45, off - r_tint * 0.20), stripe, maxf(1.0, 1.4 * zoom_level), true)
+		if zoom_level >= 0.7:
+			var bc := sc + Vector2(r_tint * 0.55, -r_tint * 0.48)
+			var br := clampf(7.0 * zoom_level, 6.0, 11.0)
+			draw_circle(bc, br, Color(0.06, 0.08, 0.10, 0.92))
+			draw_arc(bc, br, 0.0, TAU, 24, col, 1.3, true)
+			_draw_centered_text(font, bc + Vector2(0, br * 0.42), "宣" if kind == "claim" else "索", clampi(int(round(br * 1.15)), 8, 13), col, false)
+
 	func _draw_centered_text(font: Font, center_baseline: Vector2, text: String, font_size: int, color: Color, with_shadow: bool = true) -> void:
 		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 		var pos := Vector2(center_baseline.x - tw * 0.5, center_baseline.y)
@@ -677,6 +742,10 @@ class HexCanvas extends Control:
 			var supply: Dictionary = SUPPLY_ZONES.get(supply_zones.get(hid, ""), {})
 			if not supply.is_empty():
 				base = base.lerp(supply.color, 0.56)
+			var layer_v: Variant = layer_colors.get(hid, null)
+			if layer_v is Color:
+				var layer_c: Color = layer_v
+				base = base.lerp(Color(layer_c, 1.0), layer_c.a)
 			shades = PackedColorArray([
 				base.lightened(0.09), base.darkened(0.08), base.darkened(0.18),
 				base.darkened(0.10), base.lightened(0.07), base.lightened(0.18),
@@ -1193,8 +1262,10 @@ var _port_transfer_target_id: String = ""
 
 var _btn_regional: Button
 var _btn_world: Button
-var _btn_supply: Button
-var _show_supply_layer := false
+var _layer_select: OptionButton
+var _layer_legend: HFlowContainer
+var _layer_legend_panel: PanelContainer
+var _map_layer := "political"
 const MAP_USER_SETTINGS := preload("res://scripts/services/user_settings.gd")
 var _map_shortcuts: Dictionary = MAP_USER_SETTINGS.default_map_shortcuts()
 var _next_legion_button: Button
@@ -1357,12 +1428,17 @@ func _build_ui() -> void:
 	_btn_world.pressed.connect(func() -> void: _set_map_mode("world"))
 	tb.add_child(_btn_world)
 
-	_btn_supply = Button.new()
-	_btn_supply.text = "补给"
-	_btn_supply.tooltip_text = "显示当前可见地块的驻军维护费变化，迷雾内不显示实时补给。基准花 10 时，本土花 8，前沿花 10，境外和海上花 14；不表示可通行。"
-	_btn_supply.toggle_mode = true
-	_btn_supply.toggled.connect(_on_supply_toggled)
-	tb.add_child(_btn_supply)
+	_layer_select = OptionButton.new()
+	_layer_select.name = "MapLayerSelect"
+	_layer_select.tooltip_text = "地图图层：政治、地形、控制力、种族、资源、外交、补给"
+	_layer_select.fit_to_longest_item = true
+	for i in range(MAP_LAYERS.size()):
+		var layer_def: Array = MAP_LAYERS[i]
+		_layer_select.add_item(str(layer_def[1]), i)
+		_layer_select.set_item_tooltip(i, str(layer_def[2]))
+	_layer_select.item_selected.connect(func(index: int) -> void: _set_map_layer(str((MAP_LAYERS[index] as Array)[0])))
+	IronTheme.style_button(_layer_select, "default", true)
+	tb.add_child(_layer_select)
 
 	var spacer := Control.new()
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1420,6 +1496,21 @@ func _build_ui() -> void:
 	open_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_col.add_child(open_map)
 
+	# 专题图层图例浮在地图左下角，政治图层不显示。
+	_layer_legend_panel = PanelContainer.new()
+	_layer_legend_panel.name = "MapLayerLegend"
+	_layer_legend_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layer_legend_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_layer_legend_panel.add_theme_stylebox_override("panel", _hud_style(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 8, 5))
+	left_col.add_child(_layer_legend_panel)
+	_layer_legend_panel.hide()
+	_layer_legend = HFlowContainer.new()
+	_layer_legend.custom_minimum_size = Vector2(240, 0)
+	_layer_legend.add_theme_constant_override("h_separation", 10)
+	_layer_legend.add_theme_constant_override("v_separation", 2)
+	_layer_legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layer_legend_panel.add_child(_layer_legend)
+
 	# 右侧地块详情与指令栏
 	var drawer_panel := PanelContainer.new()
 	_map_drawer = drawer_panel
@@ -1465,14 +1556,142 @@ func _update_mode_buttons() -> void:
 		return
 	IronTheme.style_button(_btn_regional, "selected" if _map_mode == "regional" else "default", true)
 	IronTheme.style_button(_btn_world, "selected" if _map_mode == "world" else "default", true)
-	if _btn_supply != null:
-		IronTheme.style_button(_btn_supply, "selected" if _show_supply_layer else "default", true)
+	if _layer_select != null:
+		IronTheme.style_button(_layer_select, "default" if _map_layer == "political" else "selected", true)
 
 
-func _on_supply_toggled(enabled: bool) -> void:
-	_show_supply_layer = enabled
+func _set_map_layer(layer: String) -> void:
+	if _map_layer == layer:
+		return
+	_map_layer = layer
+	_layer_select.select(MAP_LAYERS.map(func(d: Array) -> String: return d[0]).find(layer))
 	_update_mode_buttons()
+	_rebuild_layer_legend()
 	_refresh_all(false)
+	map_layer_changed.emit(layer)
+
+
+func get_layer_selector() -> Control:
+	return _layer_select
+
+
+func _rebuild_layer_legend() -> void:
+	IronTheme.clear_children(_layer_legend)
+	var entries: Array = []
+	match _map_layer:
+		"control":
+			entries = [["低", CONTROL_LOW], ["中", CONTROL_MID], ["高", CONTROL_HIGH]]
+		"race":
+			for race_id in RACE_LAYER_COLORS.keys():
+				entries.append([_race_label(str(race_id)), RACE_LAYER_COLORS[race_id]])
+		"resource":
+			for group in RESOURCE_LAYER_GROUPS:
+				entries.append([str(group[0]), group[1]])
+		"diplomacy":
+			entries.append(["我方", IronTheme.BRONZE_BRIGHT])
+			for rel in ["vassal", "allied", "friendly", "neutral", "tense", "hostile"]:
+				entries.append([str(WorldLore.RELATION_LABELS.get(rel, rel)), RELATION_LAYER_COLORS[rel]])
+			entries.append(["宣称", Color("#e8c45a")])
+			entries.append(["被索要", Color("#e0604c")])
+		"supply":
+			for zone in SUPPLY_ZONES.values():
+				entries.append([str(zone.name), zone.color])
+	for entry in entries:
+		var item := HBoxContainer.new()
+		item.add_theme_constant_override("separation", 3)
+		item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var swatch := ColorRect.new()
+		swatch.color = entry[1]
+		swatch.custom_minimum_size = Vector2(10, 10)
+		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item.add_child(swatch)
+		var label := IronTheme.make_label(str(entry[0]), 11, IronTheme.INK_SECONDARY)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item.add_child(label)
+		_layer_legend.add_child(item)
+	_layer_legend_panel.visible = not entries.is_empty()
+
+
+static func _race_label(race_id: String) -> String:
+	var lore: Variant = WorldLore.RACE_LORE.get(race_id, null)
+	if lore is Dictionary:
+		return str((lore as Dictionary).get("name", race_id))
+	return str(RACE_FALLBACK_LABELS.get(race_id, race_id))
+
+
+static func _control_color(control: int) -> Color:
+	var t := clampf(float(control) / 100.0, 0.0, 1.0)
+	if t < 0.5:
+		return CONTROL_LOW.lerp(CONTROL_MID, t * 2.0)
+	return CONTROL_MID.lerp(CONTROL_HIGH, (t - 0.5) * 2.0)
+
+
+# 专题图层只用玩家已掌握的信息：未探索格在画布里直接跳过，归属与节点类型本就随迷雾显示。
+func _build_layer_colors(hexes: Array, faction_by_id: Dictionary) -> Dictionary:
+	var colors := {}
+	if _map_layer in ["political", "terrain", "supply"]:
+		return colors
+	var player_race := str(_state.get("race", "human"))
+	for h_var in hexes:
+		var h: Dictionary = h_var
+		if str(h.get("terrain", "ocean")) == "ocean":
+			continue
+		var hid := str(h.get("id", ""))
+		var owner_v: Variant = h.get("ownerId", null)
+		var owner := "" if owner_v == null else str(owner_v)
+		var fac: Dictionary = faction_by_id.get(owner, {})
+		var c: Variant = null
+		match _map_layer:
+			"control":
+				if owner == "player":
+					c = Color(_control_color(TerritoryEngine.control_of(h)), 0.74)
+			"race":
+				var race := player_race if owner == "player" else str(fac.get("race", ""))
+				if RACE_LAYER_COLORS.has(race):
+					c = Color(RACE_LAYER_COLORS[race], 0.74)
+			"resource":
+				var group: Variant = RESOURCE_GROUP_OF.get(str(h.get("nodeType", "none")), null)
+				if group != null:
+					c = Color((RESOURCE_LAYER_GROUPS[group] as Array)[1], 0.70)
+			"diplomacy":
+				if owner == "player":
+					c = Color(IronTheme.BRONZE_BRIGHT, 0.66)
+				elif owner == "raiders":
+					c = Color(RELATION_LAYER_COLORS.hostile, 0.74)
+				elif not fac.is_empty():
+					c = Color(RELATION_LAYER_COLORS.get(str(fac.get("relation", "neutral")), RELATION_LAYER_COLORS.neutral), 0.74)
+		colors[hid] = c if c != null else LAYER_DIM
+	return colors
+
+
+# 我方宣称（筹备中或已就绪）与进行中战争的割地目标；敌方对我方的割地目标标为「被索要」。
+func _build_claim_marks() -> Dictionary:
+	var marks := {}
+	# 宣称地块数量少且关键，默认政治图层也显示，避免玩家不知道宣称了哪里。
+	if _map_layer != "diplomacy" and _map_layer != "political":
+		return marks
+	for c_var in WarEngine.claims(_state):
+		if c_var is Dictionary and str((c_var as Dictionary).get("kind", "")) == "conquest":
+			for hid in (c_var as Dictionary).get("hexIds", []):
+				marks[str(hid)] = "claim"
+	for w_var in WarEngine.wars(_state):
+		if not w_var is Dictionary:
+			continue
+		var w: Dictionary = w_var
+		var goal: Dictionary = w.get("goal", {}) if w.get("goal", {}) is Dictionary else {}
+		if str(goal.get("kind", "")) != "conquest":
+			continue
+		var kind := ""
+		if str(w.get("attackerId", "")) == "player":
+			kind = "claim"
+		elif str(w.get("defenderId", "")) == "player":
+			kind = "threat"
+		if kind.is_empty():
+			continue
+		for hid in goal.get("hexIds", []):
+			marks[str(hid)] = kind
+	return marks
 
 
 func _set_map_mode(mode: String) -> void:
@@ -2070,7 +2289,10 @@ func _refresh_all(fit_camera: bool) -> void:
 	_canvas.reachable_attack_ids = attack_ids
 	_canvas.scout_reachable_ids = scout_reach
 	_canvas.vision_visible = vision.get("visible", {})
-	_canvas.supply_zones = SUPPLY_OVERLAY.build_zones(_state, _canvas.vision_visible) if _show_supply_layer else {}
+	_canvas.supply_zones = SUPPLY_OVERLAY.build_zones(_state, _canvas.vision_visible) if _map_layer == "supply" else {}
+	_canvas.layer_mode = _map_layer
+	_canvas.layer_colors = _build_layer_colors(hexes, faction_by_id)
+	_canvas.claim_marks = _build_claim_marks()
 	_canvas.invalidate_tile_art()
 	_canvas.raid_target_ids = raid_targets
 	_canvas.raid_spawn_ids = raid_spawns
@@ -2670,7 +2892,7 @@ func _rebuild_drawer(
 
 	# 控制力（我方领土）/ 哨站（无主之地）
 	if is_player and terrain != "ocean":
-		var ct: Dictionary = TerritoryEngine.control_targets(_state).get(hid, {})
+		var ct: Dictionary = TerritoryEngine.control_targets(_state, hex_by_id).get(hid, {})
 		var cur_c := TerritoryEngine.control_of(selected_hex)
 		var c_badge := IronTheme.make_badge("控制力 %d/100 · 趋向 %d" % [cur_c, int(ct.get("target", cur_c))], "moss" if cur_c >= 60 else ("amber" if cur_c >= GameConstants.CONTROL_LOW else "rust"))
 		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d ＋ 官道 %d － 超出帝国容量 %d\n当前产出 ×%d%%；控制力达 %d 方可开辟区块" % [
@@ -2682,7 +2904,7 @@ func _rebuild_drawer(
 			r_badge.tooltip_text = "我方部队在已通官道领土内步进仅耗 1 点机动，并享有额外内线加速"
 			_drawer_body.add_child(r_badge)
 		else:
-			var r_chk := TerritoryEngine.check_road(_state, hid)
+			var r_chk := TerritoryEngine.check_road(_state, hid, hex_by_id)
 			var btn_road := Button.new()
 			btn_road.text = "修筑官道（%d金·%d石·%d木）" % [int(GameConstants.ROAD_BUILD_COST.gold), int(GameConstants.ROAD_BUILD_COST.stone), int(GameConstants.ROAD_BUILD_COST.wood)]
 			btn_road.disabled = not bool(r_chk.get("ok", false))
@@ -2708,7 +2930,7 @@ func _rebuild_drawer(
 			var op_name := "我方" if op_owner == "player" else str((faction_by_id.get(op_owner, {}) as Dictionary).get("name", "他国"))
 			_drawer_body.add_child(IronTheme.make_badge("%s哨站筹建中 · %d 月后落成" % [op_name, int((op as Dictionary).get("monthsLeft", 1))], "amber" if op_owner != "player" else "moss"))
 		else:
-			var chk := TerritoryEngine.check_outpost(_state, hid, "player")
+			var chk := TerritoryEngine.check_outpost(_state, hid, "player", hex_by_id)
 			var op_cost: Dictionary = chk.get("cost", {})
 			var btn_op := Button.new()
 			btn_op.text = "建立哨站（%d 金 · %d 影响力）" % [int(op_cost.get("gold", 0)), int(op_cost.get("influence", 0))]

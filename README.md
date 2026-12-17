@@ -53,6 +53,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 - 路线图：[docs/ROADMAP.md](./docs/ROADMAP.md)
 - Mod 制作：[docs/MODDING.md](./docs/MODDING.md)
 - 性能测量：[docs/PERFORMANCE.md](./docs/PERFORMANCE.md)
+- 外交重做设计草案：[docs/DIPLOMACY_REWORK.md](./docs/DIPLOMACY_REWORK.md)
 - 隐私与安全：[PRIVACY.md](./PRIVACY.md) · [SECURITY.md](./SECURITY.md)
 - 问题反馈：[提交 Issue](https://github.com/Epsilon07Lab/black-iron-lord/issues)
 

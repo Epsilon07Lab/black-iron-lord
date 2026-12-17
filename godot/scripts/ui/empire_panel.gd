@@ -57,6 +57,8 @@ var _empire_name_inited: bool = false
 var _selected_envoy_id: String = ""
 var _selected_faction_id: String = ""
 var _country_list_scroll: int = 0
+var _pending_scroll := -1
+var _scroll_revision := 0
 var _is_narrow: bool = false
 var _scroll: ScrollContainer
 var _content: VBoxContainer
@@ -107,17 +109,43 @@ func open_country(faction_id: String) -> void:
 		return
 	if _scroll != null:
 		if _selected_faction_id.is_empty():
-			_country_list_scroll = _scroll.scroll_vertical
-		_scroll.set_deferred("scroll_vertical", 0)
+			_country_list_scroll = _requested_scroll()
 		_scroll.set_deferred("scroll_horizontal", 0)
+	_pending_scroll = 0
 	_selected_faction_id = faction_id
 	_rebuild()
 
 
 func _show_country_list() -> void:
 	_selected_faction_id = ""
+	_pending_scroll = _country_list_scroll
 	_rebuild()
-	_scroll.set_deferred("scroll_vertical", _country_list_scroll)
+
+
+# Only a successful new game/load replaces the campaign; ordinary refreshes keep this view.
+func reset_country_navigation() -> void:
+	_selected_faction_id = ""
+	_country_list_scroll = 0
+	_pending_scroll = 0
+	_scroll_revision += 1
+
+
+func _requested_scroll() -> int:
+	return _pending_scroll if _pending_scroll >= 0 else _scroll.scroll_vertical
+
+
+func _restore_scroll_after_layout(position: int) -> void:
+	_pending_scroll = position
+	_scroll_revision += 1
+	var revision := _scroll_revision
+	# Child replacement can shrink the scrollbar before the new content finishes layout.
+	await get_tree().process_frame
+	if revision != _scroll_revision:
+		return
+	await get_tree().process_frame
+	if revision == _scroll_revision:
+		_scroll.scroll_vertical = _pending_scroll
+		_pending_scroll = -1
 
 
 func _known_country(faction_id: String) -> Dictionary:
@@ -130,14 +158,16 @@ func _known_country(faction_id: String) -> Dictionary:
 func _rebuild() -> void:
 	if _content == null or _state.is_empty():
 		return
+	var next_scroll := _requested_scroll()
 	IronTheme.clear_children(_content)
 	if not _selected_faction_id.is_empty():
 		var fac := _known_country(_selected_faction_id)
 		if not fac.is_empty():
 			_build_country_detail(fac)
+			_restore_scroll_after_layout(next_scroll)
 			return
 		_selected_faction_id = ""
-		_scroll.set_deferred("scroll_vertical", _country_list_scroll)
+		next_scroll = _country_list_scroll
 
 	var stage_key := str(_state.get("stage", "manor_lord"))
 	var stage_order: Array = GameConstants.STAGE_ORDER
@@ -456,6 +486,7 @@ func _rebuild() -> void:
 	else:
 		_content.add_child(dip_sec["panel"])
 		_content.add_child(emp_sec["panel"])
+	_restore_scroll_after_layout(next_scroll)
 
 
 func _hex_counts_by_owner() -> Dictionary:
@@ -506,7 +537,15 @@ func _country_claims(faction_id: String) -> Array[Dictionary]:
 	return result
 
 
-func _build_claim_progress(claims: Array[Dictionary]) -> VBoxContainer:
+func _claim_target_names(targets: Array, vision: Dictionary) -> Array[String]:
+	var names: Array[String] = []
+	for entry in targets:
+		var hex := GameConstants.lookup(_state.get("hexes", []), str(entry))
+		names.append(WarEngine.claim_target_label(hex, vision.get("visible", {})))
+	return names
+
+
+func _build_claim_progress(claims: Array[Dictionary], press_check: Dictionary, vision: Dictionary) -> VBoxContainer:
 	var progress := VBoxContainer.new()
 	progress.add_theme_constant_override("separation", 4)
 	progress.add_child(IronTheme.make_label("宣称进度", 12, IronTheme.BRONZE_BRIGHT, true))
@@ -519,8 +558,18 @@ func _build_claim_progress(claims: Array[Dictionary]) -> VBoxContainer:
 		var is_vassal_claim := str(claim.get("kind", "")) == "vassalize"
 		var kind := "附庸战" if is_vassal_claim else "领土"
 		var months_left := int(claim.get("monthsLeft", 0))
-		var status := "筹备中（%d 月）" % months_left if months_left > 0 else "已就绪"
-		progress.add_child(IronTheme.make_label("%s宣称 · %s" % [kind, status], 11, IronTheme.AMBER if months_left > 0 else IronTheme.MOSS_BRIGHT, true))
+		var valid: Array = press_check.get("hexIds", [])
+		var invalid: Array = press_check.get("invalidHexIds", [])
+		var all_invalid := not is_vassal_claim and valid.is_empty()
+		var status := "已失效" if all_invalid else ("筹备中（%d 月）" % months_left if months_left > 0 else "已就绪")
+		var status_color := IronTheme.RUST_BRIGHT if all_invalid else (IronTheme.AMBER if months_left > 0 else IronTheme.MOSS_BRIGHT)
+		progress.add_child(IronTheme.make_label("%s宣称 · %s" % [kind, status], 11, status_color, true))
+		if not is_vassal_claim and not invalid.is_empty() and not all_invalid:
+			var warning := "%d 块目标已不可用；发难只包含其余 %d 块有效地块。" % [invalid.size(), valid.size()]
+			progress.add_child(IronTheme.make_label(warning, 11, IronTheme.AMBER, false, true))
+		var reason := str(press_check.get("reason", ""))
+		if not bool(press_check.get("ok", false)) and (all_invalid or months_left <= 0) and not reason.is_empty():
+			progress.add_child(IronTheme.make_label("无法发难：%s" % reason, 11, IronTheme.RUST_BRIGHT, false, true))
 
 		var targets: Variant = claim.get("hexIds", [])
 		if not targets is Array or (targets as Array).is_empty():
@@ -530,53 +579,65 @@ func _build_claim_progress(claims: Array[Dictionary]) -> VBoxContainer:
 		for entry in targets:
 			var hid := str(entry) if entry is String else ""
 			var hex := GameConstants.lookup(hexes, hid) if not hid.is_empty() else {}
-			var place := str(hex.get("name", hid)).strip_edges()
-			if hex.is_empty():
-				place = "目标地块已不可用"
-			elif place.is_empty():
-				place = hid
+			var can_locate := not hex.is_empty() and valid.has(hid) and HexMapEngine.get_hex_visibility(hex, vision) != "unexplored"
+			var place := WarEngine.claim_target_label(hex, vision.get("visible", {}))
+			if not hex.is_empty() and not valid.has(hid):
+				place += " · 不可用"
 
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 8)
 			var label := IronTheme.make_label(place, 11, IronTheme.INK_SECONDARY, false, true)
 			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(label)
-			if not hex.is_empty():
+			if can_locate:
 				var locate := Button.new()
 				locate.text = "定位"
 				locate.tooltip_text = "在地图定位：%s" % place
 				IronTheme.style_button(locate, "steel", true)
-				locate.pressed.connect(_request_claim_location.bind(hid))
+				locate.pressed.connect(_request_claim_location.bind(hid, str(claim.get("factionId", ""))))
 				row.add_child(locate)
 			progress.add_child(row)
 	return progress
 
 
-func _request_claim_location(hex_id: String) -> void:
-	if not hex_id.is_empty() and not GameConstants.lookup(_state.get("hexes", []), hex_id).is_empty():
+func _request_claim_location(hex_id: String, faction_id: String) -> void:
+	var hex := GameConstants.lookup(_state.get("hexes", []), hex_id)
+	if hex.is_empty() or str(hex.get("ownerId", "")) != faction_id:
+		return
+	if HexMapEngine.get_hex_visibility(hex, HexMapEngine.compute_player_vision(_state)) != "unexplored":
 		claim_location_requested.emit(hex_id)
 
 
 # 保留原有的制造宣称与发难入口，不改变宣称规则。
-func _add_claim_controls(acts: HFlowContainer, fac: Dictionary, claims: Array[Dictionary]) -> void:
+func _add_claim_controls(acts: HFlowContainer, fac: Dictionary, claims: Array[Dictionary], press_check: Dictionary, vision: Dictionary) -> void:
 	var fid := str(fac.get("id", ""))
 	if not claims.is_empty():
-		var ready: Dictionary = claims[0]
-		if int(ready.get("monthsLeft", 0)) > 0:
+		var claim: Dictionary = claims[0]
+		var is_conquest := str(claim.get("kind", "")) == "conquest"
+		var valid: Array = press_check.get("hexIds", [])
+		var invalid: Array = press_check.get("invalidHexIds", [])
+		var all_invalid := is_conquest and valid.is_empty()
+		if int(claim.get("monthsLeft", 0)) <= 0 or all_invalid:
+			var kind_lbl := "领土" if is_conquest else "附庸战"
+			if not invalid.is_empty() and not all_invalid:
+				kind_lbl = "仅 %d 块有效领土" % valid.size()
+			var b_press := Button.new()
+			b_press.name = "ClaimPressButton"
+			b_press.text = "发难宣战（%s）" % kind_lbl
+			b_press.disabled = not bool(press_check.get("ok", false))
+			b_press.tooltip_text = str(press_check.get("reason", "")) if b_press.disabled else ("递交宣战书进入 %d 个月外交博弈：双方调兵布防，期满对方不让步即开战；撕毁互不侵犯条约将重挫信誉" % GameConstants.PLAY_MONTHS)
+			IronTheme.style_button(b_press, "danger", true)
+			b_press.pressed.connect(func() -> void: action_requested.emit({ "type": "PRESS_CLAIM", "factionId": fid }))
+			acts.add_child(b_press)
+		if not all_invalid:
 			return
-		var kind_lbl := "附庸战" if str(ready.get("kind", "")) == "vassalize" else "领土"
-		var b_press := Button.new()
-		b_press.text = "发难宣战（%s）" % kind_lbl
-		b_press.tooltip_text = "递交宣战书进入 %d 个月外交博弈：双方调兵布防，期满对方不让步即开战；撕毁互不侵犯条约将重挫信誉" % GameConstants.PLAY_MONTHS
-		IronTheme.style_button(b_press, "danger", true)
-		b_press.pressed.connect(func() -> void: action_requested.emit({ "type": "PRESS_CLAIM", "factionId": fid }))
-		acts.add_child(b_press)
-		return
+	var can_replace := false
 	var cands := WarEngine.conquest_candidates(_state, "player", fid)
 	for n in range(1, mini(GameConstants.CLAIM_CONQUEST_MAX_HEXES, cands.size()) + 1):
 		var ids: Array = cands.slice(0, n)
 		var chk := WarEngine.check_claim(_state, fid, "conquest", ids)
-		var names: Array = ids.map(func(hid): return str(GameConstants.lookup(_state.get("hexes", []), str(hid)).get("name", hid)))
+		var names := _claim_target_names(ids, vision)
+		can_replace = can_replace or bool(chk.get("replacesStaleClaim", false))
 		var b_claim := Button.new()
 		b_claim.text = "宣称 %d 地（%d 影响力）" % [n, WarEngine.claim_cost(fac, "conquest", n)]
 		b_claim.disabled = not bool(chk.get("ok", false))
@@ -587,6 +648,9 @@ func _add_claim_controls(acts: HFlowContainer, fac: Dictionary, claims: Array[Di
 	if cands.is_empty():
 		acts.add_child(IronTheme.make_label("与该国接壤后方可宣称领土", 11, IronTheme.INK_MUTED))
 	var vchk := WarEngine.check_claim(_state, fid, "vassalize", [])
+	can_replace = can_replace or bool(vchk.get("replacesStaleClaim", false))
+	if can_replace:
+		acts.add_child(IronTheme.make_label("可重新制造宣称；成功后会替换已全部失效的旧宣称。", 11, IronTheme.AMBER, false, true))
 	var b_vw := Button.new()
 	b_vw.text = "宣称附庸战（%d 影响力）" % WarEngine.claim_cost(fac, "vassalize", 0)
 	b_vw.disabled = not bool(vchk.get("ok", false))
@@ -597,9 +661,10 @@ func _add_claim_controls(acts: HFlowContainer, fac: Dictionary, claims: Array[Di
 
 
 # 外交博弈与交战中的和谈选项
-func _add_war_controls(vb: VBoxContainer, acts: HFlowContainer, war: Dictionary, fid: String) -> void:
+func _add_war_controls(vb: VBoxContainer, acts: HFlowContainer, war: Dictionary, fid: String, vision: Dictionary) -> void:
 	var mine_attacker := str(war.get("attackerId", "")) == "player"
-	var goal := WarEngine.goal_text(_state, war)
+	var goal_data: Dictionary = war.get("goal", {})
+	var goal := "割让" + "、".join(_claim_target_names(goal_data.get("hexIds", []), vision)) if str(goal_data.get("kind", "")) == "conquest" else WarEngine.goal_text(_state, war)
 	if str(war.get("phase", "")) == "play":
 		var who := "我方发难" if mine_attacker else "对方向我方发难"
 		vb.add_child(IronTheme.make_label("外交博弈：%s（目标：%s），%d 个月后开战。期间可调兵布防，或退让了结。" % [who, goal, int(war.get("monthsLeft", 0))], 11, IronTheme.AMBER, false, true))
@@ -1008,14 +1073,16 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 		vb.add_child(IronTheme.make_label("最新动向：%s" % note, 11, IronTheme.INK_MUTED, false, true))
 
 	var claims := _country_claims(fid)
-	vb.add_child(_build_claim_progress(claims))
+	var vision := HexMapEngine.compute_player_vision(_state)
+	var press_check := WarEngine.check_press_claim(_state, fid) if not claims.is_empty() else {}
+	vb.add_child(_build_claim_progress(claims, press_check, vision))
 
 	var acts := HFlowContainer.new()
 	acts.add_theme_constant_override("h_separation", 6)
 	acts.add_theme_constant_override("v_separation", 4)
 	var oid_param: Variant = _selected_envoy_id if not _selected_envoy_id.is_empty() else null
 	if not war.is_empty():
-		_add_war_controls(vb, acts, war, fid)
+		_add_war_controls(vb, acts, war, fid, vision)
 	elif not contacted and not is_vassal:
 		var est_cost := TurnEngine.get_envoy_establish_cost(sel_race)
 		var rb := TurnEngine.calc_envoy_race_bonus(sel_race, fac, true)
@@ -1027,7 +1094,7 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 		b_est.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "establish_contact", "officerId": oid_param }))
 		acts.add_child(b_est)
 
-		_add_claim_controls(acts, fac, claims)
+		_add_claim_controls(acts, fac, claims, press_check, vision)
 	elif not is_vassal:
 		var b_imp := Button.new()
 		b_imp.text = "金币赠礼 (30金)"
@@ -1097,7 +1164,7 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 		b_vas.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "demand_vassal", "officerId": oid_param }))
 		acts.add_child(b_vas)
 
-		_add_claim_controls(acts, fac, claims)
+		_add_claim_controls(acts, fac, claims, press_check, vision)
 	else:
 		acts.add_child(IronTheme.make_label("该国已向我方称臣纳贡。返回国家列表后，可在帝国中枢管理臣属事务。", 11, IronTheme.BRONZE, false, true))
 	vb.add_child(acts)

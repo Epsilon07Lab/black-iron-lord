@@ -670,6 +670,7 @@ func _reposition_card() -> void:
 		return
 
 	_card.custom_minimum_size = Vector2(CARD_WIDTH, 0)
+	_prime_wrap_widths()
 	_card.reset_size()
 	var card_sz := Vector2(CARD_WIDTH, maxf(220.0, _card.get_combined_minimum_size().y))
 	_card.size = card_sz
@@ -698,6 +699,18 @@ func _reposition_card() -> void:
 		pos = Vector2(safe_right - card_sz.x - 14.0, vp.y - card_sz.y - 18.0)
 
 	_card.position = _clamp_card_pos(pos, card_sz, vp)
+
+
+# 自动换行的 Label 按自身当前宽度计算最小高度。卡片首次弹出时尚未排版，宽度为 0，
+# 会逐字换行把卡片撑到数千像素高；测量前先按卡片内宽给它们定宽。
+func _prime_wrap_widths() -> void:
+	var inner_w := CARD_WIDTH - _card.get_theme_stylebox("panel").get_minimum_size().x
+	var obj_w := inner_w - _obj_panel.get_theme_stylebox("panel").get_minimum_size().x
+	for pair: Array in [[_title_lbl, inner_w], [_body_lbl, inner_w], [_tip_lbl, inner_w], [_obj_lbl, obj_w]]:
+		var lbl: Label = pair[0]
+		lbl.size = Vector2(float(pair[1]), lbl.size.y)
+		# Label 改宽度时不会主动刷新最小尺寸缓存，需手动通知父容器重算。
+		lbl.update_minimum_size()
 
 
 func _clamp_card_pos(pos: Vector2, card_sz: Vector2, vp: Vector2) -> Vector2:

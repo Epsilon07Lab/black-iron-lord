@@ -783,6 +783,94 @@ static func _blank_name(terrain: String, x: int, r: int) -> String:
 		"tundra": prefix = "冻野"
 	return "%s·%d-%d" % [prefix, x + 1, r + 1]
 
+# —— 地名：按所属或最近势力的种族取前缀，按地形与节点取后缀 ——
+# 只用坐标哈希，不消耗 rngState，同一种子的其余生成结果保持不变。
+const PLACE_NAME_RADIUS := 6
+const PLACE_PREFIXES: Dictionary = {
+	"human": ["白", "黑", "橡", "鹰", "石", "银", "麦", "柳", "狮", "红", "青", "长", "高", "旧", "晨", "铜"],
+	"elf": ["月", "星", "露", "翠", "雾", "灵", "萤", "苇", "霜叶", "银叶", "风语", "白桦", "青藤", "晨歌"],
+	"giant": ["霜", "雷", "熊", "岩", "狼", "铁", "风", "雪", "巨", "寒", "鹿", "碎石"],
+	"undead": ["骸", "幽", "腐", "夜", "灰", "冥", "鸦", "寂", "枯", "墓", "残", "哀"],
+	"vampire": ["血", "绯", "暮", "蝠", "猩", "赤", "玄", "蔷薇", "夜蔷", "残月"],
+	"goblin": ["沙", "铜", "锈", "蝎", "焰", "烟", "盐", "火", "齿轮", "金秤"],
+}
+const PLACE_SUFFIXES: Dictionary = {
+	"plains": ["原", "野", "坪"],
+	"farmland": ["田", "垄", "畴"],
+	"forest": ["林", "森", "木"],
+	"hills": ["岭", "丘", "坡"],
+	"mountain": ["峰", "山", "岳"],
+	"basin": ["谷", "川", "湾"],
+	"swamp": ["泽", "沼", "洼"],
+	"desert": ["漠", "碛", "沙"],
+	"tundra": ["冻原", "雪原", "冰野"],
+	"urban": ["镇", "邑", "集"],
+}
+const NODE_PLACE_SUFFIX: Dictionary = {
+	"village": "村", "city": "城", "port": "港", "fortress": "堡",
+	"iron_mine": "铁矿", "gold_mine": "金矿", "silver_mine": "银矿", "stone_quarry": "石场",
+	"mana_crystal": "晶窟", "spice_estate": "香园", "ancient_ruin": "遗迹",
+	"forest_grove": "林场", "farmland": "农庄",
+}
+const PLACE_QUALIFIERS: Array = ["北", "南", "东", "西", "上", "下", "新"]
+
+static func _pick_name_part(parts: Array, x: int, r: int, seed_val: int) -> String:
+	return str(parts[floori(_hash2(x, r, seed_val) * float(parts.size())) % parts.size()])
+
+static func _compose_place_name(race: String, terrain: String, node_type: String, x: int, r: int, seed_val: int) -> String:
+	var prefixes: Array = PLACE_PREFIXES.get(race, PLACE_PREFIXES["human"])
+	var suffixes: Array = PLACE_SUFFIXES.get(terrain, PLACE_SUFFIXES["plains"])
+	var prefix := _pick_name_part(prefixes, x, r, seed_val)
+	var suffix := _pick_name_part(suffixes, x, r, seed_val + 31)
+	# 避免「沙沙」「雪雪原」这类前后同字。
+	if prefix.right(1) == suffix.left(1):
+		suffix = str(suffixes[(suffixes.find(suffix) + 1) % suffixes.size()])
+	return prefix + suffix + str(NODE_PLACE_SUFFIX.get(node_type, ""))
+
+static func _assign_place_names(tiles: Array, coord_of: Dictionary, capitals: Dictionary, seats: Array, start: Dictionary, player_race: String, seed_val: int) -> void:
+	var anchors: Array = [{"hex": start, "race": player_race}]
+	var race_of_owner := {"player": player_race}
+	var by_id := {}
+	for h_var in tiles:
+		by_id[str((h_var as Dictionary).id)] = h_var
+	for seat in seats:
+		var fid := str(seat[0])
+		race_of_owner[fid] = str(seat[4])
+		if capitals.has(fid) and by_id.has(str(capitals[fid])):
+			anchors.append({"hex": by_id[str(capitals[fid])], "race": str(seat[4])})
+	var used := {}
+	for h_var in tiles:
+		used[str((h_var as Dictionary).get("name", ""))] = true
+	for h_var in tiles:
+		var h: Dictionary = h_var
+		# 只替换生成器留下的「类型·坐标」占位名，保留庄园、首府和保底地点的专名。
+		if str(h.terrain) == "ocean" or not str(h.name).contains("·"):
+			continue
+		var race := "human"
+		var owner: Variant = h.get("ownerId", null)
+		if owner != null and race_of_owner.has(str(owner)):
+			race = str(race_of_owner[str(owner)])
+		else:
+			var best := PLACE_NAME_RADIUS + 1
+			for a in anchors:
+				var d := hex_distance(h, a.hex)
+				if d < best:
+					best = d
+					race = str(a.race)
+		var xy: Vector2i = coord_of[str(h.id)]
+		var label := ""
+		for attempt in range(6):
+			label = _compose_place_name(race, str(h.terrain), str(h.nodeType), xy.x, xy.y, seed_val + attempt * 7919)
+			if not used.has(label):
+				break
+			label = _pick_name_part(PLACE_QUALIFIERS, xy.x, xy.y, seed_val + attempt * 104729) + label
+			if not used.has(label):
+				break
+		if used.has(label):
+			label += str(xy.x + 1)
+		used[label] = true
+		h.name = label
+
 static func _pick_weighted_node(random: Dictionary) -> String:
 	var total := 0
 	for pair in NODE_WEIGHTS:
@@ -916,7 +1004,7 @@ static func _pick_separated_hex(
 static func generate_world_hexes(race: String, manor_name: String, world_size: String = "medium") -> Dictionary:
 	return generate_seeded(race, manor_name, {"rngState": 42}, world_size)
 
-static func generate_seeded(_race, manor_name, random, world_size: String = "medium", ai_faction_cap: int = 0) -> Dictionary:
+static func generate_seeded(race, manor_name, random, world_size: String = "medium", ai_faction_cap: int = 0) -> Dictionary:
 	var size_def: Dictionary = C.WORLD_SIZE_DEFS.get(world_size, C.WORLD_SIZE_DEFS["medium"])
 	var radius := int(size_def.radius)
 	var cols := 2 * radius + 1
@@ -1359,6 +1447,7 @@ static func generate_seeded(_race, manor_name, random, world_size: String = "med
 		occupied_anchors.append(cap_h)
 
 	_seed_faction_territories(tiles, capitals, ordered_seats, start)
+	_assign_place_names(tiles, coord_of, capitals, ordered_seats, start, str(race), elev_seed ^ moist_seed)
 	return {
 		"hexes": tiles,
 		"playerStartHexId": str(start.id),

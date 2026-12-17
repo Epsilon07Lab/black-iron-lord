@@ -47,7 +47,7 @@ func _test() -> void:
 	var names: Array[String] = []
 	for node in buttons.find_children("*", "Button", true, false):
 		names.append((node as Button).text)
-	if "/".join(names) != "地区/世界/补给" or buttons.size.x > 205.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
+	if "/".join(names) != "地区/世界/政治" or buttons.size.x > 205.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
 		_fail("Map controls must be three compact buttons, separate from world activity: " + str(names) + " / " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
 		return
 	right.current_tab = 1

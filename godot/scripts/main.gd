@@ -196,6 +196,10 @@ func _build_root_layout() -> void:
 		_set_active_tab("territory")
 	)
 	_hex_map_view.jump_to_military.connect(func() -> void: _set_active_tab("military"))
+	_hex_map_view.map_layer_changed.connect(func(_layer: String) -> void:
+		if _tutorial_guide != null and _game_state != null:
+			_tutorial_guide.on_action_succeeded("CHANGE_MAP_LAYER", _game_state as Dictionary, _active_tab)
+	)
 	if _hex_map_view.has_method("set_hud_insets"):
 		# 地图与指挥台平级；鼠标经过 HUD 的空白容器时仍能操作底层地图。
 		_hex_map_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1451,6 +1455,8 @@ func _resolve_tutorial_target(target_key: String) -> Control:
 			return _top_bar.get_tutorial_button()
 		"map_workspace":
 			return _desk_center if _map_hud_active else _hex_map_view
+		"map_layer_select":
+			return _hex_map_view.get_layer_selector()
 		"territory_workspace":
 			return _territory_panel
 		"exchange_workspace":

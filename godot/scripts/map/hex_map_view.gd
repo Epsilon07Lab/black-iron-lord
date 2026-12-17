@@ -12,6 +12,7 @@ signal hex_selected(hex_id: String)
 signal action_requested(action: Dictionary)
 signal jump_to_district(district_id: String)
 signal jump_to_military()
+signal map_layer_changed(layer: String)
 
 const HEX_SIZE := 32.0
 const SQRT3 := 1.7320508075688772
@@ -1566,6 +1567,11 @@ func _set_map_layer(layer: String) -> void:
 	_update_mode_buttons()
 	_rebuild_layer_legend()
 	_refresh_all(false)
+	map_layer_changed.emit(layer)
+
+
+func get_layer_selector() -> Control:
+	return _layer_select
 
 
 func _rebuild_layer_legend() -> void:

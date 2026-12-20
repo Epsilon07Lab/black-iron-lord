@@ -1166,7 +1166,7 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 
 		_add_claim_controls(acts, fac, claims, press_check, vision)
 	else:
-		acts.add_child(IronTheme.make_label("该国已向我方称臣纳贡。返回国家列表后，可在帝国中枢管理臣属事务。", 11, IronTheme.BRONZE, false, true))
+		vb.add_child(IronTheme.make_label("该国已向我方称臣纳贡。返回国家列表后，可在帝国中枢管理臣属事务。", 11, IronTheme.BRONZE, false, true))
 	vb.add_child(acts)
 
 	return card

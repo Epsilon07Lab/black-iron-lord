@@ -1,6 +1,8 @@
 class_name GameConstants
 extends RefCounted
 
+const STRATEGIC_RESOURCES: Array = ["coal", "horses", "steel", "parts", "mithril", "cores"]
+
 const RESOURCE_KEYS: Array = [
 	"gold",
 	"food",
@@ -15,7 +17,7 @@ const RESOURCE_KEYS: Array = [
 	"tools",
 	"weapons",
 	"relics"
-]
+] + STRATEGIC_RESOURCES
 
 const UNIT_TYPES: Array = [
 	"light_infantry",
@@ -27,10 +29,14 @@ const UNIT_TYPES: Array = [
 	"mage",
 	"special",
 	"griffin_rider",
-	"steam_airship"
+	"steam_airship",
+	"knight",
+	"artillery",
+	"golem",
+	"arcane_airship"
 ]
 
-const AIR_UNIT_TYPES: Array = ["griffin_rider", "steam_airship"]
+const AIR_UNIT_TYPES: Array = ["griffin_rider", "steam_airship", "arcane_airship"]
 const AIR_SUPERIORITY_BONUS: float = 0.10
 const AIRSHIP_SIEGE_BREAK_MAX: float = 0.35
 
@@ -70,7 +76,13 @@ const EMPTY_RESOURCES: Dictionary = {
 	"herbs": 0,
 	"tools": 0,
 	"weapons": 0,
-	"relics": 0
+	"relics": 0,
+	"coal": 0,
+	"horses": 0,
+	"steel": 0,
+	"parts": 0,
+	"mithril": 0,
+	"cores": 0
 }
 
 const _BASE_STARTING_RESOURCES: Dictionary = {
@@ -86,7 +98,13 @@ const _BASE_STARTING_RESOURCES: Dictionary = {
 	"herbs": 20,
 	"tools": 4,
 	"weapons": 20,
-	"relics": 0
+	"relics": 0,
+	"coal": 0,
+	"horses": 0,
+	"steel": 0,
+	"parts": 0,
+	"mithril": 0,
+	"cores": 0
 }
 
 const _BASE_RESOURCE_MARKET_PRICES: Dictionary = {
@@ -102,7 +120,13 @@ const _BASE_RESOURCE_MARKET_PRICES: Dictionary = {
 	"herbs": 4,
 	"tools": 9,
 	"weapons": 10,
-	"relics": 0
+	"relics": 0,
+	"coal": 3,
+	"horses": 12,
+	"steel": 18,
+	"parts": 35,
+	"mithril": 80,
+	"cores": 120
 }
 
 const TRADABLE_RESOURCES: Array = [
@@ -228,9 +252,19 @@ const _BASE_BUILDING_DEFS: Dictionary = {
 	"workshop": {"type":"workshop","category":"industry","name":"工坊","cost":{"gold":32,"wood":14,"stone":6,"metal":4},"produces":{"tools":5},"shortEffect":"木材与金属制工具","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"wood":5,"metal":3}},
 	"alchemy_lab": {"type":"alchemy_lab","category":"industry","name":"炼金室","cost":{"gold":50,"wood":10,"stone":10,"magicMaterials":4,"herbs":6},"produces":{"gold":28},"shortEffect":"炼药获金，恢复士气、增强魔能","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","consumes":{"herbs":4,"magicMaterials":2}},
 	"mana_refinery": {"type":"mana_refinery","category":"industry","name":"魔能精炼坊","cost":{"gold":60,"wood":10,"stone":16,"manaCrystal":6},"produces":{"magicMaterials":3},"shortEffect":"魔晶原石与草药精炼魔材","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"manaCrystal":6,"herbs":3}},
+	"coal_mine": {"type":"coal_mine","category":"economy","name":"煤矿","cost":{"gold":45,"wood":14,"stone":20},"produces":{"coal":12},"shortEffect":"仅煤层可建，供应高炉与动力站","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","uniquePerDistrict":true,"deposit":"coal"},
+	"stud_farm": {"type":"stud_farm","category":"economy","name":"牧马场","cost":{"gold":45,"wood":24,"food":40},"produces":{"horses":4},"shortEffect":"仅牧草地可建，培育军马","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","uniquePerDistrict":true,"deposit":"horses"},
+	"trade_center": {"type":"trade_center","category":"civic","name":"贸易中心","cost":{"gold":110,"wood":30,"stone":28,"metal":8},"produces":{},"shortEffect":"开辟跨国商路，扩展贸易运力","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","uniquePerDistrict":true,"requiredBuilding":"market"},
+	"academy": {"type":"academy","category":"military","name":"军事学院","cost":{"gold":140,"wood":24,"stone":35,"metal":12},"produces":{},"shortEffect":"训练重装骑士","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":5,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","uniquePerDistrict":true,"requiredBuilding":"barracks"},
+	"steelworks": {"type":"steelworks","category":"industry","name":"高炉钢厂","cost":{"gold":90,"wood":25,"stone":30,"metal":10},"produces":{"steel":5},"shortEffect":"煤炭与铁矿石炼钢","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":5,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","uniquePerDistrict":true,"consumes":{"ironOre":10,"coal":6}},
+	"machine_works": {"type":"machine_works","category":"industry","name":"机械工厂","cost":{"gold":120,"wood":20,"stone":30,"steel":8},"produces":{"parts":3},"shortEffect":"制造机械零件，解锁重炮","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":6,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"king","uniquePerDistrict":true,"consumes":{"steel":3,"metal":3}},
+	"steam_plant": {"type":"steam_plant","category":"industry","name":"蒸汽动力站","cost":{"gold":135,"steel":12,"stone":30,"parts":6},"produces":{},"shortEffect":"本区农场、伐木、采石、采铁增产，断煤保留原产能","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":6,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"king","uniquePerDistrict":true,"consumes":{"coal":5}},
+	"mithril_foundry": {"type":"mithril_foundry","category":"industry","name":"魔金冶炼厂","cost":{"gold":120,"stone":24,"metal":16,"magicMaterials":6},"produces":{"mithril":2},"shortEffect":"仅魔金矿脉可建，提炼魔金","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":6,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","uniquePerDistrict":true,"deposit":"mithril","consumes":{"metal":4,"magicMaterials":3}},
+	"rune_works": {"type":"rune_works","category":"industry","name":"符文工坊","cost":{"gold":120,"stone":24,"metal":12,"magicMaterials":10},"produces":{"cores":2},"shortEffect":"刻印魔导核心，组装魔像和魔导飞艇","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":5,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"duke","uniquePerDistrict":true,"consumes":{"mithril":2,"magicMaterials":3}},
+	"harvest_circle": {"type":"harvest_circle","category":"industry","name":"丰饶法阵","cost":{"gold":65,"stone":20,"magicMaterials":6},"produces":{"food":55},"shortEffect":"消耗魔材催熟粮食","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":3,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","uniquePerDistrict":true,"consumes":{"magicMaterials":2}},
 	"housing": {"type":"housing","category":"civic","name":"民居","cost":{"gold":16,"wood":10,"stone":6},"produces":{},"shortEffect":"每月增员5/9/14，扩容40/75/120","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":1,"popCapBonus":40,"popGrowthPerMonth":5,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"tavern": {"type":"tavern","category":"civic","name":"酒馆","cost":{"gold":28,"wood":14,"stone":6},"produces":{"gold":10},"shortEffect":"延揽人才","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
-	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"出售宝石商品","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
+	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"每级8金，另用2宝石赚28金","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
 	"stock_exchange": {"type":"stock_exchange","category":"civic","name":"黑铁交易所","cost":{"gold":90,"wood":24,"stone":24,"metal":8},"produces":{"gold":12},"shortEffect":"解锁股市交易，升级降印花税并增印花收益","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"regional_lord","requiredBuilding":"market","uniquePerDistrict":true},
 	"trade_port": {"type":"trade_port","category":"civic","name":"贸易港","cost":{"gold":45,"wood":26,"stone":16},"produces":{"gold":32,"gems":1},"shortEffect":"仅沿海可建：海贸增收、深化商栈并可组建舰队出海","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":3,"popCapBonus":20,"popGrowthPerMonth":0,"defenseBonus":12,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
 	"barracks": {"type":"barracks","category":"military","name":"兵营","cost":{"gold":30,"wood":16,"stone":8},"produces":{},"shortEffect":"训练步兵、枪兵与重装兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":8,"requiredStage":"manor_lord","uniquePerDistrict":true},
@@ -263,15 +297,19 @@ const _BASE_NODE_YIELDS: Dictionary = {
 }
 
 const _BASE_UNIT_DEFS: Dictionary = {
-	"light_infantry": {"type":"light_infantry","name":"轻步兵","attack":3,"defense":3,"mobility":3,"upkeepGold":0.2,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":2,"food":1},"counters":["spearman"],"counteredBy":["heavy_infantry","archer","griffin_rider"],"requiredBuilding":"manor_hall","requiredStage":"manor_lord"},
-	"heavy_infantry": {"type":"heavy_infantry","name":"重步兵","attack":5,"defense":6,"mobility":2,"upkeepGold":0.35,"upkeepFood":0.25,"upkeepMagic":0,"recruitCost":{"gold":4,"weapons":1},"counters":["light_infantry","archer"],"counteredBy":["heavy_armor","mage","steam_airship"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
-	"spearman": {"type":"spearman","name":"枪兵","attack":3,"defense":5,"mobility":2,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["cavalry","special"],"counteredBy":["light_infantry","archer","steam_airship"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
-	"cavalry": {"type":"cavalry","name":"骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"recruitCost":{"gold":6,"weapons":1},"counters":["archer","mage"],"counteredBy":["spearman","heavy_armor","griffin_rider"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
-	"archer": {"type":"archer","name":"弓弩兵","attack":5,"defense":2,"mobility":3,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["light_infantry","spearman","special","griffin_rider","steam_airship"],"counteredBy":["heavy_infantry","cavalry"],"requiredBuilding":"archery_range","requiredStage":"manor_lord"},
-	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","cavalry"],"counteredBy":["mage","special","steam_airship"],"requiredBuilding":"barracks","requiredStage":"duke"},
-	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor","heavy_infantry","griffin_rider","steam_airship"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
+	"light_infantry": {"type":"light_infantry","name":"轻步兵","attack":3,"defense":3,"mobility":3,"upkeepGold":0.2,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":2,"food":1},"counters":["spearman"],"counteredBy":["heavy_infantry","archer","griffin_rider","knight"],"requiredBuilding":"manor_hall","requiredStage":"manor_lord"},
+	"heavy_infantry": {"type":"heavy_infantry","name":"重步兵","attack":5,"defense":6,"mobility":2,"upkeepGold":0.35,"upkeepFood":0.25,"upkeepMagic":0,"recruitCost":{"gold":4,"weapons":1},"counters":["light_infantry","archer"],"counteredBy":["heavy_armor","mage","steam_airship","golem"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
+	"spearman": {"type":"spearman","name":"枪兵","attack":3,"defense":5,"mobility":2,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["cavalry","special","knight"],"counteredBy":["light_infantry","archer","steam_airship","artillery","arcane_airship"],"requiredBuilding":"barracks","requiredStage":"manor_lord"},
+	"cavalry": {"type":"cavalry","name":"骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"recruitCost":{"gold":6,"weapons":1},"counters":["archer","mage","artillery"],"counteredBy":["spearman","heavy_armor","griffin_rider"],"requiredBuilding":"archery_range","requiredStage":"regional_lord"},
+	"archer": {"type":"archer","name":"弓弩兵","attack":5,"defense":2,"mobility":3,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"recruitCost":{"gold":3,"wood":1},"counters":["light_infantry","spearman","special","griffin_rider","steam_airship"],"counteredBy":["heavy_infantry","cavalry","knight"],"requiredBuilding":"archery_range","requiredStage":"manor_lord"},
+	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","cavalry","knight"],"counteredBy":["mage","special","steam_airship","artillery","arcane_airship"],"requiredBuilding":"barracks","requiredStage":"duke"},
+	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor","heavy_infantry","griffin_rider","steam_airship","golem","arcane_airship"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"regional_lord"},
 	"special": {"type":"special","name":"种族近卫","attack":11,"defense":8,"mobility":3,"upkeepGold":0.85,"upkeepFood":0.3,"upkeepMagic":0.2,"recruitCost":{"gold":12,"magicMaterials":2,"weapons":2},"counters":["heavy_armor","mage"],"counteredBy":["spearman","archer"],"requiredBuilding":"arcane_spire","requiredStage":"duke"},
-	"griffin_rider": {"type":"griffin_rider","name":"狮鹫骑兵","domain":"air","attack":8,"defense":5,"mobility":4,"upkeepGold":1.0,"upkeepFood":0.35,"upkeepMagic":0.25,"recruitCost":{"gold":18,"food":2,"magicMaterials":3},"counters":["steam_airship","cavalry","light_infantry"],"counteredBy":["archer","mage"],"requiredBuilding":"griffin_aerie","requiredStage":"duke"},
+	"griffin_rider": {"type":"griffin_rider","name":"狮鹫骑兵","domain":"air","attack":8,"defense":5,"mobility":4,"upkeepGold":1.0,"upkeepFood":0.35,"upkeepMagic":0.25,"recruitCost":{"gold":18,"food":2,"magicMaterials":3},"counters":["steam_airship","cavalry","light_infantry","artillery","arcane_airship"],"counteredBy":["archer","mage"],"requiredBuilding":"griffin_aerie","requiredStage":"duke"},
+	"knight": {"type":"knight","name":"重装骑士","attack":11,"defense":10,"mobility":3,"upkeepGold":1.1,"upkeepFood":0.6,"upkeepMagic":0,"recruitCost":{"gold":12,"horses":1,"weapons":2,"metal":2},"counters":["archer","light_infantry"],"counteredBy":["spearman","heavy_armor","golem"],"requiredBuilding":"academy","requiredStage":"duke"},
+	"artillery": {"type":"artillery","name":"蒸汽重炮","attack":16,"defense":5,"mobility":1,"upkeepGold":1.4,"upkeepFood":0.4,"upkeepMagic":0,"recruitCost":{"gold":16,"steel":3,"parts":1},"counters":["heavy_armor","spearman","golem"],"counteredBy":["cavalry","griffin_rider","arcane_airship"],"requiredBuilding":"machine_works","requiredStage":"king"},
+	"golem": {"type":"golem","name":"符文魔像","attack":11,"defense":14,"mobility":1,"upkeepGold":1.2,"upkeepFood":0,"upkeepMagic":0.5,"recruitCost":{"gold":18,"stone":6,"cores":1},"counters":["knight","heavy_infantry"],"counteredBy":["mage","artillery"],"requiredBuilding":"rune_works","requiredStage":"duke"},
+	"arcane_airship": {"type":"arcane_airship","name":"魔导飞艇","domain":"air","attack":17,"defense":10,"mobility":3,"upkeepGold":1.8,"upkeepFood":0.2,"upkeepMagic":0.4,"recruitCost":{"gold":22,"steel":2,"parts":1,"cores":1},"counters":["heavy_armor","spearman","artillery"],"counteredBy":["griffin_rider","mage"],"requiredBuilding":"rune_works","requiredStage":"king"},
 	"steam_airship": {"type":"steam_airship","name":"黑铁蒸汽飞艇","domain":"air","attack":13,"defense":7,"mobility":2,"upkeepGold":1.10,"upkeepFood":0.20,"upkeepMagic":0.10,"recruitCost":{"gold":14,"metal":3,"weapons":2,"tools":1},"counters":["heavy_armor","heavy_infantry","spearman"],"counteredBy":["griffin_rider","mage","archer"],"requiredBuilding":"workshop","requiredStage":"duke"}
 }
 

@@ -4,6 +4,7 @@ extends RefCounted
 const C = preload("constants.gd")
 const M = preload("military.gd")
 const TR = preload("territory.gd")
+const H = preload("hex_map.gd")
 
 static func has_resources(current: Dictionary, cost: Dictionary) -> bool:
 	for k in C.RESOURCE_KEYS:
@@ -51,9 +52,44 @@ static func _produce(s,income,output,factor,tax,collect):
 				if decree == "iron_mobilization": mult *= 1.25
 		if collect:
 			if k in ["wood","herbs"]: mult *= race.forest * (1.25 if sue_active else 1.0)
-			if k in ["stone","metal","ironOre","manaCrystal"]: mult *= race.mining
+			if k in ["stone","metal","ironOre","manaCrystal","coal"]: mult *= race.mining
 			if k != "gold": mult *= 1+minf(0.25,s.resources.tools*0.01)
 		income[k] += output[k]*mult
+
+
+# 蒸汽增产计为独立加工批次，不在月内循环供料。停机时保留基础采集。
+const STEAM_OUTPUT := {"farm":["food",35], "lumber_camp":["wood",14], "iron_mine":["ironOre",14], "quarry":["stone",20]}
+
+static func district_recipe(info: Dictionary, district: Dictionary, h: Dictionary) -> Dictionary:
+	if info.type != "steam_plant": return info
+	var steam := info.duplicate(true)
+	for b in district.get("buildings", []):
+		if b.activeLevel < 1 or not STEAM_OUTPUT.has(b.type): continue
+		var goods: Array = STEAM_OUTPUT[b.type]
+		steam.produces[goods[0]] = roundi(goods[1] * H.site_multiplier(h, b.type) * TR.control_output_mult(h))
+	# 没有可驱动的设施，仅保留建筑维护费。
+	if steam.produces.is_empty():
+		steam.erase("consumes")
+	return steam
+
+static func valid_production(p: Variant) -> bool:
+	return p is Dictionary and p.get("mode") in ["normal", "limited", "paused"] \
+		and p.get("priority") is int and p.priority in [0, 1, 2] \
+		and p.get("low") is int and p.get("high") is int and p.low >= 0 and p.low < p.high and p.high <= 999999 \
+		and p.get("holding", false) is bool
+
+static func _holding(s: Dictionary, p: Dictionary, output: Dictionary) -> bool:
+	if p.get("mode") != "limited" or output.is_empty(): return false
+	var stock := int(s.resources.get(output.keys()[0], 0))
+	return stock >= int(p.high) or (p.get("holding", false) and stock > int(p.low))
+
+# 月初库存控制启停。预览只读，月结才记录限产状态。
+static func settle_limits(s: Dictionary) -> void:
+	for d in s.districts:
+		for b in d.buildings:
+			if b.has("production") and b.production.mode == "limited":
+				b.production.holding = _holding(s, b.production, C.BUILDING_DEFS[b.type].produces)
+
 
 static func calculate_district_bonuses(s):
 	var income = C.empty_resources()
@@ -111,20 +147,27 @@ static func calculate_district_bonuses(s):
 		for b in district.get("buildings",[]):
 			var level = int(b.activeLevel)
 			if not level: continue
-			var info = C.BUILDING_DEFS[b.type]
+			var info = district_recipe(C.BUILDING_DEFS[b.type], district, h)
 			defense[h.id] += info.defenseBonus*level
-			bldg_upkeep += info.upkeepGold*level
-			type_upkeep[b.type] = int(type_upkeep.get(b.type, 0)) + int(info.upkeepGold) * level
+			var plan: Dictionary = b.get("production", {})
+			var idle: bool = plan.get("mode") == "paused" or _holding(s, plan, info.produces)
+			var upkeep: int = int(info.upkeepGold) * level
+			if idle and info.category == "industry": upkeep = ceili(upkeep * 0.25)
+			bldg_upkeep += upkeep
+			type_upkeep[b.type] = int(type_upkeep.get(b.type, 0)) + upkeep
 			if b.type == "city_wall": order += level
 			if b.type == "housing":
 				capacity += C.HOUSING_LEVELS[level].cap
 				growth += C.HOUSING_LEVELS[level].growth*pop
 			else: capacity += info.popCapBonus*level
-			if info.has("consumes"): factories.append({"info":info,"level":level,"tax":tax})
+			if info.has("consumes"):
+				factories.append({"info":info, "level":level, "tax":tax, "idle":idle, "plan":plan,
+					"districtId":district.id, "buildingId":b.id, "name":district.name + " · " + info.name,
+					"priority":plan.get("priority", 1), "index":factories.size()})
 			else:
 				var g_before_bldg := float(income.gold)
 				var f_before_bldg := float(income.food)
-				_produce(s,income,info.produces,level*cmult,tax,info.category == "economy")
+				_produce(s,income,info.produces,level*cmult*H.site_multiplier(h,b.type),tax,info.category == "economy")
 				if b.type == "farm" and t_food_mult > 1.0:
 					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
@@ -137,32 +180,57 @@ static func calculate_district_bonuses(s):
 	for k in available: available[k] = roundi(available[k])
 	# 二产加工（工业类）：每级占用工人，并消耗工具维护（工坊自身除外）；市场等商业建筑不受此限
 	var workers_left := int(s.population.get("civilians", 0))
+	var lines := []
+	var unmet := C.empty_resources()
+	# 同优先级沿用原地块与建筑遍历次序，显式打破并列，避免不稳定排序。
+	factories.sort_custom(func(a,b): return a.priority > b.priority if a.priority != b.priority else a.index < b.index)
 	for batch in factories:
 		var info = batch.info
 		var is_industry: bool = info.category == "industry"
 		var needs: Dictionary = (info.consumes as Dictionary).duplicate()
 		if is_industry and info.type != "workshop":
 			needs["tools"] = int(needs.get("tools", 0)) + C.INDUSTRY_TOOL_UPKEEP
+		var output: Dictionary = info.produces
+		if info.type == "market":
+			output = output.duplicate()
+			var base := mini(8, int(output.gold))
+			output.gold -= base
+			var before := float(income.gold)
+			_produce(s, income, {"gold":base}, batch.level, batch.tax, false)
+			industry_gold += float(income.gold) - before
+			type_ind_gold[info.type] = float(income.gold) - before + float(type_ind_gold.get(info.type, 0))
+			type_levels[info.type] = int(type_levels.get(info.type, 0)) + batch.level
+		var line := {"name":batch.name, "districtId":batch.districtId, "buildingId":batch.buildingId,
+			"type":info.type, "level":batch.level, "running":0, "needs":needs, "output":output,
+			"plan":batch.plan, "reason":"", "missing":[]}
+		lines.append(line)
+		if batch.idle:
+			line.reason = "主动暂停" if batch.plan.mode == "paused" else "库存达标"
+			continue
 		for i in batch.level:
 			if is_industry and workers_left < C.INDUSTRY_WORKERS_PER_LEVEL:
-				alerts.append(info.name+"人手不足（每级需 %d 名领民），部分或全部停工" % C.INDUSTRY_WORKERS_PER_LEVEL)
-				break
-			if not has_resources(available,info.consumes):
-				alerts.append(info.name+"原料不足，部分或全部停工")
+				line.reason = "人手不足"
+				alerts.append(batch.name+"人手不足（每级需 %d 名领民），部分或全部停工" % C.INDUSTRY_WORKERS_PER_LEVEL)
 				break
 			if not has_resources(available,needs):
-				alerts.append(info.name+"缺少工具维护，部分或全部停工")
+				for k in needs:
+					if available.get(k, 0) < needs[k]: line.missing.append(k)
+				line.reason = "缺少工具维护" if has_resources(available,info.consumes) else "原料不足"
+				alerts.append(batch.name + ("宝石不足，仍征收本地商业税" if info.type == "market" else line.reason+"，部分或全部停工"))
 				break
+			line.running += 1
 			if is_industry: workers_left -= C.INDUSTRY_WORKERS_PER_LEVEL
 			spend_resources(available,needs)
 			add_resources(costs,needs)
 			var factory_factor = 1.2 if yusang_active and info.category == "industry" else 1.0
 			var g_before_ind := float(income.gold)
-			_produce(s,income,info.produces,factory_factor,batch.tax,false)
+			_produce(s,income,output,factory_factor,batch.tax,false)
 			industry_gold += float(income.gold) - g_before_ind
 			type_ind_gold[info.type] = float(type_ind_gold.get(info.type, 0.0)) + float(income.gold) - g_before_ind
-			type_levels[info.type] = int(type_levels.get(info.type, 0)) + 1
+			if info.type != "market": type_levels[info.type] = int(type_levels.get(info.type, 0)) + 1
 			if info.type == "alchemy_lab": labs += 1
+		for k in needs:
+			unmet[k] += needs[k] * (batch.level - line.running)
 	var building_upkeep_gold := roundi(bldg_upkeep * (0.8 if yusang_active else 1.0))
 	costs.gold += building_upkeep_gold
 	if s.empire.activeDecree == "pax_cultivation":
@@ -177,6 +245,7 @@ static func calculate_district_bonuses(s):
 		"orderDelta":order,"defenseByHex":defense,"alchemy":labs,"alerts":alerts,
 		"territoryGold":territory_gold,"buildingGold":building_gold,"industryGold":industry_gold,
 		"buildingUpkeepGold":building_upkeep_gold,
+		"workers":int(s.population.civilians)-workers_left, "lines":lines, "unmet":unmet,
 		"typeLevels":type_levels,"typeBuildingGold":type_bldg_gold,"typeIndustryGold":type_ind_gold,
 		"typeUpkeep":type_upkeep,"upkeepMult":0.8 if yusang_active else 1.0}
 
@@ -339,6 +408,10 @@ static func get_magic_buy_quota_left(state: Dictionary) -> int:
 	return maxi(0, quota - int(state.get("magicPurchasedThisMonth", 0)))
 
 # 物资商栈准入：品类按市场 / 交易所等级分级开放，魔材购入另需持证建筑并受月度限额约束
+static func local_supply(s: Dictionary, k: String) -> int:
+	# 地方商栈本月来货量，手动和自动采购共用；战略新品只走地区市场。
+	return maxi(0,100 - int(s.get("commerce",{}).get("used",{}).get("local-"+k,0)))
+
 static func get_market_trade_access(state: Dictionary, res_key: String, mode: String) -> Dictionary:
 	if not C.MARKET_ACCESS_TIERS.has(res_key):
 		return {"ok": false, "reason": "该物资不可交易"}
@@ -1094,6 +1167,45 @@ static func step_companies_month(state: Dictionary, ledger_data: Dictionary = {}
 static func compute_preview_ledger(state: Dictionary) -> Dictionary:
 	return ledger(state,calculate_district_bonuses(state))
 
+# 只在玩家展开产业页时推演一年，沿用月结配方和先生产、后竣工的顺序。
+static func production_outlook(state: Dictionary) -> Dictionary:
+	var sim := state.duplicate()
+	for key in ["resources", "districts", "population"]:
+		sim[key] = state[key].duplicate(true)
+	var result := {"firstStop":{}, "winter":[], "foodGap":0}
+	var track_winter := int(state.month) >= 9 or int(state.month) <= 2
+	var speed := 1 if _has_active_officer(sim, "egg_char_yusang") else 0
+	for offset in 12:
+		settle_limits(sim)
+		var bonuses: Dictionary = calculate_district_bonuses(sim)
+		var book: Dictionary = ledger(sim, bonuses)
+		if offset == 0:
+			result["ledger"] = book
+			result["workers"] = bonuses.workers
+			result["lines"] = bonuses.lines.duplicate(true)
+			result["fullDemand"] = add_resources(book.consumption.duplicate(), bonuses.unmet)
+		for line in bonuses.lines:
+			for k in line.missing:
+				if not result.firstStop.has(k):
+					result.firstStop[k] = {"offset":offset, "month":sim.month, "factory":line.name}
+		for key in C.RESOURCE_KEYS:
+			sim.resources[key] = maxi(0, int(sim.resources[key]) + int(book.net[key]))
+		if track_winter:
+			result.foodGap += int(book.net.food)
+			result.winter.append({"month":sim.month, "balance":int(state.resources.food) + result.foodGap})
+			if sim.month == 2: track_winter = false
+		sim.population.civilians = book.populationEnd
+		for d in sim.districts:
+			for b in d.buildings:
+				if not b.monthsLeft: continue
+				b.monthsLeft = maxi(0, b.monthsLeft - 1 - C.SEASON_EFFECTS[sim.season].buildSpeedBonus - speed)
+				if not b.monthsLeft: b.activeLevel = b.level
+		sim.turn += 1
+		sim.month = int(sim.month) % 12 + 1
+		if sim.month == 1: sim.year += 1
+		sim.season = C.get_season_by_month(sim.month)
+	return result
+
 static func ledger(s,bonuses):
 	var income = bonuses.income
 	var costs = bonuses.consumption
@@ -1306,6 +1418,9 @@ static func preview_auto_trades(s: Dictionary) -> Dictionary:
 		if mode not in ["buy", "sell"] or amt <= 0:
 			continue
 		var access := get_market_trade_access(s, res_key, mode)
+		if mode == "buy":
+			amt = mini(amt, local_supply(s,res_key))
+			if amt == 0: access = {"ok":false,"reason":"商栈本月货源售罄"}
 		var q := quote_market_trade(s, res_key, mode, amt)
 		var gold := int(q.get("totalGold", 0)) if bool(q.get("ok", false)) else 0
 		if bool(access.get("ok", false)):

@@ -21,7 +21,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -96,7 +96,7 @@ func _make_plain_chain(s, start_id: String, length: int) -> Array:
 		var cur_id := str(path.back())
 		for nb in _adj_lands(s, cur_id):
 			var nbid := str(nb.id)
-			if not seen.has(nbid):
+			if not seen.has(nbid) and not str(nb.ownerId).begins_with("caravan-"):
 				seen[nbid] = true
 				var next_p := path.duplicate()
 				next_p.append(nbid)
@@ -118,9 +118,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.7.2 economy and race place-name baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.8 regional economy and race place-name baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "3f710f082aa7179b298058a6860d6e3c51a5c2a558446921d9504788b8c29dd2"
+	var expected = "36be2814dbcd44972a9af7c9f9122bdba7980ab706a013bd1b05f49cd490144e"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -151,6 +151,39 @@ func _empire():
 	s.stage = "emperor"
 	s.empire.established = true
 	return s
+
+func _production_plans():
+	var s = _game()
+	for kind in ["forge", "workshop", "smelter"]: _active(s, kind)
+	s.resources.metal = 20
+	s.resources.wood = 300
+	s.resources.ironOre = 300
+	s.resources.tools = 30
+	var before = T.serialize_game_state(s)
+	var view = E.production_outlook(s)
+	_check(view.workers == 30 and view.firstStop.metal.offset == 5 and T.serialize_game_state(s) == before, "metal stops in month six; outlook is pure")
+	s.resources.metal = 5
+	var plan = {"type":"SET_PRODUCTION", "districtId":"manor", "buildingId":"test-workshop", "priority":2, "mode":"normal"}
+	_fail(s, plan.merged({"priority":3}, true))
+	_fail(s, plan.merged({"mode":"limited","low":100,"high":60}, true))
+	s = _run(s, plan)
+	view = E.production_outlook(s)
+	_check(view.ledger.income.tools == 5 and view.ledger.consumption.metal == 3 and view.fullDemand.metal == 8, "priority and unmet demand")
+	var paused = _run(s, plan.merged({"mode":"paused"}, true))
+	_check(paused.previewLedger.income.weapons == 6 and E.calculate_district_bonuses(paused).typeUpkeep.workshop == 1, "idle factory releases resources and pays standby upkeep")
+	s = _run(s, plan.merged({"mode":"limited","high":30,"low":20}, true))
+	s = _month(s)
+	s = T.deserialize_game_state(T.serialize_game_state(s))
+	_check(s.resources.tools < 30 and s.previewLedger.income.tools == 0, "limit holds after reload")
+	s.resources.tools = 20
+	_check(E.compute_preview_ledger(s).income.tools == 5, "restart at lower bound")
+	s = _game()
+	_active(s, "market")
+	s.resources.gems = 0
+	var base = E.calculate_district_bonuses(s).typeIndustryGold.market
+	s.resources.gems = 2
+	_check(base > 0 and is_equal_approx(float(base) * 4.5, E.calculate_district_bonuses(s).typeIndustryGold.market), "market keeps 8 of 36 before trade multipliers")
+	return true
 
 func _active(s,kind):
 	s.districts[0].buildings.append({"id":"test-"+kind,"type":kind,"activeLevel":1,"level":1,"monthsLeft":0})
@@ -189,15 +222,64 @@ func _calendar():
 		_check(entry.month==preview.month and entry.ledger.net==preview.net and entry.body.length()>20,"chronicle")
 	return s.turn==13 and s.year==1953 and s.month==3 and s.chronicles.size()==12
 
+func _district_projects():
+	var s = _build(_rich(),"city_wall")
+	var farm = {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"farm"}
+	var upgrade = {"type":"UPGRADE_BUILDING","districtId":"manor","buildingId":"housing"}
+	var expand = {"type":"EXPAND_BUILDING_SLOTS","districtId":"manor"}
+	_fail(s, farm)
+	_fail(s, upgrade)
+	s = _run(s, farm.merged({"districtId":"village"}, true))
+	var rushed = s.duplicate(true)
+	T._rush_buildings_by_one_month(rushed)
+	T._rush_buildings_by_one_month(rushed)
+	_fail(T.deserialize_game_state(T.serialize_game_state(rushed)), upgrade)
+	var removed = _run(s, {"type":"DEMOLISH_BUILDING","districtId":"manor","buildingId":s.districts[0].buildings[-1].id})
+	_fail(removed, farm)
+	s = _month(s)
+	s.pendingEvent = null
+	_fail(s, upgrade)
+	s = _month(s)
+	s.pendingEvent = null
+	_check(_run(s,upgrade).districts[0].buildings[1].level == 2,"完工后允许升级")
+	for kind in ["farm","quarry","housing"]: _active(s,kind)
+	_fail(s, expand)
+	s.stage = "king"
+	C.lookup(s.hexes,s.districts[0].hexId).control = 100
+	s.districts[1].maxBuildings = 8
+	s = _run(s,expand)
+	_fail(s,upgrade)
+	var saved = T.deserialize_game_state(T.serialize_game_state(s))
+	_check(T.expansion_quota(saved) == {"used":2,"pending":1,"limit":3},"扩建额度预占与读档")
+	for i in 3:
+		saved.pendingEvent = null
+		saved = _month(saved)
+	saved.pendingEvent = null
+	_check(saved.districts[0].maxBuildings == 7,"第七槽竣工")
+	_active(saved,"lumber_camp")
+	_fail(saved,expand)
+	saved.stage = "emperor"
+	saved.empire.established = true
+	saved = _run(saved,expand)
+	for i in 5: T._rush_buildings_by_one_month(saved)
+	_check(saved.districts[0].maxBuildings == 8 and T.expansion_quota(saved).used == 4,"称帝沿用额度")
+	_fail(saved,expand)
+	saved.districts[0].maxBuildings = 9
+	_check(T.deserialize_game_state(T.serialize_game_state(saved)) == null,"拒绝第九槽")
+
 func _economy():
-	var s = _game()
-	for kind in ["forge","housing","workshop","barracks"]: s = _build(s,kind)
+	_district_projects()
+	var s = _rich()
+	for kind in ["forge","housing","workshop","barracks"]:
+		s = _month(_build(s,kind))
+		s.pendingEvent = null
 	_fail(s,{"type":"BUILD_BUILDING","districtId":"manor","buildingType":"farm"})
 	_fail(s,{"type":"DEMOLISH_BUILDING","districtId":"manor","buildingId":"manor_hall"})
 	var old = s.resources
 	s = _run(s,{"type":"DEMOLISH_BUILDING","districtId":"manor","buildingId":s.districts[0].buildings[2].id})
 	_check(s.resources==E.add_resources(old.duplicate(),{"wood":6,"stone":8,"metal":3}),"refund")
 	s = _build(s,"farm")
+	s = _game()
 	for i in 4: s = _run(s,{"type":"RECRUIT_UNITS","legionId":"private","unitType":"light_infantry","count":5})
 	for i in 4: s = _move(s,s.districts[(i+1)%2].hexId)
 	_check(s.turn==1 and s.legions[0].size==60 and int(s.legions[0].movesLeft)==0 and int(s.legions[0].domesticMovesLeft)==0,"no AP")
@@ -225,7 +307,13 @@ func _economy():
 	_check(s.previewLedger.populationGrowth==7,"demolition")
 	s = _game()
 	s.stage = "regional_lord"
-	for kind in ["forge","workshop","alchemy_lab","market"]: s = _build(s,kind)
+	# 模拟 0.7 的并行在建档案，保留所有待竣工建筑。
+	for kind in ["forge","workshop","alchemy_lab","market"]:
+		_active(s,kind)
+		s.districts[0].buildings[-1].monthsLeft = 1
+		s.districts[0].buildings[-1].activeLevel = 0
+	s = T.deserialize_game_state(T.serialize_game_state(s))
+	_fail(s,{"type":"UPGRADE_BUILDING","districtId":"manor","buildingId":"housing"})
 	s = _month(s)
 	var costs = s.previewLedger.consumption
 	_check(costs.wood==5 and costs.metal==8 and costs.magicMaterials==2 and costs.herbs==4 and costs.gems==2,"inputs")
@@ -255,6 +343,7 @@ func _economy():
 	no_hands.population.civilians = C.INDUSTRY_WORKERS_PER_LEVEL-1
 	chain = E.compute_preview_ledger(no_hands)
 	_check(chain.income.metal==0 and "人手不足" in str(chain.alerts),"smelter needs workers")
+	_check(_production_plans(), "production plans")
 	# 炼金室后移至地方领主，魔能精炼坊可在庄园领主直接修建（无前置）
 	_fail(_game(),{"type":"BUILD_BUILDING","districtId":"manor","buildingType":"alchemy_lab"})
 	s = _game()
@@ -657,7 +746,8 @@ func _military():
 	var create = {"type":"CREATE_LEGION","name":"近卫","hexId":s_sid,"isImperial":true}
 	_fail(s,create)
 	s = _empire()
-	for kind in ["barracks","archery_range","arcane_spire","griffin_aerie","workshop","tavern"]: _active(s,kind)
+	s.population.civilians = 160 # 扩充兵种后，全兵种征募测试需要相应的动员上限
+	for kind in ["barracks","archery_range","arcane_spire","griffin_aerie","workshop","tavern","academy","machine_works","rune_works"]: _active(s,kind)
 	s = _run(s,create)
 	var id = s.legions.back().id
 	for k in C.UNIT_TYPES:
@@ -666,7 +756,7 @@ func _military():
 		for target in C.UNIT_DEFS[k].counters: _check(k in C.UNIT_DEFS[target].counteredBy,k)
 		for foe in C.UNIT_DEFS[k].counteredBy: _check(k in C.UNIT_DEFS[foe].counters,k)
 	var army = s.legions.back()
-	_check(army.size==50 and army.mobility==1 and army.morale==80 and army.organization==100 and not army.forcedMarch and min(army.attack,army.defense,army.upkeepGold,army.upkeepFood,army.upkeepMagic)>0,"imperial")
+	_check(army.size==5*C.UNIT_TYPES.size() and army.mobility==1 and army.morale==80 and army.organization==100 and not army.forcedMarch and min(army.attack,army.defense,army.upkeepGold,army.upkeepFood,army.upkeepMagic)>0,"imperial")
 	_check(M.recalculate_legion(army,s.merged({"season":"winter"},true)).mobility==1,"winter speed")
 	var person = s.tavernCandidates[0].id
 	s = _run(s,{"type":"HIRE_CHARACTER","characterId":person})
@@ -674,7 +764,7 @@ func _military():
 	_check(s.legions.back().attack>army.attack,"command")
 	_fail(s,{"type":"ASSIGN_GOVERNOR","districtId":"manor","characterId":person})
 	s = _run(s,{"type":"DISBAND_UNITS","legionId":id,"unitType":"special","count":5})
-	_check(s.population.military==85,"disband")
+	_check(s.population.military==40+5*C.UNIT_TYPES.size()-5,"disband")
 	var win = _fight(s,"spearman","cavalry",200)
 	_check(win.won and win.attackerMoraleDelta>0 and M.size_of(win.attackerLosses)>0,"counter")
 	_check(not _fight(s,"spearman","light_infantry",200).won and not _fight(s,"spearman","cavalry",200,80).won,"wall")
@@ -1896,6 +1986,57 @@ func _war_goals():
 	_check(migrated.version == 4 and migrated.resources.ironOre == 0 and migrated.resources.manaCrystal == 0,"v3 industry migrates")
 	return true
 
+func _industrial_routes():
+	var s = _rich()
+	s.stage = "king"
+	var counts := {}
+	for h in s.hexes:
+		var special := H.strategic_resource(h)
+		counts[special] = int(counts.get(special, 0)) + 1
+	_check(counts.has_all(["coal", "horses", "mithril"]) and counts.mithril < counts.coal, "rare veins")
+	var old = s.duplicate(true)
+	for h in old.hexes: h.erase("deposit")
+	for key in C.STRATEGIC_RESOURCES: old.resources.erase(key)
+	var migrated = T.deserialize_game_state(T.serialize_game_state(old))
+	_check(migrated.resources.coal == 0 and migrated.hexes.map(H.strategic_resource) == s.hexes.map(H.strategic_resource), "deterministic old-world deposits")
+	_fail(s, {"type":"BUILD_BUILDING", "buildingType":"coal_mine", "districtId":"manor"})
+	H.find_hex(s.hexes, _start_id(s)).deposit = "coal"
+	var mine = _build(s, "coal_mine")
+	_check(mine.resources.gold < s.resources.gold, "mine placement")
+	_active(s, "coal_mine")
+	_active(s, "steelworks")
+	_active(s, "machine_works")
+	s.resources.coal = 0
+	s.resources.steel = 0
+	var book = E.compute_preview_ledger(s)
+	_check(book.income.coal >= 6 and book.income.steel == 5 and book.income.parts == 0, "use extracted fuel immediately but not new steel")
+	s.resources.steel = 5
+	_check(E.compute_preview_ledger(s).income.parts > 0, "machine parts")
+	var a = _rich()
+	a.stage = "king"
+	_active(a, "mithril_foundry")
+	_active(a, "rune_works")
+	a.resources.mithril = 0
+	book = E.compute_preview_ledger(a)
+	_check(book.income.mithril > 0 and book.income.cores == 0, "arcane chain waits for ingots")
+	a.resources.mithril = 2
+	_check(E.compute_preview_ledger(a).income.cores > 0, "rune workshop")
+	var recruit := {"type":"RECRUIT_UNITS","unitType":"arcane_airship","count":1,"legionId":"private"}
+	a.resources.parts = 0
+	_fail(a, recruit)
+	a.resources.parts = 1
+	var fleet = _run(a, recruit)
+	_check(fleet.resources.parts == 0 and fleet.resources.cores == a.resources.cores - 1 and fleet.resources.steel == a.resources.steel - 2, "hybrid equipment")
+	var steam = _rich()
+	_active(steam, "iron_mine")
+	var baseline = E.compute_preview_ledger(steam)
+	_active(steam, "steam_plant")
+	var boosted = E.compute_preview_ledger(steam)
+	steam.resources.coal = 0
+	var fallback = E.compute_preview_ledger(steam)
+	_check(boosted.income.ironOre > baseline.income.ironOre and fallback.income.ironOre == baseline.income.ironOre, "mechanization and fuel cutoff")
+	return true
+
 func _maritime_and_empires():
 	# 1. 既有大帝国开局即拥有多格疆域与多支常备军
 	var s = _rich()
@@ -2770,4 +2911,75 @@ func _saves():
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
 	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and int(leg_loaded.legions[0].domesticMovesLeft) == 0 and int(leg_loaded.legions[0].roadMovesLeft) == 0 and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
 	_check(leg_loaded is Dictionary and leg_loaded.companies == [] and leg_loaded.autoTrades == {} and leg_loaded.factions[0].vassalContract == C.default_vassal_contract(),"legacy save missing companies/autoTrades/vassalContract")
-	return actions.size()==47
+	return actions.size()==53 and actions.has("SET_PRODUCTION")
+
+func _regional_trade():
+	var trade = T.Commerce
+	var s = _game("human",42,"small")
+	var id = "caravan-0"
+	var p = s.commerce.posts[id]
+	var h = C.lookup(s.hexes,p.hexId)
+	var buy = {"type":"REGIONAL_TRADE","partner":id,"resource":"coal","mode":"buy","amount":1}
+	_check(not h.explored and not trade.known(s,id),"商站须探索")
+	_fail(s,buy)
+	h.explored = true
+	var lane = trade.route(s,trade.network(s),id)
+	_check(lane.basic and lane.left == 20,"初始行商接驳")
+	var offer = trade.quote(s,id,"coal","buy",lane)
+	var paid = _run(s,buy)
+	_check(paid.resources.coal == 1 and paid.resources.gold == s.resources.gold-offer.unit and paid.commerce.posts[id].stock.coal == p.stock.coal-1 and paid.commerce.posts[id].cash == p.cash + offer.price,"中立商站购入双边记账")
+	_check(trade.route(paid,trade.network(paid),id).left == 18,"购买后沿线共享运力")
+	_fail(paid,buy.merged({"amount":10},true))
+	_fail(paid,buy.merged({"amount":-1},true))
+	_fail(paid,buy.merged({"type":"MARKET_TRADE"},true))
+	_check(T.deserialize_game_state(T.serialize_game_state(paid)) == paid,"商路读档保持库存与运力")
+	var damaged = paid.duplicate(true)
+	damaged.commerce.posts[id].stock.coal = -1
+	_check(T.deserialize_game_state(T.serialize_game_state(damaged)) == null,"拒绝负数行商库存")
+	var border = _adj_lands(s,h.id)
+	s.legions[0].hexId = border.front().id
+	_fail(s,{"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":h.id})
+	_fail(s,{"type":"JOINT_ATTACK","legionIds":["private","second"],"targetHexId":h.id})
+	_fail(s,{"type":"BUILD_OUTPOST","hexId":h.id})
+	_check(not H.compute_reachable_hexes(s,s.legions[0]).attack.has(h.id) and H.find_march_path(s,s.legions[0],h.id).is_empty(),"中立行商无攻击路径")
+	var order = buy.merged({"type":"REGIONAL_ORDER","amount":5,"budget":offer.unit*2,"low":3,"high":8,"maxPrice":offer.unit,"minPrice":1},true)
+	paid = _run(paid,order)
+	paid = _month(paid)
+	_check(paid.resources.coal == 3 and paid.commerce.used.is_empty(),"月末采购按预算部分交付")
+	_check(paid.hexes.filter(func(tile):return tile.ownerId == id).size() == 1,"行商不扩张")
+	var nation = paid.factions[0]
+	nation.discovered = true
+	nation.hasTradePact = true
+	var partner = nation.id
+	_fail(paid,buy.merged({"partner":partner},true))
+	paid.stage = "king"
+	_active(paid,"market")
+	_active(paid,"trade_center")
+	paid = _run(paid,{"type":"MARKET_HUB","partner":_start_id(paid)})
+	paid = _run(paid,{"type":"MARKET_UNION","mode":"found"})
+	paid = _run(paid,{"type":"MARKET_UNION","mode":"invite","partner":partner})
+	_fail(paid,{"type":"MARKET_UNION","mode":"invite","partner":id})
+	_check(paid.commerce.leader == "player" and paid.commerce.members == [partner],"联盟创建国主导，行商保持独立")
+	var dest = C.lookup(paid.hexes,paid.commerce.posts[partner].hexId)
+	dest.occupierId = "raiders"
+	_check(trade.route(paid,trade.network(paid),partner).has("error"),"占领贸易中心阻断商路")
+	dest.occupierId = null
+	paid.commerce.posts[partner].stock.coal = 60
+	var route = trade.route(paid,trade.network(paid),partner)
+	_check(not route.has("error") and trade.quote(paid,partner,"coal","buy",route).tariff == 0,"共同市场内部免税")
+	var contract = order.merged({"partner":partner,"contract":true,"amount":1,"maxPrice":100,"budget":100},true)
+	paid = _run(paid,contract)
+	paid.pendingEvent = null
+	paid = _month(paid)
+	_check(paid.resources.coal == 4 and paid.commerce.orders.coal.term == 11,"合同按月交付，不受补货线影响")
+	paid = _run(paid,{"type":"REGIONAL_ORDER","resource":"coal","mode":"cancel"})
+	paid = _run(paid,{"type":"MARKET_UNION","mode":"leave"})
+	_check(paid.commerce.orders.is_empty() and paid.commerce.members.is_empty(),"解除订单与共同市场")
+	var old = _game("elf",63,"small")
+	for tile in old.hexes:
+		if str(tile.ownerId).begins_with("caravan-"): tile.ownerId = null
+	old.erase("commerce")
+	for k in C.STRATEGIC_RESOURCES: old.resources.erase(k)
+	var migrated = T.deserialize_game_state(T.serialize_game_state(old))
+	_check(migrated.resources.coal == 0 and migrated.commerce.posts.has(id),"旧档补齐商站与新库存")
+	return true

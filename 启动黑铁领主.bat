@@ -119,7 +119,7 @@ if errorlevel 1 goto :game_failed
 call :check_log "%RUN_DIR%\game.log"
 if errorlevel 1 goto :game_failed
 if not defined VERIFY_STARTUP exit /b 0
-findstr.exe /L /C:"Loading resource: res://scenes/main.tscn" "%RUN_DIR%\game.log" >nul 2>&1
+findstr.exe /L /C:"Loading resource: res://scenes/main.tscn" /C:"Completed load for: 'res://scenes/main.tscn'" "%RUN_DIR%\game.log" >nul 2>&1
 if errorlevel 1 goto :game_failed
 echo [Black Iron Lord] Startup verification passed.
 exit /b 0

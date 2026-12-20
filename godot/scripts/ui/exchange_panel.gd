@@ -34,6 +34,11 @@ var _clerk_portrait_expanded: bool = false
 var _state: Dictionary = {}
 var _selected_stock: String = ""
 var _trade_qty: int = 10
+var _regional := false
+var _partner := ""
+var _goods := "coal"
+var _lots := 1
+const Trade = preload("../engine/commerce.gd")
 var _is_narrow: bool = false
 var _content: VBoxContainer
 
@@ -162,7 +167,15 @@ func _rebuild() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	header.add_child(IronTheme.make_badge("国库 %d 金" % gold, "bronze"))
+	var switch := _market_button("证券与商栈" if _regional else "地区市场与商路",func():
+		_regional = not _regional
+		(get_child(0) as ScrollContainer).scroll_vertical = 0
+		_rebuild(), "bronze")
+	header.add_child(switch)
 	_content.add_child(header)
+	if _regional:
+		_regional_view()
+		return
 
 	var motto_box := PanelContainer.new()
 	motto_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE_BORDER, 4, 1, 10, 6))
@@ -881,7 +894,7 @@ func _build_market_section(gold: int) -> PanelContainer:
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 4)
 	body.add_child(grid)
-	for h in ["物资", "行情", "库存", "", "", "", ""]:
+	for h in ["物资", "行情", "持有 / 余货", "", "", "", ""]:
 		grid.add_child(IronTheme.make_label(h, 10, IronTheme.INK_MUTED))
 
 	for res_key in TRADABLE_RESOURCES:
@@ -895,7 +908,7 @@ func _build_market_section(gold: int) -> PanelContainer:
 		var il := IronTheme.make_label(idx_txt, 11, idx_col)
 		il.custom_minimum_size = Vector2(54 if _is_narrow else 64, 0)
 		grid.add_child(il)
-		var sl := IronTheme.make_label(str(stock), 11, IronTheme.INK_BODY)
+		var sl := IronTheme.make_label("%d / %d" % [stock,EconomyEngine.local_supply(_state,res_key)], 11, IronTheme.INK_BODY)
 		sl.custom_minimum_size = Vector2(36 if _is_narrow else 44, 0)
 		grid.add_child(sl)
 		for spec in [["buy", 10], ["buy", 50], ["sell", 10], ["sell", 50]]:
@@ -906,7 +919,7 @@ func _build_market_section(gold: int) -> PanelContainer:
 			var access := EconomyEngine.get_market_trade_access(_state, res_key, mode)
 			var b := Button.new()
 			b.text = ("买%d · %d金" if mode == "buy" else "卖%d · %d金") % [amt, total]
-			b.disabled = gold < total if mode == "buy" else stock < amt
+			b.disabled = (gold < total or amt > EconomyEngine.local_supply(_state,res_key)) if mode == "buy" else stock < amt
 			b.tooltip_text = "行情 %d%% → %d%%" % [int(q.get("startIndex", m_idx)), int(q.get("endIndex", m_idx))]
 			if not bool(access.get("ok", false)):
 				b.disabled = true
@@ -977,3 +990,138 @@ func _build_market_section(gold: int) -> PanelContainer:
 			ab.pressed.connect(func() -> void: action_requested.emit({"type": "SET_AUTO_TRADE", "resource": res_key, "mode": amode, "amount": aamt}))
 			auto_grid.add_child(ab)
 	return sec["panel"]
+
+func open_market(partner: String) -> void:
+	_partner = partner
+	_regional = true
+	(get_child(0) as ScrollContainer).scroll_vertical = 0
+
+func _market_button(caption: String, callback: Callable, variant := "default") -> Button:
+	var b := Button.new()
+	b.text = caption
+	IronTheme.style_button(b, variant, true)
+	b.pressed.connect(callback)
+	return b
+
+func _market_action(body: Control, caption: String, a: Dictionary, variant := "default") -> Button:
+	var b := _market_button(caption,func(): action_requested.emit(a),variant)
+	body.add_child(b)
+	return b
+
+func _trade_note(parent: Control, line: String, color := IronTheme.INK_SECONDARY) -> void:
+	parent.add_child(IronTheme.make_label(line,13,color,false,true))
+
+func _regional_view() -> void:
+	var c: Dictionary = _state.commerce
+	var net := Trade.network(_state)
+	var ids := []
+	for id in c.posts:
+		if Trade.known(_state,id): ids.append(id)
+	if _partner not in ids: _partner = "" if ids.is_empty() else ids.front()
+	var union := str(c.leader)
+	var section := IronTheme.make_section("国家市场" if union == "" else "共同市场 · "+Trade.title(_state,union)+" 主导",IronTheme.make_badge("已发现 %d 处" % ids.size(),"moss"))
+	_content.add_child(section.panel)
+	var body: VBoxContainer = section.body
+	if net.sites.is_empty():
+		_trade_note(body,"派斥候探明地图上的「商」字据点，即可向行商买卖。晋升地方领主后，建成市场与贸易中心可开通国家商路。")
+	else:
+		var hubs := HFlowContainer.new()
+		body.add_child(hubs)
+		for site in net.sites:
+			var primary: bool = site == net.sites[0]
+			_market_action(hubs,("%s%s · 余 %d/%d" % ["主站 " if primary else "",site.name,site.cap-int(c.used.get(site.id,0)),site.cap]),{"type":"MARKET_HUB","partner":site.id}).disabled = primary
+		_trade_note(body,"优先从主站出发，断路时改走其他站。可点击分站迁移主站。")
+	for resource in c.orders:
+		var order: Dictionary = c.orders[resource]
+		var summary := HBoxContainer.new()
+		body.add_child(summary)
+		var term := " · 合同余 %d 月，货价 %d" % [order.term,order.fixed] if order.has("term") else ""
+		summary.add_child(IronTheme.make_label("%s · %s%s ×%d%s" % [Trade.title(_state,order.partner),"采购" if order.mode == "buy" else "出口",IronTheme.res_name(resource),order.amount,term],12,IronTheme.BRONZE_BRIGHT))
+		_market_action(summary,"撤单",{"type":"REGIONAL_ORDER","resource":resource,"mode":"cancel"})
+	var tabs := HFlowContainer.new()
+	body.add_child(tabs)
+	for id in ids:
+		var tab := _market_button(("行商  " if c.posts[id].neutral else "盟  " if id in c.members else "") + Trade.title(_state,id),func():
+			_partner = id
+			_rebuild(),"moss" if id == _partner else "default")
+		tabs.add_child(tab)
+	if _partner != "":
+		var lane := Trade.route(_state,net,_partner)
+		if lane.has("error"):
+			_trade_note(body,lane.error,IronTheme.AMBER)
+		else:
+			_trade_note(body,"%s  →  %s    ·    %s  %d 格    ·    余 %d 运力    ·    过境 %d 国" % [lane.from,Trade.title(_state,_partner),"海运" if lane.sea else "陆路",lane.path.size()-1,lane.left,lane.transit.size()],IronTheme.BRONZE_BRIGHT)
+			_goods_view(lane)
+	var bloc := IronTheme.make_section("贸易联盟",IronTheme.make_badge("内部免税  ·  主导国收 1%","bronze"))
+	_content.add_child(bloc.panel)
+	var actions := HFlowContainer.new()
+	bloc.body.add_child(actions)
+	if union == "":
+		_market_action(actions,"创建联盟",{"type":"MARKET_UNION","mode":"found"}).disabled = net.sites.is_empty() or _state.stage not in ["king","emperor"]
+	else:
+		_market_action(actions,"解散联盟" if union == "player" else "退出联盟",{"type":"MARKET_UNION","mode":"leave"})
+	for id in ids:
+		if c.posts[id].neutral: continue
+		var f := GameConstants.lookup(_state.factions,id)
+		if union == "" and f.tier not in ["kingdom","empire"]: continue
+		if union not in ["","player"]: continue
+		var mode := "remove" if id in c.members else "invite" if union == "player" else "join"
+		var btn := _market_action(actions,{"remove":"移出","invite":"邀请","join":"加入"}[mode]+str(f.shortName),{"type":"MARKET_UNION","mode":mode,"partner":id})
+		btn.disabled = mode != "remove" and (net.sites.is_empty() or f.atWarWithPlayer or not (f.hasTradePact or f.hasAlliance or f.isVassalOfPlayer))
+	_trade_note(bloc.body,"国王可在贸易中心创建联盟。与对方通商、结盟或签订附庸契约后，可加入其市场或邀请入盟。成员共享行情，货物按实际商路交付。")
+	for line in c.reports: _trade_note(bloc.body,str(line))
+
+func _goods_view(lane: Dictionary) -> void:
+	var p: Dictionary = _state.commerce.posts[_partner]
+	var section := IronTheme.make_section(Trade.title(_state,_partner)+" · 现货", IronTheme.make_badge("各国共享库存" if p.neutral else "国家贸易中心","bronze"))
+	_content.add_child(section.panel)
+	var body: VBoxContainer = section.body
+	var items := HFlowContainer.new()
+	body.add_child(items)
+	for k in Trade.GOODS:
+		var b := _market_button(IronTheme.res_name(k)+"  "+str(p.stock[k]),func():
+			_goods = k
+			_rebuild(),"bronze" if k == _goods else "default")
+		items.add_child(b)
+	var k := _goods
+	var buy := Trade.quote(_state,_partner,k,"buy",lane)
+	var sell := Trade.quote(_state,_partner,k,"sell",lane)
+	_trade_note(body,"%s   ·   我方库存 %d    行情 %d%%    货价 %d 金    运税 %d 金（含关税 %d）    占用 %d 运力 / 件" % [IronTheme.res_name(k),_state.resources[k],buy.index,buy.price,buy.fees,buy.tariff,buy.weight],IronTheme.BRONZE_BRIGHT)
+	var bar := HFlowContainer.new()
+	body.add_child(bar)
+	for n in [1,5,10,20]:
+		bar.add_child(_market_button("×%d" % n,func():
+			_lots = n
+			_rebuild(),"bronze" if _lots == n else "default"))
+	for mode in ["buy","sell"]:
+		var q: Dictionary = buy if mode == "buy" else sell
+		var label := "购入" if mode == "buy" else "售出"
+		var text := "%s %d 金 · 最多 %d" % [label,maxi(0,q.unit)*_lots,q.max] if q.unit > 0 else "运税高于货价"
+		_market_action(bar,text,{"type":"REGIONAL_TRADE","partner":_partner,"resource":k,"mode":mode,"amount":_lots},"moss" if mode == "buy" else "default").disabled = q.max < _lots
+	var o: Dictionary = _state.commerce.orders.get(k,{})
+	var order := IronTheme.make_section("月末订单 · "+IronTheme.res_name(k),IronTheme.make_badge("下月可用"))
+	_content.add_child(order.panel)
+	if not o.is_empty():
+		_trade_note(order.body,"执行中 · %s  %s  每月最多 %d 件" % [Trade.title(_state,o.partner),"采购" if o.mode == "buy" else "出口",o.amount],IronTheme.AMBER)
+	var fields := HFlowContainer.new()
+	order.body.add_child(fields)
+	var values := {}
+	for field in [["low","补货线",5],["high","目标库存",20],["maxPrice","最高买价",buy.unit],["minPrice","最低卖价",1],["budget","月预算",100],["amount","月限量",10]]:
+		var box := VBoxContainer.new()
+		fields.add_child(box)
+		box.add_child(IronTheme.make_label(field[1],12,IronTheme.INK_SECONDARY))
+		var input := SpinBox.new()
+		input.max_value = 99999
+		input.value = o.get(field[0],field[2])
+		input.custom_minimum_size.x = 88
+		box.add_child(input)
+		values[field[0]] = input
+	_trade_note(order.body,"低于补货线时买至目标，或只售出超出目标的部分。同一物资保留一笔订单。")
+	var row := HFlowContainer.new()
+	order.body.add_child(row)
+	for mode in ["buy","sell","contract"]:
+		if mode == "contract" and not (buy.member or GameConstants.lookup(_state.factions,_partner).get("hasTradePact",false)): continue
+		row.add_child(_market_button({"buy":"自动采购","sell":"自动出口","contract":"签约 12 月 · 每月定量优先购入"}[mode],func():
+			var a := {"type":"REGIONAL_ORDER","mode":"buy" if mode == "contract" else mode,"contract":mode == "contract","resource":k,"partner":_partner}
+			for key in values: a[key] = int(values[key].value)
+			action_requested.emit(a)))

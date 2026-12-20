@@ -111,4 +111,48 @@ func _test() -> void:
 			quit(1)
 			return
 	print("Opening scale verified: normal %.3f, large %.3f; preview %s to %s, compact scroll range %d" % [normal_scale,full_scale,normal_map,full_map,max_scroll])
+	if not await _verify_opening_seed(game, title, seed_edit):
+		quit(1)
+		return
 	quit(0)
+
+
+func _verify_opening_seed(game: Control, title: Control, edit: LineEdit) -> bool:
+	title.call("show_menu")
+	title.call("_switch_page", true)
+	if int(title.call("_selected_opening_seed")) != 75:
+		push_error("Returning to setup must preserve the manually entered seed.")
+		return false
+	var original := edit.placeholder_text
+	edit.text = ""
+	edit.text_changed.emit(edit.text)
+	title.call("_refresh_opening_preview")
+	var preview_seed := int(edit.placeholder_text)
+	if preview_seed <= 0 or edit.placeholder_text == original:
+		push_error("Clearing a fixed seed must generate a fresh random preview.")
+		return false
+	(title.get("_tutorial_check") as CheckBox).button_pressed = false
+	title.call("_on_start_pressed")
+	await _settle()
+	var state: Variant = game.get("_game_state")
+	if not state is Dictionary or state.seed != preview_seed:
+		push_error("The campaign must use the seed shown in the preview.")
+		return false
+	game.call("_on_return_to_title")
+	title.call("_switch_page", true)
+	title.call("_refresh_opening_preview")
+	var next_seed := int(title.call("_selected_opening_seed"))
+	if next_seed <= 0 or next_seed == preview_seed or next_seed != int(edit.placeholder_text):
+		push_error("A second blank campaign reused the previous seed.")
+		return false
+	title.call("_select_world_size", "small")
+	title.call("_refresh_opening_preview")
+	(title.get("_tutorial_check") as CheckBox).button_pressed = false
+	title.call("_on_start_pressed")
+	await _settle()
+	state = game.get("_game_state")
+	if not state is Dictionary or state.seed != next_seed:
+		push_error("Changing world size must keep the random seed for this campaign.")
+		return false
+	print("Blank opening seeds verified: %d -> %d" % [preview_seed, next_seed])
+	return true

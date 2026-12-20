@@ -113,6 +113,7 @@ static func preview_building(
 		risks.append("建成后国库余金偏低（余 %d 金）" % int(sim.resources.get("gold", 0)))
 
 	return {
+		"afterCost": sim.resources,
 		"netDelta": net_delta,
 		"popGrowthDelta": int(sim_ledger.get("populationGrowth", 0)) - int(base_ledger.get("populationGrowth", 0)),
 		"popCapDelta": int(sim_ledger.get("populationCap", 0)) - int(base_ledger.get("populationCap", 0)),
@@ -148,7 +149,8 @@ static func preview_recruit(state: Dictionary, legion_id: String, unit_type: Str
 			sim["legions"][i] = after_stats
 			break
 
-	var sim_ledger: Dictionary = E.ledger(sim, E.calculate_district_bonuses(sim))
+	var sim_bonuses: Dictionary = E.calculate_district_bonuses(sim)
+	var sim_ledger: Dictionary = E.ledger(sim, sim_bonuses)
 	var mob_before := int(before_stats.get("mobility", 0))
 	var mob_after := int(after_stats.get("mobility", 0))
 	var mob_delta := (mob_after - mob_before) if int(before_stats.get("size", 0)) > 0 else 0
@@ -162,6 +164,10 @@ static func preview_recruit(state: Dictionary, legion_id: String, unit_type: Str
 	var over_order := int(fl_after.get("orderPenalty", 0))
 
 	var risks: Array[String] = []
+	for i in sim_bonuses.lines.size():
+		var line: Dictionary = sim_bonuses.lines[i]
+		if line.running < base_bonuses.lines[i].running:
+			risks.append("征募后%s因%s减产或停工" % [line.name, line.reason])
 	if exceeds_hard:
 		risks.append("将超过全军最大动员极限（%d/%d），无法继续征兵" % [fl_current, fl_hard])
 	elif over_soft:
@@ -259,7 +265,7 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: String) -> Dictionary:
 	var legion := C.lookup(state.get("legions", []), legion_id)
 	var target_hex := C.lookup(state.get("hexes", []), target_hex_id)
-	if legion.is_empty() or target_hex.is_empty():
+	if legion.is_empty() or target_hex.is_empty() or str(target_hex.get("ownerId")).begins_with("caravan-"):
 		return {}
 
 	var owner_id = target_hex.get("ownerId", null)
@@ -528,7 +534,7 @@ static func _simulate_joint_chain(state: Dictionary, att_base: Dictionary, targe
 
 static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_hex_id: String) -> Dictionary:
 	var target_hex := C.lookup(state.get("hexes", []), target_hex_id)
-	if target_hex.is_empty() or str(target_hex.get("terrain", "")) == "ocean":
+	if target_hex.is_empty() or str(target_hex.get("ownerId")).begins_with("caravan-") or str(target_hex.get("terrain", "")) == "ocean":
 		return {}
 	var seen := {}
 	var attackers: Array = []
@@ -766,23 +772,18 @@ static func collect_end_month_reminders(state: Dictionary) -> Array:
 			"tab": "map",
 		})
 
-	var has_under_construction := false
-	var has_empty_slot := false
+	var free_districts: Array[String] = []
 	for d_var in state.get("districts", []):
 		var d: Dictionary = d_var
 		var b_arr: Array = d.get("buildings", [])
-		if b_arr.size() < int(d.get("maxBuildings", 6)):
-			has_empty_slot = true
-		for b_var in b_arr:
-			if int((b_var as Dictionary).get("monthsLeft", 0)) > 0:
-				has_under_construction = true
-				break
-	if not has_under_construction and has_empty_slot and int(resources.get("gold", 0)) >= 20 and int(resources.get("wood", 0)) >= 10:
+		if b_arr.size() < int(d.get("maxBuildings", 6)) and T.district_work(state, d).is_empty():
+			free_districts.append(d.name)
+	if not free_districts.is_empty() and int(resources.get("gold", 0)) >= 20 and int(resources.get("wood", 0)) >= 10:
 		out.append({
 			"id": "idle_build_slot",
 			"severity": "info",
-			"title": "当前无在建工程且有空建筑槽",
-			"detail": "领地资源充裕，可在「领地与建设」安排新建筑开工。",
+			"title": "%d 个区块有空槽可开工" % free_districts.size(),
+			"detail": "可前往「领地与建设」安排工程。空闲区块有%s。" % "、".join(free_districts),
 			"tab": "territory",
 		})
 
@@ -802,6 +803,12 @@ static func _resource_short(key: String) -> String:
 		"herbs": return "草药"
 		"tools": return "工具"
 		"weapons": return "武器"
+		"coal": return "煤炭"
+		"horses": return "军马"
+		"steel": return "钢材"
+		"parts": return "机械零件"
+		"mithril": return "魔金"
+		"cores": return "魔导核心"
 		"relics": return "遗物"
 		_: return key
 

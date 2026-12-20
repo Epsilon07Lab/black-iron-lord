@@ -4,7 +4,7 @@ extends Control
 # ============================================================================
 # 《黑铁领主》V0.3.1 全局弹窗控制器
 # - EventModal：月度事件决断弹窗（含资源花费与兵力前置校验）
-# - SettingsModal：5 槽存档保存/删除 + AI 史官配置与联通测试
+# - SettingsModal：分页存档保存/删除 + AI 史官配置与联通测试
 # - EndingModal：4 结局碑文、核心战绩与重新开局/返回标题
 # ============================================================================
 
@@ -61,6 +61,7 @@ var _settings_open: bool = false
 var _settings_tab: String = "saves"
 var _settings_game: Variant = null
 var _saves: Array = []
+var _saves_page: int = 0
 var _ai_draft: Dictionary = {}
 var _ai_security_meta: Dictionary = {}
 var _show_api_key: bool = false
@@ -179,6 +180,7 @@ func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_
 	else:
 		_settings_tab = initial_tab if initial_tab in ["display", "shortcuts", "ai"] else "display"
 	_saves = saves
+	_saves_page = 0
 	_ai_draft = ai_config.duplicate(true)
 	_ai_security_meta = ai_security_meta.duplicate(true)
 	_ai_testing = false
@@ -583,7 +585,7 @@ func _build_settings_modal() -> void:
 	tabs.add_theme_constant_override("separation", 8)
 	if _settings_game != null:
 		var b_saves := Button.new()
-		b_saves.text = "本地存档管理（5 槽）"
+		b_saves.text = "本地存档管理（%d 槽）" % SaveManager.SLOT_IDS.size()
 		IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
 		b_saves.pressed.connect(func() -> void:
 			_settings_tab = "saves"
@@ -762,6 +764,11 @@ func _handle_map_key_capture(event: InputEventKey) -> bool:
 	_update_map_shortcut_buttons(message)
 	return true
 
+func _select_save_page(page: int) -> void:
+	_saves_page = page
+	_refresh_save_tab.call_deferred()
+
+
 func _build_saves_tab(body: VBoxContainer) -> void:
 	var summary_by_slot: Dictionary = {}
 	for s_var in _saves:
@@ -769,7 +776,11 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 		summary_by_slot[str(s.get("slotId", ""))] = s
 
 	var in_game: bool = _settings_game is Dictionary and not _settings_game.is_empty()
-	for slot_id in SaveManager.SLOT_IDS:
+	_saves_page = clampi(_saves_page, 0, SaveManager.page_count() - 1)
+	var caption := "本地档案（已用 %d / %d 槽）" % [summary_by_slot.size(), SaveManager.SLOT_IDS.size()]
+	body.add_child(IronTheme.make_save_pager(caption, summary_by_slot, _saves_page, _select_save_page))
+
+	for slot_id in SaveManager.slots_for_page(_saves_page):
 		var has_summary := summary_by_slot.has(slot_id)
 		var summary: Dictionary = summary_by_slot.get(slot_id, {})
 		var is_auto := slot_id == "autosave"
@@ -1801,7 +1812,9 @@ func _build_character_modal() -> void:
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 8)
 	if _char_confirm_dismiss:
-		foot.add_child(IronTheme.make_label("确认礼送%s离任？将解除其军团与总督职务。" % str(ch.get("name", "")), 11, IronTheme.RUST_BRIGHT, false, true))
+		var warning := IronTheme.make_label("确认礼送%s离任？将解除其军团与总督职务。" % str(ch.get("name", "")), 11, IronTheme.RUST_BRIGHT, false, true)
+		warning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		foot.add_child(warning)
 		var b_ok := Button.new()
 		b_ok.text = "确认离任"
 		IronTheme.style_button(b_ok, "danger", true)

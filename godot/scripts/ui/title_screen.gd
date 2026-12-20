@@ -30,6 +30,7 @@ var _difficulty_scaling: OptionButton
 var _difficulty_note: Label
 var _start_button: Button
 var _launch_hint: Label
+var _seed_rng := RandomNumberGenerator.new()
 var _blank_seed := 0
 var _cap_changed := false
 var _updating_cap := false
@@ -43,6 +44,7 @@ var _lord_edited: bool = false
 var _heir_edited: bool = false
 var _rebuild_pending := false
 var _saves: Array = []
+var _saves_page: int = 0
 
 var _race_cards: Dictionary = {}
 var _manor_input: LineEdit
@@ -277,6 +279,8 @@ func _switch_page(hall: bool, archives := false) -> void:
 	_hall.visible = hall
 	_menu.visible = not hall
 	if hall and not archives:
+		if _seed_input.text.strip_edges().is_empty():
+			_roll_opening_seed()
 		_schedule_opening_preview()
 	page.modulate.a = 0
 	_transition = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -338,6 +342,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	_seed_rng.randomize()
 	_build_ui()
 	_layout_hall_width()
 	resized.connect(_layout_hall_width)
@@ -346,6 +351,7 @@ func _ready() -> void:
 
 
 func _build_ui() -> void:
+	var app_ver := str(ProjectSettings.get_setting("application/config/version", ""))
 	var chart := Chart.new()
 	chart.set_anchors_preset(PRESET_FULL_RECT)
 	add_child(chart)
@@ -390,7 +396,6 @@ func _build_ui() -> void:
 		line.size_flags_horizontal = SIZE_EXPAND_FILL
 		rule.add_child(line)
 		if i == 0:
-			var app_ver := str(ProjectSettings.get_setting("application/config/version", "0.4.1"))
 			rule.add_child(IronTheme.make_badge("  V%s  " % app_ver, "bronze"))
 	col.add_child(rule)
 	col.add_child(Control.new())
@@ -416,7 +421,7 @@ func _build_ui() -> void:
 	IronTheme.style_button(leave,"ghost")
 	leave.pressed.connect(func(): get_tree().quit())
 	footer.add_child(leave)
-	var credit := IronTheme.make_label("V%s · Epsilon07Lab" % str(ProjectSettings.get_setting("application/config/version", "")),13,IronTheme.INK_SECONDARY)
+	var credit := IronTheme.make_label("V%s · Epsilon07Lab" % app_ver,13,IronTheme.INK_SECONDARY)
 	credit.size_flags_horizontal = SIZE_EXPAND_FILL
 	credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	footer.add_child(credit)
@@ -539,10 +544,12 @@ func _build_ui() -> void:
 	seed_row.add_theme_constant_override("separation", 4)
 	_seed_input = LineEdit.new()
 	_seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_blank_seed = _roll_opening_seed()
-	_seed_input.placeholder_text = str(_blank_seed)
-	_seed_input.tooltip_text = "留空使用当前预览的随机种子。点随机可换一个；也可输入整数复现开局。"
-	_seed_input.text_changed.connect(func(_text: String) -> void: _schedule_opening_preview())
+	_seed_input.tooltip_text = "留空时每次进入开局页都会随机生成种子，开局沿用当前预览。输入整数可复现开局。"
+	_seed_input.text_changed.connect(func(text: String) -> void:
+		if text.strip_edges().is_empty():
+			_roll_opening_seed()
+		_schedule_opening_preview()
+	)
 	_seed_input.text_submitted.connect(func(_text: String) -> void: _refresh_opening_preview())
 	_seed_input.max_length = 12
 	seed_row.add_child(_seed_input)
@@ -550,10 +557,7 @@ func _build_ui() -> void:
 	btn_rand.text = "随机"
 	IronTheme.style_button(btn_rand, "default", true)
 	btn_rand.pressed.connect(func() -> void:
-		var previous := _selected_opening_seed()
-		_blank_seed = _roll_opening_seed()
-		if _blank_seed == previous:
-			_blank_seed = (_blank_seed % 2147483646) + 1
+		_roll_opening_seed()
 		_seed_input.text = str(_blank_seed)
 		_schedule_opening_preview()
 	)
@@ -636,7 +640,7 @@ func _build_ui() -> void:
 	var s_title := IronTheme.make_label("领地存卷", 16, IronTheme.INK_PRIMARY, true)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_head.add_child(s_title)
-	_saves_count_lbl = IronTheme.make_label("0 / 5 槽", 12, IronTheme.INK_MUTED)
+	_saves_count_lbl = IronTheme.make_label("0 / %d 槽" % SaveManager.SLOT_IDS.size(), 12, IronTheme.INK_MUTED)
 	s_head.add_child(_saves_count_lbl)
 	sv.add_child(s_head)
 
@@ -811,8 +815,14 @@ func _update_difficulty_note() -> void:
 	_difficulty_note.text = "AI 常规月收入：标准档的 " + str(DIFFICULTY_RATES[level]) + "%" + progress + "。不改变战斗数值。"
 
 
-func _roll_opening_seed() -> int:
-	return maxi(1, (int(Time.get_unix_time_from_system()) ^ int(Time.get_ticks_usec())) & 0x7fffffff)
+# 仅在进入空白开局、清空输入或点击随机时换种，调整选项和正式开局共用预览值。
+func _roll_opening_seed() -> void:
+	var previous := _selected_opening_seed()
+	var next_seed := _seed_rng.randi_range(1, 0x7fffffff)
+	while next_seed == previous or next_seed == _blank_seed:
+		next_seed = _seed_rng.randi_range(1, 0x7fffffff)
+	_blank_seed = next_seed
+	_seed_input.placeholder_text = str(_blank_seed)
 
 
 func _selected_opening_seed() -> int:
@@ -930,12 +940,18 @@ func set_saves(saves: Array) -> void:
 		_rebuild_saves_list.call_deferred()
 
 
+func _select_save_page(page: int) -> void:
+	_saves_page = page
+	_rebuild_saves_list.call_deferred()
+
+
 func _rebuild_saves_list() -> void:
 	_rebuild_pending = false
 	if not is_inside_tree():
 		return
 	IronTheme.clear_children(_saves_list_box)
-	_saves_count_lbl.text = "%d / 5 槽" % _saves.size()
+	_saves_count_lbl.text = "%d / %d 槽" % [_saves.size(), SaveManager.SLOT_IDS.size()]
+	_saves_page = clampi(_saves_page, 0, SaveManager.page_count() - 1)
 	_saves_list_box.size_flags_vertical = SIZE_EXPAND_FILL
 	var occupied := {}
 	for summary in _saves:
@@ -963,7 +979,9 @@ func _rebuild_saves_list() -> void:
 		quick.add_theme_font_size_override("font_size", 18)
 		_saves_list_box.add_child(quick)
 
-	for slot_id in SaveManager.SLOT_IDS:
+	_saves_list_box.add_child(IronTheme.make_save_pager("档案页", occupied, _saves_page, _select_save_page))
+
+	for slot_id in SaveManager.slots_for_page(_saves_page):
 		if not occupied.has(slot_id):
 			_add_empty_slot(slot_id)
 			continue

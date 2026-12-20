@@ -221,6 +221,9 @@ func _build_root_layout() -> void:
 	center_margin.add_child(_territory_panel)
 
 	_exchange_panel = ExchangePanel.new()
+	_hex_map_view.open_market.connect(func(partner: String):
+		_exchange_panel.open_market(partner)
+		_set_active_tab("exchange"))
 	_exchange_panel.action_requested.connect(_dispatch_player_action)
 	_exchange_panel.jump_to_territory.connect(func() -> void: _set_active_tab("territory"))
 	center_margin.add_child(_exchange_panel)
@@ -743,7 +746,7 @@ func _notify_stock_month(prev: Dictionary, next: Dictionary) -> void:
 
 func _exchange_nav_tail(st: Dictionary) -> String:
 	if EconomyEngine.get_stock_exchange_level(st) <= 0:
-		return "未开市"
+		return "地区贸易"
 	var value := 0
 	var stocks: Dictionary = st.get("stocks", {}) if st.get("stocks", {}) is Dictionary else {}
 	for sid in stocks:
@@ -1080,7 +1083,7 @@ func _play_action_sfx(
 		newest_kind = str((next_reports[next_reports.size() - 1] as Dictionary).get("kind", ""))
 
 	match act_type:
-		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_DISTRICT", "BUILD_OUTPOST":
+		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_BUILDING_SLOTS", "EXPAND_DISTRICT", "BUILD_OUTPOST":
 			_audio_manager.play_sfx("build")
 		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER", "CREATE_SCOUT":
 			_audio_manager.play_sfx("recruit")

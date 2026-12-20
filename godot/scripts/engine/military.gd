@@ -382,7 +382,7 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var def_forced_mult = (1.0 - C.FORCED_MARCH_DEFENSE_PENALTY) if def_forced else 1.0
 	var def_air_mult := (1.0 + C.AIR_SUPERIORITY_BONUS) if def_air_sup else 1.0
 	var fort_def := float(defender_bonus) + float(TERRAIN.get(terrain, 0))
-	var airship_cnt := int(a.get("steam_airship", 0))
+	var airship_cnt := int(a.get("steam_airship", 0)) + int(a.get("arcane_airship", 0))
 	var siege_break_pct := 0
 	if airship_cnt > 0 and fort_def > 0.0 and size_of(a) > 0:
 		var break_ratio := minf(C.AIRSHIP_SIEGE_BREAK_MAX, 0.15 + 0.35 * float(airship_cnt) / float(maxi(1, size_of(a))))

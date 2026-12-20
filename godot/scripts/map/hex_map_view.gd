@@ -148,6 +148,7 @@ class HexCanvas extends Control:
 	var _tex_parchment: Texture2D = null
 	var _tex_fog: Texture2D = null
 	var _tex_ocean: Texture2D = null
+	var _base_textures: Dictionary = {}
 	var _atlas_coast_edges: Dictionary = {}
 	var _tile_surface_colors: Dictionary = {}
 	var supply_zones: Dictionary = {}
@@ -196,6 +197,10 @@ class HexCanvas extends Control:
 		_tex_parchment = _safe_load_tex("res://assets/textures/parchment_grain.png")
 		_tex_fog = _safe_load_tex("res://assets/textures/fog_cloud.png")
 		_tex_ocean = _safe_load_tex("res://assets/textures/ocean_waves.png")
+		for k in ["base-plains", "base-forest", "base-tundra", "base-fortress", "base-hills", "base-desert", "base-air", "base-sea", "faction-ring", "tier-bronze-rim", "tier-gold-rim", "shadow-ground"]:
+			var btex := _safe_load_tex("res://assets/tokens/bases/%s.png" % k)
+			if btex != null:
+				_base_textures[k] = btex
 
 	static func _safe_load_tex(path: String) -> Texture2D:
 		if ResourceLoader.exists(path):
@@ -560,7 +565,7 @@ class HexCanvas extends Control:
 				if is_visible_now:
 					var sea_mines: Array = player_legions_by_hex.get(hid, [])
 					if not sea_mines.is_empty():
-						_draw_player_unit_token(font_bold, sc, r_outer, sea_mines, true)
+						_draw_player_unit_token(font_bold, sc, r_outer, sea_mines, true, hex)
 				continue
 
 			var stationed: Array = legions_by_hex.get(hid, []) if is_visible_now else []
@@ -603,7 +608,7 @@ class HexCanvas extends Control:
 
 			# 军团棋子（我方始终高亮显示，敌方仅实时视野内绘制）
 			if not my_all.is_empty():
-				_draw_player_unit_token(font_bold, sc, r_outer, my_all, false)
+				_draw_player_unit_token(font_bold, sc, r_outer, my_all, false, hex)
 			elif not enemy_unit.is_empty():
 				var pill_w := clampf(38.0 * maxf(0.72, zoom_level), 26.0, 52.0)
 				var pill_h := clampf(16.0 * maxf(0.72, zoom_level), 12.0, 22.0)
@@ -613,6 +618,9 @@ class HexCanvas extends Control:
 				var pill_bg := IronTheme.RUST
 				if not is_raider_unit and faction_by_id.has(f_owner):
 					pill_bg = Color(str((faction_by_id[f_owner] as Dictionary).get("color", "#b84a39")))
+				var e_units: Dictionary = enemy_unit.get("units", {})
+				var e_elite := bool(enemy_unit.get("isImperial", false)) or int(e_units.get("special", 0)) > 0 or int(e_units.get("steam_airship", 0)) > 0
+				_draw_piece_base(sc, r_outer, hex, enemy_unit, pill_bg, false, e_elite, true)
 				draw_rect(pill_rect, pill_bg, true)
 				draw_rect(pill_rect, IronTheme.BG_VOID, false, 1.2)
 				var cnt_sz := clampi(int(round(9.5 * maxf(0.75, zoom_level))), 9, 14)
@@ -1049,7 +1057,65 @@ class HexCanvas extends Control:
 					draw_rect(br, roof_col, true)
 					draw_rect(br, wall_col, false, 1.0)
 
-	func _draw_player_unit_token(font_bold: Font, sc: Vector2, r_outer: float, my_legions: Array, is_sea: bool) -> void:
+	func _pick_base_key(hex: Dictionary, lead_legion: Dictionary, is_sea: bool) -> String:
+		if MilitaryEngine.is_pure_air_legion(lead_legion):
+			return "air"
+		var units: Dictionary = lead_legion.get("units", {})
+		var best_type := "light_infantry"
+		var best_cnt := -1
+		for k in GameConstants.UNIT_TYPES:
+			var c := int(units.get(k, 0))
+			if c > best_cnt:
+				best_cnt = c
+				best_type = str(k)
+		if best_type in GameConstants.AIR_UNIT_TYPES and best_cnt > 0:
+			return "air"
+		if is_sea:
+			return "sea"
+		var ntype := str(hex.get("nodeType", "none"))
+		if ntype in ["fortress", "city", "manor_seat", "ancient_ruin"]:
+			return "fortress"
+		match str(hex.get("terrain", "plains")):
+			"forest", "swamp":
+				return "forest"
+			"tundra":
+				return "tundra"
+			"hills", "mountain":
+				return "hills"
+			"desert":
+				return "desert"
+			"ocean":
+				return "sea"
+			_:
+				return "plains"
+
+	func _draw_piece_base(sc: Vector2, r_outer: float, hex: Dictionary, lead_legion: Dictionary, faction_color: Color, is_sea: bool, is_elite: bool, is_regular: bool) -> void:
+		if r_outer < 14.0 or _base_textures.is_empty():
+			return
+		var key := _pick_base_key(hex, lead_legion, is_sea)
+		var base_tex: Texture2D = _base_textures.get("base-" + key, null)
+		if base_tex == null:
+			return
+		var tex_sz := r_outer * 1.95
+		var anchor_y := sc.y + (0.0 if is_sea else 2.0 * zoom_level)
+		var dst := Rect2(sc.x - tex_sz * 0.5, anchor_y - tex_sz * 0.75, tex_sz, tex_sz)
+		var shadow_tex: Texture2D = _base_textures.get("shadow-ground", null)
+		if shadow_tex != null:
+			draw_texture_rect(shadow_tex, dst, false, Color(1.0, 1.0, 1.0, 0.92))
+		draw_texture_rect(base_tex, dst, false, Color.WHITE)
+		var ring_tex: Texture2D = _base_textures.get("faction-ring", null)
+		if ring_tex != null:
+			draw_texture_rect(ring_tex, dst, false, faction_color)
+		if is_elite:
+			var gold_tex: Texture2D = _base_textures.get("tier-gold-rim", null)
+			if gold_tex != null:
+				draw_texture_rect(gold_tex, dst, false, Color.WHITE)
+		elif is_regular:
+			var bronze_tex: Texture2D = _base_textures.get("tier-bronze-rim", null)
+			if bronze_tex != null:
+				draw_texture_rect(bronze_tex, dst, false, Color.WHITE)
+
+	func _draw_player_unit_token(font_bold: Font, sc: Vector2, r_outer: float, my_legions: Array, is_sea: bool, hex: Dictionary = {}) -> void:
 		var z := clampf(zoom_level, 0.72, 1.85)
 		var total_size := 0
 		var any_active := false
@@ -1084,6 +1150,12 @@ class HexCanvas extends Control:
 			var ring_loop := ring_pts.duplicate()
 			ring_loop.append(ring_pts[0])
 			draw_polyline(ring_loop, ring_col, 2.4, true)
+
+		var lead_units: Dictionary = lead_legion.get("units", {})
+		var p_elite := any_imp or int(lead_units.get("special", 0)) > 0 or int(lead_units.get("steam_airship", 0)) > 0
+		var p_regular := (not p_elite) and total_size > int(lead_units.get("light_infantry", 0))
+		var player_fac_col := Color(str((faction_by_id.get("player", {}) as Dictionary).get("color", "#c89b54")))
+		_draw_piece_base(sc, r_outer, hex, lead_legion, player_fac_col, is_sea, p_elite, p_regular)
 
 		var token_w := clampf(44.0 * z, 30.0, 62.0)
 		var token_h := clampf(18.0 * z, 14.0, 26.0)

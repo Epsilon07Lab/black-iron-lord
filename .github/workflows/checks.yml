@@ -1,19 +1,5 @@
 name: Checks
 on:
-  push:
-    branches: [main]
-    # 合入后无需为纯文档推送再启动 Checks。与下方快速判断保持一致。
-    paths-ignore:
-      - '*.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - 'NOTICE'
-      - '.gitignore'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/PULL_REQUEST_TEMPLATE/**'
-      - '.github/*.md'
-      - 'godot/CONTRACT.md'
-      - 'godot/assets/**/LICENSES.txt'
   pull_request:
     # protect-main 要求 verify 返回结果，不能在 PR 事件上过滤路径。
     branches: [main]
@@ -31,13 +17,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          # PR 检出合并提交和两个父提交，推送可能一次包含多次提交。
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          # 比较 PR 的合并提交与目标分支，需要检出父提交。
+          fetch-depth: 2
       - name: Check whether the game is affected
         id: scope
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # 比较全部文件，重命名按删除和新增处理，避免移入 docs/ 后漏掉原文件。
           # 无法比较时走完整检查。导出预设仅改版权行时也可快速通过。

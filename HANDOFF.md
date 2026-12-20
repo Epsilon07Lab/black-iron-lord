@@ -35,7 +35,7 @@
 & "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe" --headless --path godot --export-release "Windows Desktop" "../exports/BlackIronLord.exe"
 ```
 
-> **主分支检查**　纯文档、许可声明和仓库模板的 PR 仅运行 [`verify` 的文件判断](.github/workflows/checks.yml)，合入后跳过重复检查。仅改 Windows 导出预设的版权行也会跳过游戏测试。混有游戏代码、资源、其他导出设置或工作流改动时运行完整检查。需要强制全测时，可在 Actions 中手动运行 Checks。
+> **主分支检查**　[Checks](.github/workflows/checks.yml) 仅在面向 `main` 的 PR 上自动运行，合入后不再重复运行。纯文档、许可声明、仓库模板或仅改 Windows 导出版权行的 PR 只做文件判断。涉及游戏代码、资源、其他导出设置或工作流时运行完整检查。在 Actions 中手动运行 Checks 仍会执行全套检查。
 
 > **CI 自动发版**：推送 `vX.Y.Z` 格式标签后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会自动执行必要检查、导出 `BlackIronLord-vX.Y.Z-win64.exe` 与 `SHA256SUMS.txt` 并直接正式发布 GitHub Release，同时发送飞书发版通知。
 

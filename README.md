@@ -4,7 +4,7 @@
 
 ![Godot](https://img.shields.io/badge/Godot-4.7.2-478cbf?logo=godotengine&logoColor=white)
 ![GDScript](https://img.shields.io/badge/GDScript-478cbf)
-![MIT](https://img.shields.io/badge/license-MIT-green)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 
 > 当前版本：`0.8.1` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
 
@@ -61,6 +61,8 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 - 隐私与安全：[PRIVACY.md](./PRIVACY.md) · [SECURITY.md](./SECURITY.md)
 - 问题反馈：[提交 Issue](https://github.com/Epsilon07Lab/black-iron-lord/issues)
 
-## 开源协议
+## 许可协议
 
-基于 [MIT License](./LICENSE) 开源。
+本项目采用 [MIT + NO CLAUDE License（MITNC-1.0）](./LICENSE)。独立第三方可按条款使用、修改、分发和商用。第 2 条排除 Anthropic, PBC 及其中列明的关联方、代表和系统。再分发和衍生作品须保留该限制。
+
+项目源码可查阅。该许可不符合 [OSI 开源定义第 5 条](https://opensource.org/osd)。此前按 MIT 许可发布的版本及另有许可的内容见[历史许可与第三方声明](./NOTICE.md)。

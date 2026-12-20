@@ -155,6 +155,16 @@ static func _capacity(net: Dictionary, h: Dictionary) -> int:
 	if net.ports.has(h.id) or h.terrain == "ocean": return 200
 	return 60 if h.get("hasRoad",false) else 20
 
+static func _barrier(s: Dictionary, net: Dictionary, here: Dictionary, h: Dictionary, buyer: String, seller: String, blocked: Dictionary) -> String:
+	if h.get("occupierId") != null: return "occupied"
+	if h.ownerId == "raiders": return "raiders"
+	if (here.terrain == "ocean") != (h.terrain == "ocean") and not net.ports.has(here.id if h.terrain == "ocean" else h.id):
+		return "port"
+	if h.ownerId != null and h.ownerId not in [buyer,seller] and not str(h.ownerId).begins_with("caravan-"):
+		if h.ownerId == "player" or blocked.has(h.ownerId): return "war"
+	if s.commerce.used.has(h.id) and int(s.commerce.used[h.id]) >= _capacity(net,h): return "capacity"
+	return ""
+
 static func _path(s: Dictionary, net: Dictionary, origin: String, dest: String, buyer: String, seller: String) -> Array:
 	var key := origin + "/" + dest
 	if net.paths.has(key):
@@ -172,12 +182,7 @@ static func _path(s: Dictionary, net: Dictionary, origin: String, dest: String, 
 		if not net.neighbors.has(here.id): net.neighbors[here.id] = H.get_neighbor_ids(here.q,here.r)
 		for hid in net.neighbors[here.id]:
 			if prev.has(hid) or not tiles.has(hid): continue
-			var h: Dictionary = tiles[hid]
-			if h.get("occupierId") != null or h.ownerId == "raiders": continue
-			if (here.terrain == "ocean") != (h.terrain == "ocean") and not net.ports.has(here.id if h.terrain == "ocean" else hid): continue
-			if h.ownerId != null and h.ownerId not in [buyer,seller] and not str(h.ownerId).begins_with("caravan-"):
-				if h.ownerId == "player" or blocked.has(h.ownerId): continue
-			if s.commerce.used.has(hid) and int(s.commerce.used[hid]) >= _capacity(net,h): continue
+			if not _barrier(s,net,here,tiles[hid],buyer,seller,blocked).is_empty(): continue
 			prev[hid] = here.id
 			todo.append(hid)
 	var path := []
@@ -189,6 +194,68 @@ static func _path(s: Dictionary, net: Dictionary, origin: String, dest: String, 
 	net.paths[key] = path
 	return path
 
+static func _report_block(s: Dictionary, net: Dictionary, issue: Dictionary) -> Dictionary:
+	var h: Dictionary = net.tiles[issue.id]
+	var vision := H.compute_player_vision(s)
+	if H.get_hex_visibility(h,vision) != "visible" or (issue.has("sea") and H.get_hex_visibility(net.tiles[issue.sea],vision) == "unexplored"):
+		return {"error":"商路中断，沿途视野不足。请派斥候查明路况。"}
+	var reason := ""
+	match issue.kind:
+		"occupied": reason = "地块被占领，解除占领后才能恢复通行。"
+		"raiders": reason = "劫掠者封锁道路，须先清剿。"
+		"war": reason = "途经交战方领土，商队无法借道。"
+		"port":
+			reason = "沿岸缺少可用港口。"
+			reason += "请在当地建成贸易港。" if h.ownerId == "player" else "请接通设有港口的海岸。"
+		"capacity":
+			var cap := _capacity(net,h)
+			reason = "本月运力已用尽（%d/%d），下月恢复。" % [int(s.commerce.used[h.id]),cap]
+			if cap == 20 and h.ownerId == "player": reason += "修筑官道可提高运力。"
+	return {"error":"%s（%s）· %s" % [h.name,h.id,reason],"blockedHexId":h.id}
+
+# 只有玩家的所有正常商路均失败时才诊断。按阻断数分层，从所有可选起点扩散，
+# 标出一条所需修复最少的通路上首个断点。诊断结果绝不写入可交易路径缓存。
+static func _diagnose(s: Dictionary, net: Dictionary, sites: Array, seller: String) -> Dictionary:
+	var dest: String = s.commerce.posts[seller].hexId
+	var blocked := W.enemies_of(s,"player")
+	blocked.merge(W.enemies_of(s,seller))
+	var wave := {}
+	var pending := {}
+	var seen := {}
+	for site in sites:
+		var h: Dictionary = net.tiles[site.id]
+		var kind := _barrier(s,net,h,h,"player",seller,blocked)
+		if kind.is_empty(): wave[h.id] = {}
+		else: pending[h.id] = {"id":h.id,"kind":kind}
+	while not wave.is_empty() or not pending.is_empty():
+		if wave.is_empty():
+			wave = pending
+			pending = {}
+		var todo := wave.keys()
+		var i := 0
+		while i < todo.size():
+			var here: Dictionary = net.tiles[todo[i]]
+			i += 1
+			seen[here.id] = true
+			var first: Dictionary = wave[here.id]
+			if here.id == dest and not first.is_empty(): return _report_block(s,net,first)
+			for hid in H.get_neighbor_ids(here.q,here.r):
+				if seen.has(hid) or wave.has(hid) or not net.tiles.has(hid): continue
+				var h: Dictionary = net.tiles[hid]
+				var kind := _barrier(s,net,here,h,"player",seller,blocked)
+				if kind.is_empty():
+					pending.erase(hid)
+					wave[hid] = first
+					todo.append(hid)
+				elif not pending.has(hid):
+					var issue := {"id":hid,"kind":kind}
+					if kind == "port":
+						issue.id = here.id if h.terrain == "ocean" else hid
+						issue["sea"] = hid if h.terrain == "ocean" else here.id
+					pending[hid] = issue if first.is_empty() else first
+		wave = {}
+	return {"error":"商路不通，请检查贸易中心与目标市场之间的陆路和海港。"}
+
 static func route(s: Dictionary, net: Dictionary, id: String, source := "player") -> Dictionary:
 	var c: Dictionary = s.commerce
 	if not c.posts.has(id) or (source == "player" and not known(s,id)): return {"error":"尚未发现该市场"}
@@ -199,7 +266,12 @@ static func route(s: Dictionary, net: Dictionary, id: String, source := "player"
 	if source != "player":
 		sites = [{"id":c.posts[source].hexId,"name":source}]
 	elif sites.is_empty():
-		if not p.neutral: return {"error":"须建成贸易中心才能开通国家商路"}
+		if not p.neutral:
+			for d in s.districts:
+				var h: Dictionary = net.tiles[d.hexId]
+				if h.get("occupierId") != null and d.buildings.any(func(b): return b.type == "trade_center" and b.activeLevel > 0):
+					return _report_block(s,net,{"id":d.hexId,"kind":"occupied"})
+			return {"error":"须建成贸易中心才能开通国家商路"}
 		basic = true
 		if not s.districts.is_empty(): sites = [{"id":s.districts[0].hexId,"name":"行商接驳"}]
 	for site in sites:
@@ -220,6 +292,7 @@ static func route(s: Dictionary, net: Dictionary, id: String, source := "player"
 		if left > 0:
 			var extra := int(T.ENCLAVE_FREIGHT.get(net.regions.get(site.id, ""), 0))
 			return {"path":path,"left":left,"from":site.name,"enclaveFee":extra,"sea":sea,"transit":transit.keys(),"basic":basic,"distance":distance}
+	if source == "player": return _diagnose(s,net,sites,id)
 	return {"error":"没有可用商路，检查占领、港口与本月运力"}
 
 static func _cash(s: Dictionary, id: String) -> int:

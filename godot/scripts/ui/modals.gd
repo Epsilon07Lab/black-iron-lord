@@ -20,7 +20,7 @@ signal user_settings_saved(settings: Dictionary)
 signal sfx_test_requested()
 signal settings_closed()
 signal end_month_confirmed(skip_info: bool)
-signal end_month_jump_requested(tab_id: String)
+signal end_month_jump_requested(reminder: Dictionary)
 signal mods_changed()
 signal ai_key_cleared()
 signal character_action_requested(action: Dictionary)
@@ -1564,11 +1564,14 @@ func _build_end_month_modal() -> void:
 		if not tab_id.is_empty():
 			var btn_go := Button.new()
 			btn_go.text = str(tab_labels.get(tab_id, "前往处理"))
+			match item.get("id"):
+				"unused_mobility": btn_go.text = "定位军团"
+				"idle_build_slot": btn_go.text = "打开建筑蓝图"
 			btn_go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			IronTheme.style_button(btn_go, "steel" if sev == "info" else "default", true)
 			btn_go.pressed.connect(func() -> void:
 				hide_end_month_confirm()
-				end_month_jump_requested.emit(tab_id)
+				end_month_jump_requested.emit(item)
 			)
 			ch.add_child(btn_go)
 

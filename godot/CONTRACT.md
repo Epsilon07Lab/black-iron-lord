@@ -146,7 +146,7 @@
 - `district_work(state, district)` 返回工程说明，空串可开工。每区同月限一次，新建、升级与 `EXPAND_BUILDING_SLOTS`（`districtId`）共用施工名额。区块持久化 `maxBuildings`（6–8）、可选 `startedTurn` 与 `expansionMonths`。旧档并行工程保留，全部结束前不能新开工。
 - `expansion_lock(state, district)` 返回扩建限制，空串表示可用。`expansion_quota(state)` 返回全国 `used`、`pending` 与 `limit`。开工预占额度，暂时被占领时工程暂停，永久失地时归还额度，不退款。
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`, 可选 `worldSize`
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，支持 `PlayerAction`（含 `RECRUIT_COLONISTS`、`MOVE_COLONISTS`、`FOUND_COLONY`、`DISBAND_COLONISTS`、 `EXPAND_BUILDING_SLOTS`、`SET_PRODUCTION`、`REGIONAL_TRADE`、`REGIONAL_ORDER`、`MARKET_HUB`、`MARKET_UNION`、 `SET_AUTO_TRADE`、`BUILD_ROAD`、`FABRICATE_CLAIM`、`PRESS_CLAIM`、`PEACE_DEAL`、`PACIFY_UNREST`、`BUILD_OUTPOST`、`CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`、`EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`、`SET_STOCK_ORDER`、`MARGIN_LOAN`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，支持 `PlayerAction`（含 `RECRUIT_COLONISTS`、`MOVE_COLONISTS`、`FOUND_COLONY`、`DISBAND_COLONISTS`、 `EXPAND_BUILDING_SLOTS`、`SET_PRODUCTION`、`REGIONAL_TRADE`、`REGIONAL_ORDER`、`MARKET_HUB`、`MARKET_UNION`、 `SET_AUTO_TRADE`、`BUILD_ROAD`、`FABRICATE_CLAIM`、`PRESS_CLAIM`、`PEACE_DEAL`、`PACIFY_UNREST`、`BUILD_OUTPOST`、`CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`PLAN_MARCH`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`、`EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`、`SET_STOCK_ORDER`、`MARGIN_LOAN`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version` 为 `2`、`3` 或 `4` 且关键字段齐全，读入后统一为 `4`；旧档军团缺失 `organization` / `forcedMarch` / `isEmbarked` / `marchTargetHexId` 时自动补默认值 `100` / `false` / `false` / `null`），非法返回 `null`
@@ -158,6 +158,14 @@
   - 控制力：`static func control_of(h: Dictionary) -> int`、`static func control_output_mult(h: Dictionary) -> float`、`static func control_targets(s: Dictionary, index: Dictionary = {}) -> Dictionary`（地块 id → `target`, `base`, `garrison`, `governor`, `overCapacity`）、`static func step_control_month(s: Dictionary) -> void`、`static func count_low_control(s: Dictionary) -> int`
   - NPC 扩张：`static func score_expansion_hex(f: Dictionary, h: Dictionary, own_neighbors: int) -> float`、`static func npc_expansion_candidates(s: Dictionary, f: Dictionary, index: Dictionary) -> Array`、`static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary) -> String`
 - 规则要点：军团进入无主地块或游匪营寨只肃清守军、不改变归属；`BUILD_OUTPOST`（`hexId`）须相邻己方领土、已肃清守军且无他方军队，下月落成并获初始控制力 `25`；攻占他国地块初始控制力 `10`，整合臣属 `40`；`EXPAND_DISTRICT` 须控制力 ≥ `50`；`ASSIGN_GOVERNOR` 自地方领主起开放，人数受 `GOVERNOR_CAPS` 限制
+
+#### 行军与定位
+
+- `TurnEngine.preview_march(s, kind, id, target)` 返回 `path`（不含起点）、`months`（含当月）、`people`（殖民队预计余员）和 `uncertain`（途经视野外），失败返回 `error`。预览不改变状态。
+- `PLAN_MARCH` 使用 `unitKind`（`legion`、`scout` 或 `colonists`）、`unitId`（殖民队固定 `colonists`）和 `targetHexId`。`CANCEL_MARCH` 使用前两个参数。军团仍可使用旧的 `legionIds` 批量指令。
+- v4 队伍可选字段 `march` 保存未走完的相邻格 ID 数组。旧军团只有 `marchTargetHexId` 时在下月重新规划。下令当月即开始，之后每月恢复机动后沿原路线逐格前进。遇敌、受阻、被调离时清除计划，抵达后不自动战斗或建点。月初通知记录在上月 `ledger.marchNotices` 与 `actionsTaken`。
+- `GameModals.end_month_jump_requested(reminder)` 传递整条提醒。左栏与弹窗共用定位逻辑，待命军团按 `ActionPreview.is_ready_legion` 筛选，空闲区块使用 `districtIds` 顺序。
+- 玩家商路失败且断点可见时，`Commerce.route` 可返回 `blockedHexId` 和 `error`。交易所发出 `trade_block_requested(hex_id, reason)`，主场景切换地图并调用 `focus_trade_block`。
 
 #### 殖民队与飞地
 

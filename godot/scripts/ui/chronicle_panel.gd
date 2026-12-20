@@ -151,6 +151,9 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 		cv.add_child(IronTheme.make_label(str(entry.get("body", "")), 12, IronTheme.INK_BODY, false, true))
 
 		var e_ledger: Dictionary = entry.get("ledger", {})
+		for report: String in e_ledger.get("marchNotices", []):
+			var tint := IronTheme.RUST_BRIGHT if report.begins_with("行军中止") else IronTheme.MOSS_BRIGHT
+			cv.add_child(IronTheme.make_label(report, 12, tint, false, true))
 		var e_net: Dictionary = e_ledger.get("net", {})
 		var foot := HBoxContainer.new()
 		var flbl := IronTheme.make_label("金 %s · 粮 %s · 人口 %s" % [

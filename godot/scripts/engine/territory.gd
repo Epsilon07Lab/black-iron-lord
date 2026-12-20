@@ -144,6 +144,10 @@ static func check_recruit(s: Dictionary, h: Dictionary, regions: Dictionary) -> 
 	return ""
 
 
+static func colony_loss(target: Dictionary) -> int:
+	return 3 if target.terrain == "ocean" else 2
+
+
 static func colony_move(s: Dictionary, target: Dictionary, index: Dictionary) -> Dictionary:
 	var team: Dictionary = s.get("colonists", {})
 	if team.is_empty(): return {"error":"没有在途殖民队"}
@@ -155,7 +159,7 @@ static func colony_move(s: Dictionary, target: Dictionary, index: Dictionary) ->
 		return {"error":"此地有守军或敌军，须先派军团肃清"}
 	if target.get("outpost") is Dictionary and target.outpost.ownerId != "player":
 		return {"error":"此地已有他方据点在筹建"}
-	var loss := 3 if target.terrain == "ocean" else 2
+	var loss := colony_loss(target)
 	var left := int(team.people) - loss
 	if left <= 0: return {"error":"人数不足以继续行军，请解散队伍"}
 	return {"loss":loss, "people":left, "months":colony_months(left), "landed":here.terrain == "ocean" and target.terrain != "ocean"}

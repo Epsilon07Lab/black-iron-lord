@@ -7,6 +7,7 @@ extends VBoxContainer
 
 signal action_requested(action: Dictionary)
 signal jump_to_territory()
+signal trade_block_requested(hex_id: String, reason: String)
 
 const TRADABLE_RESOURCES: Array[String] = [
 	"food", "wood", "stone", "ironOre", "metal", "gems", "manaCrystal", "magicMaterials", "herbs", "tools", "weapons",
@@ -1049,6 +1050,11 @@ func _regional_view() -> void:
 		var lane := Trade.route(_state,net,_partner)
 		if lane.has("error"):
 			_trade_note(body,lane.error,IronTheme.AMBER)
+			if lane.has("blockedHexId"):
+				var locate := _market_button("在地图上定位断点",trade_block_requested.emit.bind(lane.blockedHexId,lane.error),"bronze")
+				locate.name = "LocateTradeBlock"
+				locate.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+				body.add_child(locate)
 		else:
 			if lane.enclaveFee > 0:
 				_trade_note(body,"飞地接驳费每件 %d 金，已计入运税。打通至庄园的陆路可免除。" % lane.enclaveFee,IronTheme.AMBER)

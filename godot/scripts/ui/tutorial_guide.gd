@@ -55,9 +55,9 @@ const STEPS: Array[Dictionary] = [
 		"id": "map_march",
 		"badge": "地图开疆",
 		"title": "兵棋位置、行军肃清与哨站开疆",
-		"body": "开局聚焦庄园。滚轮向下看全世界，指向目标向上滚动放大，默认按 Home 回到本国。左键选中我方兵棋，悬停查看路线，右键目标格行军或进攻。左键点击空地取消选中。",
+		"body": "开局聚焦庄园。滚轮向下看全世界，指向目标向上滚动放大，默认按 Home 回到本国。左键选我方兵棋，右键相邻格行军或进攻。选中军团、斥候或殖民队，点「规划路线」再选终点，可预览耗时和损失。确认后逐月自动前进，遇敌或受阻会停下提醒。",
 		"objective": "左键选中我方庄园卫队兵棋，再右键相邻地块完成首次行军或肃清。",
-		"tip": "军团进入无主之地只会肃清守军；在地块详情中花费金币与影响力「建立哨站」，下月方纳入版图。新领地控制力较低，驻军或委派地方长官可加快巩固。Shift+左键可编组最多 3 支联军夹击；按 Tab 选中下一支待命部队；右栏「军团编队」可改名、分组并开启自动补员。",
+		"tip": "按 Esc 退出预览。选中行军中的队伍可改道或停止。按 Tab 轮选待命军团，Shift+左键编组夹击。肃清守军后可在地块详情建立哨站，下月纳入版图。",
 		"required_tab": "map",
 		"target_key": "map_workspace",
 		"optional": false,
@@ -110,7 +110,7 @@ const STEPS: Array[Dictionary] = [
 		"id": "exchange_market",
 		"badge": "黑铁交易所",
 		"title": "物资商栈、自动贸易与股市",
-		"body": "在「证券与商栈」按行情买卖物资，也可设置月末自动买卖。找到中立行商后，切换到「地区市场与商路」购买煤炭等战略资源。建成贸易中心后可与其他国家交易。",
+		"body": "在「证券与商栈」按行情买卖物资，也可设置月末自动买卖。找到中立行商后，切换到「地区市场与商路」购买煤炭等战略资源。建成贸易中心后可与其他国家交易。商路受阻时查看原因，已探明的断点可在地图上定位。",
 		"objective": "前往「黑铁交易所」页签，看看物资行情与每月自动贸易委托。",
 		"tip": "地区交易要看含运税的单价和剩余运力。从飞地发货或采购会产生接驳费。",
 		"required_tab": "exchange",
@@ -143,7 +143,7 @@ const STEPS: Array[Dictionary] = [
 		"id": "end_month",
 		"badge": "月度结算",
 		"title": "推进下月与月度事件",
-		"body": "当本月部署就绪，点击右上角「推进下月 ▶」即可结算资源收支、建筑工期、人口增长、军团机动恢复与列强动态，并生成一卷编年史与自动存档。从第 2 月起可能触发月度随机事件，需及时决断。",
+		"body": "当本月部署就绪，点击右上角「推进下月 ▶」即可结算资源收支、建筑工期、人口增长、军团机动恢复与列强动态，并生成一卷编年史与自动存档。点击月末提醒或左栏「本月建议」可依次定位待命军团、打开空闲区块的建筑蓝图。",
 		"objective": "点击右上角「推进下月 ▶」，完成第一轮月度结算。",
 		"tip": "严冬（12~2 月）军团机动 -1 且补给消耗 +35%，出征前注意季节。",
 		"required_tab": "",
@@ -552,7 +552,7 @@ func _is_step_done(step: Dictionary) -> bool:
 		return true
 	match sid:
 		"map_march":
-			if bool(_completed_actions.get("MOVE_OR_ATTACK_LEGION", false)) or bool(_completed_actions.get("MARCH_LEGIONS", false)) or bool(_completed_actions.get("JOINT_ATTACK", false)):
+			if bool(_completed_actions.get("MOVE_OR_ATTACK_LEGION", false)) or bool(_completed_actions.get("MARCH_LEGIONS", false)) or bool(_completed_actions.get("PLAN_MARCH", false)) or bool(_completed_actions.get("JOINT_ATTACK", false)):
 				return true
 			var owned := 0
 			for h_var in _state.get("hexes", []):

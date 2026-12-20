@@ -159,11 +159,57 @@ func run() -> void:
 			break
 	if not check(not target.is_empty(), "Expected a reachable empty site next to the manor"): return
 	var dest: Vector2 = canvas.global_position + canvas.call("world_to_screen", world(target))
+	# A route preview must leave real population and movement untouched until confirmed.
+	var plan := find(view, "PlanMarch") as Button
+	if not check(open(plan), "Missing planning button on selected team"): return
+	click(plan.get_global_rect().get_center())
+	await frames()
+	click(dest)
+	await frames()
+	var accept := find(view, "ConfirmMarch") as Button
+	if not check(open(accept) and canvas.get("draft_route") == [manor.id, target.id] and game.get("_game_state").colonists.people == 30, "Preview must not spend colonists"): return
+	key(KEY_ESCAPE)
+	await frames()
+	if not check(not open(accept) and canvas.get("draft_route").is_empty(), "Esc did not dismiss the preview"): return
 	click(dest, MOUSE_BUTTON_RIGHT)
 	await frames()
 	var found := find(game, "FoundColony") as Button
 	if not check(open(found) and game.get("_game_state").colonists.people == 28 and view.get("_selected_hex_id") == target.id, "Move did not switch to the correct settlement controls"): return
 	if not shot("黑铁领主_殖民队.png"): return
+	# Plan from an exhausted unit, then stop before the next month to build here.
+	focus = canvas.call("focus_rect")
+	for n in 8: wheel(canvas.global_position + focus.get_center(), MOUSE_BUTTON_WHEEL_DOWN)
+	await frames()
+	var remote: Dictionary = {}
+	for tile: Dictionary in tiles:
+		if HexMapEngine.hex_distance(tile, target) != 4 or tile.terrain == "ocean" or tile.ownerId != null: continue
+		var point: Vector2 = canvas.call("world_to_screen", world(tile))
+		if not focus.grow(-100).has_point(point) or point.y < focus.get_center().y: continue
+		var preview := TurnEngine.preview_march(game.get("_game_state"), "colonists", "colonists", tile.id)
+		if preview.has("path"):
+			remote = tile
+			break
+	if not check(not remote.is_empty(), "Missing distant site for preview"): return
+	click(canvas.global_position + (canvas.call("world_to_screen", world(remote)) as Vector2), MOUSE_BUTTON_RIGHT)
+	await frames()
+	if not check(open(accept) and canvas.get("draft_route").back() == remote.id and "余" in view.get("_order_detail").text, "Long range order lacks destination or losses"): return
+	if not shot("黑铁领主_行军路线.png"): return
+	click(accept.get_global_rect().get_center())
+	await frames()
+	var stop := find(view, "CloseOrder") as Button
+	if not check(open(stop) and stop.text == "停止行军" and game.get("_game_state").colonists.march.back() == remote.id, "Route was not queued"): return
+	click(plan.get_global_rect().get_center())
+	await frames()
+	click(canvas.global_position + (canvas.call("world_to_screen", world(manor)) as Vector2))
+	await frames()
+	if not check(open(accept) and game.get("_game_state").colonists.march.back() == remote.id, "Changing a draft must preserve the current order"): return
+	click(accept.get_global_rect().get_center())
+	await frames()
+	if not check(game.get("_game_state").colonists.march == [manor.id], "New route failed to replace the old one"): return
+	click(stop.get_global_rect().get_center())
+	await frames()
+	if not check(not game.get("_game_state").colonists.has("march") and game.get("_game_state").colonists.people == 28, "Cancel failed"): return
+	found = find(game, "FoundColony") as Button
 	click(found.get_global_rect().get_center())
 	await frames()
 	var site: Dictionary = canvas.get("hex_by_id")[target.id]
@@ -182,10 +228,78 @@ func run() -> void:
 		if month < 2 and not check(site.ownerId == null and site.outpost.monthsLeft == 2 - month, "Colony countdown was incorrect"): return
 	if not check(site.ownerId == "player" and site.get("colony") == "land" and not open(locate), "Settlement did not finish on month three"): return
 	print("Colonist recruitment, selection, movement, attrition and outpost controls passed.")
+	if not await verify_orders(game, view, canvas, state.duplicate(true)): return
 	print("Regional %.2f hexes across; short height %.2f hexes; world fit/cap; two unit references and three dismissals passed." % [wide, short])
 	game.queue_free()
-	await create_timer(0.15).timeout
+	await create_timer(0.5).timeout
 	quit(0)
+
+func verify_orders(game: Node, view: Control, canvas: Control, state: Dictionary) -> bool:
+	# Verify the real map commands on a short, initially clear road.
+	root.size = Vector2i(1360, 860)
+	var home: Dictionary = GameConstants.lookup(state.hexes, state.districts[0].hexId)
+	var scout_hex: Dictionary = GameConstants.lookup(state.hexes, state.districts[1].hexId)
+	var goal: Dictionary = {}
+	for id in HexMapEngine.get_neighbor_ids(scout_hex.q, scout_hex.r):
+		var h := GameConstants.lookup(state.hexes, id)
+		if h.get("ownerId") == null and h.get("terrain") == "plains":
+			goal = h
+			break
+	if not check(not goal.is_empty(), "Expected a frontier tile for the interruption fixture"): return false
+	goal.garrisonPower = 0
+	state.scouts.append({"id":"test-scout", "name":"斥候", "hexId":scout_hex.id, "movesLeft":0,
+		"mobility":6, "restMonthsLeft":0, "visionRadius":3, "upkeepGold":1})
+	var army := GameConstants.lookup(state.legions, "private")
+	army.movesLeft = 0
+	army.domesticMovesLeft = 0
+	army.roadMovesLeft = 0
+	game.set("_game_state", state)
+	game.call("_refresh_desk", true)
+	await frames()
+	if not OS.get_environment("BLACK_IRON_REGIONAL_ART").is_empty():
+		await create_timer(4.0).timeout
+	for origin: Dictionary in [home, scout_hex]:
+		view.call("focus_hex", origin.id)
+		await frames()
+		click(canvas.global_position + canvas.call("world_to_screen", world(origin)))
+		await frames()
+		var plan := find(view, "PlanMarch") as Button
+		if not check(open(plan), "Missing plan action for " + origin.name): return false
+		click(plan.get_global_rect().get_center())
+		await frames()
+		click(canvas.global_position + canvas.call("world_to_screen", world(goal)))
+		await frames()
+		var confirm := find(view, "ConfirmMarch") as Button
+		if not check(open(confirm), "Unable to plan for " + origin.name): return false
+		click(confirm.get_global_rect().get_center())
+		await frames()
+	state = game.get("_game_state")
+	if not check(state.scouts[0].has("march") and GameConstants.lookup(state.legions, "private").has("march"), "Missing queued orders"): return false
+	GameConstants.lookup(state.hexes, goal.id).garrisonPower = 100
+	game.call("_dispatch_player_action", {"type":"END_MONTH"})
+	await frames()
+	state = game.get("_game_state")
+	var messages: Array = state.chronicles[0].ledger.get("marchNotices", [])
+	var warned: bool = game.get("_toast_stack").get_children().any(func(c): return "行军中止" in c.get_meta("msg", ""))
+	if not check(warned and messages.size() == 2 and state.scouts[0].hexId == scout_hex.id and not state.scouts[0].has("march") and not GameConstants.lookup(state.legions, "private").has("march"), "Blocked routes must stop and notify the player"): return false
+	var history: Array = game.get("_chronicle_panel").find_children("*", "Label", true, false)
+	if not check(history.any(func(label): return "行军中止" in label.text), "Missing march interruption in chronicle"): return false
+	if not shot("黑铁领主_行军中止.png"): return false
+	state.pendingEvent = null
+	GameConstants.lookup(state.hexes, state.commerce.posts["caravan-0"].hexId).explored = true
+	state.commerce.used[home.id] = 20
+	view.emit_signal("open_market", "caravan-0")
+	await frames()
+	var locate := find(game, "LocateTradeBlock") as Button
+	if not check(open(locate), "Market lacks the trade blockage link"): return false
+	click(locate.get_global_rect().get_center())
+	await frames()
+	if not check(open(view) and canvas.get("trade_block") == home.id and view.get("_selected_hex_id") == home.id and "运力" in view.get("_order_detail").text, "Trade diagnosis did not locate the blocked hex"): return false
+	if OS.get_environment("BLACK_IRON_REGIONAL_ART") != "": await create_timer(5.0).timeout
+	if not shot("黑铁领主_商路断点.png"): return false
+	key(KEY_ESCAPE)
+	print("Army and scout map orders, blocked marches, toast and market-to-map navigation passed.")
+	return check(canvas.get("trade_block") == "", "Trade marker did not dismiss")
 
 func world(h: Dictionary) -> Vector2:
 	return Vector2(32.0 * sqrt(3.0) * (float(h.q) + float(h.r) * 0.5), float(h.r) * 48.0)

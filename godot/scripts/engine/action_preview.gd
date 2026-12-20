@@ -661,6 +661,11 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 		"risks": risks,
 	}
 
+static func is_ready_legion(legion: Dictionary) -> bool:
+	return legion.get("ownerId") == "player" and int(legion.get("size", 0)) > 0 \
+		and legion.get("march", []).is_empty() and not legion.get("marchTargetHexId") \
+		and H.legion_total_moves_left(legion) > 0
+
 static func collect_end_month_reminders(state: Dictionary) -> Array:
 	var out: Array = []
 	var ledger: Dictionary = state.get("previewLedger", {})
@@ -761,29 +766,32 @@ static func collect_end_month_reminders(state: Dictionary) -> Array:
 	var ready_legions: Array[String] = []
 	for l_var in state.get("legions", []):
 		var l: Dictionary = l_var
-		if str(l.get("ownerId", "")) == "player" and int(l.get("size", 0)) > 0 and int(l.get("movesLeft", 0)) > 0:
-			ready_legions.append("%s(%d)" % [str(l.get("name", "")), int(l.get("movesLeft", 0))])
+		if is_ready_legion(l):
+			ready_legions.append("%s(%d)" % [str(l.get("name", "")), H.legion_total_moves_left(l)])
 	if not ready_legions.is_empty():
 		out.append({
 			"id": "unused_mobility",
 			"severity": "info",
-			"title": "仍有 %d 支军团留有机动力" % ready_legions.size(),
-			"detail": "待命军团：%s，推进下月后将自动重置机动力。" % "、".join(ready_legions),
+			"title": "%d 支军团待命" % ready_legions.size(),
+			"detail": "剩余机动含境内和官道加成。%s。点击可依次定位。" % "、".join(ready_legions),
 			"tab": "map",
 		})
 
 	var free_districts: Array[String] = []
+	var free_ids: Array[String] = []
 	for d_var in state.get("districts", []):
 		var d: Dictionary = d_var
 		var b_arr: Array = d.get("buildings", [])
 		if b_arr.size() < int(d.get("maxBuildings", 6)) and T.district_work(state, d).is_empty():
 			free_districts.append(d.name)
+			free_ids.append(d.id)
 	if not free_districts.is_empty() and int(resources.get("gold", 0)) >= 20 and int(resources.get("wood", 0)) >= 10:
 		out.append({
 			"id": "idle_build_slot",
+			"districtIds": free_ids,
 			"severity": "info",
 			"title": "%d 个区块有空槽可开工" % free_districts.size(),
-			"detail": "可前往「领地与建设」安排工程。空闲区块有%s。" % "、".join(free_districts),
+			"detail": "空闲区块有%s。点击可依次打开各区建筑蓝图。" % "、".join(free_districts),
 			"tab": "territory",
 		})
 

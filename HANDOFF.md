@@ -24,7 +24,7 @@
 
 | 模式 | 启动方式 | 适用场景 | 存档位置 | AI 接口调用方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **独立单文件 `.exe`** | 双击 `exports/BlackIronLord.exe`（或双击 `启动黑铁领主.bat` 自动优先启动） | 玩家直接分发、零依赖游玩 | `user://saves/<slotId>.json` | Godot 原生 `HTTPRequest`（无 CORS 限制，35 秒超时） |
+| **独立单文件 `.exe`** | 双击 `exports/BlackIronLord.exe` 或运行 `启动黑铁领主.bat --export` | 玩家直接分发、零依赖游玩 | `user://saves/<slotId>.json` | Godot 原生 `HTTPRequest`（无 CORS 限制，35 秒超时） |
 | **源码直跑 / 编辑器调试** | 双击 `启动黑铁领主.bat`，或在 Godot 4.7.2 编辑器打开 `godot/project.godot` 按 `F5` | 日常开发、修改场景与 GDScript | `user://saves/<slotId>.json` | Godot 原生 `HTTPRequest`（无 CORS 限制，35 秒超时） |
 
 ### 导出独立 Windows 单文件 `.exe`
@@ -95,7 +95,7 @@ black-iron-lord/
 │       └── run_engine_tests.gd        # Godot headless 确定性引擎回归测试（含 120 个月模拟）
 ├── tools/
 │   └── check-release-notes.mjs        # CHANGELOG 与 godot/project.godot 版本号一致性校验
-├── 启动黑铁领主.bat                   # Windows 一键启动脚本（优先拉起 exports\BlackIronLord.exe）
+├── 启动黑铁领主.bat                   # Windows 一键启动脚本，默认优先运行源码
 └── docs/ROADMAP.md                    # 版本规划与玩家向限制
 ```
 
@@ -156,21 +156,24 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 未发布技术记录：地图、开局、军团与显示
+## 7. 本版技术记录（0.7.3）
 
 - **地图与存档**：新世界按轴坐标的六边形半径生成，`worldRadius` 写入新档；读取旧档不重建地块。新版本种子在本版本内保持确定，预览与实际开局共用生成器。
 - **显示与操控**：地区图三圈近景，世界图完整取景；缩放、复位和下一待命军团可改键。原生 2K/4K 分辨率与 UI 密度独立。开局页重新排版字体和控件，不叠加整页缩放。
 - **补员、难度与月结**：编队改名只改变名称；自动补员按现有征募约束扣费并记入月报，旧档默认关闭。难度调节独立 AI 的常规月收入，不直接改战力。自动贸易结构化执行结果同时保留原版经济规则。
-- **验收**：运行确定性引擎回归与 `godot/tests/verify_world_hex_outline.gd`；Windows 可在隔离用户目录实测原生 2K、窄窗、兵种图鉴和自定义键。基准的可比边界见 [性能回归](docs/PERFORMANCE.md)。
+- **地图图层与兵棋**　`HexMapView` 支持七种图层，`HexCanvas` 按军团与地块选择底座并叠加势力环和饰圈，远景半径低于 14 像素时跳过底座绘制。
+- **领土宣称**　地图右键复用 `FABRICATE_CLAIM`，国家详情支持定位已探明的目标。发难前由 `WarEngine.check_press_claim` 复核归属，全部失效时可重新付费制造宣称。
+- **Windows 启动**　源码缺少脚本类缓存或导入目录时，启动脚本先同步导入资源。`--verify-startup` 使用隔离的用户目录。
+- **验收**　运行引擎回归、`verify_world_hex_outline.gd` 和 `verify_foreign_hex_diplomacy.gd`。Windows 下用隔离目录验证地图近景、外交操作、兵种图鉴与自定义键。基准的可比边界见 [性能回归](docs/PERFORMANCE.md)。
 
-## 7. 本版技术记录（0.7.2）
+## 8. 历史技术记录
+
+### 0.7.2
 
 - **公司经营重做**：`EconomyEngine.company_finance` 按本行业建筑实际运转等级核算：`calculate_district_bonuses` 新增按类型统计的 `typeLevels` / `typeBuildingGold` / `typeIndustryGold` / `typeUpkeep`，已注资（`fundedLevels`）部分的金币产出与维护费从国库划入公司，另计商业化收益（`(10 + 7×级) × 行情 × 爬坡`）与管理费（`10 + 3×级`），消除重复计算；创办出资 `150 + 60×级`，爵位上限 `COMPANY_CAPS_BY_STAGE`（1/1/2/2/3），估值 `capital + 税后月利 × min(36, 3×经营月)`，满 6 个月且盈利方可上市。
 - **税、分红、季报、破产与外资**：企业税 `20% × taxMult` 全额入库；`payoutPct`（0/50/100）决定派发与留存；季末对比 `reportedProfit` 发布季报；`capital` 耗尽即破产（声望 −8、上市治安 −5、`exchange.creditBanUntil` 禁办 12 月）；`foreignHolders` 由好感 ≥10 的势力认购、交战撤资。新增指令 `EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`。
 - **股市深化**：新增顶层 `exchange`（情绪、崩盘冷却、融资负债、条件委托、近两月手动成交）；`step_stocks_month` 改为返回月报提示，情绪随 30 月周期与时局冲击变动并带动各股，过热或恐慌触发崩盘；内幕交易核查、条件委托（`SET_STOCK_ORDER`）与融资强平（`MARGIN_LOAN`，利息计入 `goldBreakdown.expenses.interest`）。股市随机性统一用 `market_noise`（种子 + 回合派生）而不推进 `rngState`。
 - **测试**：回归测试达 `1277 checks, 0 failures, 47 action types`；120 月回放基线重定，经核对关闭情绪并剔除 `exchange` 与 `interest` 后与旧基线一致。
-
-## 8. 历史技术记录（0.7.1 / 0.7.0 / 0.6.3 / 0.6.1 / 0.6.0 / 0.5.1 / 0.5.0 / 0.4.1 / 0.4.0）
 
 ### 0.7.1
 

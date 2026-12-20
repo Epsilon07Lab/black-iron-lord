@@ -6,7 +6,7 @@
 ![GDScript](https://img.shields.io/badge/GDScript-478cbf)
 ![MIT](https://img.shields.io/badge/license-MIT-green)
 
-> 当前版本：`0.7.2` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
+> 当前版本：`0.7.3` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
 
 ## 核心特性
 
@@ -25,7 +25,7 @@
 ### 源码运行与开发
 
 1. 下载 [`Godot 4.7.2-stable` 标准版（GDScript，无需 .NET SDK）](https://github.com/godotengine/godot/releases/tag/4.7.2-stable)，解压至 `%LOCALAPPDATA%\Programs\Godot\4.7.2-stable\`（或配置环境变量 `GODOT_BIN`）。
-2. 双击 `启动黑铁领主.bat` 启动（若已导出 `exports\BlackIronLord.exe` 将自动优先运行），或在 Godot 编辑器打开 `godot/project.godot` 按 `F5`。
+2. 双击 `启动黑铁领主.bat` 运行源码，首次启动会自动导入资源。也可在 Godot 编辑器打开 `godot/project.godot` 按 `F5`。要运行已导出的程序，请双击 `exports\BlackIronLord.exe`。
 
 ```powershell
 $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win64_console.exe"

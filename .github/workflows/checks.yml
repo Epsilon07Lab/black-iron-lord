@@ -2,7 +2,20 @@ name: Checks
 on:
   push:
     branches: [main]
+    # 合入后无需为纯文档推送再启动 Checks。与下方快速判断保持一致。
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'NOTICE'
+      - '.gitignore'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE/**'
+      - '.github/*.md'
+      - 'godot/CONTRACT.md'
+      - 'godot/assets/**/LICENSES.txt'
   pull_request:
+    # protect-main 要求 verify 返回结果，不能在 PR 事件上过滤路径。
     branches: [main]
   workflow_dispatch:
 permissions:
@@ -18,10 +31,32 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          # PR 检出合并提交和两个父提交，推送可能一次包含多次提交。
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - name: Check whether the game is affected
+        id: scope
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # 比较全部文件，重命名按删除和新增处理，避免移入 docs/ 后漏掉原文件。
+          # 无法比较时走完整检查。导出预设仅改版权行时也可快速通过。
+          if git diff --quiet --no-renames "$BASE_SHA" "$GITHUB_SHA" -- . \
+              ':(exclude,glob)*.md' ':(exclude)docs/' \
+              ':(exclude)LICENSE' ':(exclude)NOTICE' ':(exclude).gitignore' \
+              ':(exclude).github/ISSUE_TEMPLATE/' ':(exclude).github/PULL_REQUEST_TEMPLATE/' \
+              ':(exclude,glob).github/*.md' ':(exclude)godot/CONTRACT.md' \
+              ':(exclude,glob)godot/assets/**/LICENSES.txt' ':(exclude)godot/export_presets.cfg' \
+            && git diff --quiet -I '^application/copyright="[^"]*"[[:space:]]*$' "$BASE_SHA" "$GITHUB_SHA" -- godot/export_presets.cfg; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "Only documentation or repository metadata changed. Skipping game checks." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           node-version: 22
       - name: Install Godot 4.7.2-stable (Linux headless)
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           curl -fL --retry 5 -o godot.zip \
             https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
@@ -29,10 +64,14 @@ jobs:
           chmod +x /tmp/godot/Godot_v4.7.2-stable_linux.x86_64
           echo "/tmp/godot" >> "$GITHUB_PATH"
       - name: Import Godot project and check scripts
+        if: steps.scope.outputs.docs_only != 'true'
         run: Godot_v4.7.2-stable_linux.x86_64 --headless --import --path godot
       - name: Run Godot deterministic engine regression tests
+        if: steps.scope.outputs.docs_only != 'true'
         run: Godot_v4.7.2-stable_linux.x86_64 --headless --path godot --script res://tests/run_engine_tests.gd
       - name: Verify main scene loads cleanly
+        if: steps.scope.outputs.docs_only != 'true'
         run: Godot_v4.7.2-stable_linux.x86_64 --headless --path godot --quit
       - name: Validate release notes and version sync
+        if: steps.scope.outputs.docs_only != 'true'
         run: node tools/check-release-notes.mjs

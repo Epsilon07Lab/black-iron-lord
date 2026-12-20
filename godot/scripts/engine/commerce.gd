@@ -140,6 +140,7 @@ static func network(s: Dictionary) -> Dictionary:
 		for b in d.buildings:
 			if b.type == "trade_port" and int(b.activeLevel) > 0: ports[d.hexId] = true
 	for h in s.hexes:
+		if h.get("colony") == "sea" and h.ownerId == "player" and h.get("occupierId") == null: ports[h.id] = true
 		if h.nodeType == "port" and h.ownerId != null and h.ownerId != "player": ports[h.id] = true
 	for id in s.commerce.posts:
 		var p: Dictionary = s.commerce.posts[id]
@@ -147,7 +148,7 @@ static func network(s: Dictionary) -> Dictionary:
 		if H.is_coastal_hex(tiles[p.hexId],tiles): ports[p.hexId] = true
 	var sites := centers(s)
 	for site in sites: hubs[site.id] = site.cap
-	return {"tiles":tiles,"ports":ports,"hubs":hubs,"sites":sites,"neighbors":{},"paths":{}}
+	return {"regions":T.enclaves(s),"tiles":tiles,"ports":ports,"hubs":hubs,"sites":sites,"neighbors":{},"paths":{}}
 
 static func _capacity(net: Dictionary, h: Dictionary) -> int:
 	if net.hubs.has(h.id): return int(net.hubs[h.id])
@@ -217,7 +218,8 @@ static func route(s: Dictionary, net: Dictionary, id: String, source := "player"
 				transit[h.ownerId] = true
 			distance += 0.3 if h.terrain == "ocean" else (0.5 if h.get("hasRoad",false) else 1.0)
 		if left > 0:
-			return {"path":path,"left":left,"from":site.name,"sea":sea,"transit":transit.keys(),"basic":basic,"distance":distance}
+			var extra := int(T.ENCLAVE_FREIGHT.get(net.regions.get(site.id, ""), 0))
+			return {"path":path,"left":left,"from":site.name,"enclaveFee":extra,"sea":sea,"transit":transit.keys(),"basic":basic,"distance":distance}
 	return {"error":"没有可用商路，检查占领、港口与本月运力"}
 
 static func _cash(s: Dictionary, id: String) -> int:
@@ -256,7 +258,7 @@ static func quote(s: Dictionary, id: String, k: String, mode: String, lane: Dict
 	var ratio := float(p.stock[k])/float(BUNDLE[k])
 	var factor := clampf(1.15 - 0.15*ratio,0.75,1.4)
 	var price := maxi(1,roundi(base*index*0.01*factor))
-	var freight := ceili(float(lane.distance)*0.055*weight) + int(lane.basic)
+	var freight := ceili(float(lane.distance)*0.055*weight) + int(lane.basic) + int(lane.get("enclaveFee", 0))
 	var tariff := 0 if member or pact else ceili(0.10*price)
 	var fees: int = freight + tariff + lane.transit.size()
 	var unit: int = price + fees if buy else price - fees

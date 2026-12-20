@@ -102,6 +102,7 @@ static func calculate_district_bonuses(s):
 	var order = 0
 	var labs = 0
 	var bldg_upkeep = 0
+	var regions := TR.enclaves(s)
 	var territory_gold := 0.0
 	var building_gold := 0.0
 	var industry_gold := 0.0
@@ -120,7 +121,8 @@ static func calculate_district_bonuses(s):
 		var skill = 0.0
 		if official and not official.injuredMonthsLeft:
 			skill = (official.stewardship+gov.autonomy/10.0)/50.0 + (0.04 if int(official.get("affinity", 50)) >= 70 else 0.0)
-		var cmult := TR.control_output_mult(h)
+		var delivery := 1.0 - float(TR.ENCLAVE_LOSS.get(regions.get(h.id, ""), 0)) / 100.0
+		var cmult := TR.control_output_mult(h) * delivery
 		var tax = 1+skill*(2 if gov.get("policy") == "tax_focus" else 1)
 		var pop = 1+skill*(2 if gov.get("policy") == "growth_focus" else 1)
 		defense[h.id] = roundi(skill*(250 if gov.get("policy") == "frontier_defense" else 50))
@@ -161,7 +163,7 @@ static func calculate_district_bonuses(s):
 				growth += C.HOUSING_LEVELS[level].growth*pop
 			else: capacity += info.popCapBonus*level
 			if info.has("consumes"):
-				factories.append({"info":info, "level":level, "tax":tax, "idle":idle, "plan":plan,
+				factories.append({"info":info, "level":level, "delivery":delivery, "tax":tax, "idle":idle, "plan":plan,
 					"districtId":district.id, "buildingId":b.id, "name":district.name + " · " + info.name,
 					"priority":plan.get("priority", 1), "index":factories.size()})
 			else:
@@ -171,7 +173,7 @@ static func calculate_district_bonuses(s):
 				if b.type == "farm" and t_food_mult > 1.0:
 					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
-					income.gold += 10 * level
+					income.gold += 10 * level * delivery
 				building_gold += float(income.gold) - g_before_bldg
 				type_bldg_gold[b.type] = float(type_bldg_gold.get(b.type, 0.0)) + float(income.gold) - g_before_bldg
 				type_levels[b.type] = int(type_levels.get(b.type, 0)) + level
@@ -196,7 +198,7 @@ static func calculate_district_bonuses(s):
 			var base := mini(8, int(output.gold))
 			output.gold -= base
 			var before := float(income.gold)
-			_produce(s, income, {"gold":base}, batch.level, batch.tax, false)
+			_produce(s, income, {"gold":base}, batch.level * batch.delivery, batch.tax, false)
 			industry_gold += float(income.gold) - before
 			type_ind_gold[info.type] = float(income.gold) - before + float(type_ind_gold.get(info.type, 0))
 			type_levels[info.type] = int(type_levels.get(info.type, 0)) + batch.level
@@ -224,7 +226,7 @@ static func calculate_district_bonuses(s):
 			add_resources(costs,needs)
 			var factory_factor = 1.2 if yusang_active and info.category == "industry" else 1.0
 			var g_before_ind := float(income.gold)
-			_produce(s,income,output,factory_factor,batch.tax,false)
+			_produce(s,income,output,factory_factor * batch.delivery,batch.tax,false)
 			industry_gold += float(income.gold) - g_before_ind
 			type_ind_gold[info.type] = float(type_ind_gold.get(info.type, 0.0)) + float(income.gold) - g_before_ind
 			if info.type != "market": type_levels[info.type] = int(type_levels.get(info.type, 0)) + 1

@@ -138,6 +138,50 @@ func run() -> void:
 	click(Vector2(22, 20))
 	await frames()
 	if not check(not open(find(view, "UnitReferencePopup")), "Outside click failed"): return
+	rail.current_tab = 0
+	await frames()
+	var recruit := find(game, "RecruitColonists") as Button
+	if not check(open(recruit) and not recruit.disabled, "Missing recruit action on home tile"): return
+	click(recruit.get_global_rect().get_center())
+	await frames()
+	var locate := find(view, "LocateColonists") as Button
+	if not check(open(locate) and view.get("_colonists_active") and game.get("_game_state").colonists.people == 30, "New expedition must be selected"): return
+	key(KEY_ESCAPE)
+	await frames()
+	if not check(not view.get("_colonists_active"), "Esc did not release the colonists"): return
+	click(locate.get_global_rect().get_center())
+	await frames()
+	var target: Dictionary = {}
+	for id in canvas.get("colonist_steps"):
+		var tile: Dictionary = canvas.get("hex_by_id")[id]
+		if not canvas.get("colonist_steps")[id].has("error") and tile.ownerId == null and tile.terrain != "ocean":
+			target = tile
+			break
+	if not check(not target.is_empty(), "Expected a reachable empty site next to the manor"): return
+	var dest: Vector2 = canvas.global_position + canvas.call("world_to_screen", world(target))
+	click(dest, MOUSE_BUTTON_RIGHT)
+	await frames()
+	var found := find(game, "FoundColony") as Button
+	if not check(open(found) and game.get("_game_state").colonists.people == 28 and view.get("_selected_hex_id") == target.id, "Move did not switch to the correct settlement controls"): return
+	if not shot("黑铁领主_殖民队.png"): return
+	click(found.get_global_rect().get_center())
+	await frames()
+	var site: Dictionary = canvas.get("hex_by_id")[target.id]
+	if not check(not game.get("_game_state").has("colonists") and site.ownerId == null and site.outpost.monthsLeft == 3 and locate.text.contains("余3月"), "Settlement was not staged on the selected tile"): return
+	for month in 3:
+		var current: Dictionary = game.get("_game_state")
+		if current.pendingEvent != null:
+			for choice in current.pendingEvent.choices:
+				var resolve := {"type":"RESOLVE_EVENT", "choiceId":choice.id}
+				if TurnEngine.dispatch_action(current, resolve).ok:
+					game.call("_dispatch_player_action", resolve)
+					break
+		game.call("_dispatch_player_action", {"type":"END_MONTH"})
+		await frames()
+		site = canvas.get("hex_by_id")[target.id]
+		if month < 2 and not check(site.ownerId == null and site.outpost.monthsLeft == 2 - month, "Colony countdown was incorrect"): return
+	if not check(site.ownerId == "player" and site.get("colony") == "land" and not open(locate), "Settlement did not finish on month three"): return
+	print("Colonist recruitment, selection, movement, attrition and outpost controls passed.")
 	print("Regional %.2f hexes across; short height %.2f hexes; world fit/cap; two unit references and three dismissals passed." % [wide, short])
 	game.queue_free()
 	await create_timer(0.15).timeout
@@ -186,7 +230,7 @@ func key(code: Key) -> void:
 	e.pressed = true
 	root.push_input(e, true)
 
-func click(p: Vector2) -> void:
+func click(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
 	var move := InputEventMouseMotion.new()
 	move.position = p
 	move.global_position = p
@@ -195,7 +239,7 @@ func click(p: Vector2) -> void:
 		var e := InputEventMouseButton.new()
 		e.position = p
 		e.global_position = p
-		e.button_index = MOUSE_BUTTON_LEFT
+		e.button_index = button
 		e.pressed = down
 		root.push_input(e, true)
 

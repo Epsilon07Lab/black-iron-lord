@@ -91,7 +91,6 @@ func _ready() -> void:
 	_apply_sidebar_content()
 	_apply_responsive_layout()
 	_modals.set_mod_apply_summary(_active_mod_summary)
-	_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_refresh_saves()
 	_sync_screen_visibility()
 	_audio_manager.set_music_context("title")
@@ -310,11 +309,9 @@ func _build_root_layout() -> void:
 	_tutorial_guide.set_target_provider(_resolve_tutorial_target)
 	_tutorial_guide.navigate_tab_requested.connect(_set_active_tab)
 	_tutorial_guide.tutorial_completed.connect(func() -> void:
-		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 		_push_toast("success", "新手教程引导已完成，祝领主武运昌隆！")
 	)
 	_tutorial_guide.tutorial_dismissed.connect(func() -> void:
-		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 		_push_toast("info", "已跳过新手引导，随时可点击顶部「新手引导」重新开启。")
 	)
 	_tutorial_guide.guide_state_changed.connect(func(is_open: bool) -> void:
@@ -376,6 +373,23 @@ func _build_root_layout() -> void:
 	_toast_stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_toast_stack.alignment = BoxContainer.ALIGNMENT_END
 	add_child(_toast_stack)
+	_tutorial_guide.overlay_changed.connect(_position_toasts)
+	_toast_stack.minimum_size_changed.connect(_position_toasts)
+	resized.connect(_position_toasts)
+
+
+func _position_toasts() -> void:
+	# 教程卡片可拖动，通知在遮住按钮时才移到顶部工具条下方。
+	var height := _toast_stack.get_combined_minimum_size().y
+	var bottom := Rect2((size.x - TOAST_WIDTH) * 0.5, size.y - height - 16.0, TOAST_WIDTH, height)
+	var above := bottom.intersects(_tutorial_guide.overlay_rect())
+	var anchor := 0.0 if above else 1.0
+	var edge := _top_bar.get_global_rect().end.y + 10.0 if above else -16.0
+	_toast_stack.anchor_top = anchor
+	_toast_stack.anchor_bottom = anchor
+	_toast_stack.grow_vertical = Control.GROW_DIRECTION_END if above else Control.GROW_DIRECTION_BEGIN
+	_toast_stack.offset_top = edge
+	_toast_stack.offset_bottom = edge
 
 
 func _push_toast(kind: String, message: String) -> void:
@@ -422,6 +436,7 @@ func _push_toast(kind: String, message: String) -> void:
 func _refresh_saves() -> void:
 	var saves := _save_manager.list_save_slots()
 	if _game_state == null:
+		_title_screen.set_tutorial_default(saves.is_empty())
 		_title_screen.set_saves(saves)
 	if _modals.visible:
 		_modals.refresh_saves(saves)
@@ -534,7 +549,7 @@ func _set_map_hud_visible(show_map: bool) -> void:
 func _on_map_hex_selected(hid: String) -> void:
 	_selected_hex_id = hid
 	# 在编队时定位军团或选图格不抢走编队页，方便连续调度。
-	if _active_tab == "map" and _right_map_tab != RIGHT_TAB_ARMIES and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
+	if _active_tab == "map" and (_right_map_tab != RIGHT_TAB_ARMIES or _hex_map_view.is_colony_selected()) and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
 		_right_rail.current_tab = RIGHT_TAB_DETAILS
 
 
@@ -850,7 +865,7 @@ func _on_start_game(config: Dictionary) -> void:
 		if warn_total > 0:
 			mod_status += "，%d 条警告，请查看模组管理器" % warn_total
 
-	var enable_tutorial := bool(config.get("enableTutorial", _tutorial_guide.should_auto_start() if _tutorial_guide != null else true))
+	var enable_tutorial := bool(config.enableTutorial) if config.has("enableTutorial") else _save_manager.list_save_slots().is_empty()
 	var engine_config := config.duplicate(true)
 	engine_config.erase("enableTutorial")
 
@@ -923,6 +938,9 @@ func _dispatch_player_action(action: Dictionary) -> void:
 
 	var act_type := str(action.get("type", ""))
 	if act_type == "END_MONTH":
+		for note in next_state.chronicles[0].ledger.actionsTaken:
+			if "殖民据点" in str(note) and ("落成" in str(note) or "作废" in str(note)):
+				_push_toast("error" if "作废" in str(note) else "success", str(note))
 		_notify_stock_month(current, next_state)
 	var next_reports: Array = next_state.get("battleReports", []) if next_state.get("battleReports", []) is Array else []
 	_play_action_sfx(act_type, action, current, next_state, prev_report_count, next_reports)
@@ -1217,7 +1235,6 @@ func _on_return_to_title() -> void:
 	_game_state = null
 	if _tutorial_guide != null:
 		_tutorial_guide.close_without_saving()
-		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_title_screen.show_menu()
 	_refresh_saves()
 	_sync_screen_visibility()

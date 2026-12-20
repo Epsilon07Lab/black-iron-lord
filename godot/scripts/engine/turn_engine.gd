@@ -166,6 +166,8 @@ static func _refresh(s,reset=false):
 			else:
 				l["domesticMovesLeft"] = 0
 				l["roadMovesLeft"] = 0
+	if reset and s.has("colonists"):
+		s.colonists.movesLeft = 1
 	var sue_active := _has_active_officer(s, "egg_char_suethekitten")
 	var cap_hid := _player_capital_hex_id(s)
 	if not (s.get("scouts") is Array):
@@ -522,6 +524,8 @@ static func _has_active_trade_port(s: Dictionary, hex_id: String) -> bool:
 	var h := C.lookup(s.get("hexes", []), hex_id)
 	if h.is_empty() or str(h.get("ownerId", "")) != "player":
 		return false
+	if h.get("colony") == "sea" and h.get("occupierId") == null:
+		return true
 	var did = h.get("districtId", null)
 	if did == null or str(did).is_empty():
 		return false
@@ -1276,6 +1280,39 @@ static func _act(s,a):
 			var kind = h.nodeType if h.nodeType in ["fortress","village"] else "town"
 			s.districts.append(_district(h.districtId,_name(a.get("name",""),h.name),h.id,kind,[]))
 			return "开辟新区块："+h.name
+		"RECRUIT_COLONISTS":
+			var reason := TR.check_recruit(s, h, TR.enclaves(s))
+			if not reason.is_empty(): return _error(reason)
+			E.spend_resources(s.resources, TR.COLONY_COST)
+			s.population.civilians -= TR.SETTLERS
+			s["colonists"] = {"hexId":h.id, "people":TR.SETTLERS, "movesLeft":1, "landed":false}
+			H.reveal(s.hexes, h, 1)
+			return "殖民队在%s集结，右键相邻地块出发" % h.name
+		"MOVE_COLONISTS":
+			var tiles := TR.hex_index(s)
+			var target: Dictionary = tiles.get(a.get("targetHexId"), {})
+			var step := TR.colony_move(s, target, tiles)
+			if step.has("error"): return _error(step.error)
+			s.colonists.hexId = target.id
+			s.colonists.people = step.people
+			s.colonists.movesLeft = 0
+			s.colonists.landed = step.landed
+			H.reveal(s.hexes, target, 1)
+			return "殖民队抵达%s，损失 %d 人，余 %d 人%s" % [target.name, step.loss, step.people, "，已不足以建点" if step.months == 0 else ""]
+		"FOUND_COLONY":
+			var site := TR.colony_site(s, TR.hex_index(s))
+			if site.has("error"): return _error(site.error)
+			var tile := C.lookup(s.hexes, s.colonists.hexId)
+			tile["outpost"] = {"ownerId":"player", "monthsLeft":site.months, "colony":site.kind, "people":s.colonists.people}
+			s.erase("colonists")
+			return "%s开始筹建殖民据点，%d 个月后落成%s" % [tile.name, site.months, "并开港" if site.kind == "sea" else ""]
+		"DISBAND_COLONISTS":
+			if not s.has("colonists"): return _error("没有在途殖民队")
+			var tile := C.lookup(s.hexes, s.colonists.hexId)
+			var returned := int(s.colonists.people) if tile.ownerId == "player" and tile.get("occupierId") == null else 0
+			s.population.civilians += returned
+			s.erase("colonists")
+			return "殖民队已解散，%d 人返回领地" % returned
 		"BUILD_OUTPOST":
 			var chk := TR.check_outpost(s, str(a.get("hexId", "")), "player")
 			if not bool(chk.ok): return _error(str(chk.reason))
@@ -2242,6 +2279,7 @@ static func _month(s):
 	var world_moves := F.step_factions_month(s,C.roll.bind(s))
 	for note in TR.step_outposts_month(s):
 		ledger.actionsTaken.append(str(note))
+	ledger.populationEnd = p.civilians
 	TR.step_control_month(s)
 	var war_notes := W.step_wars_month(s,C.roll.bind(s))
 	var crisis: Array = W.step_vassals_month(s) + W.step_unrest_month(s,C.roll.bind(s)) + war_notes.urgent
@@ -2584,7 +2622,17 @@ static func _valid_state(s) -> bool:
 		if not h.has_all(["terrain","ownerId","districtId","name","garrisonPower"]): return false
 		if h.has("deposit") and h.deposit not in ["coal","horses","mithril"]: return false
 		if tiles.has(h.id): return false
+		if h.has("colony") and h.colony not in ["land", "sea"]: return false
+		var op = h.get("outpost")
+		if op is Dictionary and op.has("colony"):
+			if op.colony not in ["land", "sea"] or op.get("ownerId") != "player" or h.terrain == "ocean": return false
+			if not _counts(op, ["monthsLeft", "people"]) or op.people < TR.SETTLE_MIN or op.people > TR.SETTLERS or op.monthsLeft < 1 or op.monthsLeft > TR.colony_months(op.people): return false
 		tiles[h.id] = h
+	if s.has("colonists"):
+		var team = s.colonists
+		if not _counts(team, ["people", "movesLeft"]) or not tiles.has(team.get("hexId")) or not team.get("landed") is bool: return false
+		if team.people < 1 or team.people > TR.SETTLERS or team.movesLeft > 1: return false
+		if team.landed and not H.is_coastal_hex(tiles[team.hexId], tiles): return false
 	for f in s.factions:
 		if not f is Dictionary or not f.has_all(["id","name","shortName","race","tier","personality","capitalHexId",
 			"alive","opinion","atWarWithPlayer","hasTradePact","hasAlliance","isVassalOfPlayer","vassalLoyalty",

@@ -123,6 +123,8 @@ class HexCanvas extends Control:
 	var faction_by_id: Dictionary = {}
 	var legions_by_hex: Dictionary = {}
 	var player_legions_by_hex: Dictionary = {}
+	var colony_marks := {}
+	var colonist_steps := {}
 	var scouts_by_hex: Dictionary = {}
 	var active_legion_ids: Dictionary = {}
 	var active_scout_id: String = ""
@@ -696,6 +698,16 @@ class HexCanvas extends Control:
 				draw_polyline(lp, Color(0.96, 0.90, 0.78, 0.55), 2.2, true)
 			if bool(hl["selected"]):
 				draw_polyline(lp, Color("#f5e6c8"), 3.2, true)
+
+		for id in colony_marks:
+			var tile: Dictionary = hex_by_id[id]
+			var center := world_to_screen(hex_to_world(tile.q, tile.r))
+			var pos := center + Vector2(-0.47, 0.36) * r_outer
+			var radius := minf(r_outer * 0.32, 15.0)
+			draw_circle(pos, radius, Color("#124044"))
+			draw_arc(pos, radius, 0, TAU, 24, Color("#86f1db"), 1.5, true)
+			if radius >= 8.0:
+				_draw_centered_text(font_bold, pos + Vector2(0, 4), colony_marks[id], 12, Color("#cffff5"), false)
 
 		_draw_routes(planned_routes, false)
 		_draw_routes(hover_routes, true)
@@ -1328,6 +1340,10 @@ class HexCanvas extends Control:
 var _state: Dictionary = {}
 var _selected_hex_id: String = ""
 var _active_legion_id: String = ""
+var _colonists_active := false
+var _colony_button: Button
+var _colony_target := ""
+var _regions := {}
 var _active_scout_id: String = ""
 var _selected_legion_ids: Array[String] = []
 var _custom_district_name: String = ""
@@ -1348,6 +1364,7 @@ var _foreign_hex_menu: PopupMenu
 var _context_hex_id := ""
 var _context_faction_id := ""
 var _drawer_body: VBoxContainer
+var _drawer_hex_id := ""
 var _world_moves_box: VBoxContainer
 var _map_overlays: VBoxContainer
 var _map_toolbar: PanelContainer
@@ -1495,6 +1512,13 @@ func _build_ui() -> void:
 	_layer_select.item_selected.connect(func(index: int) -> void: _set_map_layer(str((MAP_LAYERS[index] as Array)[0])))
 	IronTheme.style_button(_layer_select, "default", true)
 	toolbar_panel.add_child(_layer_select)
+
+	_colony_button = Button.new()
+	_colony_button.name = "LocateColonists"
+	_colony_button.hide()
+	_colony_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_colony_button.pressed.connect(_locate_colony)
+	toolbar_row.add_child(_colony_button)
 
 	var spacer := Control.new()
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1745,7 +1769,54 @@ func _build_claim_marks() -> Dictionary:
 	return marks
 
 
+func is_colony_selected() -> bool:
+	return _colonists_active or _canvas.colony_marks.has(_selected_hex_id) and _active_legion_id.is_empty() and _active_scout_id.is_empty()
+
+
+func _select_colonists() -> void:
+	_active_legion_id = ""
+	_selected_legion_ids.clear()
+	_active_scout_id = ""
+	_colonists_active = true
+
+
+func _locate_colony() -> void:
+	if _state.has("colonists"):
+		_select_colonists()
+	else:
+		clear_unit_selection()
+	focus_hex(_colony_target)
+
+
+func _refresh_colonies(tiles: Dictionary) -> void:
+	_canvas.colony_marks.clear()
+	_canvas.colonist_steps.clear()
+	_colony_target = ""
+	var team: Dictionary = _state.get("colonists", {})
+	for h: Dictionary in _state.hexes:
+		if h.get("outpost") is Dictionary and h.outpost.has("colony"):
+			_canvas.colony_marks[h.id] = str(h.outpost.monthsLeft)
+			if _colony_target.is_empty() or h.outpost.monthsLeft < tiles[_colony_target].outpost.monthsLeft:
+				_colony_target = h.id
+	if not team.is_empty():
+		_colony_target = team.hexId
+		_canvas.colony_marks[team.hexId] = "殖"
+		_colony_button.text = "殖民队 %d人 · %s" % [team.people, "待命" if team.movesLeft > 0 else "已移动"]
+		_colony_button.tooltip_text = "定位并选中殖民队，右键相邻格移动"
+		if _colonists_active:
+			var here: Dictionary = tiles[team.hexId]
+			for id in HexMapEngine.get_neighbor_ids(here.q, here.r):
+				if tiles.has(id):
+					_canvas.colonist_steps[id] = TerritoryEngine.colony_move(_state, tiles[id], tiles)
+	elif not _colony_target.is_empty():
+		_colony_button.text = "殖民据点 · 余%d月" % tiles[_colony_target].outpost.monthsLeft
+		_colony_button.tooltip_text = "定位即将落成的据点"
+	_colony_button.visible = not _colony_target.is_empty()
+	IronTheme.style_button(_colony_button, "selected" if _colonists_active else "steel", true)
+
+
 func _on_reset_view() -> void:
+	_colonists_active = false
 	var focus := _get_default_focus_hex()
 	if not focus.is_empty():
 		var hid := str(focus.get("id", ""))
@@ -1759,16 +1830,30 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 		_foreign_hex_menu.hide()
 	var first_time := _state.is_empty()
 	var campaign_changed := first_time or int(_state.get("seed", -1)) != int(state.get("seed", -2)) or str(_state.get("manorName", "")) != str(state.get("manorName", ""))
+	var team: Dictionary = state.get("colonists", {})
+	var moved: bool = not team.is_empty() and not (campaign_changed or force_fit) and team.hexId != _state.get("colonists", {}).get("hexId")
 	_state = state
+	if moved:
+		_select_colonists()
+		_selected_hex_id = team.hexId
+		hex_selected.emit(team.hexId)
+	elif campaign_changed or force_fit or team.is_empty():
+		_colonists_active = false
 	if campaign_changed:
 		_active_legion_id = ""
 		_selected_legion_ids.clear()
-	if not selected_hex_id.is_empty():
+	if not moved and not selected_hex_id.is_empty():
 		_selected_hex_id = selected_hex_id
 	_refresh_all(campaign_changed or force_fit)
+	if moved:
+		var here: Dictionary = _canvas.hex_by_id[team.hexId]
+		var pos := _canvas.world_to_screen(HexCanvas.hex_to_world(here.q, here.r))
+		if not _canvas.focus_rect().grow(-HEX_SIZE * _canvas.zoom_level).has_point(pos):
+			_canvas.center_on_hex(here)
 
 
 func clear_unit_selection() -> void:
+	_colonists_active = false
 	_active_legion_id = ""
 	_active_scout_id = ""
 	_selected_legion_ids.clear()
@@ -1827,6 +1912,7 @@ func _is_hex_hostile_for_player(hex: Dictionary) -> bool:
 
 
 func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
+	_colonists_active = false
 	if hid.is_empty():
 		_active_legion_id = ""
 		_active_scout_id = ""
@@ -1841,7 +1927,9 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 	for sc_var in _state.get("scouts", []):
 		if sc_var is Dictionary and str((sc_var as Dictionary).get("hexId", "")) == hid:
 			here_scouts.append(sc_var)
-	if not here.is_empty():
+	if here.is_empty() and _state.get("colonists", {}).get("hexId") == hid:
+		_select_colonists()
+	elif not here.is_empty():
 		_active_scout_id = ""
 		if shift_pressed:
 			var first_id := str((here[0] as Dictionary).get("id", ""))
@@ -1874,11 +1962,33 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 	_refresh_all(false)
 
 
+func _confirm_colony_move(hid: String, step: Dictionary) -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "殖民队人数不足"
+	dialog.dialog_text = "继续前进将损失 %d 人，只剩 %d 人，无法建立据点。仍要移动吗？" % [step.loss, step.people]
+	dialog.ok_button_text = "继续移动"
+	dialog.cancel_button_text = "留在原地"
+	add_child(dialog)
+	dialog.confirmed.connect(func(): action_requested.emit({"type":"MOVE_COLONISTS", "targetHexId":hid}))
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible: dialog.queue_free()
+	)
+	dialog.popup_centered()
+
+
 func _on_right_clicked(hid: String, viewport_position: Vector2) -> void:
 	if _state.is_empty():
 		return
 	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
 	if target_h.is_empty():
+		return
+	if _colonists_active:
+		var step: Dictionary = _canvas.colonist_steps.get(hid, {})
+		if step.get("months", 1) == 0 and _state.colonists.people >= TerritoryEngine.SETTLE_MIN:
+			# 低于建点门槛仍允许返程，由玩家确认这一步损失。
+			_confirm_colony_move(hid, step)
+			return
+		action_requested.emit({"type":"MOVE_COLONISTS", "targetHexId":hid})
 		return
 	if not _active_scout_id.is_empty():
 		action_requested.emit({"type": "MOVE_SCOUT", "scoutId": _active_scout_id, "targetHexId": hid})
@@ -2121,6 +2231,17 @@ func _update_hover_preview() -> void:
 	# 迷雾中的预览不能借路线颜色或标签泄露实时敌情。
 	if target_h.is_empty() or not _canvas.vision_visible.has(hid):
 		return
+	if _colonists_active:
+		var step: Dictionary = _canvas.colonist_steps.get(hid, {})
+		if step.is_empty(): return
+		if step.has("error"):
+			_canvas.hover_badge_text = step.error
+			_canvas.hover_badge_color = IronTheme.RUST_BRIGHT
+		else:
+			var status := "人数不足" if step.months == 0 else ("航行中" if target_h.terrain == "ocean" else ("可建点 %d月" % step.months if target_h.ownerId == null else "己方领地"))
+			_canvas.hover_badge_text = "−%d人 · 余%d · %s" % [step.loss, step.people, status]
+			_canvas.hover_badge_color = IronTheme.RUST_BRIGHT if step.months == 0 else IronTheme.MOSS_BRIGHT
+		return
 	if not _active_scout_id.is_empty():
 		var act_sc := GameConstants.lookup(_state.get("scouts", []), _active_scout_id)
 		if not act_sc.is_empty() and str(act_sc.get("hexId", "")) != hid:
@@ -2212,6 +2333,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ke := event as InputEventKey
 		if ke.pressed and not ke.echo:
 			if ke.keycode == KEY_ESCAPE:
+				if _colonists_active:
+					clear_unit_selection()
+					get_viewport().set_input_as_handled()
+					return
 				if _selected_legion_ids.size() > 1:
 					_selected_legion_ids = [_active_legion_id] if not _active_legion_id.is_empty() else []
 					_refresh_all(false)
@@ -2316,9 +2441,17 @@ func _refresh_all(fit_camera: bool) -> void:
 		selected_hex = _get_default_focus_hex()
 		_selected_hex_id = str(selected_hex.get("id", ""))
 
+	if not active_legion.is_empty() or not active_scout.is_empty() or _state.get("colonists", {}).get("hexId") != _selected_hex_id:
+		_colonists_active = false
+	_regions = TerritoryEngine.enclaves(_state)
+	_refresh_colonies(hex_by_id)
+
 	# 计算多步可达进驻/攻占格 & 斥候可达格
 	var reach := HexMapEngine.compute_reachable_hexes(_state, active_legion) if not active_legion.is_empty() else {"move": {}, "attack": {}}
 	var move_ids: Dictionary = reach.get("move", {})
+	for id in _canvas.colonist_steps:
+		var step: Dictionary = _canvas.colonist_steps[id]
+		if not step.has("error") and (step.months > 0 or _state.colonists.people < TerritoryEngine.SETTLE_MIN): move_ids[id] = 1
 	var attack_ids: Dictionary = reach.get("attack", {})
 	var scout_reach := HexMapEngine.compute_scout_reachable(_state, active_scout) if not active_scout.is_empty() else {}
 
@@ -2333,6 +2466,9 @@ func _refresh_all(fit_camera: bool) -> void:
 			raid_spawns[str(w.get("spawnHexId", ""))] = true
 
 	var trade_port_hex_ids := {}
+	for tile: Dictionary in hexes:
+		if tile.get("colony") == "sea" and tile.ownerId == "player" and tile.get("occupierId") == null:
+			trade_port_hex_ids[tile.id] = 1
 	for d_var in _state.get("districts", []):
 		if d_var is Dictionary:
 			var d: Dictionary = d_var
@@ -2814,6 +2950,66 @@ func _supply_label(supply: Dictionary) -> String:
 	return "%s · 维护费 %s%d%%" % [str(supply.name), "+" if change > 0 else "−", absi(change)]
 
 
+func _colony_controls(h: Dictionary, tiles: Dictionary) -> void:
+	var team: Dictionary = _state.get("colonists", {})
+	var kind: String = _regions.get(h.id, "")
+	if not kind.is_empty():
+		var text := "%s · 运回损耗 %d%% · 控制目标 −%d" % ["海上飞地" if kind == "sea" else "陆上飞地", TerritoryEngine.ENCLAVE_LOSS[kind], TerritoryEngine.ENCLAVE_CONTROL[kind]]
+		var info := IronTheme.make_label(text, 12, IronTheme.AMBER, false, true)
+		info.tooltip_text = "从这里发起地区贸易，每件多付 %d 金。以己方陆地连通庄园后解除惩罚。" % TerritoryEngine.ENCLAVE_FREIGHT[kind]
+		_drawer_body.add_child(info)
+	if h.get("outpost") is Dictionary and h.outpost.has("colony"):
+		var op: Dictionary = h.outpost
+		_drawer_body.add_child(IronTheme.make_label("%d 人筹建殖民据点 · 余 %d 月%s" % [op.people, op.monthsLeft, " · 竣工开港" if op.colony == "sea" else ""], 13, IronTheme.MOSS_BRIGHT, true, true))
+		_drawer_body.add_child(IronTheme.make_label("落成后才纳入版图，期间若被占领或出现敌军，筹建会失败。", 11, IronTheme.INK_SECONDARY, false, true))
+	if team.is_empty():
+		if h.ownerId != "player" or not kind.is_empty() or h.terrain == "ocean": return
+		var why := TerritoryEngine.check_recruit(_state, h, _regions)
+		var recruit := Button.new()
+		recruit.name = "RecruitColonists"
+		var cost := TerritoryEngine.COLONY_COST
+		recruit.text = "招募殖民队 · %d人  %d金 %d粮 %d木" % [TerritoryEngine.SETTLERS, cost.gold, cost.food, cost.wood]
+		recruit.tooltip_text = why if not why.is_empty() else "每月一格，陆地减 2 人，海上减 3 人。可在远方无主地建立据点。"
+		recruit.disabled = not why.is_empty()
+		IronTheme.style_button(recruit, "steel", true)
+		recruit.pressed.connect(func(): action_requested.emit({"type":"RECRUIT_COLONISTS", "hexId":h.id}))
+		_drawer_body.add_child(recruit)
+		return
+	if team.hexId != h.id: return
+	if not _colonists_active:
+		var select := Button.new()
+		select.text = "选中殖民队 · %d 人" % team.people
+		IronTheme.style_button(select, "steel", true)
+		select.pressed.connect(_locate_colony)
+		_drawer_body.add_child(select)
+		return
+	var site := TerritoryEngine.colony_site(_state, tiles)
+	var tip := "右键相邻格移动" if team.movesLeft > 0 else "本月已移动"
+	_drawer_body.add_child(IronTheme.make_label("殖民队 %d 人 · %s" % [team.people, tip], 13, IronTheme.BRONZE_BRIGHT, true, true))
+	_drawer_body.add_child(IronTheme.make_label("每月一格。陆地减 2 人，海上减 3 人。至少 8 人才能建点，登陆后就地建点可开港。", 11, IronTheme.INK_SECONDARY, false, true))
+	if site.has("error"):
+		_drawer_body.add_child(IronTheme.make_label(site.error, 11, IronTheme.AMBER, false, true))
+	else:
+		var found := Button.new()
+		found.name = "FoundColony"
+		found.text = "建立殖民据点 · %d 个月%s" % [site.months, " · 自动开港" if site.kind == "sea" else ""]
+		found.tooltip_text = "队员留下施工。落成前仍是无主地，须防范敌军进入。"
+		IronTheme.style_button(found, "primary", true)
+		found.pressed.connect(func(): action_requested.emit({"type":"FOUND_COLONY"}))
+		_drawer_body.add_child(found)
+	var disband := Button.new()
+	disband.text = "解散殖民队"
+	disband.tooltip_text = "物资不返还。只有在己方实控领土解散，幸存者才会回归。"
+	IronTheme.style_button(disband, "ghost", true)
+	disband.pressed.connect(func():
+		if disband.text == "解散殖民队":
+			disband.text = "确认解散 · " + ("%d 人归队" % team.people if h.ownerId == "player" and h.get("occupierId") == null else "全员离队")
+		else:
+			action_requested.emit({"type":"DISBAND_COLONISTS"})
+	)
+	_drawer_body.add_child(disband)
+
+
 func _rebuild_drawer(
 	selected_hex: Dictionary,
 	active_legion: Dictionary,
@@ -2823,6 +3019,9 @@ func _rebuild_drawer(
 	attack_ids: Dictionary,
 	vision: Dictionary = {}
 ) -> void:
+	if _drawer_hex_id != _selected_hex_id:
+		_drawer_hex_id = _selected_hex_id
+		(_drawer_body.get_parent() as ScrollContainer).scroll_vertical = 0
 	IronTheme.clear_children(_drawer_body)
 	if selected_hex.is_empty():
 		_drawer_body.add_child(IronTheme.make_label("点击任意六边形地块查看资源特性、守军与战略指令。", 12, IronTheme.INK_MUTED, false, true))
@@ -2874,6 +3073,7 @@ func _rebuild_drawer(
 	head.add_child(title_lbl)
 	head.add_child(IronTheme.make_badge("(%d,%d)" % [int(selected_hex.get("q", 0)), int(selected_hex.get("r", 0))]))
 	_drawer_body.add_child(head)
+	_colony_controls(selected_hex, hex_by_id)
 	if str(owner_id).begins_with("caravan-"):
 		_drawer_body.add_child(IronTheme.make_badge("中立行商 · 永久中立", "moss"))
 		_drawer_body.add_child(IronTheme.make_label("只驻守本格，不扩张。各国共享有限货源，军团不可进攻。每季补充少量货物。", 13, IronTheme.INK_SECONDARY, false, true))
@@ -2923,7 +3123,7 @@ func _rebuild_drawer(
 		tags.add_child(market_button)
 	var tp_lv := int(_canvas.trade_port_hex_ids.get(hid, 0))
 	if tp_lv > 0:
-		tags.add_child(IronTheme.make_badge("贸易港 Lv.%d" % tp_lv, "bronze"))
+		tags.add_child(IronTheme.make_badge("殖民港" if selected_hex.get("colony") == "sea" else "贸易港 Lv.%d" % tp_lv, "bronze"))
 	if vis_state == "fog":
 		tags.add_child(IronTheme.make_badge("战争迷雾 · 实时敌情未知", "amber"))
 	var supply: Dictionary = SUPPLY_ZONES.get(_canvas.supply_zones.get(hid, ""), {})
@@ -2946,7 +3146,9 @@ func _rebuild_drawer(
 	node_box.add_child(nv)
 	nv.add_child(IronTheme.make_label("资源点特性", 11, IronTheme.INK_MUTED))
 	nv.add_child(IronTheme.make_label(str(nlore.get("name", ntype)), 13, IronTheme.BRONZE_BRIGHT, true))
-	if nlore.has("flavor"):
+	if ntype == "none" and terrain != "ocean" and (_colonists_active or (selected_hex.get("outpost") is Dictionary and selected_hex.outpost.has("colony"))):
+		nv.add_child(IronTheme.make_label("在荒野建成殖民据点后，这里会成为村庄。渡海登陆后就地建点则会成为港口。", 11, IronTheme.INK_SECONDARY, false, true))
+	elif nlore.has("flavor"):
 		nv.add_child(IronTheme.make_label(str(nlore["flavor"]), 11, IronTheme.INK_SECONDARY, false, true))
 
 	var yield_flow := HFlowContainer.new()
@@ -3007,8 +3209,8 @@ func _rebuild_drawer(
 		var ct: Dictionary = TerritoryEngine.control_targets(_state, hex_by_id).get(hid, {})
 		var cur_c := TerritoryEngine.control_of(selected_hex)
 		var c_badge := IronTheme.make_badge("控制力 %d/100 · 趋向 %d" % [cur_c, int(ct.get("target", cur_c))], "moss" if cur_c >= 60 else ("amber" if cur_c >= GameConstants.CONTROL_LOW else "rust"))
-		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d ＋ 官道 %d － 超出帝国容量 %d\n当前产出 ×%d%%；控制力达 %d 方可开辟区块" % [
-			int(ct.get("base", 0)), int(ct.get("garrison", 0)), int(ct.get("governor", 0)), int(ct.get("road", 0)), -int(ct.get("overCapacity", 0)),
+		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d ＋ 官道 %d － 超出帝国容量 %d － 飞地 %d\n控制力折算 ×%d%%；控制力达 %d 方可开辟区块" % [
+			int(ct.get("base", 0)), int(ct.get("garrison", 0)), int(ct.get("governor", 0)), int(ct.get("road", 0)), -int(ct.get("overCapacity", 0)), -int(ct.get("isolation", 0)),
 			roundi(TerritoryEngine.control_output_mult(selected_hex) * 100.0), GameConstants.CONTROL_MIN_FOR_DISTRICT]
 		_drawer_body.add_child(c_badge)
 		if bool(selected_hex.get("hasRoad", false)):
@@ -3035,7 +3237,7 @@ func _rebuild_drawer(
 			IronTheme.style_button(btn_pac, "default", false)
 			btn_pac.pressed.connect(func() -> void: action_requested.emit({"type": "PACIFY_UNREST", "hexId": hid}))
 			_drawer_body.add_child(btn_pac)
-	elif owner_id == null and terrain != "ocean":
+	elif owner_id == null and terrain != "ocean" and not _colonists_active and not (selected_hex.get("outpost") is Dictionary and selected_hex.outpost.has("colony")):
 		var op: Variant = selected_hex.get("outpost", null)
 		if op is Dictionary:
 			var op_owner := str((op as Dictionary).get("ownerId", ""))
@@ -3140,7 +3342,8 @@ func _rebuild_drawer(
 	elif terrain != "ocean":
 		_drawer_body.add_child(HSeparator.new())
 		if active_legion.is_empty():
-			_drawer_body.add_child(IronTheme.make_label("未选中部队：左键点击地图兵棋（或上方军团栏）选中后，右键目标格即可行军或发起总攻；左键点击空白处取消选中。", 11, IronTheme.INK_SECONDARY, false, true))
+			if not _colonists_active and _active_scout_id.is_empty():
+				_drawer_body.add_child(IronTheme.make_label("左键选择兵棋，右键下令。也可在「军团编队」中定位部队。", 11, IronTheme.INK_SECONDARY, false, true))
 		else:
 			var leg_hid := str(active_legion.get("hexId", ""))
 			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})

@@ -1050,6 +1050,8 @@ func _regional_view() -> void:
 		if lane.has("error"):
 			_trade_note(body,lane.error,IronTheme.AMBER)
 		else:
+			if lane.enclaveFee > 0:
+				_trade_note(body,"飞地接驳费每件 %d 金，已计入运税。打通至庄园的陆路可免除。" % lane.enclaveFee,IronTheme.AMBER)
 			_trade_note(body,"%s  →  %s    ·    %s  %d 格    ·    余 %d 运力    ·    过境 %d 国" % [lane.from,Trade.title(_state,_partner),"海运" if lane.sea else "陆路",lane.path.size()-1,lane.left,lane.transit.size()],IronTheme.BRONZE_BRIGHT)
 			_goods_view(lane)
 	var bloc := IronTheme.make_section("贸易联盟",IronTheme.make_badge("内部免税  ·  主导国收 1%","bronze"))

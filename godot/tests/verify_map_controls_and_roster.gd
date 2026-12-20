@@ -28,6 +28,9 @@ func _test() -> void:
 	(title.get("_seed_input") as LineEdit).text = "75"
 	title.call("_refresh_opening_preview")
 	await _settle()
+	if not (title.get("_tutorial_check") as CheckBox).button_pressed:
+		_fail("A player with no saves must be offered the tutorial by default.")
+		return
 	(title.get("_tutorial_check") as CheckBox).button_pressed = false
 	title.call("_on_start_pressed")
 	await _settle(0.4)
@@ -314,7 +317,11 @@ func _verify_save_pages(game: Node, modals: Control, title: Control) -> bool:
 	if modals.get("_saves_page") != 1 or saves.load_game("slot_5") == null:
 		_fail("Saving in slot 5 must keep the second page open.")
 		return false
+	(title.get("_tutorial_check") as CheckBox).button_pressed = true
 	game.call("_on_return_to_title")
+	if (title.get("_tutorial_check") as CheckBox).button_pressed:
+		_fail("A returning player with saves should opt in to replay the tutorial.")
+		return false
 	title.call("_switch_page", true, true)
 	await _settle()
 	if not await _press_visible(title, "下一页"): return false

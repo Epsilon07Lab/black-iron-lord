@@ -75,7 +75,7 @@ black-iron-lord/
 │   │   ├── ui/                        # 铸铁青铜与羊皮纸战略案台 UI 组件
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
-│   │   │   ├── tutorial_guide.gd      # TutorialGuide：8 步非阻塞交互式新手教程引导浮层
+│   │   │   ├── tutorial_guide.gd      # TutorialGuide：非阻塞交互式新手教程引导浮层
 │   │   │   ├── top_bar.gd             # TopBar：年月季节、13 项资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、6 槽建升拆
 │   │   │   ├── exchange_panel.gd      # ExchangePanel：黑铁交易所页签（股市行情、买卖与物资商栈）
@@ -160,7 +160,9 @@ node tools/check-release-notes.mjs
 
 - **交互优化**　战役地图统一使用完整地块集，镜头从本国庄园近景连续缩放到世界全景。按实际地块边界和侧栏之间的可用区域计算缩放下限，兼容没有 `worldRadius` 的旧档。
 - **选择与定位**　普通点选仅更新选中地块。军团、军情和宣称定位通过 `focus_hex` 居中并拉近目标。复位和缩放沿用玩家的自定义按键。
-- **验证**　用 `verify_regional_closeup_and_units.gd` 验证滚轮缩放、边缘地块点选和窗口适配，用 `verify_map_controls_and_roster.gd` 验证工具栏、复位与自定义按键。
+- **殖民地发展**　殖民队与在建据点接入视野、月结和存档校验，沿用 v4 兼容字段。殖民港支持海运、组建舰队及港口调遣。飞地判定供产出、控制力、商路和地块详情共用，规则见 [疆域契约](godot/CONTRACT.md)。
+- **首次引导**　标题页根据全部可读存档（含自动档）设置教程默认值，允许手动覆盖。教程增加可跳过的殖民步骤。
+- **验证**　用 `verify_regional_closeup_and_units.gd` 验证滚轮缩放、边缘地块点选、窗口适配和殖民队操作，用 `verify_map_controls_and_roster.gd` 验证工具栏、复位与自定义按键。
 
 ## 8. 历史技术记录
 

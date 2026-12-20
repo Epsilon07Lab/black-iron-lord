@@ -13,6 +13,7 @@ signal action_requested(action: Dictionary)
 signal country_inspect_requested(faction_id: String)
 signal jump_to_district(district_id: String)
 signal jump_to_military()
+signal open_market(partner: String)
 signal map_layer_changed(layer: String)
 
 enum ContextAction { FABRICATE_CLAIM, INSPECT_COUNTRY }
@@ -135,6 +136,7 @@ class HexCanvas extends Control:
 	var raid_target_ids: Dictionary = {}
 	var raid_spawn_ids: Dictionary = {}
 	var trade_port_hex_ids: Dictionary = {}
+	var hub_ids: Dictionary = {}
 	var planned_routes: Array = []
 	var hover_routes: Array = []
 	var hover_badge_text: String = ""
@@ -578,6 +580,14 @@ class HexCanvas extends Control:
 
 			var ntype := str(hex.get("nodeType", "none"))
 			var node_tag := str(NODE_SHORT_TAG.get(ntype, ""))
+			if str(hex.ownerId).begins_with("caravan-"):
+				draw_circle(sc,clampf(13.0*zoom_level,8,23),Color("#24483f"))
+				draw_arc(sc,clampf(13.0*zoom_level,8,23),0,TAU,24,Color("#f7d68e"),1.6,true)
+				_draw_centered_text(font_bold,sc+Vector2(0,5),"商",15,Color("#fff1bd"))
+				continue
+			var deposit := HexMapEngine.strategic_resource(hex)
+			if deposit != "" and zoom_level >= ALL_NODE_LABELS_ZOOM:
+				node_tag = IronTheme.res_name(deposit)
 			var close_labels := map_mode == "regional" and zoom_level > 2.3
 			var label_sz := clampi(int(round(10.5 * zoom_level)), 8, 22 if close_labels else 15)
 			var sub_sz := clampi(int(round(8.5 * zoom_level)), 7, 17 if close_labels else 12)
@@ -647,6 +657,10 @@ class HexCanvas extends Control:
 					draw_polyline(dloop, Color("#f5e6c8") if is_act_sc else Color("#7ce2f5"), 2.0 if is_act_sc else 1.3, true)
 					_draw_centered_text(font_bold, ctr + Vector2(0, 3.5 * maxf(0.75, zoom_level)), "斥", clampi(int(round(9.5 * maxf(0.75, zoom_level))), 8, 13), Color("#e6fbff"), false)
 
+			if hub_ids.has(hid) and zoom_level >= 0.60:
+				var badge := sc + Vector2(-0.48,-0.38)*r_outer
+				draw_circle(badge,10,Color("#24483f"))
+				_draw_centered_text(font_bold,badge+Vector2(0,4),"市",12,Color("#fff1bd"))
 			if trade_port_hex_ids.has(hid) and is_visible_now and zoom_level >= 0.60:
 				_draw_trade_port_anchor(sc, r_outer)
 
@@ -1867,7 +1881,7 @@ func _get_selected_legions() -> Array:
 
 
 func _is_hex_hostile_for_player(hex: Dictionary) -> bool:
-	if hex.is_empty():
+	if hex.is_empty() or str(hex.get("ownerId")).begins_with("caravan-"):
 		return false
 	var hid := str(hex.get("id", ""))
 	var owner_v: Variant = hex.get("ownerId", null)
@@ -1939,6 +1953,9 @@ func _on_right_clicked(hid: String, viewport_position: Vector2) -> void:
 		return
 	if not _active_scout_id.is_empty():
 		action_requested.emit({"type": "MOVE_SCOUT", "scoutId": _active_scout_id, "targetHexId": hid})
+		return
+	if str(target_h.ownerId).begins_with("caravan-") and target_h.explored:
+		open_market.emit(target_h.ownerId)
 		return
 	var selected := _get_selected_legions()
 	if selected.is_empty():
@@ -2415,6 +2432,20 @@ func _refresh_all(fit_camera: bool) -> void:
 	for sid in _selected_legion_ids:
 		active_ids_dict[sid] = true
 	var planned_routes: Array = []
+	_canvas.hub_ids = {}
+	if _state.has("commerce"):
+		for site in TurnEngine.Commerce.centers(_state): _canvas.hub_ids[site.id] = true
+		var partner := str(selected_hex.get("ownerId",""))
+		if selected_hex.get("explored",false) and _state.commerce.posts.get(partner,{}).get("hexId") == _selected_hex_id:
+			var lane := TurnEngine.Commerce.route(_state,TurnEngine.Commerce.network(_state),partner)
+			var segment := []
+			for tile_id in lane.get("path",[]):
+				if hex_by_id.get(tile_id,{}).get("explored",false):
+					segment.append(tile_id)
+				else:
+					if segment.size() > 1: planned_routes.append({"points":segment,"color":Color("#f0c578")})
+					segment = []
+			if segment.size() > 1: planned_routes.append({"points":segment,"color":Color("#f0c578")})
 	for pl_var in player_legions:
 		var pl: Dictionary = pl_var
 		var mt_v: Variant = pl.get("marchTargetHexId", null)
@@ -2933,6 +2964,17 @@ func _rebuild_drawer(
 	head.add_child(title_lbl)
 	head.add_child(IronTheme.make_badge("(%d,%d)" % [int(selected_hex.get("q", 0)), int(selected_hex.get("r", 0))]))
 	_drawer_body.add_child(head)
+	if str(owner_id).begins_with("caravan-"):
+		_drawer_body.add_child(IronTheme.make_badge("中立行商 · 永久中立", "moss"))
+		_drawer_body.add_child(IronTheme.make_label("只驻守本格，不扩张。各国共享有限货源，军团不可进攻。每季补充少量货物。", 13, IronTheme.INK_SECONDARY, false, true))
+		var visit := Button.new()
+		visit.text = "查看报价与商路"
+		IronTheme.style_button(visit,"moss")
+		visit.pressed.connect(func(): open_market.emit(str(owner_id)))
+		_drawer_body.add_child(visit)
+		return
+	var deposit := HexMapEngine.strategic_resource(selected_hex)
+	if deposit != "": _drawer_body.add_child(IronTheme.make_badge("当地资源 · "+IronTheme.res_name(deposit),"moss"))
 
 	# 标签流
 	var tags := HFlowContainer.new()
@@ -2962,6 +3004,13 @@ func _rebuild_drawer(
 		tags.add_child(IronTheme.make_badge("无主荒野"))
 	if terrain != "ocean" and HexMapEngine.is_coastal_hex(selected_hex, hex_by_id):
 		tags.add_child(IronTheme.make_badge("沿海"))
+	if _canvas.hub_ids.has(hid): tags.add_child(IronTheme.make_badge("贸易中心","moss"))
+	if _canvas.hub_ids.has(hid) or (not owner_fac.is_empty() and owner_fac.get("capitalHexId") == hid and owner_fac.get("discovered",false)):
+		var market_button := Button.new()
+		market_button.text = "查看地区市场"
+		IronTheme.style_button(market_button,"moss",true)
+		market_button.pressed.connect(func(): open_market.emit("" if is_player else str(owner_id)))
+		tags.add_child(market_button)
 	var tp_lv := int(_canvas.trade_port_hex_ids.get(hid, 0))
 	if tp_lv > 0:
 		tags.add_child(IronTheme.make_badge("贸易港 Lv.%d" % tp_lv, "bronze"))

@@ -287,7 +287,48 @@ func _test() -> void:
 		_fail("The freshly remapped key is not wired to the map.")
 		return
 	print("Map controls, 1.5-second hover, roster fit, rename, custom monthly auto-replenish and persistent custom keys passed.")
+	if not await _verify_save_pages(game, modals, title):
+		return
 	quit(0)
+
+
+func _press_visible(parent: Node, caption: String) -> bool:
+	for node in parent.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button.is_visible_in_tree() and button.text == caption and not button.disabled:
+			button.pressed.emit()
+			await _settle()
+			return true
+	_fail("Missing enabled button: " + caption)
+	return false
+
+
+func _verify_save_pages(game: Node, modals: Control, title: Control) -> bool:
+	game.call("_open_settings", "saves")
+	await _settle()
+	if not await _press_visible(modals, "下一页"): return false
+	if not await _press_visible(modals, "保存至此"): return false
+	var saves: SaveManager = game.get("_save_manager")
+	if modals.get("_saves_page") != 1 or saves.load_game("slot_5") == null:
+		_fail("Saving in slot 5 must keep the second page open.")
+		return false
+	game.call("_on_return_to_title")
+	title.call("_switch_page", true, true)
+	await _settle()
+	if not await _press_visible(title, "下一页"): return false
+	if not await _press_visible(title, "读取"): return false
+	if game.get("_game_state") == null or game.get("_game_state").seed != 75:
+		_fail("Could not load the second-page save from the title screen.")
+		return false
+	game.call("_open_settings", "saves")
+	await _settle()
+	if not await _press_visible(modals, "下一页"): return false
+	if not await _press_visible(modals, "删除"): return false
+	if modals.get("_saves_page") != 1 or saves.load_game("slot_5") != null:
+		_fail("Deleting slot 5 must keep the second page open.")
+		return false
+	print("Second-page save, title load and deletion passed.")
+	return true
 
 
 func _composition_matches(roster: Control, legion: Dictionary, race: String) -> bool:

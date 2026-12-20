@@ -234,6 +234,7 @@ static func _is_undeclared_faction_hex(hex: Dictionary, faction_by_id: Dictionar
 	var owner_s := str(owner_v)
 	if owner_s.is_empty() or owner_s == "player" or owner_s == "raiders":
 		return false
+	if owner_s.begins_with("caravan-"): return true
 	if faction_by_id.has(owner_s):
 		var fac: Dictionary = faction_by_id[owner_s]
 		return not bool(fac.get("atWarWithPlayer", false))
@@ -332,6 +333,7 @@ static func can_scout_enter_hex(state: Dictionary, hex: Dictionary) -> bool:
 	var owner_s := str(owner_v)
 	if owner_s.is_empty() or owner_s == "player" or owner_s == "raiders":
 		return true
+	if owner_s.begins_with("caravan-"): return true
 	var fac := C.lookup(state.get("factions", []), owner_s)
 	if fac.is_empty() or not bool(fac.get("alive", false)) or bool(fac.get("atWarWithPlayer", false)):
 		return false
@@ -1001,7 +1003,45 @@ static func _pick_separated_hex(
 static func generate_world_hexes(race: String, manor_name: String, world_size: String = "medium") -> Dictionary:
 	return generate_seeded(race, manor_name, {"rngState": 42}, world_size)
 
+# 选取地理集中的一组产地。单独使用开局种子，不推进月结和战斗的随机序列。
+static func seed_deposits(tiles: Array, seed_value: int) -> void:
+	var rng := {"rngState":seed_value}
+	var pools := {"coal":[], "horses":[], "mithril":[]}
+	for h: Dictionary in tiles:
+		match h.nodeType:
+			"stone_quarry", "silver_mine": pools.coal.append(h)
+			"farmland", "village":
+				if h.nodeType == "farmland" or h.ownerId != "player": pools.horses.append(h)
+			"gold_mine", "ancient_ruin": pools.mithril.append(h)
+	for resource in pools:
+		var pool: Array = pools[resource]
+		if pool.is_empty(): continue
+		var anchor: Dictionary = pool[floori(C.roll(rng) * pool.size())]
+		pool.sort_custom(func(a, b): return hex_distance(a, anchor) < hex_distance(b, anchor))
+		var amount := ceili(tiles.size() / (950.0 if resource == "mithril" else 125.0))
+		for i in mini(amount, pool.size()):
+			pool[i]["deposit"] = resource
+
+static func strategic_resource(h: Dictionary) -> String:
+	match h.get("nodeType"):
+		"iron_mine": return "ironOre"
+		"mana_crystal": return "manaCrystal"
+	return str(h.get("deposit", ""))
+
+static func site_multiplier(h: Dictionary, building_type: String) -> float:
+	match str(h.get("nodeType", "")):
+		"farmland":
+			if building_type == "farm": return 1.15
+		"forest_grove":
+			if building_type == "lumber_camp": return 1.30
+		"iron_mine":
+			if building_type == "iron_mine": return 1.40
+		"stone_quarry":
+			if building_type == "quarry": return 1.40
+	return 1.0
+
 static func generate_seeded(race, manor_name, random, world_size: String = "medium", ai_faction_cap: int = 0) -> Dictionary:
+	var deposit_seed := int(random.rngState)
 	var size_def: Dictionary = C.WORLD_SIZE_DEFS.get(world_size, C.WORLD_SIZE_DEFS["medium"])
 	var radius := int(size_def.radius)
 	var cols := 2 * radius + 1
@@ -1444,6 +1484,7 @@ static func generate_seeded(race, manor_name, random, world_size: String = "medi
 		occupied_anchors.append(cap_h)
 
 	_seed_faction_territories(tiles, capitals, ordered_seats, start)
+	seed_deposits(tiles, deposit_seed)
 	_assign_place_names(tiles, by_id, coord_of, capitals, ordered_seats, start, str(race), elev_seed ^ moist_seed)
 	return {
 		"hexes": tiles,

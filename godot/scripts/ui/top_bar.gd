@@ -14,7 +14,7 @@ signal toggle_left_rail_requested()
 signal toggle_right_rail_requested()
 
 const PRIMARY_RESOURCES: Array[String] = ["gold", "food", "wood", "stone", "metal"]
-const SECONDARY_RESOURCES: Array[String] = ["ironOre", "manaCrystal", "gems", "magicMaterials", "herbs", "tools", "weapons", "relics"]
+const SECONDARY_RESOURCES: Array[String] = ["ironOre", "manaCrystal", "gems", "magicMaterials", "herbs", "tools", "weapons", "relics", "coal", "horses", "steel", "parts", "mithril", "cores"]
 
 var _show_secondary: bool = true
 var _compact_mode: bool = false
@@ -285,6 +285,8 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 	for res_key in SECONDARY_RESOURCES:
 		var val := int(floor(float(resources.get(res_key, 0.0))))
 		var net := float(net_map.get(res_key, 0.0))
+		if res_key in GameConstants.STRATEGIC_RESOURCES and val == 0 and net == 0:
+			continue
 		var item := HBoxContainer.new()
 		item.add_theme_constant_override("separation", 3)
 		item.tooltip_text = "%s：%s" % [

@@ -4,6 +4,10 @@ const C = preload("res://scripts/engine/constants.gd")
 const M = preload("res://scripts/engine/military.gd")
 
 const ROLES := {
+	"knight": "机动重骑，善于冲破弓弩阵地，怕枪阵。",
+	"artillery": "炮管能破重甲，转移阵地缓慢，需提防骑兵突袭。",
+	"golem": "魔导核心驱动的石像，依赖魔材补给，防御高但移动缓慢。",
+	"arcane_airship": "空中炮台，补充损失需要钢材、机械零件和魔导核心。",
 	"light_infantry": "低成本的常备兵，适合早期扩充兵力。能压制枪兵，但遇到重步兵或远程火力会吃亏。",
 	"heavy_infantry": "正面作战的重步兵，擅长对付轻步兵和弓弩兵；防御较高，但会拖慢轻快编队。",
 	"spearman": "反骑兵的防线兵种，适合对付骑兵、近卫；单独遇到轻步兵和弓弩兵时不占优。",

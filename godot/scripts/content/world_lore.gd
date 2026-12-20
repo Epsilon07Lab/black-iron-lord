@@ -125,6 +125,12 @@ const _BASE_RESOURCE_LORE: Dictionary = {
     "category": "basic",
     "desc": "砌筑城墙、府邸与要塞的基石，采石场与山地矿脉出产最丰。"
   },
+  "coal": {"name":"煤炭","short":"煤","shortName":"煤","unit":"吨","category":"basic","desc":"煤矿开采煤层，供应高炉与蒸汽动力站。"},
+  "horses": {"name":"军马","short":"马","shortName":"马","unit":"匹","category":"basic","desc":"牧马场培育良驹，军事学院训练骑士。"},
+  "steel": {"name":"钢材","short":"钢","shortName":"钢","unit":"锭","category":"industrial","desc":"高炉用煤炭和铁矿石炼出，机械工厂和重炮部队需要钢材。"},
+  "parts": {"name":"机械零件","short":"零件","shortName":"零件","unit":"套","category":"industrial","desc":"用于组装蒸汽动力站、重炮和魔导飞艇。"},
+  "mithril": {"name":"魔金","short":"魔金","shortName":"魔金","unit":"锭","category":"special","desc":"魔金冶炼厂从稀有矿脉中提取。"},
+  "cores": {"name":"魔导核心","short":"核心","shortName":"核心","unit":"枚","category":"special","desc":"符文工坊用魔金和魔材刻成，可驱动魔像和魔导飞艇。"},
   "ironOre": {
     "name": "铁矿石",
     "short": "矿",
@@ -433,6 +439,10 @@ const _BASE_UNIT_LORE: Dictionary = {
     "role": "空中突击",
     "desc": "须在魔兽苑完成魔能驯化后方可征募、耗费魔材可观的高空奇袭兵种，四族各驯化专属坐骑，数值与克制各异：纯空编队可无视山脉与海洋障碍直飞越境，战斗中免疫所有地形战力惩罚，但畏惧弓弩齐射与魔法对空。"
   },
+  "knight": {"name":"重装骑士","role":"冲锋","desc":"机动重骑，善于冲破弓弩阵地，怕枪阵。"},
+  "artillery": {"name":"蒸汽重炮","role":"攻坚","desc":"炮管能破重甲，转移阵地缓慢，需提防骑兵突袭。"},
+  "golem": {"name":"符文魔像","role":"防守","desc":"魔导核心驱动的石像，依赖魔材补给，防御高但移动缓慢。"},
+  "arcane_airship": {"name":"魔导飞艇","role":"空中炮舰","desc":"空中炮台，补充损失需要钢材、机械零件和魔导核心。"},
   "steam_airship": {
     "name": "黑铁蒸汽飞艇",
     "role": "空中炮舰",

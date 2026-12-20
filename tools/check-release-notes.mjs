@@ -37,6 +37,18 @@ if (projectVersion !== targetVersion) {
   errors.push(`godot/project.godot 的 config/version（${projectVersion}）与目标版本（${targetVersion}）不一致`);
 }
 
+const presetsPath = path.join(ROOT_DIR, 'godot', 'export_presets.cfg');
+if (!fs.existsSync(presetsPath)) {
+  errors.push('缺少 godot/export_presets.cfg');
+} else {
+  const presets = fs.readFileSync(presetsPath, 'utf-8').split(/\r?\n/);
+  for (const key of ['application/file_version', 'application/product_version']) {
+    if (!presets.includes(`${key}="${targetVersion}.0"`)) {
+      errors.push(`Windows 导出预设的 ${key} 应为 ${targetVersion}.0`);
+    }
+  }
+}
+
 if (fs.existsSync(readmePath)) {
   const readme = fs.readFileSync(readmePath, 'utf-8');
   const firstTenLines = readme.split(/\r?\n/).slice(0, 10).join('\n');

@@ -28,6 +28,7 @@ const RESOURCE_ORDER: Array = [
 	"tools",
 	"weapons",
 	"relics",
+	"coal", "horses", "steel", "parts", "mithril", "cores",
 ]
 
 const ENDING_NAMES: Dictionary = {

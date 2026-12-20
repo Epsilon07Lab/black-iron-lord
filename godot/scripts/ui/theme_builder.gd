@@ -592,6 +592,38 @@ static func format_timestamp_ms(ts_ms: int) -> String:
 	]
 
 
+static func make_save_pager(caption: String, occupied: Dictionary, current: int, select_page: Callable) -> HFlowContainer:
+	var pager := HFlowContainer.new()
+	pager.add_theme_constant_override("h_separation", 6)
+	var label := make_label(caption, 12, INK_SECONDARY)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pager.add_child(label)
+	var previous := Button.new()
+	previous.text = "上一页"
+	previous.disabled = current == 0
+	style_button(previous, "ghost", true)
+	previous.pressed.connect(select_page.bind(current - 1))
+	pager.add_child(previous)
+	for page in range(SaveManager.page_count()):
+		var slots := SaveManager.slots_for_page(page)
+		var used := 0
+		for slot_id in slots:
+			if occupied.has(slot_id):
+				used += 1
+		var button := Button.new()
+		button.text = "第 %d 页 (%d/%d)" % [page + 1, used, slots.size()]
+		style_button(button, "selected" if current == page else "default", true)
+		button.pressed.connect(select_page.bind(page))
+		pager.add_child(button)
+	var next := Button.new()
+	next.text = "下一页"
+	next.disabled = current == SaveManager.page_count() - 1
+	style_button(next, "ghost", true)
+	next.pressed.connect(select_page.bind(current + 1))
+	pager.add_child(next)
+	return pager
+
+
 static func slot_display_name(slot_id: String, verbose: bool = false) -> String:
 	if slot_id == "autosave":
 		return "自动档案（每月结束自动保存）" if verbose else "自动档案"

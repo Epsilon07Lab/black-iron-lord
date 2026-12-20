@@ -3,12 +3,17 @@ extends RefCounted
 
 # ============================================================================
 # 《黑铁领主》V0.3.0 原生本地存档管理器
-# 存档目录：user://saves/，槽位白名单 autosave / slot_1..4
+# 存档目录：user://saves/，槽位白名单 autosave / slot_1..9（共 10 个槽位，每页 5 个）
 # 原子写入：先落盘 .tmp 再 rename_absolute，兼容裸 GameState(version == 2)
 # ============================================================================
 
 const SAVE_DIR := "user://saves"
-const SLOT_IDS: Array[String] = ["autosave", "slot_1", "slot_2", "slot_3", "slot_4"]
+const SLOT_IDS: Array[String] = [
+	"autosave",
+	"slot_1", "slot_2", "slot_3", "slot_4",
+	"slot_5", "slot_6", "slot_7", "slot_8", "slot_9",
+]
+const SLOTS_PER_PAGE: int = 5
 
 var _save_dir: String = SAVE_DIR
 var _last_error: String = ""
@@ -24,6 +29,20 @@ func get_last_error() -> String:
 
 func is_valid_slot(slot_id: String) -> bool:
 	return SLOT_IDS.has(slot_id)
+
+
+static func page_count() -> int:
+	return maxi(1, ceili(float(SLOT_IDS.size()) / float(SLOTS_PER_PAGE)))
+
+
+static func slots_for_page(page_index: int) -> Array[String]:
+	var clamped := clampi(page_index, 0, page_count() - 1)
+	var start := clamped * SLOTS_PER_PAGE
+	var end_idx := mini(start + SLOTS_PER_PAGE, SLOT_IDS.size())
+	var result: Array[String] = []
+	for i in range(start, end_idx):
+		result.append(SLOT_IDS[i])
+	return result
 
 
 func _slot_path(slot_id: String) -> String:

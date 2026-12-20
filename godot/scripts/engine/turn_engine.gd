@@ -11,6 +11,7 @@ const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const E = preload("economy.gd")
 const M = preload("military.gd")
+const Commerce = preload("commerce.gd")
 const F = preload("factions.gd")
 const TR = preload("territory.gd")
 const W = preload("war.gd")
@@ -126,6 +127,7 @@ static func _sync_faction_discoveries(s: Dictionary) -> Array[String]:
 	for h in s.hexes:
 		if bool(h.get("explored", false)) or visible_map.has(str(h.id)):
 			seen_hexes[str(h.id)] = true
+			if str(h.ownerId).begins_with("caravan-"): h.explored = true
 	var leg_owners := {}
 	for l in s.legions:
 		if str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0 and seen_hexes.has(str(l.get("hexId", ""))):
@@ -288,6 +290,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 	s.factions = F.create_initial_factions(world.factionCapitals, race)
 	s.legions = [M.new_legion("private","庄园卫队","player",start,{"light_infantry":30,"archer":10})]
 	s.legions.append_array(F.create_initial_npc_legions(s.factions,s.hexes))
+	Commerce.setup(s)
 	_tavern(s)
 	_refresh(s,true)
 	for f in s.factions:
@@ -352,11 +355,66 @@ static func get_upgrade_cost(kind,level):
 	var info = C.BUILDING_DEFS[kind]
 	return E.scaled(info.cost,info.upgradeMult2 if level==2 else info.upgradeMult3)
 
+const DISTRICT_EXPANSIONS := {
+	6: {"cost":{"gold":300,"wood":80,"stone":100,"metal":30,"tools":15}, "months":3, "control":80},
+	7: {"cost":{"gold":600,"wood":140,"stone":180,"metal":60,"tools":30}, "months":5, "control":90},
+}
+
+static func district_work(s: Dictionary, d: Dictionary) -> String:
+	if d.is_empty(): return "区块不存在"
+	var h := C.lookup(s.hexes, d.hexId)
+	if h.get("ownerId") != "player" or h.get("occupierId") != null: return "占领中，工程暂停"
+	var projects: Array[String] = []
+	if d.get("expansionMonths", 0) > 0:
+		projects.append("扩建至 %d 槽 · 余 %d 月" % [int(d.maxBuildings) + 1, d.expansionMonths])
+	# 旧档中的并行工程照常完工，全部结束前不能再开工。
+	for b in d.buildings:
+		if b.monthsLeft > 0:
+			projects.append("%s · 余 %d 月" % [C.BUILDING_DEFS[b.type].name, b.monthsLeft])
+	if not projects.is_empty(): return "、".join(projects)
+	if d.get("startedTurn", 0) == s.turn: return "本月已开工"
+	return ""
+
+static func expansion_quota(s: Dictionary) -> Dictionary:
+	var used := 0
+	var pending := 0
+	for d in s.districts:
+		used += int(d.maxBuildings) - 6
+		if d.get("expansionMonths", 0) > 0: pending += 1
+	var limit := 6 if s.stage == "emperor" else (3 if s.stage == "king" else 0)
+	return {"used":used, "pending":pending, "limit":limit}
+
+static func expansion_lock(s: Dictionary, d: Dictionary) -> String:
+	if d.is_empty(): return "区块不存在"
+	var quota := expansion_quota(s)
+	if quota.limit == 0: return "国王起可扩建"
+	if d.maxBuildings >= 8: return "已达 8 槽上限"
+	var busy := district_work(s, d)
+	if not busy.is_empty(): return busy
+	if quota.used + quota.pending >= quota.limit: return "全国扩建额度已满"
+	if d.buildings.size() < d.maxBuildings: return "用满现有建筑槽后可扩建"
+	var plan: Dictionary = DISTRICT_EXPANSIONS[d.maxBuildings]
+	if TR.control_of(C.lookup(s.hexes, d.hexId)) < plan.control: return "需控制力 %d" % plan.control
+	if not E.has_resources(s.resources, plan.cost): return "扩建资源不足"
+	return ""
+
+static func _advance_expansion(d: Dictionary, speed: int) -> bool:
+	if d.get("expansionMonths", 0) <= 0: return false
+	d.expansionMonths -= speed
+	if d.expansionMonths > 0: return false
+	d.erase("expansionMonths")
+	d.maxBuildings += 1
+	return true
+
 static func _build(s,d,kind):
-	if not d or d.buildings.size()>=6: return _error("区块不存在或六个槽位已满")
+	var busy := district_work(s, d)
+	if not busy.is_empty(): return _error(busy)
+	if d.buildings.size() >= d.maxBuildings: return _error("区块槽位已满")
 	var b = C.BUILDING_DEFS.get(kind)
 	if not b or not _at_least(s,b.requiredStage) or (b.get("requiresEmpire") and not s.empire.established):
 		return _error("爵位不足")
+	if b.has("deposit") and H.strategic_resource(C.lookup(s.hexes,d.hexId)) != b.deposit:
+		return _error(b.shortEffect)
 	if b.get("requiresCoastal") and not H.is_coastal_hex(C.lookup(s.hexes, d.hexId), s.hexes):
 		return _error("须建在沿海区块")
 	if b.get("requiredBuilding") and not E.has_building(s,b.requiredBuilding): return _error("前置建筑尚未投产")
@@ -365,6 +423,7 @@ static func _build(s,d,kind):
 	for district in s.districts: slots.append_array(district.buildings)
 	if kind=="imperial_senate" and C.lookup(slots,kind,"type"): return _error("枢密院已存在或在建")
 	if not _pay(s,b.cost): return _error("资源不足")
+	d["startedTurn"] = s.turn
 	d.buildings.append({"id":_next_id("slot-",slots),"type":kind,"monthsLeft":b.months,"level":1,"activeLevel":0})
 	return d.name+"开建"+b.name
 
@@ -373,8 +432,11 @@ static func _alter(s,a,d):
 	if not b: return _error("建筑不存在")
 	var info = C.BUILDING_DEFS[b.type]
 	if a.type=="UPGRADE_BUILDING":
+		var busy := district_work(s, d)
+		if not busy.is_empty(): return _error(busy)
 		if b.monthsLeft or b.level>=3: return _error("建筑在施工或已满级")
 		if not _pay(s,get_upgrade_cost(b.type,b.level+1)): return _error("资源不足")
+		d["startedTurn"] = s.turn
 		b.level += 1
 		b.monthsLeft = info.months+b.level-2
 		return "升级"+info.name
@@ -447,6 +509,7 @@ static func _is_hostile_step(s: Dictionary, h: Dictionary) -> bool:
 
 # 地块实控方若为未与我方交战的外邦则不可进入
 static func _war_gate(s: Dictionary, h: Dictionary) -> String:
+	if str(h.get("ownerId")).begins_with("caravan-"): return "中立行商受保护，军团不可进入"
 	var ctrl := W.controller_of(h)
 	var enemy := C.lookup(s.factions, ctrl)
 	if not enemy.is_empty() and not W.at_war(s, "player", ctrl):
@@ -1174,10 +1237,31 @@ static func _act(s,a):
 	var h = C.lookup(s.hexes,a.get("hexId"))
 	var id = a.get("characterId")
 	match a.get("type"):
+		"SET_PRODUCTION":
+			var factory := C.lookup(d.get("buildings", []), a.get("buildingId"))
+			if not factory or not factory.activeLevel or not C.BUILDING_DEFS[factory.type].has("consumes"):
+				return _error("请选择已投产的加工建筑")
+			var plan := {"mode":a.get("mode"), "priority":a.get("priority", 1),
+				"low":a.get("low", 60), "high":a.get("high", 100)}
+			if not E.valid_production(plan): return _error("请设置有效生产模式、优先级及库存上下限（0 ≤ 下限 < 上限 ≤ 999999）")
+			var recipe: Dictionary = C.BUILDING_DEFS[factory.type]
+			if plan.mode == "limited":
+				if recipe.produces.is_empty(): return _error("此建筑没有固定产物，无法设定库存上限")
+				plan["holding"] = factory.get("production", {}).get("holding", false)
+			factory["production"] = plan
+			return d.name + " · " + recipe.name + "已调整生产计划"
 		"BUILD_BUILDING": return _build(s,d,a.get("buildingType"))
+		"EXPAND_BUILDING_SLOTS":
+			var reason := expansion_lock(s, d)
+			if not reason.is_empty(): return _error(reason)
+			var plan: Dictionary = DISTRICT_EXPANSIONS[d.maxBuildings]
+			E.spend_resources(s.resources, plan.cost)
+			d["startedTurn"] = s.turn
+			d["expansionMonths"] = plan.months
+			return "%s开始扩建第 %d 槽" % [d.name, d.maxBuildings + 1]
 		"BUILD_PRIVY_COUNCIL":
-			var available = s.districts.filter(func(x): return x.buildings.size()<6)
-			if not available: return _error("无空余槽位")
+			var available = s.districts.filter(func(x): return x.buildings.size() < x.maxBuildings and district_work(s, x).is_empty())
+			if not available: return _error("没有空闲且有余槽的区块")
 			for district in available:
 				if C.lookup(district.buildings,"royal_palace","type"): return _build(s,district,"imperial_senate")
 			return _build(s,available[0],"imperial_senate")
@@ -1315,10 +1399,11 @@ static func _act(s,a):
 				s.empire.governors.append({"id":"gov-"+d.id,"districtId":d.id,"characterId":id,
 					"policy":policy,"autonomy":70 if policy=="growth_focus" else 40})
 			return d.name+"调整总督任命"
+		"MARKET_HUB","MARKET_UNION","REGIONAL_TRADE","REGIONAL_ORDER": return Commerce.action(s,a)
 		"MARKET_TRADE":
 			var res_key := str(a.get("resource", ""))
 			var price = C.RESOURCE_MARKET_PRICES.get(res_key,0)
-			if price<=1 or not _count(a.get("amount")) or not a.amount or not _count(price*a.amount):
+			if res_key not in C.TRADABLE_RESOURCES or price<=1 or not _count(a.get("amount")) or not a.amount or not _count(price*a.amount):
 				return _error("交易数量或品类无效")
 			var n = int(a.amount)
 			var mode := str(a.get("mode", ""))
@@ -1335,6 +1420,9 @@ static func _act(s,a):
 				return _error("超出本月魔材采购额度（剩余 %d）" % int(access.quotaLeft))
 			if mode=="buy":
 				if not _pay(s,{"gold":int(q.totalGold)}): return _error("资源不足")
+				var left := E.local_supply(s,res_key)
+				if n > left: return _error("商栈本月仅余 %d" % left)
+				s.commerce.used["local-"+res_key] = 100-left+n
 				s.resources[res_key] += n
 				if magic_buy:
 					s["magicPurchasedThisMonth"] = int(s.get("magicPurchasedThisMonth", 0)) + n
@@ -1823,8 +1911,11 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 static func _rush_buildings_by_one_month(s: Dictionary) -> int:
 	var rushed := 0
 	for d in s.districts:
-		if C.lookup(s.hexes, d.hexId).get("ownerId") != "player":
+		if not H.is_domestic_hex(C.lookup(s.hexes, d.hexId), "player"):
 			continue
+		if d.get("expansionMonths", 0) > 0:
+			_advance_expansion(d, 1)
+			rushed += 1
 		for b in d.buildings:
 			if int(b.get("monthsLeft", 0)) <= 0:
 				continue
@@ -2056,6 +2147,11 @@ static func _step_auto_trades(s: Dictionary) -> Dictionary:
 			continue
 		var exec_amt := amt
 		if mode == "buy":
+			var left := E.local_supply(s,res_key)
+			exec_amt = mini(exec_amt,left)
+			if exec_amt <= 0:
+				entry["reason"] = "商栈本月货源售罄"
+				continue
 			if res_key == "magicMaterials":
 				exec_amt = mini(exec_amt, int(access.get("quotaLeft", 0)))
 			if exec_amt <= 0:
@@ -2071,6 +2167,7 @@ static func _step_auto_trades(s: Dictionary) -> Dictionary:
 				notes.append("自动购入%s略过（国库不足 %d 金）" % [res_key, cost])
 				continue
 			s.resources.gold = int(s.resources.gold) - cost
+			s.commerce.used["local-"+res_key] = 100-left+exec_amt
 			s.resources[res_key] = int(s.resources[res_key]) + exec_amt
 			s.market[res_key] = int(q.endIndex)
 			if res_key == "magicMaterials":
@@ -2078,7 +2175,7 @@ static func _step_auto_trades(s: Dictionary) -> Dictionary:
 			entry["filled"] = exec_amt
 			entry["goldDelta"] = -cost
 			if exec_amt < amt:
-				entry["reason"] = "受当月魔材采购额度限制"
+				entry["reason"] = "商栈余量不足" if exec_amt == left else "受当月魔材采购额度限制"
 			net["gold"] -= cost
 			net[res_key] = exec_amt
 			notes.append("自动购入 %s %d（-%d 金）" % [res_key, exec_amt, cost])
@@ -2107,6 +2204,7 @@ static func _step_auto_trades(s: Dictionary) -> Dictionary:
 
 
 static func _month(s):
+	E.settle_limits(s)
 	var bonuses = E.calculate_district_bonuses(s)
 	var ledger = E.ledger(s,bonuses)
 	var p = s.population
@@ -2121,6 +2219,7 @@ static func _month(s):
 		ledger["autoTradeSettlement"] = {"orders": trade_settlement.orders, "net": trade_settlement.net}
 		for at_note in trade_settlement.notes:
 			ledger.actionsTaken.append(str(at_note))
+	for note in Commerce.step(s): ledger.actionsTaken.append(note)
 	s["magicPurchasedThisMonth"] = 0
 	p.civilians = ledger.populationEnd
 	p.lastGrowth = ledger.populationGrowth
@@ -2174,7 +2273,10 @@ static func _month(s):
 	ledger.worldChanges = s.lastWorldMoves.duplicate()
 	var yusang_speed = 1 if _has_active_officer(s, "egg_char_yusang") else 0
 	for d in s.districts:
-		if C.lookup(s.hexes,d.hexId).get("ownerId")!="player": continue
+		d.erase("startedTurn")
+		if not H.is_domestic_hex(C.lookup(s.hexes, d.hexId), "player"): continue
+		if _advance_expansion(d, 1 + C.SEASON_EFFECTS[s.season].buildSpeedBonus + yusang_speed):
+			ledger.actionsTaken.append("%s扩建完成，现有 %d 个建筑槽" % [d.name, d.maxBuildings])
 		for b in d.buildings:
 			if not b.monthsLeft: continue
 			b.monthsLeft = maxi(0,b.monthsLeft-1-C.SEASON_EFFECTS[s.season].buildSpeedBonus-yusang_speed)
@@ -2276,7 +2378,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	s["version"] = 4
 	# v3 → v4：产业链拆分新增「铁矿石」「魔晶原石」，旧档库存与账本补 0
 	if s.get("resources") is Dictionary:
-		for rk in ["ironOre", "manaCrystal"]:
+		for rk in ["ironOre", "manaCrystal"] + C.STRATEGIC_RESOURCES:
 			if not s.resources.has(rk): s.resources[rk] = 0
 	if s.get("previewLedger") is Dictionary:
 		for part in ["consumption", "income", "net"]:
@@ -2429,7 +2531,11 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 						if not u_dict.has(uk):
 							u_dict[uk] = 0
 	if not _valid_state(s): return {}
+	if not s.hexes.any(func(h): return h.has("deposit")):
+		H.seed_deposits(s.hexes, int(s.seed))
 	W.ensure_war_records(s)
+	if not s.has("commerce"): Commerce.setup(s)
+	elif not Commerce.valid(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 
 static func _valid_state(s) -> bool:
@@ -2476,6 +2582,7 @@ static func _valid_state(s) -> bool:
 		if not h is Dictionary or not h.get("q") is int or not h.get("r") is int: return false
 		if h.get("id")!=H.hex_id(h.q,h.r) or not C.NODE_YIELDS.has(h.get("nodeType")): return false
 		if not h.has_all(["terrain","ownerId","districtId","name","garrisonPower"]): return false
+		if h.has("deposit") and h.deposit not in ["coal","horses","mithril"]: return false
 		if tiles.has(h.id): return false
 		tiles[h.id] = h
 	for f in s.factions:
@@ -2497,12 +2604,20 @@ static func _valid_state(s) -> bool:
 			if not choice.get("outcome") is Dictionary or not choice.outcome.get("summaryText") is String: return false
 	if s.ending!=null and not s.ending is Dictionary: return false
 	for d in s.districts:
-		if not d is Dictionary or d.get("maxBuildings")!=6 or not d.get("buildings") is Array or d.buildings.size()>6: return false
+		if not _counts(d, ["maxBuildings"]) or d.maxBuildings < 6 or d.maxBuildings > 8: return false
+		if not d.get("buildings") is Array or d.buildings.size() > d.maxBuildings: return false
+		if d.has("startedTurn") and d.startedTurn != s.turn: return false
+		if d.has("expansionMonths"):
+			if d.maxBuildings >= 8 or not _count(d.expansionMonths) or d.expansionMonths < 1: return false
+			if d.expansionMonths > DISTRICT_EXPANSIONS[d.maxBuildings].months: return false
 		var h = tiles.get(d.get("hexId"))
 		if not h or h.ownerId!="player" or h.districtId!=d.get("id"): return false
 		for b in d.buildings:
 			if not _counts(b,["monthsLeft","activeLevel","level"]) or not C.BUILDING_DEFS.has(b.get("type")): return false
 			if b.level<1 or b.level>3 or b.activeLevel>b.level: return false
+			if b.has("production") and (not E.valid_production(b.production) or not C.BUILDING_DEFS[b.type].has("consumes")): return false
+	var quota := expansion_quota(s)
+	if quota.used + quota.pending > quota.limit: return false
 	for l in s.legions:
 		if not l is Dictionary or not _counts(l.get("units"),C.UNIT_TYPES): return false
 		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale"]): return false

@@ -145,6 +145,8 @@ static func _has_exchange(state: Dictionary) -> bool:
 static func _has_active_build(state: Dictionary) -> bool:
 	for d_var in state.get("districts", []):
 		if d_var is Dictionary:
+			if d_var.get("expansionMonths", 0) > 0:
+				return true
 			for b_var in (d_var as Dictionary).get("buildings", []):
 				if b_var is Dictionary and int((b_var as Dictionary).get("monthsLeft", 0)) > 0:
 					return true

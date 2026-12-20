@@ -190,6 +190,7 @@ func _build_root_layout() -> void:
 
 	_hex_map_view = HexMapView.new()
 	_hex_map_view.hex_selected.connect(_on_map_hex_selected)
+	_hex_map_view.country_inspect_requested.connect(_on_country_inspect_requested)
 	_hex_map_view.action_requested.connect(_dispatch_player_action)
 	_hex_map_view.jump_to_district.connect(func(did: String) -> void:
 		_selected_district_id = did
@@ -238,6 +239,7 @@ func _build_root_layout() -> void:
 
 	_empire_panel = EmpirePanel.new()
 	_empire_panel.action_requested.connect(_dispatch_player_action)
+	_empire_panel.claim_location_requested.connect(_on_claim_location_requested)
 	center_margin.add_child(_empire_panel)
 
 	# 地块、军团编队和情报使用同一个右栏。
@@ -531,6 +533,24 @@ func _on_map_hex_selected(hid: String) -> void:
 	# 在编队时定位军团或选图格不抢走编队页，方便连续调度。
 	if _active_tab == "map" and _right_map_tab != RIGHT_TAB_ARMIES and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
 		_right_rail.current_tab = RIGHT_TAB_DETAILS
+
+
+func _on_country_inspect_requested(faction_id: String) -> void:
+	if _game_state == null or faction_id.is_empty():
+		return
+	_set_active_tab("empire")
+	_empire_panel.open_country(faction_id)
+
+
+func _on_claim_location_requested(hex_id: String) -> void:
+	if _game_state == null or hex_id.is_empty():
+		return
+	var state: Dictionary = _game_state
+	var hex := GameConstants.lookup(state.get("hexes", []), hex_id)
+	if hex.is_empty() or HexMapEngine.get_hex_visibility(hex, HexMapEngine.compute_player_vision(state)) == "unexplored":
+		return
+	_set_active_tab("map")
+	_hex_map_view.focus_hex(hex_id)
 
 
 func _on_right_tab_changed(tab: int) -> void:
@@ -833,6 +853,7 @@ func _on_start_game(config: Dictionary) -> void:
 
 	var created: Dictionary = TurnEngine.create_new_game(engine_config)
 	_game_state = created
+	_empire_panel.reset_country_navigation()
 	_selected_hex_id = _find_start_hex_id(created)
 	var dists: Array = created.get("districts", [])
 	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""
@@ -1124,6 +1145,7 @@ func _on_load_from_slot(slot_id: String) -> void:
 	_polishing_ids.clear()
 	_skip_end_month_info_reminders = false
 	_game_state = st
+	_empire_panel.reset_country_navigation()
 	_selected_hex_id = _find_start_hex_id(st)
 	var dists: Array = st.get("districts", [])
 	_selected_district_id = str((dists[0] as Dictionary).get("id", "")) if dists.size() > 0 else ""

@@ -21,7 +21,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_war_goals,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -350,8 +350,10 @@ func _economy():
 	ex_s = _run(ex_s,{"type":"TRADE_STOCK","stockId":"iron_arms","mode":"buy","shares":20})
 	var arms_before = int(ex_s.stocks.iron_arms.price)
 	var trade_before = int(ex_s.stocks.maritime_trade.price)
-	ex_s.factions[3].discovered = true
-	ex_s.claims.append({"factionId":"fritz","kind":"conquest","hexIds":[],"monthsLeft":0})
+	C.lookup(ex_s.factions, "fritz").discovered = true
+	var arms_target := _adj_neutral(ex_s, _start_id(ex_s))
+	arms_target.ownerId = "fritz"
+	ex_s.claims.append({"factionId":"fritz","kind":"conquest","hexIds":[arms_target.id],"monthsLeft":0})
 	ex_s = _run(ex_s,{"type":"PRESS_CLAIM","factionId":"fritz"})
 	ex_s.pendingEvent = null
 	ex_s = _month(ex_s)
@@ -1554,6 +1556,212 @@ func _territory():
 	var rich_f = C.lookup(_game().factions,"kyria")
 	_check(TR.score_expansion_hex(rich_f,{"nodeType":"port","terrain":"plains","garrisonPower":0},0) > TR.score_expansion_hex(C.lookup(_game().factions,"fritz"),{"nodeType":"port","terrain":"plains","garrisonPower":0},0),"mercantile values ports")
 	return true
+
+func _targeted_territorial_claims():
+	# Use a real campaign state, with four known foreign plots on the player's border.
+	var s = _rich()
+	const FID := "green"
+	var fac := C.lookup(s.factions, FID)
+	fac.discovered = true
+	fac.hasAlliance = false
+	fac.isVassalOfPlayer = false
+	s.influence = 100
+	var frontier: Array = []
+	var seen := {}
+	for home in s.hexes:
+		if home.ownerId != "player":
+			continue
+		for nb in _adj_lands(s, str(home.id)):
+			if nb.ownerId == null and not seen.has(nb.id):
+				frontier.append(str(nb.id))
+				seen[nb.id] = true
+	if frontier.size() < 4:
+		_check(false, "targeted claim fixture expects four neutral border tiles")
+		return false
+	var ids := frontier.slice(0, 4)
+	for id in ids:
+		H.find_hex(s.hexes, id).ownerId = FID
+	var ranked := W.conquest_candidates(s, "player", FID)
+	var clicked := str(ids[0]) if ranked[0] != ids[0] else str(ids[1])
+	var claim := {"type":"FABRICATE_CLAIM","factionId":FID,"kind":"conquest","hexIds":[clicked]}
+
+	# The selected border hex need not be the engine's default best candidate.
+	var single = _run(s, claim)
+	var expected_cost := W.claim_cost(fac, "conquest", 1)
+	var expected: Dictionary = {
+		"id": "claim-%d-%s" % [int(s.turn), FID], "factionId": FID, "kind": "conquest",
+		"hexIds": [clicked], "monthsLeft": int(C.CLAIM_MONTHS.conquest)
+	}
+	_check(single.claims == [expected], "exact clicked hex becomes the sole claim target")
+	_check(int(single.influence) == 100 - expected_cost and s.claims.is_empty() and s.influence == 100,
+		"single target uses existing cost and leaves original state unchanged")
+	var round_trip: Variant = T.deserialize_game_state(T.serialize_game_state(single))
+	_check(round_trip is Dictionary and round_trip.version == s.version and round_trip.claims == [expected],
+		"targeted claim survives the existing save format without a version change")
+	_reject_territorial_claim(single, FID, [ids[2]], "持有宣称")
+
+	# Keep the legacy multi-plot action and its exact three-plot limit.
+	var triple = _run(s, {"type":"FABRICATE_CLAIM","factionId":FID,"kind":"conquest","hexIds":ids.slice(0, 3)})
+	_check(triple.claims.size() == 1 and triple.claims[0].hexIds == ids.slice(0, 3)
+		and int(triple.influence) == 100 - W.claim_cost(fac, "conquest", 3), "old three-plot claim remains valid")
+	_reject_territorial_claim(s, FID, ids, "最多宣称 3 块")
+	_reject_territorial_claim(s, FID, [clicked, clicked], "接壤的非首府")
+
+	# Force a capital on the border, so the rejection cannot be due to distance.
+	var capital_case: Dictionary = s.duplicate(true)
+	C.lookup(capital_case.factions, FID).capitalHexId = clicked
+	_reject_territorial_claim(capital_case, FID, [clicked], "接壤的非首府")
+
+	# Keep other valid border targets, but remove player adjacency from the clicked one.
+	var remote_case: Dictionary = s.duplicate(true)
+	var target: Dictionary = H.find_hex(remote_case.hexes, clicked)
+	for nb in _adj_lands(remote_case, clicked):
+		if nb.ownerId == "player":
+			nb.ownerId = null
+	_check(target.ownerId == FID and not W.conquest_candidates(remote_case, "player", FID).has(clicked),
+		"distance fixture still has a foreign clicked tile but no player adjacency")
+	_reject_territorial_claim(remote_case, FID, [clicked], "接壤")
+
+	for flag in ["hasAlliance", "isVassalOfPlayer"]:
+		var protected_case: Dictionary = s.duplicate(true)
+		C.lookup(protected_case.factions, FID)[flag] = true
+		_reject_territorial_claim(protected_case, FID, [clicked], "盟友或臣属")
+	for months: int in [0, C.PLAY_MONTHS]:
+		var war_case: Dictionary = s.duplicate(true)
+		W.start_war(war_case, "player", FID, {"kind": "conquest", "hexIds": [clicked]}, months)
+		_reject_territorial_claim(war_case, FID, [clicked], "外交博弈或交战")
+	var poor: Dictionary = s.duplicate(true)
+	poor.influence = expected_cost - 1
+	_reject_territorial_claim(poor, FID, [clicked], "影响力不足")
+	poor.influence = expected_cost
+	var exact = _run(poor, claim)
+	_check(exact.influence == 0, "exact cost must suffice")
+	return true
+
+
+func _reject_territorial_claim(s: Dictionary, fid: String, ids: Array, reason: String) -> void:
+	var before := T.serialize_game_state(s)
+	var result := T.dispatch_action(s, {"type":"FABRICATE_CLAIM","factionId":fid,"kind":"conquest","hexIds":ids})
+	_check(not result.ok and str(result.error).contains(reason) and is_same(s, result.state)
+		and before == T.serialize_game_state(s), "claim rejection unchanged (%s): %s" % [reason, result.error])
+
+
+func _press_claim_revalidation():
+	var s: Dictionary = _rich()
+	const FID := "green"
+	var faction := C.lookup(s.factions, FID)
+	faction.discovered = true
+	faction.hasAlliance = false
+	faction.isVassalOfPlayer = false
+	var border: Array[String] = []
+	for home in s.hexes:
+		if home.ownerId != "player":
+			continue
+		for nb in _adj_lands(s, str(home.id)):
+			var id := str(nb.id)
+			if nb.ownerId == null and not border.has(id):
+				border.append(id)
+	if border.size() < 3:
+		_check(false, "press claim fixture needs three adjacent neutral tiles")
+		return false
+	for id in border.slice(0, 3):
+		H.find_hex(s.hexes, id).ownerId = FID
+	s.influence = 100
+	var wanted := [border[0], border[1]]
+	var make := {"type":"FABRICATE_CLAIM","factionId":FID,"kind":"conquest","hexIds":wanted}
+	var claimed := T.dispatch_action(s, make)
+	if not claimed.ok:
+		_check(false, "could not fabricate the two target fixture: " + str(claimed.error))
+		return false
+	s = claimed.state
+	s.claims[0].monthsLeft = 0
+	faction = C.lookup(s.factions, FID)
+	faction.nonAggressionMonths = 7
+	faction.hasTradePact = true
+	faction.hasScoutTransit = true
+	var press := {"type":"PRESS_CLAIM","factionId":FID}
+	var replacement := {"type":"FABRICATE_CLAIM","factionId":FID,"kind":"conquest","hexIds":[border[2]]}
+
+	# Real ownership transfer invalidates a target; occupation alone does not.
+	H.find_hex(s.hexes, border[0]).ownerId = "fritz"
+	H.find_hex(s.hexes, border[1]).occupierId = "fritz"
+	var before := T.serialize_game_state(s)
+	var partial := W.check_press_claim(s, FID)
+	_check(partial.get("ok") and partial.get("hexIds") == [border[1]]
+		and partial.get("invalidHexIds") == [border[0]] and before == T.serialize_game_state(s),
+		"preflight keeps original-owner occupied tile, filters transferred tile, and does not mutate")
+	var too_early := T.dispatch_action(s, replacement)
+	_check(not too_early.ok and is_same(too_early.state, s) and T.serialize_game_state(s) == before,
+		"a partially valid claim cannot be replaced and rejection leaves state unchanged")
+	var pressed := T.dispatch_action(s, press)
+	_check(pressed.ok and before == T.serialize_game_state(s), "partial press succeeds without mutating its input")
+	if pressed.ok:
+		var war := W.player_war_with(pressed.state, FID)
+		_check(war.get("phase") == "play" and (war.get("goal", {}) as Dictionary).get("hexIds") == [border[1]]
+			and pressed.state.claims.is_empty(), "partial press enters old diplomatic play with exactly the valid old target")
+
+	# All ownership changes: no war, no treaty/reputation/claim/envoy/scout side effects.
+	H.find_hex(s.hexes, border[1]).ownerId = "player"
+	s.pendingEnvoys.append({"factionId":FID})
+	s.scouts.append({"id":"audit-claim","hexId":border[2],"movesLeft":4,"restMonthsLeft":0})
+	before = T.serialize_game_state(s)
+	var invalid := W.check_press_claim(s, FID)
+	_check(not invalid.get("ok") and invalid.get("hexIds", []).is_empty()
+		and invalid.get("invalidHexIds") == wanted and not str(invalid.get("reason", "")).is_empty()
+		and before == T.serialize_game_state(s), "all invalid targets are returned by pure preflight")
+	var denied := T.dispatch_action(s, press)
+	_check(not denied.ok and is_same(denied.state, s) and before == T.serialize_game_state(s),
+		"all-stale press must leave claim, treaties, opinion, reputation, envoys, scouts and wars unchanged")
+	var cost := W.claim_cost(faction, "conquest", 1)
+	s.influence = cost - 1
+	before = T.serialize_game_state(s)
+	var poor := T.dispatch_action(s, replacement)
+	_check(not poor.ok and is_same(poor.state, s) and before == T.serialize_game_state(s),
+		"unaffordable replacement must leave old claim and state intact")
+	s.influence = cost
+	before = T.serialize_game_state(s)
+	var replacement_check := W.check_claim(s, FID, "conquest", [border[2]])
+	_check(replacement_check.get("ok") and replacement_check.get("replacesStaleClaim") and before == T.serialize_game_state(s),
+		"successful replacement preflight reports the stale claim without mutating state")
+	var swapped := T.dispatch_action(s, replacement)
+	_check(swapped.ok and before == T.serialize_game_state(s), "a legal replacement succeeds without changing its input")
+	if swapped.ok:
+		_check(swapped.state.influence == 0 and swapped.state.claims.size() == 1
+			and swapped.state.claims[0].hexIds == [border[2]]
+			and int(swapped.state.claims[0].monthsLeft) == int(C.CLAIM_MONTHS.conquest),
+			"replacement discards only the stale claim, costs the full normal price, and restarts normal preparation")
+	var vassal: Dictionary = s.duplicate(true)
+	vassal.claims[0].kind = "vassalize"
+	vassal.claims[0].hexIds = []
+	var before_vassal := T.serialize_game_state(vassal)
+	var protected := T.dispatch_action(vassal, replacement)
+	_check(not protected.ok and is_same(protected.state, vassal) and before_vassal == T.serialize_game_state(vassal),
+		"a vassalization claim cannot be replaced by a territorial claim")
+	# A formerly targeted plot can be outside vision without losing its owner.
+	const HIDDEN_NAME := "验收用迷雾战目标真名"
+	var hidden: Dictionary = {}
+	var vision := H.compute_player_vision(s)
+	for tile: Dictionary in s.hexes:
+		if tile.ownerId == null and tile.terrain != "ocean" and H.get_hex_visibility(tile, vision) == "unexplored":
+			hidden = tile
+			break
+	if hidden.is_empty():
+		_check(false, "fogged war goal fixture needs non-ocean land outside current vision")
+		return false
+	hidden.ownerId = FID
+	hidden.name = HIDDEN_NAME
+	s.claims[0].hexIds = [hidden.id]
+	var hidden_press := T.dispatch_action(s, press)
+	_check(hidden_press.ok and str(hidden_press.notice).contains("未探明地块")
+		and not str(hidden_press.notice).contains(HIDDEN_NAME) and not str(hidden_press.notice).contains(str(hidden.id)),
+		"player-facing declaration toast masks an unexplored target's name and id")
+	if hidden_press.ok:
+		var hidden_war := W.player_war_with(hidden_press.state, FID)
+		var display := W.goal_text(hidden_press.state, hidden_war)
+		_check(display.contains("未探明地块") and not display.contains(HIDDEN_NAME) and not display.contains(str(hidden.id)),
+			"shared war goal display must not unmask a hidden tile after pressing the claim")
+	return true
+
 
 func _war_goals():
 	# 1. 制造宣称：花影响力、需时、须接壤；附庸战须爵位高于对方阶位

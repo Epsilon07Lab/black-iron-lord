@@ -77,6 +77,18 @@ func update_view(state: Dictionary, selected_district_id: String) -> void:
 	_rebuild()
 
 
+func prepare_construction_focus() -> void:
+	_production_open = false
+	_category_filter = "all"
+	_confirm_demolish_id = ""
+	# 切页后内容与网格列数可能各重建一次，等待容器布局完成再定位。
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var catalog := _content.get_node_or_null("BuildingCatalog") as Control
+	if catalog != null and catalog.is_visible_in_tree():
+		(_content.get_parent() as ScrollContainer).scroll_vertical = int(catalog.position.y)
+
+
 func _rebuild() -> void:
 	if _content == null or _state.is_empty():
 		return
@@ -316,6 +328,7 @@ func _rebuild() -> void:
 
 		# 5. 五大类建筑目录（默认常驻展开）
 		var cat_sec := IronTheme.make_section("在「%s」兴建新建筑" % str(active_dist.get("name", "")))
+		cat_sec["panel"].name = "BuildingCatalog"
 		var cat_body: VBoxContainer = cat_sec["body"]
 		var filter_row := HFlowContainer.new()
 		filter_row.add_theme_constant_override("h_separation", 6)

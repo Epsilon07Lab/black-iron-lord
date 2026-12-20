@@ -114,6 +114,8 @@ static func compute_player_vision(state: Dictionary) -> Dictionary:
 				r = 2
 				pierce_r = 1
 			sources.append({"hex": h, "radius": r, "pierce": pierce_r})
+		elif h.get("outpost") is Dictionary and h.outpost.has("colony"):
+			sources.append({"hex":h, "radius":1, "pierce":1})
 		elif friendly_owners.has(owner):
 			sources.append({"hex": h, "radius": 1, "pierce": 1})
 
@@ -142,6 +144,8 @@ static func compute_player_vision(state: Dictionary) -> Dictionary:
 			pierce_r = 1
 		sources.append({"hex": lhex, "radius": r, "pierce": pierce_r})
 
+	if state.has("colonists"):
+		sources.append({"hex":hex_by_id[state.colonists.hexId], "radius":1, "pierce":1})
 	for sc_var in state.get("scouts", []):
 		if not (sc_var is Dictionary):
 			continue

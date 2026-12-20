@@ -28,6 +28,9 @@ func _test() -> void:
 	(title.get("_seed_input") as LineEdit).text = "75"
 	title.call("_refresh_opening_preview")
 	await _settle()
+	if not (title.get("_tutorial_check") as CheckBox).button_pressed:
+		_fail("A player with no saves must be offered the tutorial by default.")
+		return
 	(title.get("_tutorial_check") as CheckBox).button_pressed = false
 	title.call("_on_start_pressed")
 	await _settle(0.4)
@@ -35,6 +38,8 @@ func _test() -> void:
 		_fail("Opening page did not launch the game.")
 		return
 	var view: Control = game.get("_hex_map_view")
+	if not await _verify_advice(game, view):
+		return
 	var canvas: Control = view.get("_canvas")
 	var right: TabContainer = game.get("_right_rail")
 	var roster: Control = view.get("_legion_roster_panel")
@@ -47,8 +52,8 @@ func _test() -> void:
 	var names: Array[String] = []
 	for node in buttons.find_children("*", "Button", true, false):
 		names.append((node as Button).text)
-	if "/".join(names) != "地区/世界/政治" or buttons.size.x > 205.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
-		_fail("Map controls must be three compact buttons, separate from world activity: " + str(names) + " / " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
+	if "/".join(names) != "政治" or buttons.size.x > 120.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
+		_fail("Only the compact layer selector should remain beside world activity: " + str(names) + " / " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
 		return
 	right.current_tab = 1
 	await _settle()
@@ -289,6 +294,8 @@ func _test() -> void:
 	print("Map controls, 1.5-second hover, roster fit, rename, custom monthly auto-replenish and persistent custom keys passed.")
 	if not await _verify_save_pages(game, modals, title):
 		return
+	game.queue_free()
+	await create_timer(0.15).timeout
 	quit(0)
 
 
@@ -303,6 +310,41 @@ func _press_visible(parent: Node, caption: String) -> bool:
 	return false
 
 
+func _verify_advice(game: Node, view: Control) -> bool:
+	var state: Dictionary = game.get("_game_state")
+	var panel: Control = game.get("_territory_panel")
+	var modals: Control = game.get("_modals")
+	var advice: Control = game.get("_nav_advice_box")
+	panel.set("_production_open", true)
+	game.call("_on_end_month_requested")
+	await _settle()
+	if not await _press_visible(modals, "打开建筑蓝图"): return false
+	await _settle()
+	var catalog := panel.find_child("BuildingCatalog", true, false) as Control
+	if not panel.is_visible_in_tree() or catalog == null or not panel.get_global_rect().has_point(catalog.global_position + Vector2(12, 12)):
+		_fail("The construction reminder did not bring the building catalog into view.")
+		return false
+	var first := str(game.get("_selected_district_id"))
+	if not await _press_visible(advice, "2 个区块有空槽可开工 ›"): return false
+	if panel.get("_selected_district_id") == first:
+		_fail("Repeated reminders must cycle through available districts.")
+		return false
+	game.call("_on_end_month_requested")
+	await _settle()
+	if not await _press_visible(modals, "定位军团"): return false
+	var legion := _legion(state)
+	if not view.is_visible_in_tree() or view.get("_active_legion_id") != legion.id or game.get("_selected_hex_id") != legion.hexId or game.get("_game_state").turn != state.turn:
+		_fail("The end-month jump must select the ready legion without advancing the turn.")
+		return false
+	var marching := legion.duplicate(true)
+	marching["march"] = [state.districts[1].hexId]
+	if ActionPreview.is_ready_legion(marching):
+		_fail("An army following a route should not be marked as idle.")
+		return false
+	view.call("clear_unit_selection")
+	return true
+
+
 func _verify_save_pages(game: Node, modals: Control, title: Control) -> bool:
 	game.call("_open_settings", "saves")
 	await _settle()
@@ -312,7 +354,11 @@ func _verify_save_pages(game: Node, modals: Control, title: Control) -> bool:
 	if modals.get("_saves_page") != 1 or saves.load_game("slot_5") == null:
 		_fail("Saving in slot 5 must keep the second page open.")
 		return false
+	(title.get("_tutorial_check") as CheckBox).button_pressed = true
 	game.call("_on_return_to_title")
+	if (title.get("_tutorial_check") as CheckBox).button_pressed:
+		_fail("A returning player with saves should opt in to replay the tutorial.")
+		return false
 	title.call("_switch_page", true, true)
 	await _settle()
 	if not await _press_visible(title, "下一页"): return false

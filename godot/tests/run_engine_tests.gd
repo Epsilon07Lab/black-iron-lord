@@ -21,7 +21,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_colonies,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_planned_routes,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -1565,6 +1565,89 @@ func _vision_index():
 		_check(actual.pierced.keys() == expected_pierced, "indexed piercing matches full scan, large radius " + str(large))
 	return true
 
+func _colonies():
+	var s = _game("human", 75, "medium")
+	var home := _start_id(s)
+	var chain := _make_plain_chain(s, home, 4)
+	var via := str(chain[1])
+	var dest := str(chain[2])
+	var tiles := TR.hex_index(s)
+	for id in [via, dest]:
+		tiles[id].ownerId = null
+		tiles[id].garrisonPower = 0
+		tiles[id].nodeType = "none"
+		tiles[id].districtId = null
+	var recruit := {"type":"RECRUIT_COLONISTS", "hexId":home}
+	var found := {"type":"FOUND_COLONY"}
+	var step := {"type":"MOVE_COLONISTS", "targetHexId":via}
+	var land := {"type":"MOVE_COLONISTS", "targetHexId":dest}
+	_fail(s, {"type":"RECRUIT_COLONISTS", "hexId":via})
+	var people = s.population.civilians
+	var gold = s.resources.gold
+	s = _run(s, recruit)
+	_check(s.population.civilians == people - 30 and s.resources.gold == gold - 40, "colonists pay once")
+	_fail(s, recruit)
+	_fail(s, found)
+	_fail(s, land)
+	var sea = s.duplicate(true)
+	TR.hex_index(sea)[via].terrain = "ocean"
+	sea = _run(sea, step)
+	_check(sea.colonists.people == 27 and sea.colonists.movesLeft == 0, "sea attrition")
+	_fail(sea, land)
+	_fail(sea, found)
+	var invalid = sea.duplicate(true)
+	invalid.colonists.movesLeft = 2
+	_check(T.deserialize_game_state(T.serialize_game_state(invalid)) == null, "reject excess colonist movement in save")
+	_check(T.deserialize_game_state(T.serialize_game_state(sea)) == sea, "colonists survive load at sea")
+	sea = _month(sea)
+	sea = _run(sea, land)
+	_check(sea.colonists.people == 25 and sea.colonists.landed, "landing on coast")
+	sea = _run(sea, found)
+	_check(not sea.has("colonists") and TR.hex_index(sea)[dest].ownerId == null, "founding consumes expedition without instant ownership")
+	_check(T.deserialize_game_state(T.serialize_game_state(sea)) == sea, "unfinished colony survives load")
+	var blocked = sea.duplicate(true)
+	TR.hex_index(blocked)[dest].garrisonPower = 10
+	TR.step_outposts_month(blocked)
+	_check(TR.hex_index(blocked)[dest].get("outpost") == null and TR.hex_index(blocked)[dest].ownerId == null, "guarded site must fail")
+	for i in 2: TR.step_outposts_month(sea)
+	_check(TR.hex_index(sea)[dest].ownerId == null and not T._has_active_trade_port(sea, dest), "no early port or ownership")
+	TR.step_outposts_month(sea)
+	_check(TR.hex_index(sea)[dest].ownerId == "player" and T._has_active_trade_port(sea, dest) and T.Commerce.network(sea).ports.has(dest), "port supports fleets and trade")
+	_check(T.deserialize_game_state(T.serialize_game_state(sea)) == sea, "completed colony survives load")
+	s = _run(s, step)
+	_check(s.colonists.people == 28 and H.compute_player_vision(s).visible.has(dest), "land attrition and sight")
+	s = _month(s)
+	s = _run(s, land)
+	var weak = s.duplicate(true)
+	weak.colonists.people = 7
+	_fail(weak, found)
+	weak = _run(weak, {"type":"DISBAND_COLONISTS"})
+	_check(not weak.has("colonists"), "spent expedition can be dismissed")
+	s.colonists.people = 12
+	s = _run(s, found)
+	_check(TR.hex_index(s)[dest].outpost.monthsLeft == 7 and TR.colony_months(18) == 5, "thin expeditions take longer")
+	for i in 7: TR.step_outposts_month(s)
+	tiles = TR.hex_index(s)
+	_check(TR.enclaves(s).get(dest) == "land" and TR.enclaves(sea).get(dest) == "sea", "land and sea enclaves")
+	_fail(s, {"type":"RECRUIT_COLONISTS", "hexId":dest})
+	tiles[dest].nodeType = "gold_mine"
+	tiles[dest].control = 100
+	# A trading center outside the homeland pays the surcharge in the actual quote.
+	var post = s.commerce.posts["caravan-0"]
+	tiles[post.hexId].explored = true
+	var net = T.Commerce.network(s)
+	net.sites = [{"id":dest, "name":"飞地商站"}]
+	var lane = T.Commerce.route(s, net, "caravan-0")
+	_check(lane.get("enclaveFee") == 1, "land enclave transfer fee")
+	var offer = T.Commerce.quote(s, "caravan-0", "coal", "buy", lane)
+	var direct = T.Commerce.quote(s, "caravan-0", "coal", "buy", lane.merged({"enclaveFee":0}, true))
+	_check(offer.unit == direct.unit + 1, "trade quote includes enclave transfer fee")
+	var isolated = E.calculate_district_bonuses(s).income.gold
+	tiles[via].ownerId = "player"
+	_check(not TR.enclaves(s).has(dest) and E.calculate_district_bonuses(s).income.gold > isolated, "land bridge restores delivery")
+	return true
+
+
 func _territory():
 	# 1. 影响力收支与存档兼容
 	var s = _game()
@@ -2108,6 +2191,71 @@ func _maritime_and_empires():
 	s = _run(s, {"type":"PORT_TRANSFER","legionId":"private","targetHexId":nc_id})
 	_check(s.legions[0].hexId == nc_id and s.legions[0].movesLeft == 0,"port transfer moves legion across sea")
 	return true
+
+func _planned_routes():
+	var s = _rich()
+	var start := _start_id(s)
+	var chain := _make_plain_chain(s, start, 3)
+	var target := str(chain.back())
+	for id in chain:
+		var h := C.lookup(s.hexes, id)
+		h.ownerId = "player"
+		h.garrisonPower = 0
+		h.terrain = "plains"
+	_active(s, "tavern")
+	s = _run(s, {"type":"CREATE_SCOUT", "hexId":start})
+	s = _run(s, {"type":"RECRUIT_COLONISTS", "hexId":start})
+	s.scouts[0].movesLeft = 1
+	var scout := {"type":"PLAN_MARCH", "unitKind":"scout", "unitId":s.scouts[0].id, "targetHexId":target}
+	var settlers := {"type":"PLAN_MARCH", "unitKind":"colonists", "unitId":"colonists", "targetHexId":target}
+	var before = T.serialize_game_state(s)
+	var plan := T.preview_march(s, "colonists", "colonists", target)
+	_check(plan.months == 3 and plan.people == 24 and plan.path.size() == 3 and T.serialize_game_state(s) == before, "planning predicts time and losses without mutation")
+	var weak = s.duplicate(true)
+	weak.colonists.people = 13
+	_fail(weak, settlers)
+	s = _run(_run(s, settlers), scout)
+	_check(s.colonists.people == 28 and s.colonists.march == plan.path.slice(1) and s.scouts[0].march.size() == 2, "each queue spends only current movement")
+	_check(T.deserialize_game_state(T.serialize_game_state(s)) == s, "queues survive save")
+	var bad = s.duplicate(true)
+	bad.colonists.march = [target]
+	_check(T.deserialize_game_state(T.serialize_game_state(bad)) == null, "reject nonadjacent march steps")
+	var cancel = _run(s, {"type":"CANCEL_MARCH", "unitKind":"scout", "unitId":s.scouts[0].id})
+	_check(not cancel.scouts[0].has("march") and cancel.colonists.has("march"), "cancel only selected queue")
+	var blocked = s.duplicate(true)
+	var stop: String = s.colonists.hexId
+	var closure := C.lookup(blocked.hexes, blocked.colonists.march[0])
+	closure.ownerId = null
+	closure.garrisonPower = 500
+	blocked = _month(blocked)
+	_check(blocked.colonists.hexId == stop and blocked.colonists.people == 28 and not blocked.colonists.has("march") and "行军中止" in str(blocked.chronicles[0].ledger.marchNotices), "blocked route stops in place and notifies without attrition")
+	s = _month(s)
+	_check(s.scouts[0].hexId == target and not s.scouts[0].has("march") and s.colonists.people == 26 and "行军抵达" in str(s.chronicles[0].ledger.marchNotices), "automatic scout arrival and continued settlers")
+	s.pendingEvent = null
+	s = _month(s)
+	_check(s.colonists.hexId == target and s.colonists.people == 24 and not s.colonists.has("march"), "settlers stop on arrival without founding")
+	s.colonists.movesLeft = 1
+	s = _run(s, {"type":"MOVE_COLONISTS", "targetHexId":plan.path[1]})
+	s = _run(s, settlers)
+	s.colonists.movesLeft = 1
+	s = _run(s, {"type":"MOVE_COLONISTS", "targetHexId":plan.path[0]})
+	_check(not s.colonists.has("march"), "manual movement cancels pending queue")
+	s.legions[0].movesLeft = 0
+	s.legions[0].domesticMovesLeft = 0
+	s.legions[0].roadMovesLeft = 0
+	s = _run(s, {"type":"PLAN_MARCH", "unitKind":"legion", "unitId":"private", "targetHexId":target})
+	var enemy = s.legions[0].duplicate(true)
+	enemy.id = "interrupt"
+	enemy.ownerId = "raiders"
+	enemy.hexId = s.legions[0].march[0]
+	s.legions.append(enemy)
+	var reports = s.battleReports.size()
+	var ledger := {"actionsTaken":[]}
+	s.legions[0].movesLeft = 4
+	T._step_auto_marches(s, T._march_orders(s), ledger)
+	_check(s.legions[0].hexId == start and not s.legions[0].has("march") and s.battleReports.size() == reports and "敌军" in str(ledger.marchNotices), "adjacent enemy halts legion without auto-attack")
+	return true
+
 
 func _joint_and_march():
 	# 1. 多步寻路与跨回合自动行军（遇安全格推进、跨月自动抵达、遇敌停下、取消行军）
@@ -2911,7 +3059,7 @@ func _saves():
 	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
 	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and int(leg_loaded.legions[0].domesticMovesLeft) == 0 and int(leg_loaded.legions[0].roadMovesLeft) == 0 and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
 	_check(leg_loaded is Dictionary and leg_loaded.companies == [] and leg_loaded.autoTrades == {} and leg_loaded.factions[0].vassalContract == C.default_vassal_contract(),"legacy save missing companies/autoTrades/vassalContract")
-	return actions.size()==53 and actions.has("SET_PRODUCTION")
+	return actions.size()==58 and actions.has_all(["PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
 
 func _regional_trade():
 	var trade = T.Commerce

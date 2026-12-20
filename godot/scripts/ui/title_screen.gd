@@ -606,7 +606,7 @@ func _build_ui() -> void:
 	setup_v.add_child(heir_row)
 
 	_tutorial_check = CheckBox.new()
-	_tutorial_check.text = "开启新手教程引导（首次游玩推荐，局内随时可重开或跳过）"
+	_tutorial_check.text = "开启新手教程（无存档时默认勾选，局内可重开或跳过）"
 	_tutorial_check.button_pressed = _tutorial_default
 	setup_v.add_child(_tutorial_check)
 

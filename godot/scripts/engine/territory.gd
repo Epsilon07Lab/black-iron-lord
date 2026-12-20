@@ -85,6 +85,99 @@ static func apply_influence_month(s: Dictionary) -> void:
 	s["influence"] = clampi(int(s.get("influence", 0)) + int(info.net), 0, int(info.cap))
 
 
+# 飞地随实际陆路连通性变化。只遍历我方陆地，海港的影响覆盖同一片飞地。
+const SETTLERS := 30
+const SETTLE_MIN := 8
+const COLONY_COST := {"gold": 40, "food": 30, "wood": 20}
+const ENCLAVE_LOSS := {"land": 25, "sea": 35}
+const ENCLAVE_CONTROL := {"land": 10, "sea": 15}
+const ENCLAVE_FREIGHT := {"land": 1, "sea": 2}
+
+
+static func enclaves(s: Dictionary) -> Dictionary:
+	var land := {}
+	var home := ""
+	for h: Dictionary in s.hexes:
+		if h.ownerId != "player" or h.terrain == "ocean" or h.get("occupierId") != null:
+			continue
+		land[h.id] = h
+		if home.is_empty() and h.nodeType == "manor_seat":
+			home = h.id
+	if home.is_empty() and not land.is_empty(): home = land.keys()[0]
+	var visited := {}
+	var result := {}
+	for start in land:
+		if visited.has(start):
+			continue
+		var region := [start]
+		visited[start] = true
+		var kind := "land"
+		var cursor := 0
+		while cursor < region.size():
+			var tile: Dictionary = land[region[cursor]]
+			cursor += 1
+			if tile.get("colony") == "sea":
+				kind = "sea"
+			for id in H.get_neighbor_ids(tile.q, tile.r):
+				if land.has(id) and not visited.has(id):
+					visited[id] = true
+					region.append(id)
+		if home not in region:
+			for id in region:
+				result[id] = kind
+	return result
+
+
+static func colony_months(people: int) -> int:
+	if people < SETTLE_MIN: return 0
+	if people < 14: return 7
+	return 5 if people < 22 else 3
+
+
+static func check_recruit(s: Dictionary, h: Dictionary, regions: Dictionary) -> String:
+	if s.has("colonists"): return "已有一支殖民队在外"
+	if h.is_empty() or h.ownerId != "player" or h.terrain == "ocean" or h.get("occupierId") != null or regions.has(h.id):
+		return "只能在与庄园陆路相连的己方领土招募"
+	if s.population.civilians <= SETTLERS: return "本土须至少留下 1 名平民"
+	for k in COLONY_COST:
+		if s.resources[k] < COLONY_COST[k]: return "物资不足，需 40 金、30 粮和 20 木"
+	return ""
+
+
+static func colony_loss(target: Dictionary) -> int:
+	return 3 if target.terrain == "ocean" else 2
+
+
+static func colony_move(s: Dictionary, target: Dictionary, index: Dictionary) -> Dictionary:
+	var team: Dictionary = s.get("colonists", {})
+	if team.is_empty(): return {"error":"没有在途殖民队"}
+	if team.movesLeft <= 0: return {"error":"殖民队负重行军，每月只能移动一格"}
+	var here: Dictionary = index[team.hexId]
+	if target.is_empty() or H.hex_distance(here, target) != 1: return {"error":"请选择相邻的一格"}
+	if target.ownerId != null and target.ownerId != "player": return {"error":"殖民队不能进入他国领土"}
+	if target.get("occupierId") != null or (target.garrisonPower > 0 and target.ownerId == null) or _has_foreign_legion(s, target.id, "player"):
+		return {"error":"此地有守军或敌军，须先派军团肃清"}
+	if target.get("outpost") is Dictionary and target.outpost.ownerId != "player":
+		return {"error":"此地已有他方据点在筹建"}
+	var loss := colony_loss(target)
+	var left := int(team.people) - loss
+	if left <= 0: return {"error":"人数不足以继续行军，请解散队伍"}
+	return {"loss":loss, "people":left, "months":colony_months(left), "landed":here.terrain == "ocean" and target.terrain != "ocean"}
+
+
+static func colony_site(s: Dictionary, index: Dictionary) -> Dictionary:
+	var team: Dictionary = s.get("colonists", {})
+	if team.is_empty(): return {"error":"没有在途殖民队"}
+	var months := colony_months(team.people)
+	if months == 0: return {"error":"不足 %d 人，无法建立殖民据点" % SETTLE_MIN}
+	var h: Dictionary = index[team.hexId]
+	if h.terrain == "ocean": return {"error":"请先登陆，在海岸建立据点即可开港"}
+	if h.ownerId != null: return {"error":"请前往无主且无守军的陆地建点"}
+	var check := check_outpost(s, h.id, "player", index, true)
+	if not check.ok: return {"error":check.reason}
+	return {"months":months, "kind":"sea" if team.landed else "land"}
+
+
 # ---------------- 哨站 ----------------
 
 static func outpost_cost(s: Dictionary, owner_id: String) -> Dictionary:
@@ -127,7 +220,7 @@ static func _has_foreign_legion(s: Dictionary, hex_id: String, owner_id: String)
 
 
 # 建立哨站前置校验：玩家与 NPC 共用同一规则（NPC 以国库代替金币）
-static func check_outpost(s: Dictionary, hex_id: String, owner_id: String = "player", index: Dictionary = {}) -> Dictionary:
+static func check_outpost(s: Dictionary, hex_id: String, owner_id: String = "player", index: Dictionary = {}, colony := false) -> Dictionary:
 	var idx := index if not index.is_empty() else hex_index(s)
 	var h: Variant = idx.get(hex_id, null)
 	var cost := outpost_cost(s, owner_id)
@@ -147,12 +240,12 @@ static func check_outpost(s: Dictionary, hex_id: String, owner_id: String = "pla
 		return fail.call("须先派军团肃清当地守军")
 	if _has_foreign_legion(s, hex_id, owner_id):
 		return fail.call("该地有他方军队驻扎")
-	if not _borders_owner(idx, hd, owner_id):
+	if not colony and not _borders_owner(idx, hd, owner_id):
 		return fail.call("哨站须与现有领土相邻")
 	var cap := outpost_concurrent_cap(s, owner_id)
 	if pending_outposts(s, owner_id) >= cap:
 		return fail.call("同时筹建的哨站已达上限（%d）" % cap)
-	if owner_id == "player":
+	if owner_id == "player" and not colony:
 		if int((s.get("resources", {}) as Dictionary).get("gold", 0)) < int(cost.gold):
 			return fail.call("金币不足（需 %d 金）" % int(cost.gold))
 		if int(s.get("influence", 0)) < int(cost.influence):
@@ -177,7 +270,7 @@ static func step_outposts_month(s: Dictionary) -> Array:
 		if h.get("ownerId", null) != null or int(h.get("garrisonPower", 0)) > 0 or _has_foreign_legion(s, str(h.id), owner_id):
 			h["outpost"] = null
 			if owner_id == "player":
-				notes.append("%s的哨站筹建受阻，已作废" % str(h.get("name", "")))
+				notes.append("%s的%s筹建受阻，已作废" % [h.name, "殖民据点" if op.has("colony") else "哨站"])
 			continue
 		if left > 0:
 			(op as Dictionary)["monthsLeft"] = left
@@ -186,7 +279,16 @@ static func step_outposts_month(s: Dictionary) -> Array:
 		h["ownerId"] = owner_id
 		if owner_id == "player":
 			h["control"] = C.CONTROL_START_OUTPOST
-			notes.append("%s哨站落成，正式纳入版图" % str(h.get("name", "")))
+			if op.has("colony"):
+				h["colony"] = op.colony
+				# 保留当地矿藏等特产。荒野随移民建成村庄或港口。
+				if h.nodeType == "none":
+					h.nodeType = "port" if op.colony == "sea" else "village"
+				s.population.civilians += int(op.people)
+				H.reveal(s.hexes, h, 1)
+				notes.append("%s殖民据点落成，%d 人定居%s" % [h.name, op.people, "，殖民港已启用" if op.colony == "sea" else ""])
+			else:
+				notes.append("%s哨站落成，正式纳入版图" % str(h.get("name", "")))
 	return notes
 
 
@@ -231,6 +333,7 @@ static func _admin_base(dist: int) -> int:
 # 每格控制力目标值与构成（供月结推进与界面拆解共用）
 static func control_targets(s: Dictionary, index: Dictionary = {}) -> Dictionary:
 	var idx := index if not index.is_empty() else hex_index(s)
+	var regions := enclaves(s)
 	var centers: Array = []
 	for d_var in s.get("districts", []):
 		var ch: Variant = idx.get(str((d_var as Dictionary).get("hexId", "")), null)
@@ -269,6 +372,9 @@ static func control_targets(s: Dictionary, index: Dictionary = {}) -> Dictionary
 		for c_var in centers:
 			dist = mini(dist, H.hex_distance(h, c_var))
 		var base := _admin_base(dist)
+		# 据点提供基本行政能力，边远殖民地仍可逐步达到开辟区块的门槛。
+		if h.has("colony"): base = maxi(base, 65)
+		var isolated := int(ENCLAVE_CONTROL.get(regions.get(h.id, ""), 0))
 		var gar := int(garrison.get(str(h.id), 0))
 		var gov := 0
 		for src in gov_sources:
@@ -276,8 +382,8 @@ static func control_targets(s: Dictionary, index: Dictionary = {}) -> Dictionary
 				gov = maxi(gov, int(src.bonus))
 		var road_b := C.ROAD_CONTROL_BONUS if bool(h.get("hasRoad", false)) else 0
 		out[str(h.id)] = {
-			"target": clampi(base + gar + gov + road_b - overcap, 0, 100),
-			"base": base, "garrison": gar, "governor": gov, "road": road_b, "overCapacity": -overcap,
+			"target": clampi(base + gar + gov + road_b - overcap - isolated, 0, 100),
+			"base": base, "isolation": -isolated, "garrison": gar, "governor": gov, "road": road_b, "overCapacity": -overcap,
 		}
 	return out
 

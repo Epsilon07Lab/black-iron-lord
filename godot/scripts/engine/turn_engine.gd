@@ -11,6 +11,7 @@ const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const E = preload("economy.gd")
 const M = preload("military.gd")
+const March = preload("march.gd")
 const Commerce = preload("commerce.gd")
 const F = preload("factions.gd")
 const TR = preload("territory.gd")
@@ -166,6 +167,8 @@ static func _refresh(s,reset=false):
 			else:
 				l["domesticMovesLeft"] = 0
 				l["roadMovesLeft"] = 0
+	if reset and s.has("colonists"):
+		s.colonists.movesLeft = 1
 	var sue_active := _has_active_officer(s, "egg_char_suethekitten")
 	var cap_hid := _player_capital_hex_id(s)
 	if not (s.get("scouts") is Array):
@@ -181,6 +184,7 @@ static func _refresh(s,reset=false):
 		var sc_h := C.lookup(s.hexes, str(sc.get("hexId", "")))
 		if sc_h.is_empty() or not H.can_scout_enter_hex(s, sc_h):
 			if not cap_hid.is_empty():
+				March.clear(sc)
 				sc["hexId"] = cap_hid
 				sc["restMonthsLeft"] = maxi(1, int(sc.get("restMonthsLeft", 0)))
 		if reset:
@@ -522,6 +526,8 @@ static func _has_active_trade_port(s: Dictionary, hex_id: String) -> bool:
 	var h := C.lookup(s.get("hexes", []), hex_id)
 	if h.is_empty() or str(h.get("ownerId", "")) != "player":
 		return false
+	if h.get("colony") == "sea" and h.get("occupierId") == null:
+		return true
 	var did = h.get("districtId", null)
 	if did == null or str(did).is_empty():
 		return false
@@ -651,89 +657,54 @@ static func _move(s,l,id):
 		report += "，发现古代遗物与魔晶原石"
 	return report
 
+static func preview_march(s: Dictionary, kind: String, id: String, target: String) -> Dictionary:
+	return March.preview(s, kind, id, target)
+
+
+static func _plan_march(s: Dictionary, kind: String, id: String, target: String) -> Variant:
+	var plan := preview_march(s, kind, id, target)
+	if plan.has("error"): return plan
+	var u := March.unit(s, kind, id)
+	u["march"] = plan.path
+	var tiles := TR.hex_index(s)
+	var note := _advance_march(s, kind, u, tiles)
+	if not note.is_empty(): return note
+	var destination: String = tiles[target].name if tiles[target].explored else "未探索地块"
+	return "%s正在前往%s，余 %d 格" % [u.get("name", "殖民队"), destination, u.march.size()]
+
+
 static func _march_legions(s: Dictionary, a: Dictionary) -> Variant:
-	var target_id := str(a.get("targetHexId", ""))
-	var target_h := C.lookup(s.hexes, target_id)
-	if target_h.is_empty():
-		return _error("目标地块不存在")
-	var raw_ids = a.get("legionIds", [])
-	if not (raw_ids is Array) or raw_ids.is_empty():
-		return _error("请先选择军团")
+	var ids = a.get("legionIds")
+	if not ids is Array or ids.is_empty(): return _error("请先选择军团")
 	var seen := {}
-	var selected: Array = []
-	for lid_var in raw_ids:
-		var lid := str(lid_var)
-		if seen.has(lid):
-			continue
-		seen[lid] = true
-		var l := C.lookup(_armies(s), lid)
-		if not l.is_empty() and int(l.get("size", 0)) > 0:
-			selected.append(l)
-	if selected.is_empty():
-		return _error("所选军团尚无兵员")
-	var moved_any := false
 	var notes: Array[String] = []
-	for l_var in selected:
-		var l: Dictionary = l_var
-		l["marchTargetHexId"] = null
-		if str(l.get("hexId", "")) == target_id:
-			notes.append("%s已在目标格" % l.name)
-			continue
-		var path: Array = H.find_march_path(s, l, target_id)
-		if path.is_empty():
-			continue
-		moved_any = true
-		if H.legion_total_moves_left(l) <= 0:
-			l["marchTargetHexId"] = null
-			l["marchTargetHexId"] = target_id
-			notes.append("%s已设定下月向%s行军" % [l.name, str(target_h.get("name", target_id))])
-			continue
-		var last_report := ""
-		var blocked := false
-		for step_var in path:
-			if H.legion_total_moves_left(l) <= 0 or int(l.get("size", 0)) <= 0:
-				break
-			var step_id := str(step_var)
-			var step_h := C.lookup(s.hexes, step_id)
-			if not H.can_legion_enter_step(l, step_h):
-				break
-			var was_hostile: bool = _is_hostile_step(s, step_h)
-			var res: Variant = _move(s, l, step_id)
-			if res is Dictionary:
-				blocked = true
-				last_report = str(res.error)
-				break
-			last_report = str(res)
-			if was_hostile and step_id != target_id:
-				blocked = true
-				break
-			if int(l.get("size", 0)) <= 0:
-				blocked = true
-				break
-		if not blocked and int(l.get("size", 0)) > 0 and str(l.get("hexId", "")) != target_id:
-			l["marchTargetHexId"] = target_id
-			notes.append("%s行军中（下月继续前往%s）" % [l.name, str(target_h.get("name", target_id))])
-		elif not last_report.is_empty():
-			notes.append(last_report)
-	if not moved_any:
-		return _error("无可达行军路线或目标受阻")
-	return "；".join(notes)
+	var moved := false
+	for id in ids:
+		if seen.has(id): continue
+		seen[id] = true
+		var result = _plan_march(s, "legion", str(id), str(a.get("targetHexId", "")))
+		if result is Dictionary:
+			notes.append("%s%s" % [March.unit(s, "legion", str(id)).get("name", "军团"), result.error])
+		else:
+			moved = true
+			notes.append(result)
+	var note := "；".join(notes)
+	return note if moved else _error(note)
+
 
 static func _cancel_march(s: Dictionary, a: Dictionary) -> Variant:
-	var ids: Array = []
-	if a.get("legionIds", []) is Array and not (a.get("legionIds", []) as Array).is_empty():
-		ids = a.get("legionIds", [])
-	elif a.has("legionId"):
-		ids = [a.get("legionId")]
+	var kind := str(a.get("unitKind", "legion"))
+	var ids = [a.unitId] if a.has("unitId") else a.get("legionIds", [a.get("legionId")])
+	if not ids is Array: return _error("请选择行军中的队伍")
 	var cleared := 0
-	for lid_var in ids:
-		var l := C.lookup(_armies(s), str(lid_var))
-		if not l.is_empty() and l.get("marchTargetHexId", null) != null:
-			l["marchTargetHexId"] = null
+	for id in ids:
+		var u := March.unit(s, kind, str(id))
+		if u.has("march") or u.get("marchTargetHexId") != null:
+			March.clear(u)
 			cleared += 1
-	if cleared <= 0:
-		return _error("所选军团当前无跨回合行军计划")
-	return "已取消 %d 支军团的行军计划" % cleared
+	if cleared <= 0: return _error("所选队伍没有行军计划")
+	return "已取消 %d 支队伍的行军计划" % cleared
+
 
 static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 	var target_id := str(a.get("targetHexId", ""))
@@ -777,7 +748,7 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 		l.movesLeft = maxi(0, int(l.movesLeft) - maxi(1, H.get_step_move_cost(h, l)))
 		l["domesticMovesLeft"] = 0
 		l["roadMovesLeft"] = 0
-		l["marchTargetHexId"] = null
+		March.clear(l)
 	H.reveal(s.hexes, h, 2)
 	var battle := F.invade_joint(s, attackers, h, C.roll.bind(s), is_ambushed)
 	var report := str(battle.summary)
@@ -795,46 +766,90 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 			report += "，发现古代遗物与魔晶原石"
 	return report
 
-static func _step_auto_marches(s: Dictionary) -> void:
-	if s.legions.all(func(l): return str(l.get("ownerId", "")) != "player" or l.get("marchTargetHexId", null) == null):
-		return
-	for l_var in _armies(s):
-		var l: Dictionary = l_var
-		var tgt_v: Variant = l.get("marchTargetHexId", null)
-		if tgt_v == null or int(l.get("size", 0)) <= 0:
-			continue
-		var target_id := str(tgt_v)
-		if target_id.is_empty() or str(l.get("hexId", "")) == target_id:
-			l["marchTargetHexId"] = null
-			continue
-		var path: Array = H.find_march_path(s, l, target_id)
-		if path.is_empty():
-			l["marchTargetHexId"] = null
-			s.turnActions.append("%s前往目标的航线/道路受阻，已暂停行军" % l.name)
-			continue
-		var halted_for_enemy := false
-		for step_var in path:
-			if H.legion_total_moves_left(l) <= 0:
-				break
-			var step_id := str(step_var)
-			var step_h := C.lookup(s.hexes, step_id)
-			if not step_h.is_empty() and not H.can_legion_enter_step(l, step_h):
-				break
-			var is_enemy_step: bool = step_h.is_empty() or (str(step_h.get("terrain", "")) != "ocean" and _is_hostile_step(s, step_h))
-			if is_enemy_step:
-				l["marchTargetHexId"] = null
-				halted_for_enemy = true
-				s.turnActions.append("%s前方发现敌情或非己方领土，已在%s前停下" % [l.name, str(step_h.get("name", step_id))])
-				break
-			var res: Variant = _move(s, l, step_id)
-			if res is Dictionary:
-				l["marchTargetHexId"] = null
-				halted_for_enemy = true
-				break
-		if not halted_for_enemy and str(l.get("hexId", "")) == target_id:
-			l["marchTargetHexId"] = null
-			var th := C.lookup(s.hexes, target_id)
-			s.turnActions.append("%s已按计划抵达%s" % [l.name, str(th.get("name", target_id))])
+# 只沿确认的路线逐格推进。复用手动移动，先拦下所有可能触发战斗的格子。
+static func _advance_march(s: Dictionary, kind: String, u: Dictionary, tiles: Dictionary) -> String:
+	var route: Array = u.march
+	var name := str(u.get("name", "殖民队"))
+	March.clear(u)
+	while true:
+		var here: Dictionary = tiles[u.hexId]
+		var danger := March.danger(s, here, tiles)
+		if not danger.is_empty(): return "行军中止 · %s停在%s，%s" % [name, here.name, danger]
+		if route.is_empty(): return "行军抵达 · %s已抵达%s" % [name, here.name]
+		var h: Dictionary = tiles[route[0]]
+		# 机动耗尽时不再试探视野外的下一格。
+		var ready := false
+		match kind:
+			"legion": ready = H.can_legion_enter_step(u, h)
+			"scout": ready = u.movesLeft >= H.get_scout_step_cost(h)
+			"colonists": ready = u.movesLeft > 0
+		if not ready and not H.compute_player_vision(s).visible.has(h.id): break
+		var reason := March.blocked(s, kind, u, h)
+		if H.hex_distance(here, h) != 1: reason = "队伍位置变更"
+		if kind == "colonists" and u.people - TR.colony_loss(h) < TR.SETTLE_MIN: reason = "继续移动将不足以建点"
+		if not reason.is_empty(): return "行军中止 · %s停在%s，%s" % [name, here.name, reason]
+		if not ready: break
+		var result: Variant
+		match kind:
+			"legion":
+				result = _move(s, u, h.id)
+				if u.size <= 0: return "行军中止 · " + str(result)
+				if "；" in str(result): s.turnActions.append(result)
+			"scout":
+				result = _act(s, {"type":"MOVE_SCOUT", "scoutId":u.id, "targetHexId":h.id})
+			"colonists":
+				result = _act(s, {"type":"MOVE_COLONISTS", "targetHexId":h.id})
+		if result is Dictionary: return "行军中止 · %s停在%s，%s" % [name, here.name, result.error]
+		route.pop_front()
+	u["march"] = route
+	if kind == "legion": u.marchTargetHexId = route.back()
+	return ""
+
+
+# 在 NPC 行动前记住出发点，避免队伍被击退、遣返后沿旧路线继续走。
+static func _march_orders(s: Dictionary) -> Array:
+	var orders := []
+	for kind in ["legion", "scout", "colonists"]:
+		var units: Array = _armies(s) if kind == "legion" else (s.scouts if kind == "scout" else [s.get("colonists", {})])
+		for u: Dictionary in units:
+			if u.has("march") or u.get("marchTargetHexId") != null:
+				orders.append({"kind":kind, "id":u.get("id", "colonists"), "name":u.get("name", "殖民队"), "origin":u.hexId})
+	return orders
+
+
+static func _step_auto_marches(s: Dictionary, orders: Array, ledger: Dictionary) -> void:
+	if orders.is_empty(): return
+	var tiles := TR.hex_index(s)
+	var notices := []
+	# 即使守住原位且敌军已退，刚遭到袭击的队伍也应等候玩家重新下令。
+	var attacked := {}
+	for report: Dictionary in s.battleReports:
+		if report.get("turn") == s.turn - 1 and report.attacker.ownerId != "player":
+			attacked[report.hexId] = true
+	for order: Dictionary in orders:
+		var u := March.unit(s, order.kind, order.id)
+		var note := ""
+		if u.is_empty() or u.hexId != order.origin or u.get("size", 1) <= 0 or u.get("restMonthsLeft", 0) > 0:
+			March.clear(u)
+			note = "行军中止 · %s已离开原位或无法行动" % order.name
+		elif attacked.has(u.hexId):
+			March.clear(u)
+			note = "行军中止 · %s驻地遭袭，请重新下令" % order.name
+		elif not u.has("march"):
+			# 兼容旧档中仅有目标、没有逐格路线的军团。
+			var plan := preview_march(s, order.kind, order.id, str(u.get("marchTargetHexId", "")))
+			if plan.has("error"):
+				March.clear(u)
+				note = "行军中止 · %s，%s" % [order.name, plan.error]
+			else:
+				u["march"] = plan.path
+		if note.is_empty():
+			note = _advance_march(s, order.kind, u, tiles)
+		if not note.is_empty(): notices.append(note)
+	if not notices.is_empty():
+		ledger["marchNotices"] = notices
+		ledger.actionsTaken.append_array(notices)
+
 
 static func _army_action(s,a):
 	var l = C.lookup(_armies(s),a.get("legionId"))
@@ -873,6 +888,7 @@ static func _army_action(s,a):
 			if error: return _error(error)
 		l.commanderId = id
 		return l.name+"调整指挥官"
+	if a.type in ["MOVE_OR_ATTACK_LEGION", "EMBARK_FLEET", "PORT_TRANSFER"]: March.clear(l)
 	if a.type=="MOVE_OR_ATTACK_LEGION": return _move(s,l,a.get("targetHexId"))
 	if a.type=="EMBARK_FLEET":
 		var cur_h := C.lookup(s.hexes, str(l.get("hexId", "")))
@@ -1031,6 +1047,7 @@ static func _press_claim(s: Dictionary, fid: String) -> Variant:
 		if sc is Dictionary:
 			var sch := C.lookup(s.hexes, str(sc.get("hexId", "")))
 			if not sch.is_empty() and str(sch.get("ownerId", "")) == fid and not cap_id.is_empty():
+				March.clear(sc)
 				sc["hexId"] = cap_id
 				sc["restMonthsLeft"] = 1
 				sc["movesLeft"] = 0
@@ -1276,6 +1293,40 @@ static func _act(s,a):
 			var kind = h.nodeType if h.nodeType in ["fortress","village"] else "town"
 			s.districts.append(_district(h.districtId,_name(a.get("name",""),h.name),h.id,kind,[]))
 			return "开辟新区块："+h.name
+		"RECRUIT_COLONISTS":
+			var reason := TR.check_recruit(s, h, TR.enclaves(s))
+			if not reason.is_empty(): return _error(reason)
+			E.spend_resources(s.resources, TR.COLONY_COST)
+			s.population.civilians -= TR.SETTLERS
+			s["colonists"] = {"hexId":h.id, "people":TR.SETTLERS, "movesLeft":1, "landed":false}
+			H.reveal(s.hexes, h, 1)
+			return "殖民队在%s集结，右键相邻地块出发" % h.name
+		"MOVE_COLONISTS":
+			var tiles := TR.hex_index(s)
+			var target: Dictionary = tiles.get(a.get("targetHexId"), {})
+			var step := TR.colony_move(s, target, tiles)
+			if step.has("error"): return _error(step.error)
+			March.clear(s.colonists)
+			s.colonists.hexId = target.id
+			s.colonists.people = step.people
+			s.colonists.movesLeft = 0
+			s.colonists.landed = step.landed
+			H.reveal(s.hexes, target, 1)
+			return "殖民队抵达%s，损失 %d 人，余 %d 人%s" % [target.name, step.loss, step.people, "，已不足以建点" if step.months == 0 else ""]
+		"FOUND_COLONY":
+			var site := TR.colony_site(s, TR.hex_index(s))
+			if site.has("error"): return _error(site.error)
+			var tile := C.lookup(s.hexes, s.colonists.hexId)
+			tile["outpost"] = {"ownerId":"player", "monthsLeft":site.months, "colony":site.kind, "people":s.colonists.people}
+			s.erase("colonists")
+			return "%s开始筹建殖民据点，%d 个月后落成%s" % [tile.name, site.months, "并开港" if site.kind == "sea" else ""]
+		"DISBAND_COLONISTS":
+			if not s.has("colonists"): return _error("没有在途殖民队")
+			var tile := C.lookup(s.hexes, s.colonists.hexId)
+			var returned := int(s.colonists.people) if tile.ownerId == "player" and tile.get("occupierId") == null else 0
+			s.population.civilians += returned
+			s.erase("colonists")
+			return "殖民队已解散，%d 人返回领地" % returned
 		"BUILD_OUTPOST":
 			var chk := TR.check_outpost(s, str(a.get("hexId", "")), "player")
 			if not bool(chk.ok): return _error(str(chk.reason))
@@ -1356,6 +1407,7 @@ static func _act(s,a):
 				var step_h := C.lookup(s.hexes, str(step_id))
 				if not step_h.is_empty():
 					H.reveal(s.hexes, step_h, vr_m)
+			March.clear(sc_m)
 			sc_m["hexId"] = target_id
 			sc_m["movesLeft"] = maxi(0, int(sc_m.get("movesLeft", 0)) - int(reach[target_id]))
 			var found_names := _sync_faction_discoveries(s)
@@ -1364,6 +1416,7 @@ static func _act(s,a):
 				msg += "，发现新势力：%s" % "、".join(found_names)
 			return msg
 		"RECRUIT_UNITS","DISBAND_UNITS","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
+		"PLAN_MARCH": return _plan_march(s, str(a.get("unitKind", "")), str(a.get("unitId", "")), str(a.get("targetHexId", "")))
 		"MARCH_LEGIONS": return _march_legions(s,a)
 		"CANCEL_MARCH": return _cancel_march(s,a)
 		"JOINT_ATTACK": return _joint_attack(s,a)
@@ -2204,6 +2257,7 @@ static func _step_auto_trades(s: Dictionary) -> Dictionary:
 
 
 static func _month(s):
+	var marches := _march_orders(s)
 	E.settle_limits(s)
 	var bonuses = E.calculate_district_bonuses(s)
 	var ledger = E.ledger(s,bonuses)
@@ -2242,6 +2296,7 @@ static func _month(s):
 	var world_moves := F.step_factions_month(s,C.roll.bind(s))
 	for note in TR.step_outposts_month(s):
 		ledger.actionsTaken.append(str(note))
+	ledger.populationEnd = p.civilians
 	TR.step_control_month(s)
 	var war_notes := W.step_wars_month(s,C.roll.bind(s))
 	var crisis: Array = W.step_vassals_month(s) + W.step_unrest_month(s,C.roll.bind(s)) + war_notes.urgent
@@ -2303,7 +2358,7 @@ static func _month(s):
 	E.step_market_month(s)
 	_tavern(s)
 	_refresh(s,true)
-	_step_auto_marches(s)
+	_step_auto_marches(s, marches, ledger)
 	_refresh(s)
 	s.pendingEvent = Events.pick_month_event(s,C.roll.bind(s))
 	if not _eligible(s): s.pendingEvent = null
@@ -2584,7 +2639,20 @@ static func _valid_state(s) -> bool:
 		if not h.has_all(["terrain","ownerId","districtId","name","garrisonPower"]): return false
 		if h.has("deposit") and h.deposit not in ["coal","horses","mithril"]: return false
 		if tiles.has(h.id): return false
+		if h.has("colony") and h.colony not in ["land", "sea"]: return false
+		var op = h.get("outpost")
+		if op is Dictionary and op.has("colony"):
+			if op.colony not in ["land", "sea"] or op.get("ownerId") != "player" or h.terrain == "ocean": return false
+			if not _counts(op, ["monthsLeft", "people"]) or op.people < TR.SETTLE_MIN or op.people > TR.SETTLERS or op.monthsLeft < 1 or op.monthsLeft > TR.colony_months(op.people): return false
 		tiles[h.id] = h
+	for scout in s.scouts:
+		if not March.valid(scout, tiles): return false
+	if s.has("colonists"):
+		var team = s.colonists
+		if not _counts(team, ["people", "movesLeft"]) or not tiles.has(team.get("hexId")) or not team.get("landed") is bool: return false
+		if not March.valid(team, tiles): return false
+		if team.people < 1 or team.people > TR.SETTLERS or team.movesLeft > 1: return false
+		if team.landed and not H.is_coastal_hex(tiles[team.hexId], tiles): return false
 	for f in s.factions:
 		if not f is Dictionary or not f.has_all(["id","name","shortName","race","tier","personality","capitalHexId",
 			"alive","opinion","atWarWithPlayer","hasTradePact","hasAlliance","isVassalOfPlayer","vassalLoyalty",
@@ -2621,6 +2689,7 @@ static func _valid_state(s) -> bool:
 	for l in s.legions:
 		if not l is Dictionary or not _counts(l.get("units"),C.UNIT_TYPES): return false
 		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale"]): return false
+		if not March.valid(l, tiles): return false
 		var h = tiles.get(l.get("hexId"))
 		if not h or (h.terrain=="ocean" and not bool(l.get("isEmbarked", false)) and not M.is_pure_air_legion(l)): return false
 	return true

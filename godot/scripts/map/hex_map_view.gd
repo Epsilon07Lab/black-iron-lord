@@ -4,7 +4,7 @@ extends Control
 # ============================================================================
 # 《黑铁领主》V0.3.0 原生交互式 2D 蜂窝六边形双大陆地图视图
 # - Pointy-top 六边形网格自定义 _draw() 渲染
-# - 左键点选格子、右键/中键拖拽平移、滚轮缩放、地区↔世界地图一键切换与居中重置
+# - 左键点选格子、右键/中键拖拽平移、滚轮连续缩放、复位至本国庄园
 # - 侧边地块详情栏：开辟领地区块 / 跳转领地建设 / 军团行军攻城
 # ============================================================================
 
@@ -21,16 +21,14 @@ enum ContextAction { FABRICATE_CLAIM, INSPECT_COUNTRY }
 const HEX_SIZE := 32.0
 const SQRT3 := 1.7320508075688772
 
-# 两种视图共用同一暗色六边形材质，放大后显示完整地貌。
 const SUPPLY_OVERLAY = preload("res://scripts/map/supply_overlay.gd")
 const TILE_HOVER_HELP = preload("res://scripts/map/tile_hover_help.gd")
 const UNIT_REFERENCE = preload("res://scripts/map/unit_reference.gd")
 const HOVER_PROGRESS_RING = preload("res://scripts/map/hover_progress_ring.gd")
 const TILE_HOVER_DETAIL_DELAY := 1.50
-const REGIONAL_RADIUS := 3
 # 近景取景按地图净宽约 5.55 个六边形适配，不受双侧栏或显示缩放影响。
-const REGIONAL_CLOSE_WIDTH_HEXES := 5.55
-const REGIONAL_MIN_HEIGHT_HEXES := 2.3
+const CLOSE_WIDTH_HEXES := 5.55
+const CLOSE_MIN_HEIGHT_HEXES := 2.3
 const TERRAIN_COLORS: Dictionary = {
 	"ocean": Color("#19364c"),
 	"plains": Color("#4a5f4b"),
@@ -119,13 +117,14 @@ class HexCanvas extends Control:
 	signal hex_right_clicked(hex_id: String, viewport_position: Vector2)
 	signal hex_hover_changed(hex_id: String)
 
-	var visible_hexes: Array = []
 	var world_hexes: Array = []
 	var world_board_radius := 0
 	var hex_by_id: Dictionary = {}
 	var faction_by_id: Dictionary = {}
 	var legions_by_hex: Dictionary = {}
 	var player_legions_by_hex: Dictionary = {}
+	var colony_marks := {}
+	var colonist_steps := {}
 	var scouts_by_hex: Dictionary = {}
 	var active_legion_ids: Dictionary = {}
 	var active_scout_id: String = ""
@@ -137,13 +136,14 @@ class HexCanvas extends Control:
 	var raid_spawn_ids: Dictionary = {}
 	var trade_port_hex_ids: Dictionary = {}
 	var hub_ids: Dictionary = {}
+	var draft_route: Array = []
+	var trade_block := ""
 	var planned_routes: Array = []
 	var hover_routes: Array = []
 	var hover_badge_text: String = ""
 	var hover_badge_color: Color = Color("#e8c882")
 	var selected_hex_id: String = ""
 	var hovered_hex_id: String = ""
-	var map_mode: String = "regional"
 	var current_season: String = "spring"
 
 	var _tex_terrain: Texture2D = null
@@ -163,7 +163,8 @@ class HexCanvas extends Control:
 	var pan_offset: Vector2 = Vector2.ZERO
 	var zoom_level: float = 1.0
 	var focus_insets := Vector4.ZERO
-	var regional_anchor_id := ""
+	var _world_bounds := Rect2()
+	var _world_zoom := 0.0
 
 	func focus_rect() -> Rect2:
 		var lo := Vector2(minf(focus_insets.x, size.x * 0.4), minf(focus_insets.y, size.y * 0.4))
@@ -174,17 +175,14 @@ class HexCanvas extends Control:
 		if focus_insets == next:
 			return
 		focus_insets = next
-		if not _user_moved:
-			fit_to_visible()
-		queue_redraw()
+		_resize_camera()
 
 	var _dragging: bool = false
 	var _drag_button: int = 0
 	var _drag_start_pos: Vector2 = Vector2.ZERO
 	var _drag_last_pos: Vector2 = Vector2.ZERO
 	var _drag_moved: bool = false
-	var _needs_initial_fit: bool = true
-	# 玩家手动平移/缩放后不再随画布尺寸变化自动重新取景
+	# 窗口变化时跟随初始近景或全景，保留玩家手动调整的中间视角。
 	var _user_moved: bool = false
 
 	func _init() -> void:
@@ -218,8 +216,8 @@ class HexCanvas extends Control:
 		return float(_hex_hash(q, r, salt) & 0xFFFF) / 65535.0
 
 	func _notification(what: int) -> void:
-		if what == NOTIFICATION_RESIZED and (_needs_initial_fit or not _user_moved) and size.x > 10.0 and size.y > 10.0 and visible_hexes.size() > 0:
-			fit_to_visible()
+		if what == NOTIFICATION_RESIZED:
+			_resize_camera()
 
 	static func hex_to_world(q: int, r: int) -> Vector2:
 		var x := HEX_SIZE * SQRT3 * (float(q) + float(r) * 0.5)
@@ -239,64 +237,59 @@ class HexCanvas extends Control:
 	func screen_to_world(screen_pt: Vector2) -> Vector2:
 		return (screen_pt - focus_rect().get_center() - pan_offset) / zoom_level + camera_center
 
-	func fit_to_visible() -> void:
-		if visible_hexes.is_empty():
+	func reset_camera(home: Dictionary) -> void:
+		if home.is_empty():
 			return
-		var min_x := 1e9
-		var max_x := -1e9
-		var min_y := 1e9
-		var max_y := -1e9
-		for h_var in visible_hexes:
-			var h: Dictionary = h_var
-			var p := hex_to_world(int(h.get("q", 0)), int(h.get("r", 0)))
-			min_x = minf(min_x, p.x)
-			max_x = maxf(max_x, p.x)
-			min_y = minf(min_y, p.y)
-			max_y = maxf(max_y, p.y)
-		camera_center = Vector2((min_x + max_x) * 0.5, (min_y + max_y) * 0.5)
+		camera_center = hex_to_world(int(home.q), int(home.r))
 		pan_offset = Vector2.ZERO
-		var usable := focus_rect().size
-		if usable.x <= 20.0 or usable.y <= 20.0:
-			zoom_level = 1.0
-			queue_redraw()
-			return
-		if map_mode == "world":
-			# 旧棋盘维持原取景。新六边棋盘把整条外缘留在可视地图区内。
-			var pad := HEX_SIZE * 1.6
-			var span_x := maxf(100.0, (max_x - min_x) + pad * 2.0)
-			var span_y := maxf(100.0, (max_y - min_y) + pad * 2.0)
-			var fitted := minf(usable.x / span_x, usable.y / span_y)
-			if world_board_radius <= 0:
-				var window_fit := minf(size.x / span_x, size.y / span_y)
-				fitted = maxf(fitted, minf(window_fit * 1.10, fitted * 1.68))
-			zoom_level = clampf(fitted, 0.25, 2.3)
-		else:
-			# 固定以选定区域的锚点对准镜头。靠近世界边缘时缺失的地块不挤偏视角。
-			var anchor: Dictionary = hex_by_id.get(regional_anchor_id, {})
-			if not anchor.is_empty():
-				camera_center = hex_to_world(int(anchor.q), int(anchor.r))
-			zoom_level = _regional_close_zoom(usable)
-		_needs_initial_fit = false
 		_user_moved = false
+		# 从实际地块计算边界，兼容没有 worldRadius 的旧棋盘。
+		_world_bounds = Rect2(camera_center, Vector2.ZERO)
+		for h: Dictionary in world_hexes:
+			_world_bounds = _world_bounds.expand(hex_to_world(int(h.q), int(h.r)))
+		_world_bounds = _world_bounds.grow(HEX_SIZE * 1.6)
+		_resize_camera()
+
+	func _resize_camera() -> void:
+		if not _world_bounds.has_area():
+			return
+		var usable := focus_rect().size
+		var was_overview := is_equal_approx(zoom_level, _world_zoom)
+		var fit := usable / _world_bounds.size
+		_world_zoom = minf(fit.x, fit.y)
+		if not _user_moved:
+			zoom_level = _close_zoom(usable)
+		elif was_overview or zoom_level < _world_zoom:
+			_center_world()
 		queue_redraw()
 
-	func _regional_close_zoom(usable: Vector2) -> float:
+	func _center_world() -> void:
+		camera_center = _world_bounds.get_center()
+		pan_offset = Vector2.ZERO
+		zoom_level = _world_zoom
+
+	func _close_zoom(usable: Vector2) -> float:
 		var edge_radius := HEX_SIZE - 1.0
-		var width_zoom := usable.x / (SQRT3 * edge_radius * REGIONAL_CLOSE_WIDTH_HEXES)
+		var width_zoom := usable.x / (SQRT3 * edge_radius * CLOSE_WIDTH_HEXES)
 		# 超宽或矮窗仍至少留出两格多的垂直空间，不只看见一条地带。
-		var height_zoom := usable.y / (2.0 * edge_radius * REGIONAL_MIN_HEIGHT_HEXES)
+		var height_zoom := usable.y / (2.0 * edge_radius * CLOSE_MIN_HEIGHT_HEXES)
 		return clampf(minf(width_zoom, height_zoom), 0.25, 16.0)
 
 	func adjust_zoom(factor: float, pivot_screen: Vector2 = Vector2(-1, -1)) -> void:
 		var usable := focus_rect()
 		var pivot := pivot_screen if pivot_screen.x >= 0.0 else usable.get_center()
 		var world_before := screen_to_world(pivot)
-		var max_zoom := 2.45
-		if map_mode == "regional":
-			max_zoom = maxf(4.5, maxf(zoom_level, _regional_close_zoom(usable.size) * 1.65))
-		zoom_level = clampf(zoom_level * factor, 0.25, max_zoom)
-		var screen_after := world_to_screen(world_before)
-		pan_offset += (pivot - screen_after)
+		var max_zoom := maxf(4.5, maxf(zoom_level, _close_zoom(usable.size) * 1.65))
+		zoom_level = clampf(zoom_level * factor, _world_zoom, max_zoom)
+		if zoom_level <= _world_zoom:
+			_center_world()
+		else:
+			# 平时围绕鼠标缩放，接近全图时逐步收拢偏移，避免最后一步突然跳转。
+			pan_offset += pivot - world_to_screen(world_before)
+			if factor < 1.0:
+				var offset := world_to_screen(_world_bounds.get_center()) - usable.get_center()
+				var limit := _world_bounds.size * (zoom_level - _world_zoom) * 0.5
+				pan_offset += offset.clamp(-limit, limit) - offset
 		_user_moved = true
 		queue_redraw()
 
@@ -305,24 +298,21 @@ class HexCanvas extends Control:
 			return
 		var world_pt := hex_to_world(int(hex.get("q", 0)), int(hex.get("r", 0)))
 		camera_center = world_pt
+		zoom_level = maxf(zoom_level, _close_zoom(focus_rect().size))
 		pan_offset = Vector2.ZERO
 		_user_moved = true
 		queue_redraw()
 
 	func _pick_hex_at(screen_pos: Vector2) -> String:
 		var world_pt := screen_to_world(screen_pos)
-		var best_id := ""
-		var best_dist_sq := (HEX_SIZE * 1.08) * (HEX_SIZE * 1.08)
-		for h_var in visible_hexes:
-			var h: Dictionary = h_var
-			var center := hex_to_world(int(h.get("q", 0)), int(h.get("r", 0)))
-			var d_sq := center.distance_squared_to(world_pt)
-			if d_sq < best_dist_sq:
-				var poly := build_hex_polygon(center, HEX_SIZE)
-				if Geometry2D.is_point_in_polygon(world_pt, poly):
-					best_dist_sq = d_sq
-					best_id = str(h.get("id", ""))
-		return best_id
+		# 尖顶六边形在同一行内紧密相接，只需检查上下两行各自最近的格子。
+		var row := floori(world_pt.y / (HEX_SIZE * 1.5))
+		for r in range(row, row + 2):
+			var q := roundi(world_pt.x / (HEX_SIZE * SQRT3) - float(r) * 0.5)
+			var hid := HexMapEngine.hex_id(q, r)
+			if hex_by_id.has(hid) and Geometry2D.is_point_in_polygon(world_pt, build_hex_polygon(hex_to_world(q, r), HEX_SIZE)):
+				return hid
+		return ""
 
 	func clear_hover() -> void:
 		if hovered_hex_id.is_empty():
@@ -398,10 +388,10 @@ class HexCanvas extends Control:
 	func _draw() -> void:
 		var background := PackedColorArray([Color("#101d2a"), Color("#111c28"), Color("#0a1119"), Color("#0c1620")])
 		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), size, Vector2(0.0, size.y)]), background)
-		if visible_hexes.is_empty():
+		if world_hexes.is_empty():
 			return
 
-		var global_edge := _world_board_outline() if map_mode == "world" and world_board_radius > 0 else PackedVector2Array()
+		var global_edge := _world_board_outline()
 		if not global_edge.is_empty():
 			# 海图底板只作衬色，不裁去任何地块，也不显示迷雾里的地形。
 			draw_colored_polygon(global_edge, Color("#183042"))
@@ -417,11 +407,9 @@ class HexCanvas extends Control:
 		# 专题图层自带着色，只保留国界线，不再叠加势力色块。
 		var owner_tint := layer_mode == "political" or layer_mode == "supply"
 
-		# 地区模式用附近地块取景，但画布也绘制外围地块的迷雾轮廓。
 		var frame_center := focus_rect().get_center() + pan_offset - camera_center * zoom_level
 		var fog_detail_bounds := focus_rect().grow(r_outer * 1.5)
-		var drawn_hexes := world_hexes if not world_hexes.is_empty() else visible_hexes
-		for h_var in drawn_hexes:
+		for h_var in world_hexes:
 			var hex: Dictionary = h_var
 			var q := int(hex.get("q", 0))
 			var r := int(hex.get("r", 0))
@@ -588,16 +576,18 @@ class HexCanvas extends Control:
 			var deposit := HexMapEngine.strategic_resource(hex)
 			if deposit != "" and zoom_level >= ALL_NODE_LABELS_ZOOM:
 				node_tag = IronTheme.res_name(deposit)
-			var close_labels := map_mode == "regional" and zoom_level > 2.3
+			var close_labels := zoom_level > 2.3
 			var label_sz := clampi(int(round(10.5 * zoom_level)), 8, 22 if close_labels else 15)
 			var sub_sz := clampi(int(round(8.5 * zoom_level)), 7, 17 if close_labels else 12)
 
 			# 远景仅保留庄园、城镇、港口和要塞；放大后再逐步显示资源标签。
 			var landmark := ntype in LANDMARK_TYPES or hid == str(owner_fac.get("capitalHexId", ""))
 			if not node_tag.is_empty() and (zoom_level >= ALL_NODE_LABELS_ZOOM or (landmark and detailed)):
-				var ny := sc.y - (10.0 * zoom_level if (not my_all.is_empty() or not enemy_unit.is_empty()) else 1.0 * zoom_level)
-				if zoom_level >= 0.68:
-					_draw_node_emblem(ntype, Vector2(sc.x, ny - 11.5 * zoom_level), zoom_level, is_visible_now)
+				# 驻军底座会遮住格子中心，文字和徽记依次排在底座上方。
+				var has_unit := not my_all.is_empty() or not enemy_unit.is_empty()
+				var ny := sc.y - (14.0 if has_unit else 1.0) * zoom_level
+				if zoom_level >= 0.68 and (not has_unit or close_labels):
+					_draw_node_emblem(ntype, Vector2(sc.x, ny - (9.0 if has_unit else 11.5) * zoom_level), zoom_level, is_visible_now)
 				var f_use := font_bold if landmark else font_reg
 				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
 			elif landmark and not detailed and my_all.is_empty() and enemy_unit.is_empty():
@@ -608,8 +598,8 @@ class HexCanvas extends Control:
 				pin.append(pin[0])
 				draw_polyline(pin, Color("#281e17"), 1.0, true)
 
-			# 地区模式或放大后显示地名/守军
-			if my_all.is_empty() and enemy_unit.is_empty() and (map_mode == "regional" or zoom_level >= 1.1) and zoom_level >= ALL_NODE_LABELS_ZOOM:
+			# 放大后显示地名和守军。
+			if my_all.is_empty() and enemy_unit.is_empty() and zoom_level >= 1.1:
 				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * zoom_level if not node_tag.is_empty() else 3.0 * zoom_level)
@@ -693,7 +683,7 @@ class HexCanvas extends Control:
 		if not global_edge.is_empty():
 			global_edge.append(global_edge[0])
 			draw_polyline(global_edge, Color(0.36, 0.55, 0.64, 0.86), 1.5, true)
-		if map_mode == "world":
+		if is_equal_approx(zoom_level, _world_zoom):
 			_draw_plate_ornaments()
 
 		for hl_var in highlight_queue:
@@ -711,7 +701,28 @@ class HexCanvas extends Control:
 			if bool(hl["selected"]):
 				draw_polyline(lp, Color("#f5e6c8"), 3.2, true)
 
+		for id in colony_marks:
+			var tile: Dictionary = hex_by_id[id]
+			var center := world_to_screen(hex_to_world(tile.q, tile.r))
+			var pos := center + Vector2(-0.47, 0.36) * r_outer
+			var radius := minf(r_outer * 0.32, 15.0)
+			draw_circle(pos, radius, Color("#124044"))
+			draw_arc(pos, radius, 0, TAU, 24, Color("#86f1db"), 1.5, true)
+			if radius >= 8.0:
+				_draw_centered_text(font_bold, pos + Vector2(0, 4), colony_marks[id], 12, Color("#cffff5"), false)
+
 		_draw_routes(planned_routes, false)
+		if not draft_route.is_empty():
+			_draw_routes([{"points":draft_route, "color":Color("#ffda86"), "draft":true}], true)
+		if hex_by_id.has(trade_block):
+			var blocked: Dictionary = hex_by_id[trade_block]
+			var point := world_to_screen(hex_to_world(blocked.q, blocked.r))
+			var outline := build_hex_polygon(point, r_outer * 0.86)
+			outline.append(outline[0])
+			draw_polyline(outline, Color("#ff9169"), 3.5, true)
+			var pin := point - Vector2(0, r_outer * 0.78)
+			draw_circle(pin, 11, Color("#952f1a"))
+			_draw_centered_text(font_bold, pin + Vector2(0, 5), "!", 15, Color.WHITE, false)
 		_draw_routes(hover_routes, true)
 		if not hover_badge_text.is_empty() and not hovered_hex_id.is_empty() and hex_by_id.has(hovered_hex_id):
 			var hh: Dictionary = hex_by_id[hovered_hex_id]
@@ -1249,7 +1260,7 @@ class HexCanvas extends Control:
 		var w_rim := clampf(4.6 * zoom_level, 2.8, 7.0)
 		var w_in := clampf(2.2 * zoom_level, 1.3, 3.6)
 		var road_bounds := Rect2(Vector2.ZERO, size).grow(HEX_SIZE * zoom_level * 2.0)
-		for h_var in visible_hexes:
+		for h_var in world_hexes:
 			var h: Dictionary = h_var
 			if str(h.get("terrain", "")) == "ocean" or not bool(h.get("hasRoad", false)):
 				continue
@@ -1293,10 +1304,20 @@ class HexCanvas extends Control:
 					continue
 				var p1 := world_to_screen(hex_to_world(int(h1.get("q", 0)), int(h1.get("r", 0))))
 				var p2 := world_to_screen(hex_to_world(int(h2.get("q", 0)), int(h2.get("r", 0))))
-				draw_dashed_line(p1, p2, col, 2.4 if is_hover else 1.8, 6.0, true)
+				if r.get("draft", false):
+					draw_line(p1, p2, Color("#141d26cb"), 6.0, true)
+					draw_line(p1, p2, col, 2.6, true)
+					var d := (p2 - p1).normalized()
+					var mid := p1.lerp(p2, 0.55)
+					var tip := minf(6.0, p1.distance_to(p2) * 0.24)
+					draw_polyline(PackedVector2Array([mid + d.rotated(2.4) * tip, mid, mid + d.rotated(-2.4) * tip]), col, 2.6, true)
+				else:
+					draw_dashed_line(p1, p2, col, 2.4 if is_hover else 1.8, 6.0, true)
 			var last_h: Dictionary = hex_by_id.get(str(pts_ids.back()), {})
 			if not last_h.is_empty():
 				var ep := world_to_screen(hex_to_world(int(last_h.get("q", 0)), int(last_h.get("r", 0))))
+				if r.get("draft", false):
+					draw_arc(ep, 10, 0, TAU, 28, col, 2.5, true)
 				draw_circle(ep, 4.0 if is_hover else 3.2, col)
 
 	func _draw_trade_port_anchor(sc: Vector2, r_outer: float) -> void:
@@ -1341,15 +1362,24 @@ class HexCanvas extends Control:
 
 var _state: Dictionary = {}
 var _selected_hex_id: String = ""
-var _map_mode: String = "regional"
 var _active_legion_id: String = ""
+var _plan_button: Button
+var _order_panel: PanelContainer
+var _order_label: Label
+var _order_detail: Label
+var _order_accept: Button
+var _order_close: Button
+var _planning := false
+var _destination := ""
+var _colonists_active := false
+var _colony_button: Button
+var _colony_target := ""
+var _regions := {}
 var _active_scout_id: String = ""
 var _selected_legion_ids: Array[String] = []
 var _custom_district_name: String = ""
 var _port_transfer_target_id: String = ""
 
-var _btn_regional: Button
-var _btn_world: Button
 var _layer_select: OptionButton
 var _layer_legend: HFlowContainer
 var _layer_legend_panel: PanelContainer
@@ -1365,6 +1395,7 @@ var _foreign_hex_menu: PopupMenu
 var _context_hex_id := ""
 var _context_faction_id := ""
 var _drawer_body: VBoxContainer
+var _drawer_hex_id := ""
 var _world_moves_box: VBoxContainer
 var _map_overlays: VBoxContainer
 var _map_toolbar: PanelContainer
@@ -1373,7 +1404,6 @@ var _drawer_external := false
 var _map_moves: PanelContainer
 var _world_moves_button: Button
 var _world_moves_revision: Array = []
-var _regional_anchor_id := ""
 var _hud_insets := Vector4.ZERO
 var _tile_hover_panel: PanelContainer
 var _tile_hover_title: Label
@@ -1399,11 +1429,8 @@ func _shortcut_label(action: String) -> String:
 
 
 func _update_shortcut_labels() -> void:
-	var camera_help := "滚轮或 %s/%s 缩放，%s 复位" % [_shortcut_label("mapZoomIn"), _shortcut_label("mapZoomOut"), _shortcut_label("mapResetView")]
-	if is_instance_valid(_btn_regional):
-		_btn_regional.tooltip_text = "地区地图 · " + camera_help
-	if is_instance_valid(_btn_world):
-		_btn_world.tooltip_text = "世界地图 · " + camera_help
+	if is_instance_valid(_layer_select):
+		_layer_select.tooltip_text = "切换地图图层\n滚轮或 %s/%s 缩放，向下滚动可查看全图，%s 返回本国" % [_shortcut_label("mapZoomIn"), _shortcut_label("mapZoomOut"), _shortcut_label("mapResetView")]
 	if is_instance_valid(_next_legion_button):
 		_next_legion_button.text = "下一待命 (%s)" % _shortcut_label("mapNextLegion")
 
@@ -1442,6 +1469,7 @@ func _layout_map_overlays() -> void:
 	var right := minf(_hud_insets.z, size.x * 0.30)
 	var top := minf(_hud_insets.y, size.y * 0.25)
 	var bottom := minf(_hud_insets.w, size.y * 0.25)
+	_order_panel.custom_minimum_size.x = clampf(size.x - left - right - 16.0, 220.0, 590.0)
 	_map_overlays.offset_left = left + 8.0
 	_map_overlays.offset_top = top + 7.0
 	_map_overlays.offset_right = -right - 8.0
@@ -1502,28 +1530,12 @@ func _build_ui() -> void:
 	root.add_child(toolbar_row)
 
 	var toolbar_panel := PanelContainer.new()
-	toolbar_panel.name = "MapModeButtons"
+	toolbar_panel.name = "MapLayerToolbar"
 	_map_toolbar = toolbar_panel
 	toolbar_panel.add_theme_stylebox_override("panel", _hud_style(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 5, 4))
 	toolbar_row.add_child(toolbar_panel)
-	var tb := HBoxContainer.new()
-	tb.add_theme_constant_override("separation", 4)
-	toolbar_panel.add_child(tb)
-	_btn_regional = Button.new()
-	_btn_regional.text = "地区"
-	_btn_regional.tooltip_text = "地区地图 · 滚轮或 PgUp/PgDn 缩放，Home 复位"
-	_btn_regional.pressed.connect(func() -> void: _set_map_mode("regional"))
-	tb.add_child(_btn_regional)
-
-	_btn_world = Button.new()
-	_btn_world.text = "世界"
-	_btn_world.tooltip_text = "世界地图 · 滚轮或 PgUp/PgDn 缩放，Home 复位"
-	_btn_world.pressed.connect(func() -> void: _set_map_mode("world"))
-	tb.add_child(_btn_world)
-
 	_layer_select = OptionButton.new()
 	_layer_select.name = "MapLayerSelect"
-	_layer_select.tooltip_text = "地图图层：政治、地形、控制力、种族、资源、外交、补给"
 	_layer_select.fit_to_longest_item = true
 	for i in range(MAP_LAYERS.size()):
 		var layer_def: Array = MAP_LAYERS[i]
@@ -1531,8 +1543,16 @@ func _build_ui() -> void:
 		_layer_select.set_item_tooltip(i, str(layer_def[2]))
 	_layer_select.item_selected.connect(func(index: int) -> void: _set_map_layer(str((MAP_LAYERS[index] as Array)[0])))
 	IronTheme.style_button(_layer_select, "default", true)
-	tb.add_child(_layer_select)
+	toolbar_panel.add_child(_layer_select)
 
+	_colony_button = Button.new()
+	_colony_button.name = "LocateColonists"
+	_colony_button.hide()
+	_colony_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_colony_button.pressed.connect(_locate_colony)
+	toolbar_row.add_child(_colony_button)
+
+	_build_orders(toolbar_row, root)
 	var spacer := Control.new()
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1641,16 +1661,149 @@ func _build_ui() -> void:
 		panel.resized.connect(_layout_map_overlays)
 	_update_shortcut_labels()
 	_layout_map_overlays()
-	_update_mode_buttons()
 
 
-func _update_mode_buttons() -> void:
-	if _btn_regional == null or _btn_world == null:
+func _build_orders(toolbar: HBoxContainer, root: VBoxContainer) -> void:
+	_plan_button = Button.new()
+	_plan_button.name = "PlanMarch"
+	_plan_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_plan_button.tooltip_text = "点选目的地，预览路线后自动逐月行军。遇敌或道路受阻时暂停。"
+	_plan_button.pressed.connect(func() -> void:
+		if _planning: _close_order()
+		else: _preview_order("")
+	)
+	toolbar.add_child(_plan_button)
+	_plan_button.hide()
+	_order_panel = PanelContainer.new()
+	_order_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_order_panel.name = "MapOrder"
+	_order_panel.add_theme_stylebox_override("panel", _hud_style(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 6, 10, 7))
+	root.add_child(_order_panel)
+	_order_panel.hide()
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_order_panel.add_child(row)
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(body)
+	_order_label = IronTheme.make_label("", 13, IronTheme.BRONZE_BRIGHT, true, true)
+	_order_detail = IronTheme.make_label("", 12, IronTheme.INK_SECONDARY, false, true)
+	body.add_child(_order_label)
+	body.add_child(_order_detail)
+	_order_accept = Button.new()
+	_order_accept.name = "ConfirmMarch"
+	_order_accept.text = "开始行军"
+	IronTheme.style_button(_order_accept, "primary", true)
+	_order_accept.pressed.connect(_confirm_order)
+	_order_close = Button.new()
+	_order_close.name = "CloseOrder"
+	IronTheme.style_button(_order_close, "ghost", true)
+	_order_close.pressed.connect(func() -> void:
+		if _planning or not _canvas.trade_block.is_empty(): _close_order()
+		else: action_requested.emit(_order_action("CANCEL_MARCH"))
+	)
+	for btn: Button in [_order_accept, _order_close]:
+		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(btn)
+
+
+func _order_action(type: String) -> Dictionary:
+	if _colonists_active:
+		return {"type":type, "unitKind":"colonists", "unitId":"colonists"}
+	if not _active_scout_id.is_empty():
+		return {"type":type, "unitKind":"scout", "unitId":_active_scout_id}
+	return {"type":type, "unitKind":"legion", "unitId":_active_legion_id}
+
+
+func _order_unit() -> Dictionary:
+	if _colonists_active: return _state.get("colonists", {})
+	if not _active_scout_id.is_empty(): return GameConstants.lookup(_state.scouts, _active_scout_id)
+	if _selected_legion_ids.size() != 1: return {}
+	return GameConstants.lookup(_state.legions, _active_legion_id)
+
+
+func _target_label(hid: String) -> String:
+	var tile: Dictionary = _canvas.hex_by_id[hid]
+	var title: String = tile.name if tile.explored or _canvas.vision_visible.has(hid) else "未探索地块"
+	return "%s (%d, %d)" % [title, tile.q, tile.r]
+
+
+func _show_order(title: String, detail: String, close: String, confirm := false) -> void:
+	_order_label.text = title
+	_order_detail.text = detail
+	_order_detail.visible = not detail.is_empty()
+	_order_close.text = close
+	_order_accept.visible = confirm
+	_order_panel.show()
+	_canvas.clear_hover()
+	_canvas.queue_redraw()
+
+
+func _close_order() -> void:
+	_planning = false
+	_destination = ""
+	_canvas.draft_route = []
+	_canvas.trade_block = ""
+	_order_panel.hide()
+	_plan_button.hide()
+	var unit := _order_unit()
+	if not unit.is_empty():
+		var path: Array = unit.get("march", [])
+		_plan_button.text = "规划路线" if path.is_empty() else "更改路线"
+		IronTheme.style_button(_plan_button, "steel", true)
+		_plan_button.show()
+		if not path.is_empty():
+			_show_order("%s  →  %s" % [unit.get("name", "殖民队"), _target_label(path.back())], "自动行军中 · 剩余 %d 格 · 遇敌或受阻时停止" % path.size(), "停止行军")
+	_canvas.queue_redraw()
+
+
+func _preview_order(hid: String) -> void:
+	var unit := _order_unit()
+	if unit.is_empty(): return
+	_planning = true
+	_plan_button.text = "退出规划"
+	IronTheme.style_button(_plan_button, "selected", true)
+	_destination = ""
+	_canvas.draft_route = []
+	var name_text: String = unit.get("name", "殖民队")
+	if hid.is_empty() or hid == unit.hexId:
+		_show_order(name_text + " · 请点选目的地", "左键或右键选点，拖动地图查看远方。按 Esc 退出预览。", "取消")
 		return
-	IronTheme.style_button(_btn_regional, "selected" if _map_mode == "regional" else "default", true)
-	IronTheme.style_button(_btn_world, "selected" if _map_mode == "world" else "default", true)
-	if _layer_select != null:
-		IronTheme.style_button(_layer_select, "default" if _map_layer == "political" else "selected", true)
+	var order := _order_action("PLAN_MARCH")
+	var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid)
+	if preview.has("error"):
+		_show_order(name_text + " · 无法前往", str(preview.error) + "。可另选目的地。", "取消")
+		return
+	_destination = hid
+	_canvas.draft_route = [unit.hexId] + preview.path
+	var eta := "本月" if preview.months <= 1 else ("下月" if preview.months == 2 else "%d 个月后" % (preview.months - 1))
+	var title := "%s  →  %s · %d 格 · 预计%s抵达" % [name_text, _target_label(hid), preview.path.size(), eta]
+	var detail := "遇敌或受阻时停止"
+	if _colonists_active:
+		var tile: Dictionary = _canvas.hex_by_id[hid]
+		var construction := "届时建点需 %d 个月" % TerritoryEngine.colony_months(preview.people)
+		if not tile.explored: construction = "建点需先探明目标"
+		elif tile.terrain == "ocean": construction = "须登陆后建点"
+		elif tile.ownerId != null: construction = "须在无主地建点"
+		detail = "预计损失 %d 人，余 %d 人 · %s · " % [unit.people - preview.people, preview.people, construction] + detail
+	if preview.get("uncertain", false): detail += " · 途经视野外"
+	_show_order(title, detail, "取消", true)
+
+
+func _confirm_order() -> void:
+	if not _planning or _destination.is_empty(): return
+	var action := _order_action("PLAN_MARCH")
+	action.targetHexId = _destination
+	_close_order()
+	action_requested.emit(action)
+
+
+func focus_trade_block(hex_id: String, reason: String) -> void:
+	if not _canvas.hex_by_id.has(hex_id): return
+	clear_unit_selection()
+	focus_hex(hex_id)
+	_canvas.trade_block = hex_id
+	_show_order("商路受阻", reason, "关闭")
 
 
 func _set_map_layer(layer: String) -> void:
@@ -1658,7 +1811,7 @@ func _set_map_layer(layer: String) -> void:
 		return
 	_map_layer = layer
 	_layer_select.select(MAP_LAYERS.map(func(d: Array) -> String: return d[0]).find(layer))
-	_update_mode_buttons()
+	IronTheme.style_button(_layer_select, "default" if _map_layer == "political" else "selected", true)
 	_rebuild_layer_legend()
 	_refresh_all(false)
 	map_layer_changed.emit(layer)
@@ -1792,24 +1945,59 @@ func _build_claim_marks() -> Dictionary:
 	return marks
 
 
-func _set_map_mode(mode: String) -> void:
-	if _map_mode == mode:
-		return
-	_canvas.clear_hover()
-	_map_mode = mode
-	if mode == "regional":
-		_regional_anchor_id = _selected_hex_id
-	_update_mode_buttons()
-	_refresh_all(true)
+func is_colony_selected() -> bool:
+	return _colonists_active or _canvas.colony_marks.has(_selected_hex_id) and _active_legion_id.is_empty() and _active_scout_id.is_empty()
+
+
+func _select_colonists() -> void:
+	_active_legion_id = ""
+	_selected_legion_ids.clear()
+	_active_scout_id = ""
+	_colonists_active = true
+
+
+func _locate_colony() -> void:
+	if _state.has("colonists"):
+		_select_colonists()
+	else:
+		clear_unit_selection()
+	focus_hex(_colony_target)
+
+
+func _refresh_colonies(tiles: Dictionary) -> void:
+	_canvas.colony_marks.clear()
+	_canvas.colonist_steps.clear()
+	_colony_target = ""
+	var team: Dictionary = _state.get("colonists", {})
+	for h: Dictionary in _state.hexes:
+		if h.get("outpost") is Dictionary and h.outpost.has("colony"):
+			_canvas.colony_marks[h.id] = str(h.outpost.monthsLeft)
+			if _colony_target.is_empty() or h.outpost.monthsLeft < tiles[_colony_target].outpost.monthsLeft:
+				_colony_target = h.id
+	if not team.is_empty():
+		_colony_target = team.hexId
+		_canvas.colony_marks[team.hexId] = "殖"
+		var status := "行军中" if not team.get("march", []).is_empty() else ("待命" if team.movesLeft > 0 else "已移动")
+		_colony_button.text = "殖民队 %d人 · %s" % [team.people, status]
+		_colony_button.tooltip_text = "定位并选中殖民队，右键相邻格移动"
+		if _colonists_active:
+			var here: Dictionary = tiles[team.hexId]
+			for id in HexMapEngine.get_neighbor_ids(here.q, here.r):
+				if tiles.has(id):
+					_canvas.colonist_steps[id] = TerritoryEngine.colony_move(_state, tiles[id], tiles)
+	elif not _colony_target.is_empty():
+		_colony_button.text = "殖民据点 · 余%d月" % tiles[_colony_target].outpost.monthsLeft
+		_colony_button.tooltip_text = "定位即将落成的据点"
+	_colony_button.visible = not _colony_target.is_empty()
+	IronTheme.style_button(_colony_button, "selected" if _colonists_active else "steel", true)
 
 
 func _on_reset_view() -> void:
+	_colonists_active = false
 	var focus := _get_default_focus_hex()
 	if not focus.is_empty():
 		var hid := str(focus.get("id", ""))
 		_selected_hex_id = hid
-		if _map_mode == "regional":
-			_regional_anchor_id = hid
 		hex_selected.emit(hid)
 	_refresh_all(true)
 
@@ -1819,17 +2007,42 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 		_foreign_hex_menu.hide()
 	var first_time := _state.is_empty()
 	var campaign_changed := first_time or int(_state.get("seed", -1)) != int(state.get("seed", -2)) or str(_state.get("manorName", "")) != str(state.get("manorName", ""))
+	# 多支队伍同时跨月行军时，仅跟随当前选中的队伍。
+	var follow := ""
+	if not (campaign_changed or force_fit):
+		var team: Dictionary = state.get("colonists", {})
+		if not team.is_empty() and (_colonists_active or not _state.has("colonists")):
+			if team.hexId != _state.get("colonists", {}).get("hexId"):
+				_select_colonists()
+				follow = team.hexId
+		elif not _active_scout_id.is_empty() or _selected_legion_ids.size() == 1:
+			var key := "scouts" if not _active_scout_id.is_empty() else "legions"
+			var id := _active_scout_id if key == "scouts" else _active_legion_id
+			var old := GameConstants.lookup(_state.get(key, []), id)
+			var current := GameConstants.lookup(state.get(key, []), id)
+			if not current.is_empty() and current.hexId != old.get("hexId") and old.get("hexId") == _selected_hex_id:
+				follow = current.hexId
 	_state = state
-	if campaign_changed:
+	if campaign_changed or force_fit:
+		_colonists_active = false
+		_active_scout_id = ""
 		_active_legion_id = ""
 		_selected_legion_ids.clear()
-		_regional_anchor_id = ""
-	if not selected_hex_id.is_empty():
+	if not follow.is_empty():
+		_selected_hex_id = follow
+		hex_selected.emit(follow)
+	elif not selected_hex_id.is_empty():
 		_selected_hex_id = selected_hex_id
-	_refresh_all(first_time or force_fit)
+	_refresh_all(campaign_changed or force_fit)
+	if not follow.is_empty():
+		var here: Dictionary = _canvas.hex_by_id[follow]
+		var pos := _canvas.world_to_screen(HexCanvas.hex_to_world(here.q, here.r))
+		if not _canvas.focus_rect().grow(-HEX_SIZE * _canvas.zoom_level).has_point(pos):
+			_canvas.center_on_hex(here)
 
 
 func clear_unit_selection() -> void:
+	_colonists_active = false
 	_active_legion_id = ""
 	_active_scout_id = ""
 	_selected_legion_ids.clear()
@@ -1847,18 +2060,8 @@ func focus_hex(hex_id: String) -> void:
 	if typeof(hex_var) != TYPE_DICTIONARY:
 		return
 	_selected_hex_id = hex_id
-	if _map_mode == "regional":
-		_regional_anchor_id = hex_id
-	_refresh_all(_map_mode == "regional")
-	var shown := false
-	for h_var in _canvas.visible_hexes:
-		if str((h_var as Dictionary).get("id", "")) == hex_id:
-			shown = true
-			break
-	if not shown:
-		_map_mode = "world"
-		_update_mode_buttons()
-		_refresh_all(false)
+	_canvas.clear_hover()
+	_refresh_all(false)
 	_canvas.center_on_hex(hex_var as Dictionary)
 	hex_selected.emit(hex_id)
 
@@ -1898,6 +2101,10 @@ func _is_hex_hostile_for_player(hex: Dictionary) -> bool:
 
 
 func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
+	if _planning and not hid.is_empty():
+		_preview_order(hid)
+		return
+	_colonists_active = false
 	if hid.is_empty():
 		_active_legion_id = ""
 		_active_scout_id = ""
@@ -1912,7 +2119,9 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 	for sc_var in _state.get("scouts", []):
 		if sc_var is Dictionary and str((sc_var as Dictionary).get("hexId", "")) == hid:
 			here_scouts.append(sc_var)
-	if not here.is_empty():
+	if here.is_empty() and _state.get("colonists", {}).get("hexId") == hid:
+		_select_colonists()
+	elif not here.is_empty():
 		_active_scout_id = ""
 		if shift_pressed:
 			var first_id := str((here[0] as Dictionary).get("id", ""))
@@ -1945,11 +2154,48 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 	_refresh_all(false)
 
 
+func _confirm_colony_move(hid: String, step: Dictionary) -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "殖民队人数不足"
+	dialog.dialog_text = "继续前进将损失 %d 人，只剩 %d 人，无法建立据点。仍要移动吗？" % [step.loss, step.people]
+	dialog.ok_button_text = "继续移动"
+	dialog.cancel_button_text = "留在原地"
+	add_child(dialog)
+	dialog.confirmed.connect(func(): action_requested.emit({"type":"MOVE_COLONISTS", "targetHexId":hid}))
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible: dialog.queue_free()
+	)
+	dialog.popup_centered()
+
+
+func _needs_route(unit: Dictionary, tile: Dictionary) -> bool:
+	if unit.is_empty() or tile.id == unit.hexId: return false
+	var far := HexMapEngine.hex_distance(_canvas.hex_by_id[unit.hexId], tile) > 1
+	if _colonists_active:
+		return unit.people >= TerritoryEngine.SETTLE_MIN and (far or unit.movesLeft == 0)
+	if not _active_scout_id.is_empty():
+		# 保留本月内的短途侦察指令，以及已知禁区的原始过境提示。
+		return not _canvas.scout_reachable_ids.has(tile.id) and (not _canvas.vision_visible.has(tile.id) or HexMapEngine.can_scout_enter_hex(_state, tile))
+	if tile.explored and str(tile.ownerId).begins_with("caravan-"): return false
+	return far or HexMapEngine.legion_total_moves_left(unit) == 0
+
+
 func _on_right_clicked(hid: String, viewport_position: Vector2) -> void:
 	if _state.is_empty():
 		return
 	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
 	if target_h.is_empty():
+		return
+	if _planning or _needs_route(_order_unit(), target_h):
+		_preview_order(hid)
+		return
+	if _colonists_active:
+		var step: Dictionary = _canvas.colonist_steps.get(hid, {})
+		if step.get("months", 1) == 0 and _state.colonists.people >= TerritoryEngine.SETTLE_MIN:
+			# 低于建点门槛仍允许返程，由玩家确认这一步损失。
+			_confirm_colony_move(hid, step)
+			return
+		action_requested.emit({"type":"MOVE_COLONISTS", "targetHexId":hid})
 		return
 	if not _active_scout_id.is_empty():
 		action_requested.emit({"type": "MOVE_SCOUT", "scoutId": _active_scout_id, "targetHexId": hid})
@@ -2186,17 +2432,40 @@ func _update_hover_preview() -> void:
 	var hid := _canvas.hovered_hex_id
 	_canvas.hover_routes = []
 	_canvas.hover_badge_text = ""
-	if hid.is_empty():
+	if _planning or hid.is_empty():
 		return
 	var target_h: Dictionary = _canvas.hex_by_id.get(hid, {})
 	# 迷雾中的预览不能借路线颜色或标签泄露实时敌情。
 	if target_h.is_empty() or not _canvas.vision_visible.has(hid):
 		return
+	var unit := _order_unit()
+	if _needs_route(unit, target_h):
+		var order := _order_action("PLAN_MARCH")
+		var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid)
+		if preview.has("error"):
+			_canvas.hover_badge_text = preview.error
+			_canvas.hover_badge_color = IronTheme.RUST_BRIGHT
+		else:
+			_canvas.hover_routes = [{"points":[unit.hexId] + preview.path, "color":IronTheme.BRONZE_BRIGHT}]
+			_canvas.hover_badge_text = "右键规划 · %d 格" % preview.path.size()
+			_canvas.hover_badge_color = IronTheme.BRONZE_BRIGHT
+		return
+	if _colonists_active:
+		var step: Dictionary = _canvas.colonist_steps.get(hid, {})
+		if step.is_empty(): return
+		if step.has("error"):
+			_canvas.hover_badge_text = step.error
+			_canvas.hover_badge_color = IronTheme.RUST_BRIGHT
+		else:
+			var status := "人数不足" if step.months == 0 else ("航行中" if target_h.terrain == "ocean" else ("可建点 %d月" % step.months if target_h.ownerId == null else "己方领地"))
+			_canvas.hover_badge_text = "−%d人 · 余%d · %s" % [step.loss, step.people, status]
+			_canvas.hover_badge_color = IronTheme.RUST_BRIGHT if step.months == 0 else IronTheme.MOSS_BRIGHT
+		return
 	if not _active_scout_id.is_empty():
 		var act_sc := GameConstants.lookup(_state.get("scouts", []), _active_scout_id)
 		if not act_sc.is_empty() and str(act_sc.get("hexId", "")) != hid:
 			if not HexMapEngine.can_scout_enter_hex(_state, target_h):
-				_canvas.hover_badge_text = "需先签斥候过境协议"
+				_canvas.hover_badge_text = "斥候不能渡海" if target_h.terrain == "ocean" else "需先签斥候过境协议"
 				_canvas.hover_badge_color = IronTheme.RUST_BRIGHT
 			else:
 				var sc_reach: Dictionary = _canvas.scout_reachable_ids
@@ -2252,12 +2521,12 @@ func _update_hover_preview() -> void:
 			_canvas.hover_badge_color = Color("#9ae6b4")
 
 
-func _cycle_ready_legion() -> void:
+func cycle_ready_legion() -> void:
 	var pls := _get_player_legions()
 	var ready: Array = []
 	for l_var in pls:
 		var l: Dictionary = l_var
-		if int(l.get("size", 0)) > 0 and HexMapEngine.legion_total_moves_left(l) > 0:
+		if ActionPreview.is_ready_legion(l):
 			ready.append(l)
 	if ready.is_empty():
 		return
@@ -2268,6 +2537,8 @@ func _cycle_ready_legion() -> void:
 			break
 	var nid := str(next_l.get("id", ""))
 	var nhid := str(next_l.get("hexId", ""))
+	_active_scout_id = ""
+	_colonists_active = false
 	_active_legion_id = nid
 	_selected_legion_ids = [nid]
 	focus_hex(nhid)
@@ -2282,7 +2553,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var ke := event as InputEventKey
 		if ke.pressed and not ke.echo:
-			if ke.keycode == KEY_ESCAPE:
+			if ke.keycode == KEY_ESCAPE and _map_shortcuts_enabled():
+				if not _order_unit().get("march", []).is_empty():
+					action_requested.emit(_order_action("CANCEL_MARCH"))
+					get_viewport().set_input_as_handled()
+					return
+				if _colonists_active:
+					clear_unit_selection()
+					get_viewport().set_input_as_handled()
+					return
 				if _selected_legion_ids.size() > 1:
 					_selected_legion_ids = [_active_legion_id] if not _active_legion_id.is_empty() else []
 					_refresh_all(false)
@@ -2387,25 +2666,17 @@ func _refresh_all(fit_camera: bool) -> void:
 		selected_hex = _get_default_focus_hex()
 		_selected_hex_id = str(selected_hex.get("id", ""))
 
-	# 世界地图展示整图；地区地图只展示一个固定半径的局部，不因长期探索而无限扩张。
-	var visible_hexes: Array = []
-	var regional_reframe := false
-	if _map_mode == "world":
-		visible_hexes = hexes
-	else:
-		var anchor: Dictionary = hex_by_id.get(_regional_anchor_id, {})
-		if anchor.is_empty() or (not selected_hex.is_empty() and HexMapEngine.hex_distance(anchor, selected_hex) > REGIONAL_RADIUS):
-			anchor = selected_hex
-			_regional_anchor_id = str(anchor.get("id", ""))
-			regional_reframe = true
-		if not anchor.is_empty():
-			for h: Dictionary in hexes:
-				if HexMapEngine.hex_distance(h, anchor) <= REGIONAL_RADIUS:
-					visible_hexes.append(h)
+	if not active_legion.is_empty() or not active_scout.is_empty() or _state.get("colonists", {}).get("hexId") != _selected_hex_id:
+		_colonists_active = false
+	_regions = TerritoryEngine.enclaves(_state)
+	_refresh_colonies(hex_by_id)
 
 	# 计算多步可达进驻/攻占格 & 斥候可达格
 	var reach := HexMapEngine.compute_reachable_hexes(_state, active_legion) if not active_legion.is_empty() else {"move": {}, "attack": {}}
 	var move_ids: Dictionary = reach.get("move", {})
+	for id in _canvas.colonist_steps:
+		var step: Dictionary = _canvas.colonist_steps[id]
+		if not step.has("error") and (step.months > 0 or _state.colonists.people < TerritoryEngine.SETTLE_MIN): move_ids[id] = 1
 	var attack_ids: Dictionary = reach.get("attack", {})
 	var scout_reach := HexMapEngine.compute_scout_reachable(_state, active_scout) if not active_scout.is_empty() else {}
 
@@ -2420,6 +2691,9 @@ func _refresh_all(fit_camera: bool) -> void:
 			raid_spawns[str(w.get("spawnHexId", ""))] = true
 
 	var trade_port_hex_ids := {}
+	for tile: Dictionary in hexes:
+		if tile.get("colony") == "sea" and tile.ownerId == "player" and tile.get("occupierId") == null:
+			trade_port_hex_ids[tile.id] = 1
 	for d_var in _state.get("districts", []):
 		if d_var is Dictionary:
 			var d: Dictionary = d_var
@@ -2446,18 +2720,17 @@ func _refresh_all(fit_camera: bool) -> void:
 					if segment.size() > 1: planned_routes.append({"points":segment,"color":Color("#f0c578")})
 					segment = []
 			if segment.size() > 1: planned_routes.append({"points":segment,"color":Color("#f0c578")})
-	for pl_var in player_legions:
-		var pl: Dictionary = pl_var
-		var mt_v: Variant = pl.get("marchTargetHexId", null)
-		if mt_v != null and int(pl.get("size", 0)) > 0:
-			var mpath: Array = HexMapEngine.find_march_path(_state, pl, str(mt_v))
-			if not mpath.is_empty():
-				var pts: Array = [str(pl.get("hexId", ""))]
-				pts.append_array(mpath)
-				planned_routes.append({"points": pts, "color": Color("#63b3ed")})
+	var moving := player_legions + scouts_arr
+	if _state.has("colonists"): moving.append(_state.colonists)
+	for unit: Dictionary in moving:
+		var path: Array = unit.get("march", [])
+		if path.is_empty() and unit.get("marchTargetHexId") != null:
+			path = HexMapEngine.find_march_path(_state, unit, unit.marchTargetHexId)
+		if not path.is_empty():
+			var tint := Color("#63b3ed") if unit.has("units") else (Color("#8de1af") if unit.has("people") else Color("#5ad2e6"))
+			planned_routes.append({"points":[unit.hexId] + path, "color":tint})
 
-	_canvas.visible_hexes = visible_hexes
-	_canvas.world_hexes = hexes if _map_mode == "world" else visible_hexes
+	_canvas.world_hexes = hexes
 	_canvas.world_board_radius = int(_state.get("worldRadius", 0))
 	_canvas.hex_by_id = hex_by_id
 	_canvas.current_season = str(_state.get("season", "spring"))
@@ -2481,11 +2754,10 @@ func _refresh_all(fit_camera: bool) -> void:
 	_canvas.trade_port_hex_ids = trade_port_hex_ids
 	_canvas.planned_routes = planned_routes
 	_canvas.selected_hex_id = _selected_hex_id
-	_canvas.regional_anchor_id = _regional_anchor_id
-	_canvas.map_mode = _map_mode
+	_close_order()
 	_update_hover_preview()
-	if fit_camera or regional_reframe:
-		_canvas.fit_to_visible()
+	if fit_camera:
+		_canvas.reset_camera(selected_hex)
 	else:
 		_canvas.queue_redraw()
 
@@ -2507,13 +2779,13 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 		_legion_box.add_child(btn)
 		return
 
-	var has_ready := player_legions.any(func(l): return int((l as Dictionary).get("size", 0)) > 0 and HexMapEngine.legion_total_moves_left(l as Dictionary) > 0)
+	var has_ready := player_legions.any(ActionPreview.is_ready_legion)
 	var btn_next := Button.new()
 	_next_legion_button = btn_next
 	_update_shortcut_labels()
 	btn_next.disabled = not has_ready
 	IronTheme.style_button(btn_next, "moss" if has_ready else "default", true)
-	btn_next.pressed.connect(_cycle_ready_legion)
+	btn_next.pressed.connect(cycle_ready_legion)
 	_legion_box.add_child(btn_next)
 
 	if not active_legion.is_empty():
@@ -2654,6 +2926,7 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		var is_act_sc := scid == _active_scout_id
 		var sbtn := Button.new()
 		sbtn.text = "[斥] %s (%s)" % [str(sc.get("name", "")), ("休整%d月" % srest) if srest > 0 else ("%d/%d" % [smv, smob])]
+		if not sc.get("march", []).is_empty(): sbtn.text += " · 行军中"
 		sbtn.clip_text = true
 		sbtn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		sbtn.tooltip_text = "斥候队（无作战能力 · 不可占地 · 视野%d格）" % int(sc.get("visionRadius", 3))
@@ -2904,6 +3177,66 @@ func _supply_label(supply: Dictionary) -> String:
 	return "%s · 维护费 %s%d%%" % [str(supply.name), "+" if change > 0 else "−", absi(change)]
 
 
+func _colony_controls(h: Dictionary, tiles: Dictionary) -> void:
+	var team: Dictionary = _state.get("colonists", {})
+	var kind: String = _regions.get(h.id, "")
+	if not kind.is_empty():
+		var text := "%s · 运回损耗 %d%% · 控制目标 −%d" % ["海上飞地" if kind == "sea" else "陆上飞地", TerritoryEngine.ENCLAVE_LOSS[kind], TerritoryEngine.ENCLAVE_CONTROL[kind]]
+		var info := IronTheme.make_label(text, 12, IronTheme.AMBER, false, true)
+		info.tooltip_text = "从这里发起地区贸易，每件多付 %d 金。以己方陆地连通庄园后解除惩罚。" % TerritoryEngine.ENCLAVE_FREIGHT[kind]
+		_drawer_body.add_child(info)
+	if h.get("outpost") is Dictionary and h.outpost.has("colony"):
+		var op: Dictionary = h.outpost
+		_drawer_body.add_child(IronTheme.make_label("%d 人筹建殖民据点 · 余 %d 月%s" % [op.people, op.monthsLeft, " · 竣工开港" if op.colony == "sea" else ""], 13, IronTheme.MOSS_BRIGHT, true, true))
+		_drawer_body.add_child(IronTheme.make_label("落成后才纳入版图，期间若被占领或出现敌军，筹建会失败。", 11, IronTheme.INK_SECONDARY, false, true))
+	if team.is_empty():
+		if h.ownerId != "player" or not kind.is_empty() or h.terrain == "ocean": return
+		var why := TerritoryEngine.check_recruit(_state, h, _regions)
+		var recruit := Button.new()
+		recruit.name = "RecruitColonists"
+		var cost := TerritoryEngine.COLONY_COST
+		recruit.text = "招募殖民队 · %d人  %d金 %d粮 %d木" % [TerritoryEngine.SETTLERS, cost.gold, cost.food, cost.wood]
+		recruit.tooltip_text = why if not why.is_empty() else "每月一格，陆地减 2 人，海上减 3 人。可在远方无主地建立据点。"
+		recruit.disabled = not why.is_empty()
+		IronTheme.style_button(recruit, "steel", true)
+		recruit.pressed.connect(func(): action_requested.emit({"type":"RECRUIT_COLONISTS", "hexId":h.id}))
+		_drawer_body.add_child(recruit)
+		return
+	if team.hexId != h.id: return
+	if not _colonists_active:
+		var select := Button.new()
+		select.text = "选中殖民队 · %d 人" % team.people
+		IronTheme.style_button(select, "steel", true)
+		select.pressed.connect(_locate_colony)
+		_drawer_body.add_child(select)
+		return
+	var site := TerritoryEngine.colony_site(_state, tiles)
+	var tip := "右键相邻格移动" if team.movesLeft > 0 else "本月已移动"
+	_drawer_body.add_child(IronTheme.make_label("殖民队 %d 人 · %s" % [team.people, tip], 13, IronTheme.BRONZE_BRIGHT, true, true))
+	_drawer_body.add_child(IronTheme.make_label("每月一格。陆地减 2 人，海上减 3 人。至少 8 人才能建点，登陆后就地建点可开港。", 11, IronTheme.INK_SECONDARY, false, true))
+	if site.has("error"):
+		_drawer_body.add_child(IronTheme.make_label(site.error, 11, IronTheme.AMBER, false, true))
+	else:
+		var found := Button.new()
+		found.name = "FoundColony"
+		found.text = "建立殖民据点 · %d 个月%s" % [site.months, " · 自动开港" if site.kind == "sea" else ""]
+		found.tooltip_text = "队员留下施工。落成前仍是无主地，须防范敌军进入。"
+		IronTheme.style_button(found, "primary", true)
+		found.pressed.connect(func(): action_requested.emit({"type":"FOUND_COLONY"}))
+		_drawer_body.add_child(found)
+	var disband := Button.new()
+	disband.text = "解散殖民队"
+	disband.tooltip_text = "物资不返还。只有在己方实控领土解散，幸存者才会回归。"
+	IronTheme.style_button(disband, "ghost", true)
+	disband.pressed.connect(func():
+		if disband.text == "解散殖民队":
+			disband.text = "确认解散 · " + ("%d 人归队" % team.people if h.ownerId == "player" and h.get("occupierId") == null else "全员离队")
+		else:
+			action_requested.emit({"type":"DISBAND_COLONISTS"})
+	)
+	_drawer_body.add_child(disband)
+
+
 func _rebuild_drawer(
 	selected_hex: Dictionary,
 	active_legion: Dictionary,
@@ -2913,6 +3246,9 @@ func _rebuild_drawer(
 	attack_ids: Dictionary,
 	vision: Dictionary = {}
 ) -> void:
+	if _drawer_hex_id != _selected_hex_id:
+		_drawer_hex_id = _selected_hex_id
+		(_drawer_body.get_parent() as ScrollContainer).scroll_vertical = 0
 	IronTheme.clear_children(_drawer_body)
 	if selected_hex.is_empty():
 		_drawer_body.add_child(IronTheme.make_label("点击任意六边形地块查看资源特性、守军与战略指令。", 12, IronTheme.INK_MUTED, false, true))
@@ -2964,6 +3300,7 @@ func _rebuild_drawer(
 	head.add_child(title_lbl)
 	head.add_child(IronTheme.make_badge("(%d,%d)" % [int(selected_hex.get("q", 0)), int(selected_hex.get("r", 0))]))
 	_drawer_body.add_child(head)
+	_colony_controls(selected_hex, hex_by_id)
 	if str(owner_id).begins_with("caravan-"):
 		_drawer_body.add_child(IronTheme.make_badge("中立行商 · 永久中立", "moss"))
 		_drawer_body.add_child(IronTheme.make_label("只驻守本格，不扩张。各国共享有限货源，军团不可进攻。每季补充少量货物。", 13, IronTheme.INK_SECONDARY, false, true))
@@ -3013,7 +3350,7 @@ func _rebuild_drawer(
 		tags.add_child(market_button)
 	var tp_lv := int(_canvas.trade_port_hex_ids.get(hid, 0))
 	if tp_lv > 0:
-		tags.add_child(IronTheme.make_badge("贸易港 Lv.%d" % tp_lv, "bronze"))
+		tags.add_child(IronTheme.make_badge("殖民港" if selected_hex.get("colony") == "sea" else "贸易港 Lv.%d" % tp_lv, "bronze"))
 	if vis_state == "fog":
 		tags.add_child(IronTheme.make_badge("战争迷雾 · 实时敌情未知", "amber"))
 	var supply: Dictionary = SUPPLY_ZONES.get(_canvas.supply_zones.get(hid, ""), {})
@@ -3036,7 +3373,9 @@ func _rebuild_drawer(
 	node_box.add_child(nv)
 	nv.add_child(IronTheme.make_label("资源点特性", 11, IronTheme.INK_MUTED))
 	nv.add_child(IronTheme.make_label(str(nlore.get("name", ntype)), 13, IronTheme.BRONZE_BRIGHT, true))
-	if nlore.has("flavor"):
+	if ntype == "none" and terrain != "ocean" and (_colonists_active or (selected_hex.get("outpost") is Dictionary and selected_hex.outpost.has("colony"))):
+		nv.add_child(IronTheme.make_label("在荒野建成殖民据点后，这里会成为村庄。渡海登陆后就地建点则会成为港口。", 11, IronTheme.INK_SECONDARY, false, true))
+	elif nlore.has("flavor"):
 		nv.add_child(IronTheme.make_label(str(nlore["flavor"]), 11, IronTheme.INK_SECONDARY, false, true))
 
 	var yield_flow := HFlowContainer.new()
@@ -3051,6 +3390,8 @@ func _rebuild_drawer(
 		yield_flow.add_child(IronTheme.make_badge(ruin_txt, "arcane"))
 	if yield_flow.get_child_count() > 0:
 		nv.add_child(yield_flow)
+	else:
+		yield_flow.free()
 	_drawer_body.add_child(node_box)
 
 	if not owner_fac.is_empty() and str(owner_fac.get("capitalHexId", "")) == hid:
@@ -3095,8 +3436,8 @@ func _rebuild_drawer(
 		var ct: Dictionary = TerritoryEngine.control_targets(_state, hex_by_id).get(hid, {})
 		var cur_c := TerritoryEngine.control_of(selected_hex)
 		var c_badge := IronTheme.make_badge("控制力 %d/100 · 趋向 %d" % [cur_c, int(ct.get("target", cur_c))], "moss" if cur_c >= 60 else ("amber" if cur_c >= GameConstants.CONTROL_LOW else "rust"))
-		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d ＋ 官道 %d － 超出帝国容量 %d\n当前产出 ×%d%%；控制力达 %d 方可开辟区块" % [
-			int(ct.get("base", 0)), int(ct.get("garrison", 0)), int(ct.get("governor", 0)), int(ct.get("road", 0)), -int(ct.get("overCapacity", 0)),
+		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d ＋ 官道 %d － 超出帝国容量 %d － 飞地 %d\n控制力折算 ×%d%%；控制力达 %d 方可开辟区块" % [
+			int(ct.get("base", 0)), int(ct.get("garrison", 0)), int(ct.get("governor", 0)), int(ct.get("road", 0)), -int(ct.get("overCapacity", 0)), -int(ct.get("isolation", 0)),
 			roundi(TerritoryEngine.control_output_mult(selected_hex) * 100.0), GameConstants.CONTROL_MIN_FOR_DISTRICT]
 		_drawer_body.add_child(c_badge)
 		if bool(selected_hex.get("hasRoad", false)):
@@ -3123,7 +3464,7 @@ func _rebuild_drawer(
 			IronTheme.style_button(btn_pac, "default", false)
 			btn_pac.pressed.connect(func() -> void: action_requested.emit({"type": "PACIFY_UNREST", "hexId": hid}))
 			_drawer_body.add_child(btn_pac)
-	elif owner_id == null and terrain != "ocean":
+	elif owner_id == null and terrain != "ocean" and not _colonists_active and not (selected_hex.get("outpost") is Dictionary and selected_hex.outpost.has("colony")):
 		var op: Variant = selected_hex.get("outpost", null)
 		if op is Dictionary:
 			var op_owner := str((op as Dictionary).get("ownerId", ""))
@@ -3228,7 +3569,8 @@ func _rebuild_drawer(
 	elif terrain != "ocean":
 		_drawer_body.add_child(HSeparator.new())
 		if active_legion.is_empty():
-			_drawer_body.add_child(IronTheme.make_label("未选中部队：左键点击地图兵棋（或上方军团栏）选中后，右键目标格即可行军或发起总攻；左键点击空白处取消选中。", 11, IronTheme.INK_SECONDARY, false, true))
+			if not _colonists_active and _active_scout_id.is_empty():
+				_drawer_body.add_child(IronTheme.make_label("左键选择兵棋，右键下令。也可在「军团编队」中定位部队。", 11, IronTheme.INK_SECONDARY, false, true))
 		else:
 			var leg_hid := str(active_legion.get("hexId", ""))
 			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
@@ -3456,6 +3798,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and is_visible_in_tree() and not _state.is_empty() and _map_shortcuts_enabled():
 		var foc := get_viewport().gui_get_focus_owner()
 		if not (foc is LineEdit or foc is TextEdit) and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed or event.shift_pressed):
+			if event.keycode == KEY_ESCAPE and (_planning or not _canvas.trade_block.is_empty()):
+				_close_order()
+				get_viewport().set_input_as_handled()
+				return
 			if event.keycode == int(_map_shortcuts.mapZoomIn) or event.keycode == int(_map_shortcuts.mapZoomOut):
 				_canvas.clear_hover()
 				_canvas.adjust_zoom(1.14 if event.keycode == int(_map_shortcuts.mapZoomIn) else 1.0 / 1.14)
@@ -3467,7 +3813,7 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			if event.keycode == int(_map_shortcuts.mapNextLegion):
-				_cycle_ready_legion()
+				cycle_ready_legion()
 				get_viewport().set_input_as_handled()
 				return
 	if _map_moves == null or not _map_moves.is_visible_in_tree():

@@ -426,6 +426,7 @@ static func _relocate(s: Dictionary, l: Dictionary) -> void:
 	if not cap.is_empty() and cap != str(l.hexId):
 		l.hexId = cap
 		l["marchTargetHexId"] = null
+		l.erase("march")
 
 
 static func _transfer_hex(s: Dictionary, h: Dictionary, new_owner: String) -> void:

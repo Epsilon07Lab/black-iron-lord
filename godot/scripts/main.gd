@@ -91,7 +91,6 @@ func _ready() -> void:
 	_apply_sidebar_content()
 	_apply_responsive_layout()
 	_modals.set_mod_apply_summary(_active_mod_summary)
-	_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_refresh_saves()
 	_sync_screen_visibility()
 	_audio_manager.set_music_context("title")
@@ -224,6 +223,10 @@ func _build_root_layout() -> void:
 	_hex_map_view.open_market.connect(func(partner: String):
 		_exchange_panel.open_market(partner)
 		_set_active_tab("exchange"))
+	_exchange_panel.trade_block_requested.connect(func(hid: String, reason: String) -> void:
+		_set_active_tab("map")
+		_hex_map_view.focus_trade_block(hid, reason)
+	)
 	_exchange_panel.action_requested.connect(_dispatch_player_action)
 	_exchange_panel.jump_to_territory.connect(func() -> void: _set_active_tab("territory"))
 	center_margin.add_child(_exchange_panel)
@@ -231,8 +234,8 @@ func _build_root_layout() -> void:
 	_military_panel = MilitaryPanel.new()
 	_military_panel.action_requested.connect(_dispatch_player_action)
 	_military_panel.locate_hex_requested.connect(func(hid: String) -> void:
-		_selected_hex_id = hid
 		_set_active_tab("map")
+		_hex_map_view.focus_hex(hid)
 	)
 	_military_panel.character_interact_requested.connect(func(cid: String) -> void:
 		if _game_state != null:
@@ -310,11 +313,9 @@ func _build_root_layout() -> void:
 	_tutorial_guide.set_target_provider(_resolve_tutorial_target)
 	_tutorial_guide.navigate_tab_requested.connect(_set_active_tab)
 	_tutorial_guide.tutorial_completed.connect(func() -> void:
-		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 		_push_toast("success", "新手教程引导已完成，祝领主武运昌隆！")
 	)
 	_tutorial_guide.tutorial_dismissed.connect(func() -> void:
-		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 		_push_toast("info", "已跳过新手引导，随时可点击顶部「新手引导」重新开启。")
 	)
 	_tutorial_guide.guide_state_changed.connect(func(is_open: bool) -> void:
@@ -347,9 +348,7 @@ func _build_root_layout() -> void:
 		_skip_end_month_info_reminders = skip_info
 		_dispatch_player_action({ "type": "END_MONTH" })
 	)
-	_modals.end_month_jump_requested.connect(func(tab_id: String) -> void:
-		_set_active_tab(tab_id)
-	)
+	_modals.end_month_jump_requested.connect(_jump_to_reminder)
 	_modals.mods_changed.connect(_on_mods_changed)
 	_modals.character_action_requested.connect(_dispatch_player_action)
 	_modals.visibility_changed.connect(func():
@@ -376,6 +375,23 @@ func _build_root_layout() -> void:
 	_toast_stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_toast_stack.alignment = BoxContainer.ALIGNMENT_END
 	add_child(_toast_stack)
+	_tutorial_guide.overlay_changed.connect(_position_toasts)
+	_toast_stack.minimum_size_changed.connect(_position_toasts)
+	resized.connect(_position_toasts)
+
+
+func _position_toasts() -> void:
+	# 教程卡片可拖动，通知在遮住按钮时才移到顶部工具条下方。
+	var height := _toast_stack.get_combined_minimum_size().y
+	var bottom := Rect2((size.x - TOAST_WIDTH) * 0.5, size.y - height - 16.0, TOAST_WIDTH, height)
+	var above := bottom.intersects(_tutorial_guide.overlay_rect())
+	var anchor := 0.0 if above else 1.0
+	var edge := _top_bar.get_global_rect().end.y + 10.0 if above else -16.0
+	_toast_stack.anchor_top = anchor
+	_toast_stack.anchor_bottom = anchor
+	_toast_stack.grow_vertical = Control.GROW_DIRECTION_END if above else Control.GROW_DIRECTION_BEGIN
+	_toast_stack.offset_top = edge
+	_toast_stack.offset_bottom = edge
 
 
 func _push_toast(kind: String, message: String) -> void:
@@ -422,6 +438,7 @@ func _push_toast(kind: String, message: String) -> void:
 func _refresh_saves() -> void:
 	var saves := _save_manager.list_save_slots()
 	if _game_state == null:
+		_title_screen.set_tutorial_default(saves.is_empty())
 		_title_screen.set_saves(saves)
 	if _modals.visible:
 		_modals.refresh_saves(saves)
@@ -534,7 +551,7 @@ func _set_map_hud_visible(show_map: bool) -> void:
 func _on_map_hex_selected(hid: String) -> void:
 	_selected_hex_id = hid
 	# 在编队时定位军团或选图格不抢走编队页，方便连续调度。
-	if _active_tab == "map" and _right_map_tab != RIGHT_TAB_ARMIES and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
+	if _active_tab == "map" and (_right_map_tab != RIGHT_TAB_ARMIES or _hex_map_view.is_colony_selected()) and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
 		_right_rail.current_tab = RIGHT_TAB_DETAILS
 
 
@@ -691,6 +708,20 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	_nav_summary_box.add_child(IronTheme.make_label("继承人：%s" % heir_txt, 11, IronTheme.MOSS_BRIGHT if bool(heir.get("registered", false)) else IronTheme.RUST_BRIGHT, false, true))
 
 
+func _jump_to_reminder(reminder: Dictionary) -> void:
+	var tab := str(reminder.get("tab", ""))
+	if tab.is_empty():
+		return
+	var available: Array = reminder.get("districtIds", [])
+	if not available.is_empty():
+		var current := available.find(_selected_district_id) if _active_tab == "territory" else -1
+		_selected_district_id = available[(current + 1) % available.size()]
+		_territory_panel.prepare_construction_focus()
+	_set_active_tab(tab)
+	if reminder.id == "unused_mobility":
+		_hex_map_view.cycle_ready_legion()
+
+
 func _rebuild_nav_advice(st: Dictionary) -> void:
 	IronTheme.clear_children(_nav_advice_box)
 	_nav_advice_box.add_child(IronTheme.make_label("本月建议", 12, IronTheme.BRONZE_BRIGHT, true))
@@ -709,11 +740,7 @@ func _rebuild_nav_advice(st: Dictionary) -> void:
 		btn.tooltip_text = str(r.get("detail", ""))
 		IronTheme.style_button(btn, "ghost", true)
 		btn.add_theme_color_override("font_color", col)
-		var tab_id := str(r.get("tab", ""))
-		btn.pressed.connect(func() -> void:
-			if not tab_id.is_empty():
-				_set_active_tab(tab_id)
-		)
+		btn.pressed.connect(_jump_to_reminder.bind(r))
 		_nav_advice_box.add_child(btn)
 	if reminders.size() > 3:
 		_nav_advice_box.add_child(IronTheme.make_label("另有 %d 项，推进下月时一并列出" % (reminders.size() - 3), 10, IronTheme.INK_MUTED, false, true))
@@ -850,7 +877,7 @@ func _on_start_game(config: Dictionary) -> void:
 		if warn_total > 0:
 			mod_status += "，%d 条警告，请查看模组管理器" % warn_total
 
-	var enable_tutorial := bool(config.get("enableTutorial", _tutorial_guide.should_auto_start() if _tutorial_guide != null else true))
+	var enable_tutorial := bool(config.enableTutorial) if config.has("enableTutorial") else _save_manager.list_save_slots().is_empty()
 	var engine_config := config.duplicate(true)
 	engine_config.erase("enableTutorial")
 
@@ -917,13 +944,31 @@ func _dispatch_player_action(action: Dictionary) -> void:
 
 	var next_state: Dictionary = result["state"]
 	_game_state = next_state
-	var notice := str(result.get("notice", ""))
-	if not notice.is_empty():
-		_push_toast("info", notice)
-
 	var act_type := str(action.get("type", ""))
+	var notice := str(result.get("notice", ""))
 	if act_type == "END_MONTH":
+		for card in _toast_stack.get_children():
+			if card.has_meta("march_order"):
+				_toast_stack.remove_child(card)
+				card.queue_free()
+	if not notice.is_empty():
+		_push_toast("error" if notice.begins_with("行军中止") else "info", notice)
+		if act_type in ["PLAN_MARCH", "MARCH_LEGIONS"]:
+			_toast_stack.get_child(-1).set_meta("march_order", true)
+
+	if act_type == "END_MONTH":
+		for note in next_state.chronicles[0].ledger.actionsTaken:
+			if "殖民据点" in str(note) and ("落成" in str(note) or "作废" in str(note)):
+				_push_toast("error" if "作废" in str(note) else "success", str(note))
 		_notify_stock_month(current, next_state)
+		var stops: Array[String] = []
+		var arrivals: Array[String] = []
+		for message: String in next_state.chronicles[0].ledger.get("marchNotices", []):
+			if message.begins_with("行军中止"): stops.append(message)
+			else: arrivals.append(message)
+		# 分组显示，以免多支队伍同月抵达时挤掉中止原因。
+		if not arrivals.is_empty(): _push_toast("success", "\n".join(arrivals))
+		if not stops.is_empty(): _push_toast("error", "\n".join(stops))
 	var next_reports: Array = next_state.get("battleReports", []) if next_state.get("battleReports", []) is Array else []
 	_play_action_sfx(act_type, action, current, next_state, prev_report_count, next_reports)
 	if next_reports.size() > prev_report_count:
@@ -1089,7 +1134,7 @@ func _play_action_sfx(
 			_audio_manager.play_sfx("recruit")
 		"DISBAND_SCOUT":
 			_audio_manager.play_sfx("ui_click")
-		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH", "MARCH_LEGIONS", "JOINT_ATTACK", "PORT_TRANSFER", "MOVE_SCOUT":
+		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH", "MARCH_LEGIONS", "PLAN_MARCH", "JOINT_ATTACK", "PORT_TRANSFER", "MOVE_SCOUT", "MOVE_COLONISTS":
 			if has_new_report and newest_kind == "battle":
 				_audio_manager.play_sfx("battle")
 			else:
@@ -1217,7 +1262,6 @@ func _on_return_to_title() -> void:
 	_game_state = null
 	if _tutorial_guide != null:
 		_tutorial_guide.close_without_saving()
-		_title_screen.set_tutorial_default(_tutorial_guide.should_auto_start())
 	_title_screen.show_menu()
 	_refresh_saves()
 	_sync_screen_visibility()

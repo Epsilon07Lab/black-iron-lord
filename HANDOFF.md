@@ -71,11 +71,11 @@ black-iron-lord/
 │   │   │   ├── chronicle_templates.gd # ChronicleTemplates：离线确定性皇家史官与 4 结局碑文
 │   │   │   └── battle_report_lore.gd  # BattleReportLore：情报官军情与单场战报的确定性文案
 │   │   ├── map/
-│   │   │   └── hex_map_view.gd        # HexMapView：原生 2D 尖顶蜂窝六边形画布（平移/缩放/地区↔世界）
+│   │   │   └── hex_map_view.gd        # HexMapView：原生 2D 尖顶蜂窝六边形画布（平移/本国近景至世界全览的连续缩放）
 │   │   ├── ui/                        # 铸铁青铜与羊皮纸战略案台 UI 组件
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
-│   │   │   ├── tutorial_guide.gd      # TutorialGuide：8 步非阻塞交互式新手教程引导浮层
+│   │   │   ├── tutorial_guide.gd      # TutorialGuide：非阻塞交互式新手教程引导浮层
 │   │   │   ├── top_bar.gd             # TopBar：年月季节、13 项资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、6 槽建升拆
 │   │   │   ├── exchange_panel.gd      # ExchangePanel：黑铁交易所页签（股市行情、买卖与物资商栈）
@@ -156,14 +156,23 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.8.0）
+## 7. 本版技术记录（0.8.1）
+
+- **交互优化**　战役地图统一使用完整地块集，镜头从本国庄园近景连续缩放到世界全景。按实际地块边界和侧栏之间的可用区域计算缩放下限，兼容没有 `worldRadius` 的旧档。
+- **选择与定位**　普通点选仅更新选中地块。军团、军情和宣称定位通过 `focus_hex` 居中并拉近目标。复位和缩放沿用玩家的自定义按键。
+- **行军与商路**　路线预览与执行共用通行判定，月度结算按确认的路线逐步推进，手动移动会解除原计划。交易所仅在所有候选商路失败时诊断断点。月末弹窗、侧栏建议和下一支军团共用待命判定。
+- **殖民地发展**　殖民队与在建据点接入视野、月结和存档校验，沿用 v4 兼容字段。殖民港支持海运、组建舰队及港口调遣。飞地判定供产出、控制力、商路和地块详情共用，规则见 [疆域契约](godot/CONTRACT.md)。
+- **首次引导**　标题页根据全部可读存档（含自动档）设置教程默认值，允许手动覆盖。教程增加可跳过的殖民步骤。
+- **验证**　用 `verify_regional_closeup_and_units.gd` 验证滚轮缩放、边缘地块点选、窗口适配和殖民队操作，用 `verify_map_controls_and_roster.gd` 验证提醒跳转、工具栏、复位与自定义按键，另用 `verify_trade_blocks.gd` 检查商路诊断。
+
+## 8. 历史技术记录
+
+### 0.8.0
 
 - **领地与产业**　区块分别记录当月开工名额和扩建槽位。加工厂按分配优先级和库存目标运转，产业总览推演未来十二个月的原料短缺。
 - **市场**　贸易中心连接国家市场和单格中立行商。现货、定价合同及月末订单共用路线运力。贸易联盟由创建国主导，成员各自结算库存和财政。
 - **开局与存档**　留空进入开局页或清空输入时生成预览种子，改变世界尺寸时沿用。存档分两页，每页五槽，沿用原有槽位编号并增加 slot_5 至 slot_9。
 - **验证与交付**　运行引擎回归、verify_opening_window_scale.gd、verify_map_controls_and_roster.gd，并用启动脚本分别验证源码和 Windows 导出。每轮开发按[开发收尾约定](docs/DEVELOPMENT_0_8.md#开发收尾约定)同步版本，只留最新版。
-
-## 8. 历史技术记录
 
 ### 0.7.3
 

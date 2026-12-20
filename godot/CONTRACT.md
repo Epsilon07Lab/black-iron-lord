@@ -223,7 +223,7 @@
 - 开局/读档进入战略案台：
   - 顶部 `TopBar`（年月季节、13 项资源与月净值、保存/设置按钮、「推进下月」按钮）
   - 左侧 5 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
-  - 中央工作区：`HexMapView`（支持地区↔世界切换、拖拽平移、滚轮缩放、古海图地形/海岸/资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
+  - 中央工作区：`HexMapView`（默认聚焦本国，支持拖拽平移、滚轮连续缩放至整张世界地图、古海图地形/海岸/资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
   - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化、有效战力对比与含兵种克制在内的实际生效修正）
   - 弹窗：`EventModal`、`EndMonthConfirmModal`（推进下月前未处理事项与风险确认）、`SettingsModal`（本地存档管理 + 显示与视听 + AI 史官配置与联通测试）、`EndingModal`

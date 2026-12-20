@@ -36,9 +36,11 @@ func run() -> void:
 	var wide := focus.size.x / (zoom * 31.0 * sqrt(3.0))
 	if not check(absf(wide - 5.55) < 0.06 and zoom > 2.45, "Unexpected regional framing: %.3f tiles at %.3f zoom" % [wide, zoom]): return
 	if not check((canvas.call("world_to_screen", world(manor)) as Vector2).distance_to(focus.get_center()) < 1.0, "Manor not centered"): return
-	var points: Array = canvas.get("visible_hexes")
-	if not check(points.size() == 37 and points.any(func(h): return not focus.has_point(canvas.call("world_to_screen", world(h)))), "Local edges should be cropped"): return
-	if not shot("黑铁领主_地区地图近景.png"): return
+	var tiles: Array = canvas.get("world_hexes")
+	if not check(tiles.size() == state.hexes.size() and tiles.any(func(h): return not focus.has_point(canvas.call("world_to_screen", world(h)))), "Close-up must retain the entire board beyond the viewport"): return
+	if not OS.get_environment("BLACK_IRON_REGIONAL_ART").is_empty():
+		await create_timer(4.0).timeout
+	if not shot("黑铁领主_本国近景.png"): return
 	key(KEY_PAGEUP)
 	if not check(float(canvas.get("zoom_level")) > zoom, "Regional zoom hit cap"): return
 	key(KEY_PAGEDOWN)
@@ -46,13 +48,16 @@ func run() -> void:
 	key(KEY_PAGEUP)
 	key(KEY_HOME)
 	if not check(is_equal_approx(float(canvas.get("zoom_level")), zoom), "Home failed"): return
-	(view.get("_btn_world") as Button).pressed.emit()
+	var cursor := focus.get_center() + Vector2(150, -80)
+	var under_mouse: Vector2 = canvas.call("screen_to_world", cursor)
+	wheel(canvas.global_position + cursor, MOUSE_BUTTON_WHEEL_DOWN)
+	if not check(float(canvas.get("zoom_level")) < zoom and (canvas.call("world_to_screen", under_mouse) as Vector2).distance_to(cursor) < 0.1, "Wheel did not zoom around the cursor"): return
+	for i in 40: wheel(canvas.global_position + cursor, MOUSE_BUTTON_WHEEL_DOWN)
 	await frames()
 	var radius := int(state.get("worldRadius", 0))
-	var tiles: Array = canvas.get("visible_hexes")
 	var outline: PackedVector2Array = canvas.call("_world_board_outline")
 	focus = canvas.call("focus_rect")
-	if not check(radius > 0 and tiles.size() == 1 + 3 * radius * (radius + 1) and world_fit(canvas, tiles.size(), false), "Invalid hex world radius, tile count, or framing"): return
+	if not check(radius > 0 and tiles.size() == 1 + 3 * radius * (radius + 1) and world_fit(canvas), "Invalid hex world radius, tile count, or framing"): return
 	if not check(outline.size() == 6 and (canvas.call("world_to_screen", Vector2.ZERO) as Vector2).distance_to(focus.get_center()) < 0.1, "World outline is not a centered hexagon"): return
 	for corner in outline:
 		if not check(focus.grow(0.5).has_point(corner), "World outline clipped at %s (focus %s, radius %d)" % [str(corner), str(focus), radius]): return
@@ -65,6 +70,7 @@ func run() -> void:
 		var distance := maxi(absi(q), maxi(absi(r), absi(q + r)))
 		if not check(distance <= radius and not seen.has(Vector2i(q, r)), "World includes a square corner or duplicate"): return
 		seen[Vector2i(q,r)] = true
+		if not check(canvas.call("_pick_hex_at", canvas.call("world_to_screen", world(tile))) == tile.id, "Unpickable tile " + str(tile.id)): return
 		if distance == radius:
 			edges += 1
 			if q == radius and r == 0: edge_tile = tile
@@ -73,18 +79,27 @@ func run() -> void:
 	click(canvas.global_position + (canvas.call("world_to_screen", world(edge_tile)) as Vector2))
 	await frames()
 	if not check(view.get("_selected_hex_id") == str(edge_tile.id), "Could not select outermost tile"): return
-	# Absence of worldRadius on old saves results in zero here. Check its prior fit path.
+	if not check(world_fit(canvas), "Selecting a distant tile moved the camera"): return
+	view.call("_set_map_layer", "terrain")
+	await frames()
+	if not check(canvas.get("layer_mode") == "terrain" and world_fit(canvas), "Changing layers moved the camera"): return
+	view.call("_set_map_layer", "political")
+	var edge_pos: Vector2 = canvas.call("world_to_screen", world(edge_tile))
+	for i in 40: wheel(canvas.global_position + edge_pos, MOUSE_BUTTON_WHEEL_UP)
+	var cap := float(canvas.get("zoom_level"))
+	wheel(canvas.global_position + edge_pos, MOUSE_BUTTON_WHEEL_UP)
+	if not check(cap > zoom and is_equal_approx(cap, float(canvas.get("zoom_level"))) and (canvas.call("world_to_screen", world(edge_tile)) as Vector2).distance_to(edge_pos) < 0.1, "Zooming into outer tile lost the cursor or failed to cap"): return
+	key(KEY_HOME)
+	if not check(is_equal_approx(zoom, float(canvas.get("zoom_level"))) and (canvas.call("world_to_screen", world(manor)) as Vector2).distance_to(focus.get_center()) < 1.0, "Home did not return from the outer edge to the manor"): return
+	# A save without worldRadius still has to fit, without drawing a hexagonal frame.
 	canvas.set("world_board_radius", 0)
-	canvas.call("fit_to_visible")
-	if not check((canvas.call("_world_board_outline") as PackedVector2Array).is_empty() and world_fit(canvas, tiles.size(), true), "Legacy world outline or fit changed"): return
+	for i in 40: key(KEY_PAGEDOWN)
+	if not check((canvas.call("_world_board_outline") as PackedVector2Array).is_empty() and world_fit(canvas), "Legacy board framing failed"): return
 	canvas.set("world_board_radius", radius)
-	canvas.call("fit_to_visible")
 	print("Hex world radius %d, %d tiles, %d perimeter tiles; six unclipped outline corners and legacy fallback passed." % [radius, tiles.size(), edges])
-	for i in 40: key(KEY_PAGEUP)
-	if not check(is_equal_approx(float(canvas.get("zoom_level")), 2.45), "World zoom cap changed"): return
-	(view.get("_btn_regional") as Button).pressed.emit()
 	root.size = Vector2i(1600, 570)
 	await frames()
+	if not check(world_fit(canvas), "Resizing clipped the world overview"): return
 	key(KEY_HOME)
 	focus = canvas.call("focus_rect")
 	var short := focus.size.y / (float(canvas.get("zoom_level")) * 62.0)
@@ -124,14 +139,15 @@ func run() -> void:
 	await frames()
 	if not check(not open(find(view, "UnitReferencePopup")), "Outside click failed"): return
 	print("Regional %.2f hexes across; short height %.2f hexes; world fit/cap; two unit references and three dismissals passed." % [wide, short])
+	game.queue_free()
+	await create_timer(0.15).timeout
 	quit(0)
 
 func world(h: Dictionary) -> Vector2:
 	return Vector2(32.0 * sqrt(3.0) * (float(h.q) + float(h.r) * 0.5), float(h.r) * 48.0)
 
-func world_fit(canvas: Control, count: int, legacy: bool) -> bool:
-	var tiles: Array = canvas.get("visible_hexes")
-	if tiles.size() != count: return false
+func world_fit(canvas: Control) -> bool:
+	var tiles: Array = canvas.get("world_hexes")
 	var low := Vector2(INF, INF)
 	var high := Vector2(-INF, -INF)
 	for h: Dictionary in tiles:
@@ -140,8 +156,16 @@ func world_fit(canvas: Control, count: int, legacy: bool) -> bool:
 	var span := (high - low + Vector2.ONE * 102.4).max(Vector2.ONE * 100.0)
 	var f: Rect2 = canvas.call("focus_rect")
 	var fit := minf(f.size.x / span.x, f.size.y / span.y)
-	var full := minf(canvas.size.x / span.x, canvas.size.y / span.y)
-	return absf(clampf(maxf(fit, minf(full * 1.1, fit * 1.68)) if legacy else fit, 0.25, 2.3) - float(canvas.get("zoom_level"))) < 0.001
+	return absf(fit - float(canvas.get("zoom_level"))) < 0.001 and (canvas.call("world_to_screen", (low + high) * 0.5) as Vector2).distance_to(f.get_center()) < 0.1
+
+func wheel(p: Vector2, direction: MouseButton) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = p
+	event.global_position = p
+	event.button_index = direction
+	for down in [true, false]:
+		event.pressed = down
+		root.push_input(event, true)
 
 func find(node: Node, n: String) -> Node:
 	return node.find_child(n, true, false)

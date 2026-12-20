@@ -200,6 +200,8 @@ func _test() -> void:
 	if not await _claim_visibility_and_session_regressions(menu, target, other, legacy_fid):
 		return
 	print("Foreign diplomacy UI passed: right-click, old orders, fog, claim ownership, scroll, load and fresh campaign.")
+	_game.queue_free()
+	await _settle(0.15)
 	quit(0)
 
 
@@ -223,11 +225,18 @@ func _claim_visibility_and_session_regressions(menu: PopupMenu, target: String, 
 	own.monthsLeft = 0
 	var nation := GameConstants.lookup(state.factions, GREEN)
 	var caption := str(nation.name) + "　查看详情"
-	if not await _click_control(_nav_button("map")) or not await _click_control(_find_button(_map, "世界")):
-		return _check_extra(false, "Cannot switch to the world map for the fog check.")
+	if not await _click_control(_nav_button("map")):
+		return _check_extra(false, "Cannot open the map for the fog check.")
+	var focus: Rect2 = _canvas.call("focus_rect")
+	for i in 40:
+		_button(_canvas.global_position + focus.get_center(), MOUSE_BUTTON_WHEEL_DOWN, true)
+		_button(_canvas.global_position + focus.get_center(), MOUSE_BUTTON_WHEEL_DOWN, false)
+	var hidden_pos: Vector2 = _canvas.call("world_to_screen", _hex_world(hidden_id))
+	if not focus.has_point(hidden_pos) or _canvas.call("_pick_hex_at", hidden_pos) != hidden_id:
+		return _check_extra(false, "The unexplored foreign tile must be reachable in the overview.")
 	var old_menu_actions := _map_actions.size()
 	var old_inspects := _countries.size()
-	await _click_hex(hidden_id, MOUSE_BUTTON_RIGHT)
+	await _click_at(_canvas.global_position + hidden_pos, MOUSE_BUTTON_RIGHT)
 	if menu.visible or _map_actions.size() != old_menu_actions or _countries.size() != old_inspects:
 		return _check_extra(false, "Right-click exposed an unexplored foreign tile.")
 	if not await _click_control(_nav_button("empire")):
@@ -266,6 +275,9 @@ func _claim_visibility_and_session_regressions(menu: PopupMenu, target: String, 
 	var starting_config: Dictionary = (_game.get("_last_config") as Dictionary).duplicate(true)
 	title.load_save_requested.emit("slot_1")
 	await _settle(0.3)
+	var home := str(_state().districts[0].hexId)
+	if not (_canvas.get("camera_center") as Vector2).is_equal_approx(_hex_world(home)) or _canvas.get("pan_offset") != Vector2.ZERO:
+		return _check_extra(false, "Loading the same campaign must return the camera to the manor.")
 	if is_same(_state(), state) or _state().seed != state.seed or not await _click_control(_nav_button("empire")):
 		return _check_extra(false, "The existing save did not actually load.")
 	if _find_button(_empire, "返回国家列表") != null or _find_button(_empire, caption) == null or scroll.scroll_vertical != 0:

@@ -4,7 +4,7 @@ extends Control
 # ============================================================================
 # 《黑铁领主》V0.3.0 原生交互式 2D 蜂窝六边形双大陆地图视图
 # - Pointy-top 六边形网格自定义 _draw() 渲染
-# - 左键点选格子、右键/中键拖拽平移、滚轮缩放、地区↔世界地图一键切换与居中重置
+# - 左键点选格子、右键/中键拖拽平移、滚轮连续缩放、复位至本国庄园
 # - 侧边地块详情栏：开辟领地区块 / 跳转领地建设 / 军团行军攻城
 # ============================================================================
 
@@ -21,16 +21,14 @@ enum ContextAction { FABRICATE_CLAIM, INSPECT_COUNTRY }
 const HEX_SIZE := 32.0
 const SQRT3 := 1.7320508075688772
 
-# 两种视图共用同一暗色六边形材质，放大后显示完整地貌。
 const SUPPLY_OVERLAY = preload("res://scripts/map/supply_overlay.gd")
 const TILE_HOVER_HELP = preload("res://scripts/map/tile_hover_help.gd")
 const UNIT_REFERENCE = preload("res://scripts/map/unit_reference.gd")
 const HOVER_PROGRESS_RING = preload("res://scripts/map/hover_progress_ring.gd")
 const TILE_HOVER_DETAIL_DELAY := 1.50
-const REGIONAL_RADIUS := 3
 # 近景取景按地图净宽约 5.55 个六边形适配，不受双侧栏或显示缩放影响。
-const REGIONAL_CLOSE_WIDTH_HEXES := 5.55
-const REGIONAL_MIN_HEIGHT_HEXES := 2.3
+const CLOSE_WIDTH_HEXES := 5.55
+const CLOSE_MIN_HEIGHT_HEXES := 2.3
 const TERRAIN_COLORS: Dictionary = {
 	"ocean": Color("#19364c"),
 	"plains": Color("#4a5f4b"),
@@ -119,7 +117,6 @@ class HexCanvas extends Control:
 	signal hex_right_clicked(hex_id: String, viewport_position: Vector2)
 	signal hex_hover_changed(hex_id: String)
 
-	var visible_hexes: Array = []
 	var world_hexes: Array = []
 	var world_board_radius := 0
 	var hex_by_id: Dictionary = {}
@@ -143,7 +140,6 @@ class HexCanvas extends Control:
 	var hover_badge_color: Color = Color("#e8c882")
 	var selected_hex_id: String = ""
 	var hovered_hex_id: String = ""
-	var map_mode: String = "regional"
 	var current_season: String = "spring"
 
 	var _tex_terrain: Texture2D = null
@@ -163,7 +159,8 @@ class HexCanvas extends Control:
 	var pan_offset: Vector2 = Vector2.ZERO
 	var zoom_level: float = 1.0
 	var focus_insets := Vector4.ZERO
-	var regional_anchor_id := ""
+	var _world_bounds := Rect2()
+	var _world_zoom := 0.0
 
 	func focus_rect() -> Rect2:
 		var lo := Vector2(minf(focus_insets.x, size.x * 0.4), minf(focus_insets.y, size.y * 0.4))
@@ -174,17 +171,14 @@ class HexCanvas extends Control:
 		if focus_insets == next:
 			return
 		focus_insets = next
-		if not _user_moved:
-			fit_to_visible()
-		queue_redraw()
+		_resize_camera()
 
 	var _dragging: bool = false
 	var _drag_button: int = 0
 	var _drag_start_pos: Vector2 = Vector2.ZERO
 	var _drag_last_pos: Vector2 = Vector2.ZERO
 	var _drag_moved: bool = false
-	var _needs_initial_fit: bool = true
-	# 玩家手动平移/缩放后不再随画布尺寸变化自动重新取景
+	# 窗口变化时跟随初始近景或全景，保留玩家手动调整的中间视角。
 	var _user_moved: bool = false
 
 	func _init() -> void:
@@ -218,8 +212,8 @@ class HexCanvas extends Control:
 		return float(_hex_hash(q, r, salt) & 0xFFFF) / 65535.0
 
 	func _notification(what: int) -> void:
-		if what == NOTIFICATION_RESIZED and (_needs_initial_fit or not _user_moved) and size.x > 10.0 and size.y > 10.0 and visible_hexes.size() > 0:
-			fit_to_visible()
+		if what == NOTIFICATION_RESIZED:
+			_resize_camera()
 
 	static func hex_to_world(q: int, r: int) -> Vector2:
 		var x := HEX_SIZE * SQRT3 * (float(q) + float(r) * 0.5)
@@ -239,64 +233,59 @@ class HexCanvas extends Control:
 	func screen_to_world(screen_pt: Vector2) -> Vector2:
 		return (screen_pt - focus_rect().get_center() - pan_offset) / zoom_level + camera_center
 
-	func fit_to_visible() -> void:
-		if visible_hexes.is_empty():
+	func reset_camera(home: Dictionary) -> void:
+		if home.is_empty():
 			return
-		var min_x := 1e9
-		var max_x := -1e9
-		var min_y := 1e9
-		var max_y := -1e9
-		for h_var in visible_hexes:
-			var h: Dictionary = h_var
-			var p := hex_to_world(int(h.get("q", 0)), int(h.get("r", 0)))
-			min_x = minf(min_x, p.x)
-			max_x = maxf(max_x, p.x)
-			min_y = minf(min_y, p.y)
-			max_y = maxf(max_y, p.y)
-		camera_center = Vector2((min_x + max_x) * 0.5, (min_y + max_y) * 0.5)
+		camera_center = hex_to_world(int(home.q), int(home.r))
 		pan_offset = Vector2.ZERO
-		var usable := focus_rect().size
-		if usable.x <= 20.0 or usable.y <= 20.0:
-			zoom_level = 1.0
-			queue_redraw()
-			return
-		if map_mode == "world":
-			# 旧棋盘维持原取景。新六边棋盘把整条外缘留在可视地图区内。
-			var pad := HEX_SIZE * 1.6
-			var span_x := maxf(100.0, (max_x - min_x) + pad * 2.0)
-			var span_y := maxf(100.0, (max_y - min_y) + pad * 2.0)
-			var fitted := minf(usable.x / span_x, usable.y / span_y)
-			if world_board_radius <= 0:
-				var window_fit := minf(size.x / span_x, size.y / span_y)
-				fitted = maxf(fitted, minf(window_fit * 1.10, fitted * 1.68))
-			zoom_level = clampf(fitted, 0.25, 2.3)
-		else:
-			# 固定以选定区域的锚点对准镜头。靠近世界边缘时缺失的地块不挤偏视角。
-			var anchor: Dictionary = hex_by_id.get(regional_anchor_id, {})
-			if not anchor.is_empty():
-				camera_center = hex_to_world(int(anchor.q), int(anchor.r))
-			zoom_level = _regional_close_zoom(usable)
-		_needs_initial_fit = false
 		_user_moved = false
+		# 从实际地块计算边界，兼容没有 worldRadius 的旧棋盘。
+		_world_bounds = Rect2(camera_center, Vector2.ZERO)
+		for h: Dictionary in world_hexes:
+			_world_bounds = _world_bounds.expand(hex_to_world(int(h.q), int(h.r)))
+		_world_bounds = _world_bounds.grow(HEX_SIZE * 1.6)
+		_resize_camera()
+
+	func _resize_camera() -> void:
+		if not _world_bounds.has_area():
+			return
+		var usable := focus_rect().size
+		var was_overview := is_equal_approx(zoom_level, _world_zoom)
+		var fit := usable / _world_bounds.size
+		_world_zoom = minf(fit.x, fit.y)
+		if not _user_moved:
+			zoom_level = _close_zoom(usable)
+		elif was_overview or zoom_level < _world_zoom:
+			_center_world()
 		queue_redraw()
 
-	func _regional_close_zoom(usable: Vector2) -> float:
+	func _center_world() -> void:
+		camera_center = _world_bounds.get_center()
+		pan_offset = Vector2.ZERO
+		zoom_level = _world_zoom
+
+	func _close_zoom(usable: Vector2) -> float:
 		var edge_radius := HEX_SIZE - 1.0
-		var width_zoom := usable.x / (SQRT3 * edge_radius * REGIONAL_CLOSE_WIDTH_HEXES)
+		var width_zoom := usable.x / (SQRT3 * edge_radius * CLOSE_WIDTH_HEXES)
 		# 超宽或矮窗仍至少留出两格多的垂直空间，不只看见一条地带。
-		var height_zoom := usable.y / (2.0 * edge_radius * REGIONAL_MIN_HEIGHT_HEXES)
+		var height_zoom := usable.y / (2.0 * edge_radius * CLOSE_MIN_HEIGHT_HEXES)
 		return clampf(minf(width_zoom, height_zoom), 0.25, 16.0)
 
 	func adjust_zoom(factor: float, pivot_screen: Vector2 = Vector2(-1, -1)) -> void:
 		var usable := focus_rect()
 		var pivot := pivot_screen if pivot_screen.x >= 0.0 else usable.get_center()
 		var world_before := screen_to_world(pivot)
-		var max_zoom := 2.45
-		if map_mode == "regional":
-			max_zoom = maxf(4.5, maxf(zoom_level, _regional_close_zoom(usable.size) * 1.65))
-		zoom_level = clampf(zoom_level * factor, 0.25, max_zoom)
-		var screen_after := world_to_screen(world_before)
-		pan_offset += (pivot - screen_after)
+		var max_zoom := maxf(4.5, maxf(zoom_level, _close_zoom(usable.size) * 1.65))
+		zoom_level = clampf(zoom_level * factor, _world_zoom, max_zoom)
+		if zoom_level <= _world_zoom:
+			_center_world()
+		else:
+			# 平时围绕鼠标缩放，接近全图时逐步收拢偏移，避免最后一步突然跳转。
+			pan_offset += pivot - world_to_screen(world_before)
+			if factor < 1.0:
+				var offset := world_to_screen(_world_bounds.get_center()) - usable.get_center()
+				var limit := _world_bounds.size * (zoom_level - _world_zoom) * 0.5
+				pan_offset += offset.clamp(-limit, limit) - offset
 		_user_moved = true
 		queue_redraw()
 
@@ -305,24 +294,21 @@ class HexCanvas extends Control:
 			return
 		var world_pt := hex_to_world(int(hex.get("q", 0)), int(hex.get("r", 0)))
 		camera_center = world_pt
+		zoom_level = maxf(zoom_level, _close_zoom(focus_rect().size))
 		pan_offset = Vector2.ZERO
 		_user_moved = true
 		queue_redraw()
 
 	func _pick_hex_at(screen_pos: Vector2) -> String:
 		var world_pt := screen_to_world(screen_pos)
-		var best_id := ""
-		var best_dist_sq := (HEX_SIZE * 1.08) * (HEX_SIZE * 1.08)
-		for h_var in visible_hexes:
-			var h: Dictionary = h_var
-			var center := hex_to_world(int(h.get("q", 0)), int(h.get("r", 0)))
-			var d_sq := center.distance_squared_to(world_pt)
-			if d_sq < best_dist_sq:
-				var poly := build_hex_polygon(center, HEX_SIZE)
-				if Geometry2D.is_point_in_polygon(world_pt, poly):
-					best_dist_sq = d_sq
-					best_id = str(h.get("id", ""))
-		return best_id
+		# 尖顶六边形在同一行内紧密相接，只需检查上下两行各自最近的格子。
+		var row := floori(world_pt.y / (HEX_SIZE * 1.5))
+		for r in range(row, row + 2):
+			var q := roundi(world_pt.x / (HEX_SIZE * SQRT3) - float(r) * 0.5)
+			var hid := HexMapEngine.hex_id(q, r)
+			if hex_by_id.has(hid) and Geometry2D.is_point_in_polygon(world_pt, build_hex_polygon(hex_to_world(q, r), HEX_SIZE)):
+				return hid
+		return ""
 
 	func clear_hover() -> void:
 		if hovered_hex_id.is_empty():
@@ -398,10 +384,10 @@ class HexCanvas extends Control:
 	func _draw() -> void:
 		var background := PackedColorArray([Color("#101d2a"), Color("#111c28"), Color("#0a1119"), Color("#0c1620")])
 		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), size, Vector2(0.0, size.y)]), background)
-		if visible_hexes.is_empty():
+		if world_hexes.is_empty():
 			return
 
-		var global_edge := _world_board_outline() if map_mode == "world" and world_board_radius > 0 else PackedVector2Array()
+		var global_edge := _world_board_outline()
 		if not global_edge.is_empty():
 			# 海图底板只作衬色，不裁去任何地块，也不显示迷雾里的地形。
 			draw_colored_polygon(global_edge, Color("#183042"))
@@ -417,11 +403,9 @@ class HexCanvas extends Control:
 		# 专题图层自带着色，只保留国界线，不再叠加势力色块。
 		var owner_tint := layer_mode == "political" or layer_mode == "supply"
 
-		# 地区模式用附近地块取景，但画布也绘制外围地块的迷雾轮廓。
 		var frame_center := focus_rect().get_center() + pan_offset - camera_center * zoom_level
 		var fog_detail_bounds := focus_rect().grow(r_outer * 1.5)
-		var drawn_hexes := world_hexes if not world_hexes.is_empty() else visible_hexes
-		for h_var in drawn_hexes:
+		for h_var in world_hexes:
 			var hex: Dictionary = h_var
 			var q := int(hex.get("q", 0))
 			var r := int(hex.get("r", 0))
@@ -588,16 +572,18 @@ class HexCanvas extends Control:
 			var deposit := HexMapEngine.strategic_resource(hex)
 			if deposit != "" and zoom_level >= ALL_NODE_LABELS_ZOOM:
 				node_tag = IronTheme.res_name(deposit)
-			var close_labels := map_mode == "regional" and zoom_level > 2.3
+			var close_labels := zoom_level > 2.3
 			var label_sz := clampi(int(round(10.5 * zoom_level)), 8, 22 if close_labels else 15)
 			var sub_sz := clampi(int(round(8.5 * zoom_level)), 7, 17 if close_labels else 12)
 
 			# 远景仅保留庄园、城镇、港口和要塞；放大后再逐步显示资源标签。
 			var landmark := ntype in LANDMARK_TYPES or hid == str(owner_fac.get("capitalHexId", ""))
 			if not node_tag.is_empty() and (zoom_level >= ALL_NODE_LABELS_ZOOM or (landmark and detailed)):
-				var ny := sc.y - (10.0 * zoom_level if (not my_all.is_empty() or not enemy_unit.is_empty()) else 1.0 * zoom_level)
-				if zoom_level >= 0.68:
-					_draw_node_emblem(ntype, Vector2(sc.x, ny - 11.5 * zoom_level), zoom_level, is_visible_now)
+				# 驻军底座会遮住格子中心，文字和徽记依次排在底座上方。
+				var has_unit := not my_all.is_empty() or not enemy_unit.is_empty()
+				var ny := sc.y - (14.0 if has_unit else 1.0) * zoom_level
+				if zoom_level >= 0.68 and (not has_unit or close_labels):
+					_draw_node_emblem(ntype, Vector2(sc.x, ny - (9.0 if has_unit else 11.5) * zoom_level), zoom_level, is_visible_now)
 				var f_use := font_bold if landmark else font_reg
 				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
 			elif landmark and not detailed and my_all.is_empty() and enemy_unit.is_empty():
@@ -608,8 +594,8 @@ class HexCanvas extends Control:
 				pin.append(pin[0])
 				draw_polyline(pin, Color("#281e17"), 1.0, true)
 
-			# 地区模式或放大后显示地名/守军
-			if my_all.is_empty() and enemy_unit.is_empty() and (map_mode == "regional" or zoom_level >= 1.1) and zoom_level >= ALL_NODE_LABELS_ZOOM:
+			# 放大后显示地名和守军。
+			if my_all.is_empty() and enemy_unit.is_empty() and zoom_level >= 1.1:
 				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * zoom_level if not node_tag.is_empty() else 3.0 * zoom_level)
@@ -693,7 +679,7 @@ class HexCanvas extends Control:
 		if not global_edge.is_empty():
 			global_edge.append(global_edge[0])
 			draw_polyline(global_edge, Color(0.36, 0.55, 0.64, 0.86), 1.5, true)
-		if map_mode == "world":
+		if is_equal_approx(zoom_level, _world_zoom):
 			_draw_plate_ornaments()
 
 		for hl_var in highlight_queue:
@@ -1249,7 +1235,7 @@ class HexCanvas extends Control:
 		var w_rim := clampf(4.6 * zoom_level, 2.8, 7.0)
 		var w_in := clampf(2.2 * zoom_level, 1.3, 3.6)
 		var road_bounds := Rect2(Vector2.ZERO, size).grow(HEX_SIZE * zoom_level * 2.0)
-		for h_var in visible_hexes:
+		for h_var in world_hexes:
 			var h: Dictionary = h_var
 			if str(h.get("terrain", "")) == "ocean" or not bool(h.get("hasRoad", false)):
 				continue
@@ -1341,15 +1327,12 @@ class HexCanvas extends Control:
 
 var _state: Dictionary = {}
 var _selected_hex_id: String = ""
-var _map_mode: String = "regional"
 var _active_legion_id: String = ""
 var _active_scout_id: String = ""
 var _selected_legion_ids: Array[String] = []
 var _custom_district_name: String = ""
 var _port_transfer_target_id: String = ""
 
-var _btn_regional: Button
-var _btn_world: Button
 var _layer_select: OptionButton
 var _layer_legend: HFlowContainer
 var _layer_legend_panel: PanelContainer
@@ -1373,7 +1356,6 @@ var _drawer_external := false
 var _map_moves: PanelContainer
 var _world_moves_button: Button
 var _world_moves_revision: Array = []
-var _regional_anchor_id := ""
 var _hud_insets := Vector4.ZERO
 var _tile_hover_panel: PanelContainer
 var _tile_hover_title: Label
@@ -1399,11 +1381,8 @@ func _shortcut_label(action: String) -> String:
 
 
 func _update_shortcut_labels() -> void:
-	var camera_help := "滚轮或 %s/%s 缩放，%s 复位" % [_shortcut_label("mapZoomIn"), _shortcut_label("mapZoomOut"), _shortcut_label("mapResetView")]
-	if is_instance_valid(_btn_regional):
-		_btn_regional.tooltip_text = "地区地图 · " + camera_help
-	if is_instance_valid(_btn_world):
-		_btn_world.tooltip_text = "世界地图 · " + camera_help
+	if is_instance_valid(_layer_select):
+		_layer_select.tooltip_text = "切换地图图层\n滚轮或 %s/%s 缩放，向下滚动可查看全图，%s 返回本国" % [_shortcut_label("mapZoomIn"), _shortcut_label("mapZoomOut"), _shortcut_label("mapResetView")]
 	if is_instance_valid(_next_legion_button):
 		_next_legion_button.text = "下一待命 (%s)" % _shortcut_label("mapNextLegion")
 
@@ -1502,28 +1481,12 @@ func _build_ui() -> void:
 	root.add_child(toolbar_row)
 
 	var toolbar_panel := PanelContainer.new()
-	toolbar_panel.name = "MapModeButtons"
+	toolbar_panel.name = "MapLayerToolbar"
 	_map_toolbar = toolbar_panel
 	toolbar_panel.add_theme_stylebox_override("panel", _hud_style(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 5, 4))
 	toolbar_row.add_child(toolbar_panel)
-	var tb := HBoxContainer.new()
-	tb.add_theme_constant_override("separation", 4)
-	toolbar_panel.add_child(tb)
-	_btn_regional = Button.new()
-	_btn_regional.text = "地区"
-	_btn_regional.tooltip_text = "地区地图 · 滚轮或 PgUp/PgDn 缩放，Home 复位"
-	_btn_regional.pressed.connect(func() -> void: _set_map_mode("regional"))
-	tb.add_child(_btn_regional)
-
-	_btn_world = Button.new()
-	_btn_world.text = "世界"
-	_btn_world.tooltip_text = "世界地图 · 滚轮或 PgUp/PgDn 缩放，Home 复位"
-	_btn_world.pressed.connect(func() -> void: _set_map_mode("world"))
-	tb.add_child(_btn_world)
-
 	_layer_select = OptionButton.new()
 	_layer_select.name = "MapLayerSelect"
-	_layer_select.tooltip_text = "地图图层：政治、地形、控制力、种族、资源、外交、补给"
 	_layer_select.fit_to_longest_item = true
 	for i in range(MAP_LAYERS.size()):
 		var layer_def: Array = MAP_LAYERS[i]
@@ -1531,7 +1494,7 @@ func _build_ui() -> void:
 		_layer_select.set_item_tooltip(i, str(layer_def[2]))
 	_layer_select.item_selected.connect(func(index: int) -> void: _set_map_layer(str((MAP_LAYERS[index] as Array)[0])))
 	IronTheme.style_button(_layer_select, "default", true)
-	tb.add_child(_layer_select)
+	toolbar_panel.add_child(_layer_select)
 
 	var spacer := Control.new()
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1641,16 +1604,6 @@ func _build_ui() -> void:
 		panel.resized.connect(_layout_map_overlays)
 	_update_shortcut_labels()
 	_layout_map_overlays()
-	_update_mode_buttons()
-
-
-func _update_mode_buttons() -> void:
-	if _btn_regional == null or _btn_world == null:
-		return
-	IronTheme.style_button(_btn_regional, "selected" if _map_mode == "regional" else "default", true)
-	IronTheme.style_button(_btn_world, "selected" if _map_mode == "world" else "default", true)
-	if _layer_select != null:
-		IronTheme.style_button(_layer_select, "default" if _map_layer == "political" else "selected", true)
 
 
 func _set_map_layer(layer: String) -> void:
@@ -1658,7 +1611,7 @@ func _set_map_layer(layer: String) -> void:
 		return
 	_map_layer = layer
 	_layer_select.select(MAP_LAYERS.map(func(d: Array) -> String: return d[0]).find(layer))
-	_update_mode_buttons()
+	IronTheme.style_button(_layer_select, "default" if _map_layer == "political" else "selected", true)
 	_rebuild_layer_legend()
 	_refresh_all(false)
 	map_layer_changed.emit(layer)
@@ -1792,24 +1745,11 @@ func _build_claim_marks() -> Dictionary:
 	return marks
 
 
-func _set_map_mode(mode: String) -> void:
-	if _map_mode == mode:
-		return
-	_canvas.clear_hover()
-	_map_mode = mode
-	if mode == "regional":
-		_regional_anchor_id = _selected_hex_id
-	_update_mode_buttons()
-	_refresh_all(true)
-
-
 func _on_reset_view() -> void:
 	var focus := _get_default_focus_hex()
 	if not focus.is_empty():
 		var hid := str(focus.get("id", ""))
 		_selected_hex_id = hid
-		if _map_mode == "regional":
-			_regional_anchor_id = hid
 		hex_selected.emit(hid)
 	_refresh_all(true)
 
@@ -1823,10 +1763,9 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 	if campaign_changed:
 		_active_legion_id = ""
 		_selected_legion_ids.clear()
-		_regional_anchor_id = ""
 	if not selected_hex_id.is_empty():
 		_selected_hex_id = selected_hex_id
-	_refresh_all(first_time or force_fit)
+	_refresh_all(campaign_changed or force_fit)
 
 
 func clear_unit_selection() -> void:
@@ -1847,18 +1786,8 @@ func focus_hex(hex_id: String) -> void:
 	if typeof(hex_var) != TYPE_DICTIONARY:
 		return
 	_selected_hex_id = hex_id
-	if _map_mode == "regional":
-		_regional_anchor_id = hex_id
-	_refresh_all(_map_mode == "regional")
-	var shown := false
-	for h_var in _canvas.visible_hexes:
-		if str((h_var as Dictionary).get("id", "")) == hex_id:
-			shown = true
-			break
-	if not shown:
-		_map_mode = "world"
-		_update_mode_buttons()
-		_refresh_all(false)
+	_canvas.clear_hover()
+	_refresh_all(false)
 	_canvas.center_on_hex(hex_var as Dictionary)
 	hex_selected.emit(hex_id)
 
@@ -2387,22 +2316,6 @@ func _refresh_all(fit_camera: bool) -> void:
 		selected_hex = _get_default_focus_hex()
 		_selected_hex_id = str(selected_hex.get("id", ""))
 
-	# 世界地图展示整图；地区地图只展示一个固定半径的局部，不因长期探索而无限扩张。
-	var visible_hexes: Array = []
-	var regional_reframe := false
-	if _map_mode == "world":
-		visible_hexes = hexes
-	else:
-		var anchor: Dictionary = hex_by_id.get(_regional_anchor_id, {})
-		if anchor.is_empty() or (not selected_hex.is_empty() and HexMapEngine.hex_distance(anchor, selected_hex) > REGIONAL_RADIUS):
-			anchor = selected_hex
-			_regional_anchor_id = str(anchor.get("id", ""))
-			regional_reframe = true
-		if not anchor.is_empty():
-			for h: Dictionary in hexes:
-				if HexMapEngine.hex_distance(h, anchor) <= REGIONAL_RADIUS:
-					visible_hexes.append(h)
-
 	# 计算多步可达进驻/攻占格 & 斥候可达格
 	var reach := HexMapEngine.compute_reachable_hexes(_state, active_legion) if not active_legion.is_empty() else {"move": {}, "attack": {}}
 	var move_ids: Dictionary = reach.get("move", {})
@@ -2456,8 +2369,7 @@ func _refresh_all(fit_camera: bool) -> void:
 				pts.append_array(mpath)
 				planned_routes.append({"points": pts, "color": Color("#63b3ed")})
 
-	_canvas.visible_hexes = visible_hexes
-	_canvas.world_hexes = hexes if _map_mode == "world" else visible_hexes
+	_canvas.world_hexes = hexes
 	_canvas.world_board_radius = int(_state.get("worldRadius", 0))
 	_canvas.hex_by_id = hex_by_id
 	_canvas.current_season = str(_state.get("season", "spring"))
@@ -2481,11 +2393,9 @@ func _refresh_all(fit_camera: bool) -> void:
 	_canvas.trade_port_hex_ids = trade_port_hex_ids
 	_canvas.planned_routes = planned_routes
 	_canvas.selected_hex_id = _selected_hex_id
-	_canvas.regional_anchor_id = _regional_anchor_id
-	_canvas.map_mode = _map_mode
 	_update_hover_preview()
-	if fit_camera or regional_reframe:
-		_canvas.fit_to_visible()
+	if fit_camera:
+		_canvas.reset_camera(selected_hex)
 	else:
 		_canvas.queue_redraw()
 
@@ -3051,6 +2961,8 @@ func _rebuild_drawer(
 		yield_flow.add_child(IronTheme.make_badge(ruin_txt, "arcane"))
 	if yield_flow.get_child_count() > 0:
 		nv.add_child(yield_flow)
+	else:
+		yield_flow.free()
 	_drawer_body.add_child(node_box)
 
 	if not owner_fac.is_empty() and str(owner_fac.get("capitalHexId", "")) == hid:

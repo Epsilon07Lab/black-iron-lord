@@ -47,8 +47,8 @@ func _test() -> void:
 	var names: Array[String] = []
 	for node in buttons.find_children("*", "Button", true, false):
 		names.append((node as Button).text)
-	if "/".join(names) != "地区/世界/政治" or buttons.size.x > 205.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
-		_fail("Map controls must be three compact buttons, separate from world activity: " + str(names) + " / " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
+	if "/".join(names) != "政治" or buttons.size.x > 120.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
+		_fail("Only the compact layer selector should remain beside world activity: " + str(names) + " / " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
 		return
 	right.current_tab = 1
 	await _settle()
@@ -289,6 +289,8 @@ func _test() -> void:
 	print("Map controls, 1.5-second hover, roster fit, rename, custom monthly auto-replenish and persistent custom keys passed.")
 	if not await _verify_save_pages(game, modals, title):
 		return
+	game.queue_free()
+	await create_timer(0.15).timeout
 	quit(0)
 
 

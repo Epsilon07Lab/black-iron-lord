@@ -231,8 +231,8 @@ func _build_root_layout() -> void:
 	_military_panel = MilitaryPanel.new()
 	_military_panel.action_requested.connect(_dispatch_player_action)
 	_military_panel.locate_hex_requested.connect(func(hid: String) -> void:
-		_selected_hex_id = hid
 		_set_active_tab("map")
+		_hex_map_view.focus_hex(hid)
 	)
 	_military_panel.character_interact_requested.connect(func(cid: String) -> void:
 		if _game_state != null:

@@ -15,6 +15,7 @@ signal jump_to_district(district_id: String)
 signal jump_to_military()
 signal open_market(partner: String)
 signal map_layer_changed(layer: String)
+signal notice_requested(message: String)
 
 enum ContextAction { FABRICATE_CLAIM, INSPECT_COUNTRY }
 
@@ -1697,7 +1698,8 @@ func _build_orders(toolbar: HBoxContainer, root: VBoxContainer) -> void:
 	body.add_child(_order_detail)
 	_order_accept = Button.new()
 	_order_accept.name = "ConfirmMarch"
-	_order_accept.text = "开始行军"
+	_order_accept.text = "确认行军"
+	_order_accept.tooltip_text = "再次右键目的地或按 Enter 也可确认"
 	IronTheme.style_button(_order_accept, "primary", true)
 	_order_accept.pressed.connect(_confirm_order)
 	_order_close = Button.new()
@@ -1782,7 +1784,7 @@ func _preview_order(hid: String) -> void:
 	_destination = hid
 	_canvas.draft_route = [unit.hexId] + preview.path
 	var eta := "本月" if preview.months <= 1 else ("下月" if preview.months == 2 else "%d 个月后" % (preview.months - 1))
-	var title := "%s  →  %s · %d 格 · 预计%s抵达" % [name_text, _target_label(hid), preview.path.size(), eta]
+	var title := "预览：%s  →  %s · %d 格 · 预计%s抵达 [未确认]" % [name_text, _target_label(hid), preview.path.size(), eta]
 	var detail := "遇敌或受阻时停止"
 	if _colonists_active:
 		var tile: Dictionary = _canvas.hex_by_id[hid]
@@ -1792,6 +1794,7 @@ func _preview_order(hid: String) -> void:
 		elif tile.ownerId != null: construction = "须在无主地建点"
 		detail = "预计损失 %d 人，余 %d 人 · %s · " % [unit.people - preview.people, preview.people, construction] + detail
 	if preview.get("uncertain", false): detail += " · 途经视野外"
+	detail += " · 再次右键目的地 / 按 Enter 确认，左键点别处退出预览（未保存）"
 	_show_order(title, detail, "取消", true)
 
 
@@ -2106,8 +2109,19 @@ func _is_hex_hostile_for_player(hex: Dictionary) -> bool:
 
 
 func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
-	if _planning and not hid.is_empty():
-		_preview_order(hid)
+	if _planning:
+		if _destination.is_empty():
+			if not hid.is_empty():
+				_preview_order(hid)
+				return
+			_close_order()
+			return
+		if hid == _destination:
+			_confirm_order()
+			return
+		# 已画出草稿时左键点别处只退出预览，绝不静默改选或覆盖路线。
+		_close_order()
+		notice_requested.emit("已退出路线预览（未保存）")
 		return
 	_colonists_active = false
 	if hid.is_empty():
@@ -2191,7 +2205,13 @@ func _on_right_clicked(hid: String, viewport_position: Vector2) -> void:
 	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
 	if target_h.is_empty():
 		return
-	if _planning or _needs_route(_order_unit(), target_h):
+	if _planning:
+		if not _destination.is_empty() and hid == _destination:
+			_confirm_order()
+		else:
+			_preview_order(hid)
+		return
+	if _needs_route(_order_unit(), target_h):
 		_preview_order(hid)
 		return
 	if _colonists_active:
@@ -3825,6 +3845,10 @@ func _input(event: InputEvent) -> void:
 		if not (foc is LineEdit or foc is TextEdit) and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed or event.shift_pressed):
 			if event.keycode == KEY_ESCAPE and (_planning or not _canvas.trade_block.is_empty()):
 				_close_order()
+				get_viewport().set_input_as_handled()
+				return
+			if (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and _planning and not _destination.is_empty():
+				_confirm_order()
 				get_viewport().set_input_as_handled()
 				return
 			if event.keycode == int(_map_shortcuts.mapZoomIn) or event.keycode == int(_map_shortcuts.mapZoomOut):

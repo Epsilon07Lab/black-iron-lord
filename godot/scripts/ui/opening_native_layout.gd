@@ -2,7 +2,6 @@ extends RefCounted
 # Opening UI scales layout and font sizes, never its whole rendered subtree.
 const GAP_OVERRIDES := ["margin_left", "margin_top", "margin_right", "margin_bottom", "separation", "h_separation", "v_separation", "line_spacing"]
 const STYLE_OVERRIDES := ["panel", "normal", "hover", "pressed", "hover_pressed", "disabled", "focus", "read_only"]
-static var _opening_font_faces: Dictionary = {}
 
 static func theme_at(scale_factor: float) -> Theme:
 	var result := IronTheme.build_theme()
@@ -68,17 +67,10 @@ static func apply_one(control: Control, scale_factor: float) -> void:
 
 
 static func _opening_face(source: Font) -> Font:
-	if not source is SystemFont:
-		return source
-	var id := source.get_instance_id()
-	if not _opening_font_faces.has(id):
-		var face := source.duplicate() as SystemFont
-		# Opening-only: use both axes of glyph grid fitting and keep grayscale AA.
-		face.hinting = TextServer.HINTING_NORMAL
-		face.disable_embedded_bitmaps = true
-		_opening_font_faces[id] = face
-		_opening_font_faces[face.get_instance_id()] = face
-	return _opening_font_faces[id]
+	if source is SystemFont:
+		# 开场页与主界面共用同一套栅格参数和动态 oversampling。
+		IronTheme.apply_font_clarity(source as SystemFont)
+	return source
 
 
 static func _rounded(base: float, scale_factor: float) -> int:

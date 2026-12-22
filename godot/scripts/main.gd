@@ -73,8 +73,9 @@ func _ready() -> void:
 	_settings_data = _user_settings.load_settings()
 	_sidebar_prefs = UserSettings.sanitize_sidebars(_settings_data.get("sidebars"))
 	IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
-	theme = IronTheme.build_theme()
 	UserSettings.apply_display_settings(get_window(), _settings_data)
+	IronTheme.set_font_oversampling(get_window().content_scale_factor)
+	theme = IronTheme.build_theme()
 	get_window().size_changed.connect(_queue_display_density)
 
 	_audio_manager = AudioManager.new()
@@ -110,7 +111,7 @@ func _build_root_layout() -> void:
 	_title_screen.start_game_requested.connect(_on_start_game)
 	_title_screen.load_save_requested.connect(_on_load_from_slot, CONNECT_DEFERRED)
 	_title_screen.delete_save_requested.connect(_on_delete_slot, CONNECT_DEFERRED)
-	_title_screen.open_ai_settings_requested.connect(func() -> void: _open_settings("display"))
+	_title_screen.open_ai_settings_requested.connect(func() -> void: _open_settings("ai"))
 	_title_screen.open_mods_requested.connect(func():
 		_apply_active_mod_overrides()
 		_modals.show_mods(_get_mod_manager)
@@ -126,7 +127,7 @@ func _build_root_layout() -> void:
 
 	_top_bar = TopBar.new()
 	_top_bar.end_month_requested.connect(_on_end_month_requested)
-	_top_bar.open_settings_requested.connect(func() -> void: _open_settings("saves"))
+	_top_bar.open_menu_requested.connect(_open_system_menu)
 	_top_bar.tutorial_requested.connect(_on_toggle_tutorial)
 	_top_bar.toggle_left_rail_requested.connect(_on_toggle_left_rail)
 	_top_bar.toggle_right_rail_requested.connect(_on_toggle_right_rail)
@@ -337,7 +338,10 @@ func _build_root_layout() -> void:
 	)
 	_modals.save_to_slot_requested.connect(_on_save_to_slot, CONNECT_DEFERRED)
 	_modals.delete_slot_requested.connect(_on_delete_slot, CONNECT_DEFERRED)
+	_modals.load_slot_requested.connect(_on_load_from_slot, CONNECT_DEFERRED)
 	_modals.return_to_title_requested.connect(_on_return_to_title)
+	_modals.return_to_title_confirmed.connect(func(save_first: bool) -> void: _on_leave_confirmed(save_first, "title"))
+	_modals.quit_confirmed.connect(func(save_first: bool) -> void: _on_leave_confirmed(save_first, "quit"))
 	_modals.start_fresh_campaign_requested.connect(_on_start_fresh_campaign)
 	_modals.ai_config_saved.connect(_on_ai_config_saved)
 	_modals.ai_key_cleared.connect(_on_ai_key_cleared)
@@ -451,10 +455,12 @@ func _refresh_saves() -> void:
 		_modals.refresh_saves(saves)
 
 
-func _autosave() -> void:
+func _autosave() -> bool:
 	var result := _save_manager.save_game("autosave", _game_state)
 	if not result.ok:
 		_push_toast("error", "自动存档写入失败：%s" % result.error)
+		return false
+	return true
 
 
 func _sync_screen_visibility() -> void:
@@ -1056,7 +1062,7 @@ func _on_manual_polish_entry(entry: Dictionary) -> void:
 	if _game_state == null:
 		return
 	if not bool(_ai_chronicler.config.get("enabled", false)):
-		_push_toast("info", "请先在「存档/设置」中开启并配置外部 AI 史官接口。")
+		_push_toast("info", "请先在「菜单 → 系统设置 → 外部 AI 史官接口」中开启并配置外部 AI 史官。")
 		return
 	var eid := str(entry.get("id", ""))
 	_polishing_ids[eid] = true
@@ -1096,9 +1102,48 @@ func _on_ai_connection_tested(ok: bool, message: String) -> void:
 	_modals.set_ai_test_result(ok, message)
 
 
-func _open_settings(tab: String) -> void:
+func _open_settings(tab: String, save_mode: String = "save") -> void:
 	var saves := _save_manager.list_save_slots() if _game_state != null else []
-	_modals.show_settings(tab, _game_state, saves, _ai_chronicler.config, _settings_data, _ai_chronicler.get_security_meta())
+	if tab == "saves":
+		_modals.show_save_slots(save_mode, _game_state, saves, _ai_chronicler.config, _settings_data, _ai_chronicler.get_security_meta())
+	else:
+		_modals.show_settings(tab, _game_state, saves, _ai_chronicler.config, _settings_data, _ai_chronicler.get_security_meta())
+
+
+func _open_system_menu() -> void:
+	if _game_state == null:
+		return
+	var saves := _save_manager.list_save_slots()
+	_modals.show_system_menu(_game_state, saves, _ai_chronicler.config, _settings_data, _ai_chronicler.get_security_meta())
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var ke := event as InputEventKey
+	if not ke.pressed or ke.echo or ke.keycode != KEY_ESCAPE:
+		return
+	if _game_state == null or _modals == null or _modals.has_active_modal():
+		return
+	var foc := get_viewport().gui_get_focus_owner()
+	if foc is LineEdit or foc is TextEdit:
+		return
+	if _hex_map_view != null and _hex_map_view.has_cancelable_interaction():
+		return
+	_open_system_menu()
+	get_viewport().set_input_as_handled()
+
+
+func _on_leave_confirmed(save_first: bool, target: String) -> void:
+	if _game_state == null:
+		return
+	if save_first and not _autosave():
+		_push_toast("info", "自动档案未写入，已取消离开。")
+		return
+	if target == "quit":
+		get_tree().quit()
+	else:
+		_on_return_to_title()
 
 
 func _queue_display_density() -> void:
@@ -1112,6 +1157,7 @@ func _update_display_density() -> void:
 	_display_density_pending = false
 	if is_inside_tree():
 		UserSettings.apply_display_scale(get_window(), _settings_data)
+		IronTheme.set_font_oversampling(get_window().content_scale_factor)
 
 
 func _on_user_settings_saved(next_cfg: Dictionary) -> void:
@@ -1138,6 +1184,7 @@ func _on_user_settings_saved(next_cfg: Dictionary) -> void:
 		UserSettings.apply_display_settings(get_window(), _settings_data)
 	elif density_changed:
 		UserSettings.apply_display_scale(get_window(), _settings_data)
+	IronTheme.set_font_oversampling(get_window().content_scale_factor)
 	if window_changed or density_changed or font_changed:
 		_apply_responsive_layout()
 	if _audio_manager != null:

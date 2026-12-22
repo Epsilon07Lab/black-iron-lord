@@ -1,0 +1,10 @@
+Style B UI Icons (30x 64x64 transparent PNG)
+Directory: godot/assets/icons/
+Source: Original project assets created for 《黑铁领主》(Black Iron Lord)
+License: Follows repository license (MITNC-1.0, see LICENSE and NOTICE.md)
+Included keys:
+  Primary resources: gold, food, wood, stone, metal
+  Secondary/strategic resources: ironOre, manaCrystal, gems, magicMaterials, herbs, tools, weapons, relics, coal, horses, steel, parts, mithril, cores
+  Realm metrics: population, order, prestige
+  Seasons: spring, summer, autumn, winter
+  Combat stats (reserved): attack, defense, mobility, supply

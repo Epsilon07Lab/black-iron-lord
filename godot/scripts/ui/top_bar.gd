@@ -8,7 +8,7 @@ extends PanelContainer
 # ============================================================================
 
 signal end_month_requested()
-signal open_settings_requested()
+signal open_menu_requested()
 signal tutorial_requested()
 signal toggle_left_rail_requested()
 signal toggle_right_rail_requested()
@@ -32,7 +32,7 @@ var _metrics_box: HBoxContainer
 var _secondary_row: HBoxContainer
 var _btn_toggle_sec: Button
 var _btn_tutorial: Button
-var _btn_settings: Button
+var _btn_menu: Button
 var _btn_left_rail: Button
 var _btn_right_rail: Button
 var _btn_end_month: Button
@@ -85,11 +85,12 @@ func _ready() -> void:
 	_btn_tutorial.pressed.connect(func() -> void: tutorial_requested.emit())
 	right_box.add_child(_btn_tutorial)
 
-	_btn_settings = Button.new()
-	_btn_settings.text = "存档/设置"
-	IronTheme.style_button(_btn_settings, "default", false)
-	_btn_settings.pressed.connect(func() -> void: open_settings_requested.emit())
-	right_box.add_child(_btn_settings)
+	_btn_menu = Button.new()
+	_btn_menu.text = "菜单 (Esc)"
+	_btn_menu.tooltip_text = "打开系统菜单（Esc）"
+	IronTheme.style_button(_btn_menu, "default", false)
+	_btn_menu.pressed.connect(func() -> void: open_menu_requested.emit())
+	right_box.add_child(_btn_menu)
 
 	_btn_left_rail = Button.new()
 	_btn_left_rail.text = "左栏 ◂"
@@ -149,16 +150,26 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 	r2.add_theme_constant_override("separation", 6)
 	var month_num := int(state.get("month", 3))
 	var season_lbl := str(WorldLore.SEASON_LABELS.get(season_key, season_key))
-	r2.add_child(IronTheme.make_label("第四纪元 %d年%d月 · %s" % [int(state.get("year", 1952)), month_num, season_lbl], 11, IronTheme.INK_SECONDARY))
-	var season_variant := "moss" if season_key == "spring" else ("amber" if season_key == "autumn" else ("steel" if season_key == "winter" else "bronze"))
-	var sp := IronTheme.make_badge(str(season_eff.get("name", season_lbl)), season_variant)
-	sp.tooltip_text = "%s：%s（粮产×%s，商贸×%s）" % [
+	r2.add_child(IronTheme.make_label("第四纪元 %d年%d月" % [int(state.get("year", 1952)), month_num], 11, IronTheme.INK_SECONDARY))
+	var season_tip := "%s：%s（粮产×%s，商贸×%s）" % [
 		str(season_eff.get("name", season_lbl)),
 		str(season_eff.get("summary", "")),
 		str(season_eff.get("foodMult", 1.0)),
 		str(season_eff.get("tradeMult", 1.0)),
 	]
-	r2.add_child(sp)
+	var season_icon := IronTheme.make_icon_rect(season_key, 16)
+	if season_icon != null:
+		var season_chip := HBoxContainer.new()
+		season_chip.add_theme_constant_override("separation", 3)
+		season_chip.tooltip_text = season_tip
+		season_chip.add_child(season_icon)
+		season_chip.add_child(IronTheme.make_label(season_lbl, 11, IronTheme.INK_SECONDARY))
+		r2.add_child(season_chip)
+	else:
+		var season_variant := "moss" if season_key == "spring" else ("amber" if season_key == "autumn" else ("steel" if season_key == "winter" else "bronze"))
+		var sp := IronTheme.make_badge(str(season_eff.get("name", season_lbl)), season_variant)
+		sp.tooltip_text = season_tip
+		r2.add_child(sp)
 	_realm_box.add_child(r2)
 
 	# 5 主资源 + 人口 + 治安 + 声望
@@ -175,7 +186,7 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 			var gb_tip := IronTheme.format_gold_breakdown_tooltip(ledger)
 			if not gb_tip.is_empty():
 				tip += "\n\n" + gb_tip
-		_metrics_box.add_child(_make_metric_chip(IronTheme.res_short(res_key), str(val), IronTheme.fmt_signed(net), IronTheme.delta_color(net), tip))
+		_metrics_box.add_child(_make_metric_chip(IronTheme.res_short(res_key), str(val), IronTheme.fmt_signed(net), IronTheme.delta_color(net), tip, IronTheme.INK_PRIMARY, res_key))
 
 	var total_pop := int(pop.get("civilians", 0)) + int(pop.get("military", 0))
 	var pop_cap := int(pop.get("capacity", 0))
@@ -187,7 +198,7 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		pop_cap,
 		IronTheme.fmt_signed(pop_growth),
 	]
-	_metrics_box.add_child(_make_metric_chip("人口", "%d/%d" % [total_pop, pop_cap], "%s/月" % IronTheme.fmt_signed(pop_growth), IronTheme.delta_color(pop_growth), pop_tip))
+	_metrics_box.add_child(_make_metric_chip("人口", "%d/%d" % [total_pop, pop_cap], "%s/月" % IronTheme.fmt_signed(pop_growth), IronTheme.delta_color(pop_growth), pop_tip, IronTheme.INK_PRIMARY, "population"))
 
 	var order_val := int(round(float(pop.get("order", 0))))
 	var order_delta := float(ledger.get("orderDelta", 0))
@@ -201,7 +212,8 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		IronTheme.fmt_signed(order_delta) if int(round(order_delta)) != 0 else "",
 		IronTheme.delta_color(order_delta),
 		"领地治安 %d/100（下月预计 %s）\n臣民态度：%s（%s）\n当前税政：%s%s" % [order_val, IronTheme.fmt_signed(order_delta), str(att.label), str(att.desc), str(tax_def.name), war_tax_str],
-		IronTheme.RUST_BRIGHT if order_val < 40 else IronTheme.INK_PRIMARY
+		IronTheme.RUST_BRIGHT if order_val < 40 else IronTheme.INK_PRIMARY,
+		"order"
 	))
 
 	var rep := int(state.get("reputation", 0))
@@ -211,7 +223,8 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		"",
 		IronTheme.INK_MUTED,
 		"外交信誉与列强威望（-100 ~ +100）",
-		IronTheme.MOSS_BRIGHT if rep >= 10 else (IronTheme.RUST_BRIGHT if rep < 0 else IronTheme.INK_PRIMARY)
+		IronTheme.MOSS_BRIGHT if rep >= 10 else (IronTheme.RUST_BRIGHT if rep < 0 else IronTheme.INK_PRIMARY),
+		"prestige"
 	))
 
 	var prev_ledger: Dictionary = state.get("previewLedger", {}) if state.get("previewLedger", {}) is Dictionary else {}
@@ -288,12 +301,18 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		if res_key in GameConstants.STRATEGIC_RESOURCES and val == 0 and net == 0:
 			continue
 		var item := HBoxContainer.new()
-		item.add_theme_constant_override("separation", 3)
-		item.tooltip_text = "%s：%s" % [
+		item.add_theme_constant_override("separation", 4)
+		item.tooltip_text = "%s：%d（下月预计 %s）\n%s" % [
 			IronTheme.res_name(res_key),
+			val,
+			IronTheme.fmt_signed(net),
 			str((WorldLore.RESOURCE_LORE.get(res_key, {}) as Dictionary).get("desc", "")),
 		]
-		item.add_child(IronTheme.make_label(IronTheme.res_short(res_key), 11, IronTheme.INK_SECONDARY))
+		var icon := IronTheme.make_icon_rect(res_key, 16)
+		if icon != null:
+			item.add_child(icon)
+		else:
+			item.add_child(IronTheme.make_label(IronTheme.res_short(res_key), 11, IronTheme.INK_SECONDARY))
 		item.add_child(IronTheme.make_label(str(val), 12, IronTheme.INK_PRIMARY, true))
 		if roundi(net) != 0: item.add_child(IronTheme.make_label(IronTheme.fmt_signed(net), 11, IronTheme.delta_color(net)))
 		sec_left.add_child(item)
@@ -331,6 +350,11 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		sec_tags.add_child(b)
 
 	sec_tags.add_child(IronTheme.make_badge("第 %d 月" % int(state.get("turn", 1))))
+	if ai_enabled:
+		var ai_badge := IronTheme.make_badge("AI 史官 ●", "bronze")
+		ai_badge.name = "AiChroniclerIndicator"
+		ai_badge.tooltip_text = "外部 AI 史官已启用；可在「菜单 → 系统设置 → 外部 AI 史官接口」调整"
+		sec_tags.add_child(ai_badge)
 
 
 func _make_metric_chip(
@@ -339,11 +363,26 @@ func _make_metric_chip(
 	delta_text: String,
 	delta_col: Color,
 	tip: String,
-	val_col: Color = IronTheme.INK_PRIMARY
+	val_col: Color = IronTheme.INK_PRIMARY,
+	icon_key: String = ""
 ) -> PanelContainer:
 	var pc := PanelContainer.new()
 	pc.add_theme_stylebox_override("panel", IronTheme.make_box(Color.TRANSPARENT, Color.TRANSPARENT, 4, 0, 6, 4))
 	pc.tooltip_text = tip
+	var icon := IronTheme.make_icon_rect(icon_key, 20)
+	if icon != null:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 5)
+		row.add_child(icon)
+		var vb_i := VBoxContainer.new()
+		vb_i.add_theme_constant_override("separation", 0)
+		vb_i.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb_i.add_child(IronTheme.make_label(val_text, 13, val_col, true))
+		if not delta_text.is_empty():
+			vb_i.add_child(IronTheme.make_label(delta_text, 11, delta_col))
+		row.add_child(vb_i)
+		pc.add_child(row)
+		return pc
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 1)
 	pc.add_child(vb)
@@ -385,10 +424,7 @@ func _sync_button_labels() -> void:
 	var arrow := "▲" if _show_secondary else "▼"
 	_btn_toggle_sec.text = ("物资 %s" if _compact_mode else "物资栏 %s") % arrow
 	_btn_tutorial.text = "引导" if _compact_mode else "新手引导"
-	if _last_ai_enabled:
-		_btn_settings.text = "史官 ●" if _compact_mode else "存档/史官 ●"
-	else:
-		_btn_settings.text = "设置" if _compact_mode else "存档/设置"
+	_btn_menu.text = "菜单" if _compact_mode else "菜单 (Esc)"
 	if _btn_left_rail != null:
 		_btn_left_rail.text = "左栏 ◂" if _left_rail_open else "左栏 ▸"
 		_btn_left_rail.tooltip_text = "收起左侧操作栏" if _left_rail_open else "恢复左侧操作栏"

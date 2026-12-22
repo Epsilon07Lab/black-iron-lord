@@ -10,8 +10,11 @@ extends Control
 
 signal event_choice_selected(choice_id: String)
 signal save_to_slot_requested(slot_id: String)
+signal load_slot_requested(slot_id: String)
 signal delete_slot_requested(slot_id: String)
 signal return_to_title_requested()
+signal return_to_title_confirmed(save_first: bool)
+signal quit_confirmed(save_first: bool)
 signal start_fresh_campaign_requested()
 signal ai_config_saved(config: Dictionary)
 signal ai_connection_test_requested(config: Dictionary)
@@ -58,8 +61,14 @@ var _battle_report: Variant = null
 var _battle_expanded: bool = false
 var _ending_state: Variant = null
 var _settings_open: bool = false
-var _settings_tab: String = "saves"
+var _settings_tab: String = "display"
 var _settings_game: Variant = null
+var _settings_return_to_menu: bool = false
+var _system_menu_open: bool = false
+var _save_slots_open: bool = false
+var _save_mode: String = "save"
+var _pending_load_slot: String = ""
+var _exit_confirm_mode: String = ""
 var _saves: Array = []
 var _saves_page: int = 0
 var _ai_draft: Dictionary = {}
@@ -101,7 +110,7 @@ func _ready() -> void:
 
 
 func has_active_modal() -> bool:
-	return _mods_open or _settings_open or _end_month_open or not _char_modal_id.is_empty() or _battle_report != null or _ending_state != null or _active_event != null
+	return _mods_open or _settings_open or _system_menu_open or _save_slots_open or not _exit_confirm_mode.is_empty() or _end_month_open or not _char_modal_id.is_empty() or _battle_report != null or _ending_state != null or _active_event != null
 
 
 func show_character(char_id: String, state: Dictionary) -> void:
@@ -171,14 +180,57 @@ func hide_ending() -> void:
 	_render_active()
 
 
-func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary, user_settings: Dictionary = {}, ai_security_meta: Dictionary = {}) -> void:
+func show_system_menu(current_game: Variant, saves: Array, ai_config: Dictionary, user_settings: Dictionary = {}, ai_security_meta: Dictionary = {}) -> void:
+	_map_key_capture = ""
+	_system_menu_open = true
+	_settings_open = false
+	_save_slots_open = false
+	_exit_confirm_mode = ""
+	_pending_load_slot = ""
+	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
+	_saves = saves
+	_saves_page = 0
+	_ai_draft = ai_config.duplicate(true)
+	_ai_security_meta = ai_security_meta.duplicate(true)
+	_user_settings_saved = UserSettings.sanitize_settings(user_settings)
+	_user_settings_draft = _user_settings_saved.duplicate(true)
+	_render_active()
+
+
+func hide_system_menu() -> void:
+	_system_menu_open = false
+	_exit_confirm_mode = ""
+	_pending_load_slot = ""
+	_render_active()
+
+
+func show_save_slots(mode: String, current_game: Variant, saves: Array, ai_config: Dictionary = {}, user_settings: Dictionary = {}, ai_security_meta: Dictionary = {}) -> void:
+	_map_key_capture = ""
+	_save_mode = mode if mode in ["save", "load"] else "save"
+	_save_slots_open = true
+	_system_menu_open = false
+	_settings_open = false
+	_exit_confirm_mode = ""
+	_pending_load_slot = ""
+	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
+	_saves = saves
+	_saves_page = 0
+	_ai_draft = ai_config.duplicate(true)
+	_ai_security_meta = ai_security_meta.duplicate(true)
+	_user_settings_saved = UserSettings.sanitize_settings(user_settings)
+	_user_settings_draft = _user_settings_saved.duplicate(true)
+	_render_active()
+
+
+func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_config: Dictionary, user_settings: Dictionary = {}, ai_security_meta: Dictionary = {}, return_to_menu: bool = false) -> void:
 	_map_key_capture = ""
 	_settings_open = true
+	_system_menu_open = false
+	_save_slots_open = false
+	_exit_confirm_mode = ""
 	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
-	if _settings_game != null:
-		_settings_tab = initial_tab if initial_tab in ["saves", "display", "shortcuts", "ai"] else "saves"
-	else:
-		_settings_tab = initial_tab if initial_tab in ["display", "shortcuts", "ai"] else "display"
+	_settings_return_to_menu = return_to_menu and _settings_game != null
+	_settings_tab = initial_tab if initial_tab in ["display", "shortcuts", "ai"] else "display"
 	_saves = saves
 	_saves_page = 0
 	_ai_draft = ai_config.duplicate(true)
@@ -199,12 +251,12 @@ func refresh_ai_state(ai_config: Dictionary, ai_security_meta: Dictionary) -> vo
 
 func refresh_saves(saves: Array) -> void:
 	_saves = saves
-	if _settings_open and _settings_tab == "saves":
+	if _save_slots_open:
 		_refresh_save_tab.call_deferred()
 
 
 func _refresh_save_tab() -> void:
-	if _settings_open and _settings_tab == "saves":
+	if _save_slots_open:
 		_render_active()
 
 
@@ -219,6 +271,11 @@ func hide_settings() -> void:
 	var was_open := _settings_open
 	_map_key_capture = ""
 	_settings_open = false
+	_system_menu_open = false
+	_save_slots_open = false
+	_exit_confirm_mode = ""
+	_pending_load_slot = ""
+	_settings_return_to_menu = false
 	_ai_testing = false
 	if was_open and not _user_settings_saved.is_empty():
 		user_settings_previewed.emit(_user_settings_saved.duplicate(true))
@@ -265,30 +322,52 @@ func _render_active() -> void:
 	if _mods_open:
 		visible = true
 		_apply_host_size(800, 580)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
 		_build_mods()
+	elif not _exit_confirm_mode.is_empty():
+		visible = true
+		_apply_host_size(460, 200)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_build_exit_confirm_modal()
+	elif _system_menu_open:
+		visible = true
+		_apply_host_size(360, 480)
+		_host_box.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		_build_system_menu_modal()
+	elif _save_slots_open:
+		visible = true
+		_apply_host_size(720, 520)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_build_save_slots_modal()
 	elif _settings_open:
 		visible = true
 		_apply_host_size(720, 520)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
 		_build_settings_modal()
 	elif _end_month_open:
 		visible = true
 		_apply_host_size(640, 420)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
 		_build_end_month_modal()
 	elif not _char_modal_id.is_empty():
 		visible = true
 		_apply_host_size(680, 540)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
 		_build_character_modal()
 	elif _battle_report != null:
 		visible = true
 		_apply_host_size(680, 480)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
 		_build_battle_report_modal(_battle_report as Dictionary)
 	elif _ending_state != null:
 		visible = true
 		_apply_host_size(720, 480)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
 		_build_ending_modal(_ending_state as Dictionary)
 	elif _active_event != null:
 		visible = true
 		_apply_host_size(640, 380)
+		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
 		_build_event_modal(_active_event as Dictionary, _event_state)
 	else:
 		visible = false
@@ -557,6 +636,186 @@ func _battle_detail_block(title: String, lines: Array) -> VBoxContainer:
 	return box
 
 
+# ── SystemMenu / ExitConfirm / SaveSlots ─────────────────────────────────────
+func _build_system_menu_modal() -> void:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 0)
+	_host_box.add_child(root)
+
+	var btn_resume := Button.new()
+	btn_resume.name = "SystemMenuResume"
+	btn_resume.text = "返回游戏"
+	btn_resume.custom_minimum_size = Vector2(0, 54)
+	btn_resume.add_theme_font_override("font", IronTheme.get_font(true))
+	btn_resume.add_theme_font_size_override("font_size", IronTheme.scaled_font_size(18))
+	btn_resume.add_theme_stylebox_override("normal", IronTheme.make_box(IronTheme.BG_ELEVATED, IronTheme.BRONZE_BRIGHT, 5, 2, 16, 10))
+	btn_resume.add_theme_stylebox_override("hover", IronTheme.make_box(IronTheme.BRONZE_SUBTLE, IronTheme.BRONZE_BRIGHT, 5, 2, 16, 10))
+	btn_resume.add_theme_stylebox_override("pressed", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE, 5, 2, 16, 10))
+	btn_resume.add_theme_stylebox_override("focus", IronTheme.make_box(Color.TRANSPARENT, IronTheme.INK_PRIMARY, 5, 1, 16, 10))
+	btn_resume.add_theme_color_override("font_color", IronTheme.BRONZE_BRIGHT)
+	btn_resume.add_theme_color_override("font_hover_color", IronTheme.INK_PRIMARY)
+	btn_resume.add_theme_color_override("font_pressed_color", IronTheme.BRONZE_BRIGHT)
+	btn_resume.pressed.connect(hide_system_menu)
+	root.add_child(btn_resume)
+
+	var top_gap := Control.new()
+	top_gap.custom_minimum_size = Vector2(0, 18)
+	root.add_child(top_gap)
+
+	var group := PanelContainer.new()
+	group.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 6, 1, 10, 10))
+	var group_v := VBoxContainer.new()
+	group_v.add_theme_constant_override("separation", 7)
+	group.add_child(group_v)
+	root.add_child(group)
+	_system_menu_button(group_v, "SystemMenuSave", "保存游戏", func() -> void:
+		show_save_slots("save", _settings_game, _saves, _ai_draft, _user_settings_saved, _ai_security_meta)
+	)
+	_system_menu_button(group_v, "SystemMenuLoad", "载入游戏", func() -> void:
+		show_save_slots("load", _settings_game, _saves, _ai_draft, _user_settings_saved, _ai_security_meta)
+	)
+	_system_menu_button(group_v, "SystemMenuSettings", "系统设置", func() -> void:
+		show_settings("display", _settings_game, _saves, _ai_draft, _user_settings_saved, _ai_security_meta, true)
+	)
+	_system_menu_button(group_v, "SystemMenuReturnTitle", "返回主菜单", func() -> void:
+		_exit_confirm_mode = "title"
+		_render_active()
+	)
+
+	var bottom_gap := Control.new()
+	bottom_gap.custom_minimum_size = Vector2(0, 20)
+	root.add_child(bottom_gap)
+
+	var quit_center := CenterContainer.new()
+	var btn_quit := Button.new()
+	btn_quit.name = "SystemMenuQuit"
+	btn_quit.text = "退出游戏"
+	btn_quit.custom_minimum_size = Vector2(190, 42)
+	IronTheme.style_button(btn_quit, "danger", false)
+	btn_quit.pressed.connect(func() -> void:
+		_exit_confirm_mode = "quit"
+		_render_active()
+	)
+	quit_center.add_child(btn_quit)
+	root.add_child(quit_center)
+	btn_resume.grab_focus()
+
+
+func _system_menu_button(parent: Container, btn_name: String, caption: String, action: Callable) -> void:
+	var btn := Button.new()
+	btn.name = btn_name
+	btn.text = caption
+	btn.custom_minimum_size = Vector2(0, 42)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	IronTheme.style_button(btn, "default", false)
+	btn.pressed.connect(action)
+	parent.add_child(btn)
+
+
+func _build_exit_confirm_modal() -> void:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 12)
+	_host_box.add_child(root)
+	var is_quit := _exit_confirm_mode == "quit"
+	var target := "退出" if is_quit else "返回"
+	root.add_child(IronTheme.make_label("退出游戏" if is_quit else "返回主菜单", 17, IronTheme.BRONZE_BRIGHT, true))
+	root.add_child(IronTheme.make_label(
+		"当前月份尚未推进回合，未结算的调整仅保存在内存中。\n可先写入自动档案再%s，或直接%s。" % [target, target],
+		12,
+		IronTheme.INK_BODY,
+		false,
+		true
+	))
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(spacer)
+	var acts := HBoxContainer.new()
+	acts.add_theme_constant_override("separation", 8)
+	var btn_save := Button.new()
+	btn_save.name = "ExitConfirmSave"
+	btn_save.text = "保存至自动档案并%s" % target
+	IronTheme.style_button(btn_save, "primary", false)
+	btn_save.pressed.connect(func() -> void:
+		var save_first := true
+		if is_quit:
+			quit_confirmed.emit(save_first)
+		else:
+			return_to_title_confirmed.emit(save_first)
+	)
+	acts.add_child(btn_save)
+	var btn_direct := Button.new()
+	btn_direct.name = "ExitConfirmDirect"
+	btn_direct.text = "直接%s" % target
+	IronTheme.style_button(btn_direct, "danger", false)
+	btn_direct.pressed.connect(func() -> void:
+		var save_first := false
+		if is_quit:
+			quit_confirmed.emit(save_first)
+		else:
+			return_to_title_confirmed.emit(save_first)
+	)
+	acts.add_child(btn_direct)
+	var btn_cancel := Button.new()
+	btn_cancel.name = "ExitConfirmCancel"
+	btn_cancel.text = "取消"
+	IronTheme.style_button(btn_cancel, "ghost", false)
+	btn_cancel.pressed.connect(func() -> void:
+		_exit_confirm_mode = ""
+		_render_active()
+	)
+	acts.add_child(btn_cancel)
+	root.add_child(acts)
+	btn_cancel.grab_focus()
+
+
+func _build_save_slots_modal() -> void:
+	_map_key_capture = ""
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	_host_box.add_child(root)
+	var head := HBoxContainer.new()
+	var title := IronTheme.make_label("保存游戏" if _save_mode == "save" else "载入游戏", 17, IronTheme.BRONZE_BRIGHT, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var btn_back := Button.new()
+	btn_back.name = "SaveSlotsBack"
+	btn_back.text = "返回菜单" if _settings_game != null else "关闭 ✕"
+	IronTheme.style_button(btn_back, "ghost", true)
+	btn_back.pressed.connect(_leave_save_slots)
+	head.add_child(btn_back)
+	root.add_child(head)
+	root.add_child(IronTheme.make_label(
+		"选择槽位保存当前领地档案。" if _save_mode == "save" else "选择要载入的档案；读取前会二次确认，当前未保存进度将被替换。",
+		12,
+		IronTheme.INK_SECONDARY,
+		false,
+		true
+	))
+	root.add_child(HSeparator.new())
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 8)
+	scroll.add_child(body)
+	_build_saves_tab(body)
+	btn_back.grab_focus()
+
+
+func _leave_save_slots() -> void:
+	_pending_load_slot = ""
+	if _settings_game != null:
+		_save_slots_open = false
+		_system_menu_open = true
+		_render_active()
+	else:
+		hide_settings()
+		settings_closed.emit()
+
+
 # ── SettingsModal ────────────────────────────────────────────────────────────
 func _build_settings_modal() -> void:
 	_map_key_capture = ""
@@ -566,15 +825,18 @@ func _build_settings_modal() -> void:
 
 	# 标题栏
 	var head := HBoxContainer.new()
-	var title := IronTheme.make_label("系统设置  ·  显示、音频与 AI 史官" if _settings_game == null else "存档与设置", 17, IronTheme.BRONZE_BRIGHT, true)
+	var title := IronTheme.make_label("系统设置" if _settings_game != null else "系统设置  ·  显示、音频与 AI 史官", 17, IronTheme.BRONZE_BRIGHT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	var btn_x := Button.new()
-	btn_x.text = "关闭 ✕"
+	btn_x.text = "返回菜单" if _settings_return_to_menu else "关闭 ✕"
 	IronTheme.style_button(btn_x, "ghost", true)
 	btn_x.pressed.connect(func() -> void:
-		hide_settings()
-		settings_closed.emit()
+		if _settings_return_to_menu:
+			_back_to_system_menu()
+		else:
+			hide_settings()
+			settings_closed.emit()
 	)
 	head.add_child(btn_x)
 	root.add_child(head)
@@ -583,16 +845,6 @@ func _build_settings_modal() -> void:
 	# 页签切换
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 8)
-	if _settings_game != null:
-		var b_saves := Button.new()
-		b_saves.text = "本地存档管理（%d 槽）" % SaveManager.SLOT_IDS.size()
-		IronTheme.style_button(b_saves, "selected" if _settings_tab == "saves" else "ghost", false)
-		b_saves.pressed.connect(func() -> void:
-			_settings_tab = "saves"
-			_render_active.call_deferred()
-		)
-		tabs.add_child(b_saves)
-
 	var b_disp := Button.new()
 	b_disp.text = "显示与视听"
 	IronTheme.style_button(b_disp, "selected" if _settings_tab == "display" else "ghost", false)
@@ -634,14 +886,24 @@ func _build_settings_modal() -> void:
 	body.add_theme_constant_override("separation", 8)
 	scroll.add_child(body)
 
-	if _settings_tab == "saves" and _settings_game != null:
-		_build_saves_tab(body)
-	elif _settings_tab == "display":
+	if _settings_tab == "display":
 		_build_display_audio_tab(body)
 	elif _settings_tab == "shortcuts":
 		_build_shortcuts_tab(body)
 	else:
 		_build_ai_tab(body)
+
+
+func _back_to_system_menu() -> void:
+	var was_open := _settings_open
+	_map_key_capture = ""
+	_settings_open = false
+	_settings_return_to_menu = false
+	_ai_testing = false
+	if was_open and not _user_settings_saved.is_empty():
+		user_settings_previewed.emit(_user_settings_saved.duplicate(true))
+	_system_menu_open = _settings_game != null
+	_render_active()
 
 
 const MAP_SHORTCUT_ACTIONS := {
@@ -777,16 +1039,22 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 
 	var in_game: bool = _settings_game is Dictionary and not _settings_game.is_empty()
 	_saves_page = clampi(_saves_page, 0, SaveManager.page_count() - 1)
-	var caption := "本地档案（已用 %d / %d 槽）" % [summary_by_slot.size(), SaveManager.SLOT_IDS.size()]
+	var caption := "%s · 本地档案（已用 %d / %d 槽）" % [
+		"保存" if _save_mode == "save" else "载入",
+		summary_by_slot.size(),
+		SaveManager.SLOT_IDS.size(),
+	]
 	body.add_child(IronTheme.make_save_pager(caption, summary_by_slot, _saves_page, _select_save_page))
 
 	for slot_id in SaveManager.slots_for_page(_saves_page):
 		var has_summary := summary_by_slot.has(slot_id)
 		var summary: Dictionary = summary_by_slot.get(slot_id, {})
 		var is_auto := slot_id == "autosave"
+		var can_read := has_summary and not summary.has("outdated")
 
 		var row := PanelContainer.new()
-		row.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER_STRONG, 5, 1, 10, 8))
+		var row_border := IronTheme.BRONZE_BORDER if (_save_mode == "load" and can_read) else IronTheme.BORDER_STRONG
+		row.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, row_border, 5, 1, 10, 8))
 		var rh := HBoxContainer.new()
 		rh.add_theme_constant_override("separation", 8)
 		row.add_child(rh)
@@ -832,33 +1100,55 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 
 		var acts := HBoxContainer.new()
 		acts.add_theme_constant_override("separation", 5)
-		if in_game and not is_auto:
-			var btn_save := Button.new()
-			btn_save.text = "覆盖保存" if has_summary else "保存至此"
-			IronTheme.style_button(btn_save, "moss", true)
-			btn_save.pressed.connect(save_to_slot_requested.emit.bind(slot_id))
-			acts.add_child(btn_save)
-		if has_summary:
-			var btn_del := Button.new()
-			btn_del.text = "删除"
-			IronTheme.style_button(btn_del, "danger_quiet", true)
-			btn_del.pressed.connect(delete_slot_requested.emit.bind(slot_id))
-			acts.add_child(btn_del)
+		if _pending_load_slot == slot_id:
+			var warn := IronTheme.make_label("读取将替换当前未保存进度", 12, IronTheme.RUST_BRIGHT, true)
+			acts.add_child(warn)
+			var btn_confirm := Button.new()
+			btn_confirm.name = "ConfirmLoadSlot"
+			btn_confirm.text = "确认读取"
+			IronTheme.style_button(btn_confirm, "primary", true)
+			btn_confirm.pressed.connect(func() -> void:
+				_pending_load_slot = ""
+				load_slot_requested.emit(slot_id)
+			)
+			acts.add_child(btn_confirm)
+			var btn_cancel_load := Button.new()
+			btn_cancel_load.text = "取消"
+			IronTheme.style_button(btn_cancel_load, "ghost", true)
+			btn_cancel_load.pressed.connect(func() -> void:
+				_pending_load_slot = ""
+				_render_active.call_deferred()
+			)
+			acts.add_child(btn_cancel_load)
+		else:
+			if can_read:
+				var btn_load := Button.new()
+				btn_load.name = "LoadSlot_" + slot_id
+				btn_load.text = "读取"
+				IronTheme.style_button(btn_load, "primary" if _save_mode == "load" else "default", true)
+				btn_load.pressed.connect(func() -> void:
+					_pending_load_slot = slot_id
+					_render_active.call_deferred()
+				)
+				acts.add_child(btn_load)
+			if in_game and not is_auto and _save_mode == "save":
+				var btn_save := Button.new()
+				btn_save.text = "覆盖保存" if has_summary else "保存至此"
+				IronTheme.style_button(btn_save, "moss", true)
+				btn_save.pressed.connect(save_to_slot_requested.emit.bind(slot_id))
+				acts.add_child(btn_save)
+			if has_summary:
+				var btn_del := Button.new()
+				btn_del.text = "删除"
+				IronTheme.style_button(btn_del, "danger_quiet", true)
+				btn_del.pressed.connect(delete_slot_requested.emit.bind(slot_id))
+				acts.add_child(btn_del)
 		rh.add_child(acts)
 		body.add_child(row)
 
 	if in_game:
 		body.add_child(HSeparator.new())
-		var foot := HBoxContainer.new()
-		var note := IronTheme.make_label("每月结算、事件决断与爵位晋升均会自动更新至「自动档案」。", 11, IronTheme.INK_MUTED, false, true)
-		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		foot.add_child(note)
-		var btn_title := Button.new()
-		btn_title.text = "返回主菜单"
-		IronTheme.style_button(btn_title, "danger", true)
-		btn_title.pressed.connect(func() -> void: return_to_title_requested.emit())
-		foot.add_child(btn_title)
-		body.add_child(foot)
+		body.add_child(IronTheme.make_label("每月结算、事件决断与爵位晋升均会自动更新至「自动档案」；返回主菜单或退出游戏前会再次确认。", 11, IronTheme.INK_MUTED, false, true))
 
 
 func _build_ai_tab(body: VBoxContainer) -> void:
@@ -1339,12 +1629,38 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and _handle_map_key_capture(event as InputEventKey):
 		get_viewport().set_input_as_handled()
 		return
-	if (_mods_open or _settings_open or _end_month_open) and event.is_action_pressed("ui_cancel"):
+	if not event.is_action_pressed("ui_cancel"):
+		return
+	if _mods_open:
 		get_viewport().set_input_as_handled()
-		if _mods_open:
-			_close_mods()
-		elif _end_month_open:
-			hide_end_month_confirm()
+		_close_mods()
+		return
+	if _end_month_open:
+		get_viewport().set_input_as_handled()
+		hide_end_month_confirm()
+		return
+	if not _exit_confirm_mode.is_empty():
+		get_viewport().set_input_as_handled()
+		_exit_confirm_mode = ""
+		_render_active()
+		return
+	if not _pending_load_slot.is_empty():
+		get_viewport().set_input_as_handled()
+		_pending_load_slot = ""
+		_render_active()
+		return
+	if _system_menu_open:
+		get_viewport().set_input_as_handled()
+		hide_system_menu()
+		return
+	if _save_slots_open:
+		get_viewport().set_input_as_handled()
+		_leave_save_slots()
+		return
+	if _settings_open:
+		get_viewport().set_input_as_handled()
+		if _settings_return_to_menu:
+			_back_to_system_menu()
 		else:
 			hide_settings()
 			settings_closed.emit()

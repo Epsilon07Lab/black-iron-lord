@@ -65,6 +65,37 @@ const CJK_FONT_NAMES: Array[String] = [
 static var _cached_regular_font: SystemFont = null
 static var _cached_bold_font: SystemFont = null
 static var _font_size_delta: int = 0
+static var _font_oversampling: float = 1.0
+static var _cached_icons: Dictionary = {}
+
+
+static func get_icon_texture(icon_key: String) -> Texture2D:
+	if icon_key.is_empty():
+		return null
+	if _cached_icons.has(icon_key):
+		return _cached_icons[icon_key] as Texture2D
+	var path := "res://assets/icons/%s.png" % icon_key
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		var loaded := load(path)
+		if loaded is Texture2D:
+			tex = loaded as Texture2D
+	_cached_icons[icon_key] = tex
+	return tex
+
+
+static func make_icon_rect(icon_key: String, size_px: int = 18) -> TextureRect:
+	var tex := get_icon_texture(icon_key)
+	if tex == null:
+		return null
+	var rect := TextureRect.new()
+	rect.texture = tex
+	rect.custom_minimum_size = Vector2(size_px, size_px)
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return rect
 
 
 static func set_font_size_preset(preset: String) -> void:
@@ -84,8 +115,8 @@ static func get_font_size_delta() -> int:
 static func scaled_font_size(base_size: int) -> int:
 	if base_size >= 36:
 		return base_size
-	# 正文最小 11 号，更小的字长时间看会累
-	return clampi(maxi(base_size, 11) + _font_size_delta, 10, 32)
+	# 正文最小 12 号，更小的字长时间看会累
+	return clampi(maxi(base_size, 12) + _font_size_delta, 11, 32)
 
 
 static func apply_font_size_recursive(node: Node) -> void:
@@ -100,20 +131,38 @@ static func apply_font_size_recursive(node: Node) -> void:
 		apply_font_size_recursive(child)
 
 
+static func apply_font_clarity(f: SystemFont) -> void:
+	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	# 分数 UI 缩放时 SystemFont 默认按 1x 栅格化后再拉伸，字形会发虚；
+	# 按最终画布缩放做字形体素采样，保持灰阶抗锯齿，不引入 LCD 彩边。
+	f.hinting = TextServer.HINTING_NORMAL
+	f.disable_embedded_bitmaps = true
+	f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+	f.oversampling = maxf(0.1, _font_oversampling)
+
+
+static func set_font_oversampling(scale: float) -> void:
+	_font_oversampling = maxf(0.1, scale)
+	if _cached_regular_font != null:
+		apply_font_clarity(_cached_regular_font)
+	if _cached_bold_font != null:
+		apply_font_clarity(_cached_bold_font)
+
+
 static func get_font(bold: bool = false) -> SystemFont:
 	if bold:
 		if _cached_bold_font == null:
 			var f := SystemFont.new()
 			f.font_names = PackedStringArray(CJK_FONT_NAMES)
 			f.font_weight = 700
-			f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+			apply_font_clarity(f)
 			_cached_bold_font = f
 		return _cached_bold_font
 	if _cached_regular_font == null:
 		var f := SystemFont.new()
 		f.font_names = PackedStringArray(CJK_FONT_NAMES)
 		f.font_weight = 400
-		f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		apply_font_clarity(f)
 		_cached_regular_font = f
 	return _cached_regular_font
 
@@ -389,8 +438,8 @@ static func make_badge(text: String, variant: String = "default", custom_border:
 	pc.add_theme_stylebox_override("panel", make_box(bg, border, 3, 1, 6, 2))
 	var lbl := Label.new()
 	lbl.text = text
-	lbl.set_meta("_iron_base_font_size", 11)
-	lbl.add_theme_font_size_override("font_size", scaled_font_size(11))
+	lbl.set_meta("_iron_base_font_size", 12)
+	lbl.add_theme_font_size_override("font_size", scaled_font_size(12))
 	lbl.add_theme_color_override("font_color", fg)
 	pc.add_child(lbl)
 	return pc

@@ -22,7 +22,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_tech_tree,_tech_effects,_tech_saves,_race_roster,_reequip,_nation_research,_muster_and_gear,_tech_path,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_colonies,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_planned_routes,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_tech_tree,_research_queues,_tech_effects,_tech_saves,_race_roster,_reequip,_nation_research,_training_limits,_muster_and_gear,_tech_path,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_colonies,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_planned_routes,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -119,9 +119,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.8 regional economy, race place-names weighted battle losses, v6 unit roster, nation research and equipment upkeep baseline).
-	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "d43436327411d4779d1b2c20a757d069149b6160a7c0b6b54d96dc4b757df525"
+	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.10.1 construction power and expanded research, regional economy without gems and guaranteed nearby coal, race place-names weighted battle losses, v6 unit roster, nation research and equipment upkeep baseline).
+	# Keep the latest ledger and pending event text, omitting older chronicles (already hashed).
+	var expected = "50bd01daa30ffac6c0fd13dde5b3fb1bb34a30bba989d1dfc5c86b18a62fcafd"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -186,10 +186,14 @@ func _production_plans():
 	_check(E.compute_preview_ledger(s).income.tools == 5, "restart at lower bound")
 	s = _game()
 	_active(s, "market")
-	s.resources.gems = 0
-	var base = E.calculate_district_bonuses(s).typeIndustryGold.market
-	s.resources.gems = 2
-	_check(base > 0 and is_equal_approx(float(base) * 4.5, E.calculate_district_bonuses(s).typeIndustryGold.market), "market keeps 8 of 36 before trade multipliers")
+	_check(not s.resources.has("gems") and not C.TRADABLE_RESOURCES.has("gems") and E.calculate_district_bonuses(s).typeBuildingGold.market > 0,"market earns taxes without gems")
+	var old = s.duplicate(true)
+	old.resources.gems = 2
+	old.market.gems = 100
+	old.commerce.orders.gems = {"mode":"buy"}
+	old.districts[0].buildings.back().production = {"mode":"paused","priority":1}
+	var restored = T.deserialize_game_state(T.serialize_game_state(old))
+	_check(restored.resources.gold == s.resources.gold + 24 and not restored.resources.has("gems") and not restored.market.has("gems") and not restored.commerce.orders.has("gems") and not restored.districts[0].buildings.back().has("production"), "old gems redeemed and obsolete orders removed")
 	return true
 
 func _active(s,kind):
@@ -221,7 +225,7 @@ func _tech_tree():
 		if need: _check(not C.BUILDING_DEFS.get(need.get("requiredBuilding",""),{}).has("requiredTech"),"promotion never needs tech " + stage)
 	_check(["council_hall","royal_palace","imperial_senate"].all(func(k): return not C.BUILDING_DEFS[k].has("requiredTech")),"political buildings stay on rank")
 	# 基础科技无需研究院，更高层不能提前
-	_check(Tech.available(s).size() == 7 and Tech.available(s).all(func(id): return C.TECH_DEFS[id].tier == 0),"tier zero is open at start")
+	_check(C.TECH_DEFS.size() == 60 and Tech.available(s).size() == 14 and Tech.available(s).all(func(id): return C.TECH_DEFS[id].tier == 0),"tier zero is open at start")
 	_fail(s,{"type":"SET_RESEARCH","tech":"academia"})
 	_fail(s,{"type":"SET_RESEARCH","tech":"blast_furnace"})
 	_fail(s,{"type":"SET_RESEARCH","tech":"nonsense"})
@@ -230,24 +234,27 @@ func _tech_tree():
 	_check(idle.tech.progress.is_empty() and idle.tech.carry == 0,"no research selected, nothing accrues")
 	s = _run(s,{"type":"SET_RESEARCH","tech":"household_registry"})
 	_check(not P.collect_end_month_reminders(s).any(func(r): return r.id == "no_research"),"reminder clears")
-	_check(Tech.points(s,"household_registry").total == 10 and Tech.months_left(s,"household_registry") == 3,"base research speed")
-	s = _quiet_month(s)
-	_check(s.tech.progress == {"household_registry":10},"monthly progress")
-	# 改研其他科技后，原进度保留
+	_check(Tech.points(s,"household_registry").total == 15 and Tech.months_left(s,"household_registry") == 1,"base research speed")
 	s = _run(s,{"type":"SET_RESEARCH","tech":"coal_mining"})
+	var parallel = _run(s,{"type":"SET_RESEARCH","tech":"conscription"})
+	_check(T.deserialize_game_state(T.serialize_game_state(parallel)) == parallel,"three research tracks round trip")
+	var together = parallel.duplicate(true)
+	together.tech.progress = {"household_registry":5, "coal_mining":15, "conscription":15}
+	together.tech.carry = 3
+	together = _quiet_month(together)
+	_check(together.tech.known.size() == 3 and Tech.active(together.tech).is_empty() and together.tech.carry == 18,"simultaneous completions share overflow only once")
+	parallel = _quiet_month(parallel)
+	_check(parallel.tech.progress == {"coal_mining":15,"conscription":15} and parallel.tech.known == ["household_registry"],"independent monthly research")
+	parallel = _quiet_month(_run(parallel,{"type":"SET_RESEARCH","tech":"alchemy"}))
+	_check(parallel.tech.progress.coal_mining == 15 and parallel.tech.progress.alchemy == 15 and parallel.tech.known.has("conscription"),"switching only pauses one discipline")
 	s = _quiet_month(s)
-	_check(s.tech.progress == {"household_registry":10,"coal_mining":10},"switching keeps progress")
-	s = _run(s,{"type":"SET_RESEARCH","tech":"household_registry"})
-	s = _quiet_month(_quiet_month(s))
-	_check(s.tech.known == ["household_registry"] and s.tech.current == "" and not s.tech.progress.has("household_registry"),"research completes")
+	_check(s.tech.known == ["household_registry"] and s.tech.current == "coal_mining" and s.tech.progress.coal_mining == 15 and not s.tech.progress.has("household_registry"),"research completes")
 	_check(s.chronicles[0].ledger.actionsTaken.any(func(n): return n.begins_with("研究完成：户籍登记")),"completion is reported")
 	_fail(s,{"type":"SET_RESEARCH","tech":"household_registry"})
-	# 结余转入下一项
-	s.tech.progress.coal_mining = 36
-	s = _quiet_month(_run(s,{"type":"SET_RESEARCH","tech":"coal_mining"}))
-	_check(s.tech.known.has("coal_mining") and s.tech.carry == 6,"overflow is carried")
+	s = _quiet_month(s)
+	_check(s.tech.known.has("coal_mining") and s.tech.carry == 5,"overflow is carried")
 	s = _quiet_month(_run(s,{"type":"SET_RESEARCH","tech":"academia"}))
-	_check(s.tech.progress.academia == 16 and s.tech.carry == 0,"overflow feeds next tech")
+	_check(s.tech.progress.academia == 20 and s.tech.carry == 0,"overflow feeds next tech")
 	# 学术圈 → 研究院 → 第 1 层
 	for k in s.resources: s.resources[k] = 10000
 	var build = {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"institute"}
@@ -261,7 +268,7 @@ func _tech_tree():
 	_fail(s,build)
 	_check(Tech.institute_level(s) == 0,"institute under construction is idle")
 	s = _quiet_month(_quiet_month(s))
-	_check(Tech.institute_level(s) == 1 and Tech.points(s,"civil_service").institute == 5,"institute opens")
+	_check(Tech.institute_level(s) == 1 and Tech.points(s,"civil_service").institute == 10,"institute opens")
 	_fail(s,build)
 	_check(Tech.research_lock(s,"civil_service").is_empty() and "二级" in Tech.research_lock(_know(s,["civil_service"]),"local_autonomy"),"institute level gates each tier")
 	s = _run(s,{"type":"SET_RESEARCH","tech":"civil_service"})
@@ -279,6 +286,38 @@ func _tech_tree():
 	var slot = C.lookup(C.lookup(s.districts,"manor").buildings,"institute","type")
 	var razed = _run(s,{"type":"DEMOLISH_BUILDING","districtId":"manor","buildingId":slot.id})
 	_check(Tech.has_tech(razed,"academia") and Tech.institute_level(razed) == 0,"known techs survive losing the institute")
+	return true
+
+func _research_queues():
+	var s = _game()
+	var plan = {"type":"SET_RESEARCH","mode":"plan","tech":"siege_shell"}
+	_fail(s,plan.merged({"mode":"invalid"},true))
+	_fail(s,plan.merged({"tech":"arcane_aviation"},true))
+	s = _run(s,plan)
+	_check(Tech.active(s.tech).has("militia_drill") and Tech.active(s.tech).has("crop_rotation"),"跨科补前置并行开研")
+	_check(Tech.queue_for(s.tech,"production") == ["horse_breeding","coal_mining","blast_furnace","mechanics"],"前置去重并按依赖排序")
+	_fail(s,plan)
+	s = _run(s,plan.merged({"tech":"academia"},true))
+	_check(T.deserialize_game_state(T.serialize_game_state(s)) == s,"跨科队列读档")
+	s = _quiet_month(s)
+	_check(Tech.active(s.tech).has("coal_mining") and Tech.active(s.tech).has("academia") and not Tech.active(s.tech).has("cannon_casting"),"等待研究院时自动跳过并在月末接续")
+	_check(s.tech.progress.is_empty(),"接续项目下月起算")
+	s = _quiet_month(s)
+	var cancel = {"type":"SET_RESEARCH","mode":"cancel","tech":"coal_mining"}
+	s = _run(s,cancel)
+	_check(s.tech.progress.coal_mining == 15 and not Tech.planned(s.tech,"coal_mining"),"取消保留进度")
+	_fail(s,cancel)
+	s = _run(s,plan)
+	_check(Tech.active(s.tech).has("coal_mining"),"再次规划补齐缺失前置")
+	s = _quiet_month(s)
+	_check(Tech.active(s.tech).is_empty() and s.tech.known.has("academia"),"研究院未建，计划等待")
+	_active(s,"institute")
+	Tech.step_month(s)
+	_check(Tech.active(s.tech).has("cannon_casting") and Tech.active(s.tech).has("horse_breeding"),"研究院落成后自动恢复")
+	var dirty = s.duplicate(true)
+	dirty.tech.queues.social = ["academia","civil_service","missing","civil_service","coal_mining",3,"market_stalls","public_education","securities","public_health","labor_law"]
+	var clean = T.deserialize_game_state(T.serialize_game_state(dirty))
+	_check(Tech.queue_for(clean.tech,"social") == ["civil_service","market_stalls","public_education","securities","public_health"],"读档清理重复、错科和超长队列")
 	return true
 
 func _quiet_month(s):
@@ -338,6 +377,12 @@ func _tech_effects():
 	ruled.roster = [ruled.tavernCandidates[0].duplicate(true)]
 	ruled.empire.governors = [{"districtId":"manor","characterId":ruled.roster[0].id,"policy":"balanced","autonomy":50}]
 	_check(E.compute_preview_ledger(_know(ruled,["local_autonomy"])).income.gold < E.compute_preview_ledger(ruled).income.gold,"autonomy costs governed gold")
+	_check(E.compute_preview_ledger(fx.call("homestead_plots")).populationCap == E.compute_preview_ledger(s).populationCap + 5,"宅地丈量增加民居容量")
+	var furnace = C.BUILDING_DEFS.smelter
+	_check(E.tech_recipe(fx.call("heat_recovery"),furnace).produces.metal == furnace.produces.metal + 1,"余热冶炼不修改全局配方")
+	var wall = C.BUILDING_DEFS.city_wall
+	_check(E.tech_recipe(fx.call("bastions"),wall).defenseBonus > wall.defenseBonus,"棱堡提高城墙防御")
+	_check(M.stats(s.legions[0],fx.call("shield_wall"),false).defense > M.stats(s.legions[0],s,false).defense,"盾墙提高步兵防御")
 	# 识字率
 	_check(Tech.literacy_target(s,s.districts[0]) == 20 and Tech.literacy_target(s,s.districts[1]) == 10,"housing raises literacy")
 	_active(s,"institute")
@@ -349,13 +394,13 @@ func _tech_effects():
 	_check(s.districts[0].literacy == 9,"occupation erodes literacy")
 	C.lookup(s.hexes,_start_id(s)).occupierId = null
 	for d in s.districts: d.literacy = 50
-	_check(Tech.points(s,"coal_mining").total == roundi(15*1.1),"literacy speeds research")
+	_check(Tech.points(s,"coal_mining").total == roundi(25*1.1),"literacy speeds research")
 	# 种族倾向
-	_check(Tech.points(_game("elf"),"alchemy").total == 12 and Tech.points(_game("elf"),"coal_mining").total == 8 and Tech.points(_game("giant"),"coal_mining").total == 12 and Tech.points(_game("undead"),"trade_contracts").total == 9,"race research tilt")
+	_check(Tech.points(_game("elf"),"alchemy").total == 18 and Tech.points(_game("elf"),"coal_mining").total == 12 and Tech.points(_game("giant"),"coal_mining").total == 18 and Tech.points(_game("undead"),"trade_contracts").total == 14,"race research tilt")
 	# 兵种与补员同样受科技限制，爵位不再是条件
 	s = _game()
 	for k in s.resources: s.resources[k] = 10000
-	for kind in ["archery_range","barracks"]: _active(s,kind)
+	for kind in ["archery_range","barracks","stable"]: _active(s,kind)
 	var cavalry = {"type":"RECRUIT_UNITS","legionId":"private","unitType":"cavalry","count":5}
 	_fail(s,cavalry)
 	s.legions[0]["autoReplenish"] = true
@@ -367,7 +412,7 @@ func _tech_effects():
 	var mod = C.apply_balance_overrides({"techDefs":{"coal_mining":{"cost":-5,"tier":9},"crop_rotation":{"effects":{"farmFoodPct":20},"requires":["crop_rotation","ghost"]}},"buildingDefs":{"coal_mine":{"requiredTech":"ghost"}}})
 	_check("techDefs" in mod.appliedKeys and C.TECH_DEFS.coal_mining.cost == 1 and C.TECH_DEFS.coal_mining.tier == 3 and C.TECH_DEFS.crop_rotation.requires.is_empty() and Tech.bonus(_know(_game(),["crop_rotation"]),"farmFoodPct") == 20 and C.BUILDING_DEFS.coal_mine.requiredTech == "coal_mining","mods can tune techs safely")
 	C.reset_balance_overrides()
-	_check(C.TECH_DEFS.coal_mining.cost == 40,"tech overrides reset")
+	_check(C.TECH_DEFS.coal_mining.cost == 25,"tech overrides reset")
 	return true
 
 func _tech_saves():
@@ -503,6 +548,41 @@ func _tech_path():
 	_check(not Tech.missing_path(s,"siege_shell").has("horse_breeding"),"path skips techs the race lacks")
 	return true
 
+func _training_limits():
+	var s = _rich()
+	s.stage = "regional_lord"
+	var build = {"type":"BUILD_BUILDING", "districtId":"village"}
+	_fail(s, build.merged({"buildingType":"manor_hall"}))
+	for kind in ["tavern", "council_hall"]:
+		var started = _build(s, kind)
+		_fail(started, build.merged({"buildingType":kind}))
+		_fail(_quiet_month(_quiet_month(started)), build.merged({"buildingType":kind}))
+	_active(s, "archery_range")
+	_check(T.unit_lock(s,C.UNIT_DEFS.archer).is_empty() and not T.unit_lock(s,C.UNIT_DEFS.cavalry).is_empty(), "range trains archers only")
+	_active(s, "stable")
+	_check(T.unit_lock(s,C.UNIT_DEFS.cavalry).is_empty(), "stables train cavalry")
+	_active(s, "barracks")
+	s.population.civilians = 500
+	var action = {"type":"RECRUIT_UNITS","legionId":"private","unitType":"heavy_infantry","count":30}
+	s = _run(s, action)
+	s = _run(s, action.merged({"unitType":"spearman"},true))
+	s = _run(s,{"type":"CREATE_LEGION","name":"北军","hexId":_start_id(s)})
+	_fail(s, action.merged({"legionId":s.legions.back().id,"count":1},true))
+	var second = s.legions.back()
+	second.autoReplenish = true
+	second.autoReplenishTarget = {"heavy_infantry":5}
+	_check(_quiet_month(s).legions.back().units.heavy_infantry == 0, "automatic recruitment respects national slots")
+	var barracks = s.districts[0].buildings.back()
+	for level in [1,2,3]:
+		barracks.level = level
+		barracks.activeLevel = level
+		_check(M.unit_limit(s,C.UNIT_DEFS.heavy_infantry).free == [0,0,20,50][level], "independent capacity by active level")
+	s.districts[1].buildings.append({"type":"barracks","level":2,"activeLevel":1})
+	_check(M.unit_limit(s,C.UNIT_DEFS.spearman).cap == 110,"districts stack, upgrade uses active level")
+	H.find_hex(s.hexes, _start_id(s)).occupierId = "fritz"
+	_check(M.unit_limit(s,C.UNIT_DEFS.spearman).cap == 30,"occupied districts stop providing slots")
+	return true
+
 func _muster_and_gear():
 	var s = _rich()
 	for kind in ["barracks","archery_range"]: _active(s,kind)
@@ -520,6 +600,9 @@ func _muster_and_gear():
 	_check(not b.has("muster") and T.refundable(b,b.legions[0],"volley_infantry") == 0,"refund ends with the month")
 	# 换装后，原型号的可退人数不会超过剩余人数
 	b = add.call(s,"light_infantry",10)
+	_fail(b,{"type":"REEQUIP_UNITS","legionId":"private","unitType":"light_infantry","toType":"volley_infantry","count":38})
+	b.districts[0].buildings[2].level = 2
+	b.districts[0].buildings[2].activeLevel = 2
 	b = _run(b,{"type":"REEQUIP_UNITS","legionId":"private","unitType":"light_infantry","toType":"volley_infantry","count":38})
 	_check(T.refundable(b,b.legions[0],"light_infantry") == 2 and T.refundable(b,b.legions[0],"volley_infantry") == 0,"reequip trims refunds")
 	_check(T.max_recruit(s,s.legions[0],C.UNIT_DEFS.volley_infantry) >= 1 and T.max_recruit(s,s.legions[0],C.UNIT_DEFS.volley_infantry,3) == 3 and T._recruit_issue(s,s.legions[0],C.UNIT_DEFS.volley_infantry,T.max_recruit(s,s.legions[0],C.UNIT_DEFS.volley_infantry)+1) != "","max recruit is exact")
@@ -669,27 +752,55 @@ func _district_projects():
 	var farm = {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"farm"}
 	var upgrade = {"type":"UPGRADE_BUILDING","districtId":"manor","buildingId":"housing"}
 	var expand = {"type":"EXPAND_BUILDING_SLOTS","districtId":"manor"}
+	_check(T.CONSTRUCTION_COST.size() == C.BUILDING_DEFS.size() and C.BUILDING_DEFS.keys().all(func(k): return T.construction_cost(k) in [2,3,4,6,8]),"每种建筑有明确的建造力成本")
+	_check(T.construction_cost("barracks",2) == 3 and T.construction_cost("institute",3) == 8,"建造力按目标等级向上取整")
+	for i in C.STAGE_ORDER.size():
+		var rank = C.STAGE_ORDER[i]
+		var rate = [6,9,12,16,20][i]
+		_check(T.construction_power({"stage":rank}) == {"current":rate,"monthly":rate,"cap":2*rate},"旧档按爵位补足一个月 " + rank)
+	var prev = P.preview_building(s,"manor","farm")
+	_check(s.constructionPower == 2 and prev.powerCost == 2 and prev.powerAfter == 0,"城墙加农场耗尽首月建造力")
+	var cross = _run(s, farm.merged({"districtId":"village"}, true))
+	_fail(cross,upgrade)
+	s = _run(s, farm)
+	_check(s.constructionPower == 0 and s.districts[0].buildings.size() == 4,"同区同月并行开工")
 	_fail(s, farm)
 	_fail(s, upgrade)
-	s = _run(s, farm.merged({"districtId":"village"}, true))
 	var rushed = s.duplicate(true)
 	T._rush_buildings_by_one_month(rushed)
 	T._rush_buildings_by_one_month(rushed)
 	_fail(T.deserialize_game_state(T.serialize_game_state(rushed)), upgrade)
-	var removed = _run(s, {"type":"DEMOLISH_BUILDING","districtId":"manor","buildingId":s.districts[0].buildings[-1].id})
+	var removed = _run(s, {"type":"DEMOLISH_BUILDING","districtId":"manor","buildingId":s.districts[0].buildings[2].id})
 	_fail(removed, farm)
-	s = _month(s)
+	var old = s.duplicate(true)
+	old.erase("constructionPower")
+	old.districts[0].startedTurn = old.turn
+	old = T.deserialize_game_state(T.serialize_game_state(old))
+	_check(old.constructionPower == 6 and not old.districts[0].has("startedTurn"),"旧施工名额迁移")
+	_check(_run(old,upgrade).constructionPower == 4,"旧档并行施工")
+	for invalid in [-1,13,"6"]:
+		_check(T.deserialize_game_state(T.serialize_game_state(s.merged({"constructionPower":invalid},true))) == null,"拒绝无效建造力")
+	s = _quiet_month(s)
 	s.pendingEvent = null
-	_fail(s, upgrade)
-	s = _month(s)
-	s.pendingEvent = null
-	_check(_run(s,upgrade).districts[0].buildings[1].level == 2,"完工后允许升级")
-	for kind in ["farm","quarry","housing"]: _active(s,kind)
+	_check(s.constructionPower == 6 and _run(s,upgrade).districts[0].buildings[1].level == 2,"跨月恢复且可在施工中升级其他建筑")
+	C.lookup(s.hexes,_start_id(s)).occupierId = "green"
+	_fail(s,upgrade)
+	_fail(s,farm)
+	C.lookup(s.hexes,_start_id(s)).occupierId = null
+	s = _quiet_month(_quiet_month(s))
+	_check(s.constructionPower == 12,"最多积存两个月")
+	s = _rich()
+	for kind in ["farm","quarry","housing","market"]: _active(s,kind)
 	_fail(s, expand)
 	s.stage = "king"
+	s.constructionPower = 16
 	C.lookup(s.hexes,s.districts[0].hexId).control = 100
 	s.districts[1].maxBuildings = 8
 	s = _run(s,expand)
+	_check(s.constructionPower == 8,"第七槽消耗 8 点")
+	_fail(s,expand)
+	s = _run(s,upgrade)
+	_check(s.constructionPower == 6,"扩建期间可以升级")
 	_fail(s,upgrade)
 	var saved = T.deserialize_game_state(T.serialize_game_state(s))
 	_check(T.expansion_quota(saved) == {"used":2,"pending":1,"limit":3},"扩建额度预占与读档")
@@ -702,7 +813,9 @@ func _district_projects():
 	_fail(saved,expand)
 	saved.stage = "emperor"
 	saved.empire.established = true
+	var before = saved.constructionPower
 	saved = _run(saved,expand)
+	_check(saved.constructionPower == before - 12,"第八槽消耗 12 点")
 	for i in 5: T._rush_buildings_by_one_month(saved)
 	_check(saved.districts[0].maxBuildings == 8 and T.expansion_quota(saved).used == 4,"称帝沿用额度")
 	_fail(saved,expand)
@@ -755,10 +868,10 @@ func _economy():
 		s.districts[0].buildings[-1].monthsLeft = 1
 		s.districts[0].buildings[-1].activeLevel = 0
 	s = T.deserialize_game_state(T.serialize_game_state(s))
-	_fail(s,{"type":"UPGRADE_BUILDING","districtId":"manor","buildingId":"housing"})
+	_check(_run(s,upgrade).districts[0].buildings[1].level == 2,"旧档多个工程不阻止升级")
 	s = _month(s)
 	var costs = s.previewLedger.consumption
-	_check(costs.wood==5 and costs.metal==8 and costs.magicMaterials==2 and costs.herbs==4 and costs.gems==2,"inputs")
+	_check(costs.wood==5 and costs.metal==8 and costs.magicMaterials==2 and costs.herbs==4 and not costs.has("gems"),"inputs")
 	s.pendingEvent = null
 	s = _month(s)
 	# 工坊 +5，锻造厂与炼金室各耗 1 工具维护
@@ -835,14 +948,14 @@ func _economy():
 	arb_s = _run(arb_s,{"type":"MARKET_TRADE","resource":"wood","mode":"buy","amount":50})
 	arb_s = _run(arb_s,{"type":"MARKET_TRADE","resource":"wood","mode":"sell","amount":50})
 	_check(arb_s.resources.gold < arb_gold0,"no buy-sell arbitrage")
-	# 分级开市：宝石须交易所 2 级，魔材须 3 级；购入魔材另需持证建筑并受月度限额
+	# 分级开市：魔材须交易所 3 级；购入魔材另需持证建筑并受月度限额
 	var tier_s = _rich()
 	_active(tier_s,"market")
 	_active(tier_s,"stock_exchange")
 	var magic_buy = {"type":"MARKET_TRADE","resource":"magicMaterials","mode":"buy","amount":5}
 	_fail(tier_s,{"type":"MARKET_TRADE","resource":"gems","mode":"sell","amount":10})
 	tier_s.districts[0].buildings[-1].activeLevel = 3
-	tier_s = _run(tier_s,{"type":"MARKET_TRADE","resource":"gems","mode":"sell","amount":10})
+	_fail(tier_s,{"type":"MARKET_TRADE","resource":"gems","mode":"sell","amount":10})
 	tier_s = _run(tier_s,{"type":"MARKET_TRADE","resource":"magicMaterials","mode":"sell","amount":10})
 	_fail(tier_s,magic_buy)
 	_active(tier_s,"arcane_spire")
@@ -1225,7 +1338,7 @@ func _military():
 	_fail(s,create)
 	s = _empire()
 	s.population.civilians = 400 # 扩充兵种后，全兵种征募测试需要相应的动员上限
-	for kind in ["barracks","archery_range","arcane_spire","griffin_aerie","workshop","tavern","academy","machine_works","rune_works","forge","steelworks"]: _active(s,kind)
+	for kind in ["barracks","archery_range","stable","arcane_spire","griffin_aerie","workshop","tavern","academy","machine_works","rune_works","forge","steelworks"]: _active(s,kind)
 	s = _run(s,create)
 	var id = s.legions.back().id
 	for k in C.UNIT_TYPES:
@@ -1309,7 +1422,8 @@ func _stages():
 		if i==2: _active(s,"royal_palace")
 		if i==3:
 			_active(s,"market")
-			s.resources.gems = 100
+			# 原先靠出售宝石达标，现由二级市场征收商业税。
+			s = _run(s,{"type":"UPGRADE_BUILDING","districtId":"manor","buildingId":"test-market"})
 			s = _run(s,{"type":"CREATE_LEGION","name":"北军","hexId":_start_id(s)})
 			s.legions.back().units.light_infantry = 150
 			_check("盟友" in T.dispatch_action(s,advance).error,"ally required")
@@ -1339,7 +1453,11 @@ func _stages():
 		_check(s.stage==C.STAGE_ORDER[i+1],"promotion")
 	_check(s.empire.established and s.empire.empireName=="黑铁帝国" and s.empire.establishedYear==1952 and s.empire.establishedMonth==8,"empire")
 	_check(T.can_advance_stage(s).nextStage==null and s.districts[0].kind=="capital","capital")
+	s.constructionPower = 7
+	_fail(s,{"type":"BUILD_PRIVY_COUNCIL"})
+	s.constructionPower = 16
 	s = _run(s,{"type":"BUILD_PRIVY_COUNCIL"})
+	_check(s.constructionPower == 8,"枢密院快捷入口也扣建造力")
 	_fail(s,{"type":"BUILD_PRIVY_COUNCIL"})
 	for i in 3:
 		s.pendingEvent = null
@@ -2527,9 +2645,13 @@ func _industrial_routes():
 		counts[special] = int(counts.get(special, 0)) + 1
 	_check(counts.has_all(["coal", "horses", "mithril"]) and counts.mithril < counts.coal, "rare veins")
 	_fail(s, {"type":"BUILD_BUILDING", "buildingType":"coal_mine", "districtId":"manor"})
-	H.find_hex(s.hexes, _start_id(s)).deposit = "coal"
-	var mine = _build(s, "coal_mine")
-	_check(mine.resources.gold < s.resources.gold, "mine placement")
+	var near = s.hexes.filter(func(h): return H.strategic_resource(h) == "coal" and H.hex_distance(h, H.find_hex(s.hexes, _start_id(s))) <= 4 and h.ownerId == null)
+	_check(not near.is_empty(), "coal near starting manor")
+	near[0].ownerId = "player"
+	var mine = _run(s, {"type":"EXPAND_DISTRICT","hexId":near[0].id})
+	mine = _run(mine, {"type":"BUILD_BUILDING","buildingType":"coal_mine","districtId":mine.districts.back().id})
+	mine = _quiet_month(_quiet_month(mine))
+	_check(mine.previewLedger.income.coal > 0, "generated coal deposit supports production")
 	_active(s, "coal_mine")
 	_active(s, "steelworks")
 	_active(s, "machine_works")
@@ -2992,6 +3114,11 @@ func _air_force():
 	_check(int(M.recalculate_legion(air_leg, elf_s).attack) == roundi(20 * 7 * float(C.RACE_MODIFIERS.elf.archery)), "elf moon hawks scale attack with race archery")
 	var und_s: Dictionary = s.duplicate(true)
 	und_s.race = "undead"
+	# 外海的 20 骑与本土的 10 骑共用全国名额。
+	_fail(und_s, {"type":"RECRUIT_UNITS","unitType":"griffin_rider","count":1,"legionId":"private"})
+	var pen := C.lookup(und_s.districts[0].buildings, "griffin_aerie", "type")
+	pen.level = 2
+	pen.activeLevel = 2
 	var und_gold := int(und_s.resources.gold)
 	und_s = _run(und_s, {"type": "RECRUIT_UNITS", "unitType": "griffin_rider", "count": 10, "legionId": "private"})
 	_check(und_gold - int(und_s.resources.gold) == 120, "undead bat riders recruit at race variant cost")

@@ -16,12 +16,35 @@ const STAGE_FORCE_BASE: Dictionary = {
 const BUILDING_FORCE_BONUS: Dictionary = {
 	"manor_hall": 20,
 	"barracks": 35,
-	"archery_range": 25,
+	"archery_range": 15,
+	"stable": 10,
 	"arcane_spire": 25,
 	"council_hall": 30,
 	"royal_palace": 50,
 	"imperial_senate": 80,
 }
+
+# 每座设施为每种可训练的常备兵分别提供名额。民兵只受人口、动员和军团编制约束。
+const UNIT_CAPACITY := [0, 30, 50, 80]
+
+static func unit_limit(s: Dictionary, u: Dictionary) -> Dictionary:
+	if u.type == "light_infantry": return {}
+	var cap := 0
+	var current := 0
+	for d in s.districts:
+		for b in d.buildings:
+			if b.type != u.requiredBuilding or b.activeLevel <= 0: continue
+			if C.lookup(s.hexes, d.hexId).get("occupierId") == null:
+				cap += int(UNIT_CAPACITY[int(b.activeLevel)])
+	for l in s.legions:
+		if l.ownerId == "player": current += int(l.units.get(u.type, 0))
+	return {"current":current, "cap":cap, "free":maxi(0, cap - current)}
+
+static func unit_limit_issue(s: Dictionary, u: Dictionary, count: int) -> String:
+	var limit := unit_limit(s, u)
+	if limit.is_empty() or count <= limit.free: return ""
+	return "%s全国名额不足（%d/%d），请增建或升级%s" % [u.name, limit.current, limit.cap, C.BUILDING_DEFS[u.requiredBuilding].name]
+
 
 static func new_legion(id,label,owner,tile,units,imperial=false):
 	return {"id":id,"name":label,"ownerId":owner,"hexId":tile,"isImperial":imperial,
@@ -140,9 +163,10 @@ static func recalculate_legion(legion: Dictionary, state: Dictionary) -> Diction
 
 static func stats(army,state,alchemy):
 	var player = army.ownerId == "player"
-	var race = state.race if player else C.lookup(state.factions,army.ownerId).get("race")
+	var owner: Dictionary = state if player else C.lookup(state.factions, army.ownerId)
+	var race = owner.get("race")
 	var mods = C.RACE_MODIFIERS.get(race,C.RACE_MODIFIERS.human)
-	var gear: Dictionary = (state if player else C.lookup(state.factions,army.ownerId)).get("gear", {})
+	var gear: Dictionary = owner.get("gear", {})
 	var mobilized = player and state.empire.activeDecree == "iron_mobilization"
 	var season = C.SEASON_EFFECTS[state.season]
 	var cmd_id = army.get("commanderId")
@@ -170,8 +194,22 @@ static func stats(army,state,alchemy):
 			if aleketr_cmd:
 				factor *= (1.30 if dragon_seen else 1.20)
 		var gear_mult := gear_mult_of(gear, u)
+		var defense_factor := 1.0
+		if k in C.FOOT_UNITS:
+			factor *= Tech.pct(owner, "footAttackPct")
+			defense_factor = Tech.pct(owner, "footDefensePct")
+		elif k in C.GUN_UNITS:
+			factor *= Tech.pct(owner, "gunAttackPct")
+		elif k in C.AIR_UNIT_TYPES:
+			defense_factor = Tech.pct(owner, "airDefensePct")
+		elif k == "archer":
+			factor *= Tech.pct(owner, "archerAttackPct")
+		elif k == "mage":
+			factor *= Tech.pct(owner, "mageAttackPct")
+		elif k == "special":
+			defense_factor = Tech.pct(owner, "guardDefensePct")
 		attack += count*u.attack*factor*gear_mult
-		defense += count*u.defense*gear_mult
+		defense += count*u.defense*gear_mult*defense_factor
 		speed = mini(speed,u.mobility)
 		gold += count*u.upkeepGold
 		food += count*u.upkeepFood
@@ -197,7 +235,7 @@ static func stats(army,state,alchemy):
 	result["roadMovesLeft"] = clampi(int(army.get("roadMovesLeft", 0)), 0, C.ROAD_MOVE_BONUS) if result.size > 0 else 0
 	var supply_mult := float(get_supply_zone(army, state).mult)
 	result.upkeepGold = ceili(gold*mods.pay*(0.9 if mobilized else 1.0)*season.supplyCostMult*supply_mult-1e-9)
-	result.upkeepFood = ceili(food*mods.food*season.supplyCostMult*supply_mult-1e-9)
+	result.upkeepFood = ceili(food*mods.food*season.supplyCostMult*supply_mult*Tech.pct(owner, "armyFoodPct")-1e-9)
 	result.upkeepMagic = ceili(magic*(0.70 if aleketr_cmd else 1.0)*season.supplyCostMult-1e-9)
 	return result
 

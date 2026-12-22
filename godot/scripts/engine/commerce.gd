@@ -6,9 +6,9 @@ const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const W = preload("war.gd")
 const T = preload("territory.gd")
-const GOODS = ["coal","horses","steel","parts","mithril","cores","food","wood","stone","ironOre","metal","tools","weapons","manaCrystal","herbs","gems"]
+const GOODS = ["coal","horses","steel","parts","mithril","cores","food","wood","stone","ironOre","metal","tools","weapons","manaCrystal","herbs"]
 const NAMES = ["驼铃集","银帆埠","白鹿驿","星砂市","青松栈","赤岩集"]
-const BUNDLE = {"coal":16,"horses":4,"steel":5,"parts":3,"mithril":2,"cores":1,"food":25,"wood":12,"stone":10,"ironOre":15,"metal":8,"tools":6,"weapons":4,"manaCrystal":5,"herbs":8,"gems":3}
+const BUNDLE = {"coal":16,"horses":4,"steel":5,"parts":3,"mithril":2,"cores":1,"food":25,"wood":12,"stone":10,"ironOre":15,"metal":8,"tools":6,"weapons":4,"manaCrystal":5,"herbs":8}
 const WEIGHT = {"coal":2,"stone":3,"wood":2,"ironOre":2,"horses":3}
 
 static func _post(h: Dictionary, merchant: bool) -> Dictionary:
@@ -87,7 +87,7 @@ static func _produce(s: Dictionary, tiles: Dictionary, initial := false) -> void
 					if int(stock[k]) < int(BUNDLE[k]): stock[k] += maxi(1,int(BUNDLE[k]) / 2)
 			continue
 		if not initial and int(s.turn) % 3 == 0:
-			for key in ["horses","tools","weapons","parts","cores","gems","herbs","metal"]:
+			for key in ["horses","tools","weapons","parts","cores","herbs","metal"]:
 				stock[key] = maxi(0,int(stock.get(key,0))-1)
 		var flow: Dictionary = output[id]
 		for k in GOODS:

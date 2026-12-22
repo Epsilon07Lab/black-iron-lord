@@ -28,7 +28,7 @@ const BUILDING_ORDER: Array[String] = [
 	"smelter", "forge", "workshop", "alchemy_lab", "mana_refinery",
 	"steelworks", "machine_works", "steam_plant", "mithril_foundry", "rune_works", "harvest_circle",
 	"housing", "institute", "tavern", "market", "stock_exchange", "trade_center", "trade_port",
-	"barracks", "archery_range", "city_wall", "arcane_spire", "griffin_aerie", "academy",
+	"barracks", "archery_range", "stable", "city_wall", "arcane_spire", "griffin_aerie", "academy",
 	"manor_hall", "council_hall", "royal_palace", "imperial_senate",
 ]
 
@@ -141,6 +141,8 @@ func _rebuild() -> void:
 	h_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h_left.add_child(IronTheme.make_label("领地与建设", 16, IronTheme.INK_PRIMARY, true))
 	h_left.add_child(IronTheme.make_label("区块 %d / %d · 建筑 %d / %d 槽 · 每槽可升至 3 级，拆除返还 50%% 木/石/金属" % [districts.size(), max_districts, total_buildings, total_capacity], 11, IronTheme.INK_SECONDARY, false, true))
+	var power := TurnEngine.construction_power(_state)
+	h_left.add_child(IronTheme.make_label("全国建造力 %d/%d（每月 +%d） · 同区可并行开工，拆除或催工不返还建造力" % [power.current, power.cap, power.monthly], 12, IronTheme.STEEL_BRIGHT, false, true))
 	header.add_child(h_left)
 
 	var production := Button.new()
@@ -229,7 +231,9 @@ func _rebuild() -> void:
 		var btn := Button.new()
 		btn.text = "%s · %s (%d/%d)" % [str(d.get("name", "")), kind_str, b_cnt, max_b]
 		var job := TurnEngine.district_work(_state, d)
-		btn.text += " · 空闲" if job.is_empty() else " · " + job
+		if not job.is_empty():
+			btn.text += " · 施工中"
+			btn.tooltip_text = job
 		IronTheme.style_button(btn, "selected" if is_act else "default", true)
 		btn.pressed.connect(func() -> void:
 			_selected_district_id = did
@@ -285,7 +289,9 @@ func _rebuild() -> void:
 
 		var quota := TurnEngine.expansion_quota(_state)
 		var work := TurnEngine.district_work(_state, active_dist)
-		var job_label := "可开工一项工程" if work.is_empty() else work
+		var blocked := TurnEngine.construction_lock(_state, active_dist)
+		var job_label := "暂无工程" if work.is_empty() else work
+		if not blocked.is_empty(): job_label += " · " + blocked
 		sec_body.add_child(IronTheme.make_label("本区 · %s　全国扩建 · 已完成 %d，在建 %d，上限 %d" % [job_label, quota.used, quota.pending, quota.limit], 12, IronTheme.INK_SECONDARY, false, true))
 		var capacity := int(active_dist.maxBuildings)
 		if quota.limit > 0 and capacity < 8 and not active_dist.has("expansionMonths"):
@@ -296,11 +302,11 @@ func _rebuild() -> void:
 			var expand := Button.new()
 			expand.text = "扩建至 %d 槽" % (capacity + 1)
 			expand.disabled = not reason.is_empty()
-			expand.tooltip_text = "每区每月开工一次，拆除或催工不返还当月名额。永久失地释放扩建额度。"
+			expand.tooltip_text = "扩建可与其他建筑工程同时进行。永久失地释放扩建额度。"
 			IronTheme.style_button(expand, "amber", true)
 			expand.pressed.connect(func() -> void: action_requested.emit({"type":"EXPAND_BUILDING_SLOTS","districtId":active_did}))
 			row.add_child(expand)
-			var requirements := IronTheme.make_label("%s · %d 月 · 控制力 ≥ %d　%s" % [IronTheme.format_cost(plan.cost), plan.months, plan.control, reason], 11, IronTheme.INK_SECONDARY, false, true)
+			var requirements := IronTheme.make_label("%s · 建造力 %d · %d 月 · 控制力 ≥ %d　%s" % [IronTheme.format_cost(plan.cost), plan.power, plan.months, plan.control, reason], 11, IronTheme.INK_SECONDARY, false, true)
 			requirements.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(requirements)
 		var slots_grid := GridContainer.new()
@@ -320,7 +326,7 @@ func _rebuild() -> void:
 			empty_card.custom_minimum_size = Vector2(0, 118)
 			empty_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			empty_card.add_theme_stylebox_override("panel", IronTheme.make_box(Color.TRANSPARENT, IronTheme.BORDER, 5, 1, 8, 8))
-			var empty_lbl := IronTheme.make_label("+ 空建筑槽\n" + ("可在下方建筑蓝图中选择兴建" if work.is_empty() else "本区施工名额已占用"), 12, IronTheme.INK_MUTED, false, true)
+			var empty_lbl := IronTheme.make_label("+ 空建筑槽\n" + ("可在下方建筑蓝图中选择兴建" if blocked.is_empty() else blocked), 12, IronTheme.INK_MUTED, false, true)
 			empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			empty_card.add_child(empty_lbl)
@@ -427,9 +433,9 @@ func _show_production() -> void:
 	_content.add_child(planning.panel)
 	var plans: VBoxContainer = planning.body
 	if view.lines.is_empty():
-		plans.add_child(IronTheme.make_label("建成加工厂或市场后可在此分配原料。"))
+		plans.add_child(IronTheme.make_label("建成加工厂后可在此分配原料。"))
 		return
-	plans.add_child(IronTheme.make_label("同优先级按地图及建筑顺序分料。限产时月初库存达到上限就停，降至下限复工。主动停产的工厂仅付四分之一维护费，向上取整。市场仅控制宝石销售。", 11, IronTheme.INK_SECONDARY, false, true))
+	plans.add_child(IronTheme.make_label("同优先级按地图及建筑顺序分料。限产时月初库存达到上限就停，降至下限复工。主动停产的工厂仅付四分之一维护费，向上取整。", 11, IronTheme.INK_SECONDARY, false, true))
 	for line in view.lines:
 		_plan_row(plans, line)
 
@@ -525,13 +531,20 @@ static func _format_preview_effects(prev: Dictionary) -> String:
 	return " · ".join(parts)
 
 
+func _trains_regulars(kind: String) -> bool:
+	for unit in GameConstants.UNIT_TYPES:
+		if unit != "light_infantry" and GameConstants.UNIT_DEFS[unit].requiredBuilding == kind and not GameConstants.race_lacks_unit(_state.race, unit):
+			return true
+	return false
+
+
 func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor_halls: int) -> PanelContainer:
 	var btype := str(slot.get("type", ""))
 	var slot_id := str(slot.get("id", ""))
 	var level := int(slot.get("level", 1))
 	var active_level := int(slot.get("activeLevel", 1))
 	var months_left := int(slot.get("monthsLeft", 0))
-	var bdef: Dictionary = GameConstants.BUILDING_DEFS.get(btype, {})
+	var bdef: Dictionary = EconomyEngine.tech_recipe(_state, GameConstants.BUILDING_DEFS.get(btype, {}))
 	if btype == "steam_plant":
 		var dist := GameConstants.lookup(_state.districts, district_id)
 		bdef = EconomyEngine.district_recipe(bdef, dist, GameConstants.lookup(_state.hexes, dist.hexId))
@@ -564,6 +577,13 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 	head.add_child(IronTheme.make_label(str(WorldLore.BUILDING_CATEGORY_LABELS.get(str(bdef.get("category", "")), "")), 11, IronTheme.INK_MUTED))
 	head.add_child(IronTheme.make_label("%d 级" % level, 12, IronTheme.BRONZE_BRIGHT, true))
 	vb.add_child(head)
+	var trains := _trains_regulars(btype)
+	if trains:
+		var text := "每兵种名额 +%d" % MilitaryEngine.UNIT_CAPACITY[active_level]
+		if active_level < level: text += "（完工后 +%d）" % MilitaryEngine.UNIT_CAPACITY[level]
+		if GameConstants.lookup(_state.hexes, GameConstants.lookup(_state.districts, district_id).hexId).get("occupierId") != null:
+			text = "占领期间暂停提供名额"
+		vb.add_child(IronTheme.make_label(text, 11, IronTheme.MOSS_BRIGHT))
 
 	if is_working:
 		var status_txt := ("建造中 · 余 %d 月" % months_left) if active_level == 0 else ("扩建中（现按 %d 级运作）· 余 %d 月" % [active_level, months_left])
@@ -574,19 +594,22 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 	if btype == "steam_plant" and produces.is_empty():
 		vb.add_child(IronTheme.make_label("本区无采集设施，动力站待机", 11, IronTheme.AMBER))
 	if not produces.is_empty():
-		vb.add_child(IronTheme.make_label("产出：%s/月" % IronTheme.format_cost(produces, float(eff_lv)), 11, IronTheme.MOSS_BRIGHT))
+		vb.add_child(IronTheme.make_label("基础产出：%s/月" % IronTheme.format_cost(produces, float(eff_lv)), 11, IronTheme.MOSS_BRIGHT))
 	var consumes: Dictionary = bdef.get("consumes", {}) if bdef.has("consumes") and typeof(bdef["consumes"]) == TYPE_DICTIONARY else {}
 	if not consumes.is_empty():
 		vb.add_child(IronTheme.make_label("消耗：%s/月" % IronTheme.format_cost(consumes, float(eff_lv)), 11, IronTheme.AMBER))
 	var pop_g := int(bdef.get("popGrowthPerMonth", 0))
-	var pop_c := int(bdef.get("popCapBonus", 0))
+	var pop_c := int(bdef.get("popCapBonus", 0)) * eff_lv
+	if btype == "housing":
+		pop_g = GameConstants.HOUSING_LEVELS[eff_lv].growth
+		pop_c = GameConstants.HOUSING_LEVELS[eff_lv].cap + TechEngine.bonus(_state, "housingCap") * eff_lv
 	if pop_g > 0 or pop_c > 0:
 		var p_txt := ("+%d人口/月 · " % pop_g if pop_g > 0 else "") + ("容量+%d" % pop_c)
 		vb.add_child(IronTheme.make_label(p_txt, 11, IronTheme.MOSS_BRIGHT))
-	var def_b := int(bdef.get("defenseBonus", 0))
+	var def_b := int(bdef.get("defenseBonus", 0)) * eff_lv
 	if def_b > 0:
 		vb.add_child(IronTheme.make_label("防御 +%d" % def_b, 11, IronTheme.STEEL_BRIGHT))
-	vb.add_child(IronTheme.make_label("维护：%d金/月" % int(bdef.get("upkeepGold", 0)), 11, IronTheme.INK_MUTED))
+	vb.add_child(IronTheme.make_label("维护：%d金/月" % (int(bdef.get("upkeepGold", 0)) * eff_lv), 11, IronTheme.INK_MUTED))
 
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -614,11 +637,12 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 		)
 		acts.add_child(btn_cancel)
 	else:
-		if level < 3:
+		if not is_working and level < 3:
 			var next_lv := level + 1
 			var mult := float(bdef.get("upgradeMult2", 1.5)) if next_lv == 2 else float(bdef.get("upgradeMult3", 2.0))
 			var cost: Dictionary = bdef.get("cost", {})
-			var job := TurnEngine.district_work(_state, GameConstants.lookup(_state.districts, district_id))
+			var power_cost := TurnEngine.construction_cost(btype, next_lv)
+			var job := TurnEngine.construction_lock(_state, GameConstants.lookup(_state.districts, district_id), power_cost)
 			var can_up := job.is_empty() and IronTheme.can_afford(_state, cost, mult)
 			var up_prev := ActionPreview.preview_building(_state, district_id, btype, "upgrade", slot_id)
 			var up_eff := _format_preview_effects(up_prev)
@@ -626,9 +650,12 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 			if not up_risks.is_empty():
 				vb.add_child(IronTheme.make_label("⚠ 升级风险：%s" % str(up_risks[0]), 10, IronTheme.RUST_BRIGHT, false, true))
 			var btn_up := Button.new()
-			btn_up.text = "升至 %d 级" % next_lv
+			btn_up.name = "Upgrade_" + slot_id
+			btn_up.text = "升至 %d 级 · 建造力 %d" % [next_lv, power_cost]
 			btn_up.disabled = not can_up
 			var tip_parts: Array[String] = ["升至 %d 级造价：%s（工期 %d 月）" % [next_lv, IronTheme.format_cost(cost, mult), int(up_prev.get("months", 1))]]
+			tip_parts.append("消耗建造力 %d" % power_cost)
+			if trains: tip_parts.append("每兵种名额从 %d 提升至 %d" % [MilitaryEngine.UNIT_CAPACITY[level], MilitaryEngine.UNIT_CAPACITY[next_lv]])
 			if not job.is_empty(): tip_parts.append(job)
 			if not up_eff.is_empty():
 				tip_parts.append("预计净变化：%s" % up_eff)
@@ -646,6 +673,7 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 		btn_del.text = "拆除"
 		btn_del.disabled = is_last_hall
 		btn_del.tooltip_text = "全领地最后一座核心领主府邸不可拆除" if is_last_hall else "拆除建筑并返还 50% 木/石/金属"
+		if trains: btn_del.tooltip_text += "\n拆除后减少训练名额，超额部队保留，暂停新增。"
 		IronTheme.style_button(btn_del, "danger_quiet", true)
 		btn_del.pressed.connect(func() -> void:
 			_confirm_demolish_id = slot_id
@@ -674,9 +702,8 @@ func _catalog_lock_reason(active_dist: Dictionary, bdef: Dictionary, built_types
 	if btype == "institute":
 		if str(active_dist.get("id", "")) != str(TechEngine.capital_district(_state).get("id", "")):
 			return "须建在首都区块"
-		for d_var in _state.get("districts", []):
-			if not GameConstants.lookup(d_var.buildings, btype, "type").is_empty():
-				return "全国限建 1 座"
+	var national := TurnEngine.national_building_lock(_state, bdef)
+	if not national.is_empty(): return national
 	var req_bldg := str(bdef.get("requiredBuilding", "")) if bdef.get("requiredBuilding", null) != null else ""
 	if not req_bldg.is_empty() and not built_types.has(req_bldg):
 		return "需前置：%s" % str((GameConstants.BUILDING_DEFS.get(req_bldg, {}) as Dictionary).get("name", req_bldg))
@@ -694,7 +721,7 @@ func _catalog_lock_reason(active_dist: Dictionary, bdef: Dictionary, built_types
 				return "每区块限建 1 座"
 	if (active_dist.get("buildings", []) as Array).size() >= int(active_dist.get("maxBuildings", 6)):
 		return "当前区块 %d 槽已满" % active_dist.maxBuildings
-	return TurnEngine.district_work(_state, active_dist)
+	return TurnEngine.construction_lock(_state, active_dist)
 
 
 func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: Dictionary, current_stage_order: int) -> PanelContainer:
@@ -702,6 +729,8 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 	var lock_reason := _catalog_lock_reason(active_dist, bdef, built_types, current_stage_order)
 	var is_locked := not lock_reason.is_empty()
 	var cost: Dictionary = bdef.get("cost", {})
+	var power_cost := TurnEngine.construction_cost(btype)
+	var power_ok: bool = TurnEngine.construction_power(_state).current >= power_cost
 	var affordable := IronTheme.can_afford(_state, cost)
 
 	var card := PanelContainer.new()
@@ -730,13 +759,17 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 	head.add_child(IronTheme.make_badge(str(WorldLore.BUILDING_CATEGORY_LABELS.get(str(bdef.get("category", "")), ""))))
 	vb.add_child(head)
 
-	vb.add_child(IronTheme.make_label(str(bdef.get("shortEffect", "")), 11, IronTheme.INK_SECONDARY, false, true))
-	vb.add_child(IronTheme.make_label("造价：%s" % IronTheme.format_cost(cost), 11, IronTheme.INK_BODY, false, true))
+	var effect := str(bdef.get("shortEffect", ""))
+	if _trains_regulars(btype): effect += " · 每兵种独立上限 +" + "/".join(MilitaryEngine.UNIT_CAPACITY.slice(1))
+	if bdef.category == "politics" or btype == "tavern": effect += " · 全国限建 1 座"
+	vb.add_child(IronTheme.make_label(effect, 11, IronTheme.INK_SECONDARY, false, true))
+	vb.add_child(IronTheme.make_label("造价：%s · 建造力 %d" % [IronTheme.format_cost(cost), power_cost], 11, IronTheme.INK_BODY, false, true))
 	var b_prev := ActionPreview.preview_building(_state, str(active_dist.get("id", "")), btype, "build")
 	var remaining: Array[String] = []
 	for key in cost:
 		if cost[key] > 0: remaining.append("%s%d" % [IronTheme.res_short(key), b_prev.afterCost[key]])
-	if affordable and not remaining.is_empty():
+	if affordable and power_ok and not remaining.is_empty():
+		remaining.append("建造力%d" % b_prev.powerAfter)
 		vb.add_child(IronTheme.make_label("开工余量 · " + " ".join(remaining), 10, IronTheme.INK_SECONDARY, false, true))
 	if bdef.category == "industry" and bdef.has("consumes"):
 		var tools := 0 if btype == "workshop" else GameConstants.INDUSTRY_TOOL_UPKEEP
@@ -763,14 +796,15 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 		btn_tech.pressed.connect(func() -> void: tech_requested.emit(need_tech))
 		foot.add_child(btn_tech)
 	else:
-		foot.add_child(IronTheme.make_badge(lock_reason if is_locked else "可兴建", "rust" if is_locked else "moss"))
+		foot.add_child(IronTheme.make_badge(lock_reason if is_locked else ("可兴建" if affordable and power_ok else "待筹备"), "rust" if is_locked or not (affordable and power_ok) else "moss"))
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(sp)
 
 	var btn_build := Button.new()
-	btn_build.text = "兴建" if affordable else "资源不足"
-	btn_build.disabled = is_locked or not affordable
+	btn_build.name = "Build_" + btype
+	btn_build.text = ("兴建" if affordable else "资源不足") if power_ok else "建造力不足"
+	btn_build.disabled = is_locked or not affordable or not power_ok
 	IronTheme.style_button(btn_build, "moss", true)
 	var did := str(active_dist.get("id", ""))
 	btn_build.pressed.connect(func() -> void:

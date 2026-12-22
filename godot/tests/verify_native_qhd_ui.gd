@@ -95,6 +95,9 @@ func _run() -> void:
 	root.size = qhd
 	await _settle(0.20)
 	if not _check(is_equal_approx(root.content_scale_factor, 1.25), "Density did not return when resized back to 2K."): return
+	# 等音频线程释放战役音乐与季节环境音后再退出。
+	game.queue_free()
+	await _settle(0.35)
 	print("Native 2560×1440 buffer, automatic/live QHD sizing, old manual prefs, rendered game and display options all passed.")
 	quit(0)
 

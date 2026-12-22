@@ -3,8 +3,8 @@ extends PanelContainer
 
 # ============================================================================
 # 《黑铁领主》V0.3.0 顶部战略资源与月度历法状态栏
-# - 年月季节与季节特效提示、11 项资源数字与月净值（红负绿正）
-# - 人口/治安/声望、存档与设置按钮、醒目的「推进下月」按钮
+# - 年月季节与季节特效提示、18 项资源数字与月净值（红负绿正）
+# - 人口/治安/声望、Esc 系统菜单、醒目的「推进下月」按钮
 # ============================================================================
 
 signal end_month_requested()
@@ -14,7 +14,7 @@ signal toggle_left_rail_requested()
 signal toggle_right_rail_requested()
 
 const PRIMARY_RESOURCES: Array[String] = ["gold", "food", "wood", "stone", "metal"]
-const SECONDARY_RESOURCES: Array[String] = ["ironOre", "manaCrystal", "gems", "magicMaterials", "herbs", "tools", "weapons", "relics", "coal", "horses", "steel", "parts", "mithril", "cores"]
+const SECONDARY_RESOURCES: Array[String] = ["ironOre", "manaCrystal", "magicMaterials", "herbs", "tools", "weapons", "relics", "coal", "horses", "steel", "parts", "mithril", "cores"]
 
 var _show_secondary: bool = true
 var _compact_mode: bool = false
@@ -61,7 +61,7 @@ func _ready() -> void:
 	_primary_row.add_child(scroll_metrics)
 
 	_metrics_box = HBoxContainer.new()
-	_metrics_box.add_theme_constant_override("separation", 8)
+	_metrics_box.add_theme_constant_override("separation", 4)
 	scroll_metrics.add_child(_metrics_box)
 
 	var right_box := HBoxContainer.new()
@@ -239,6 +239,11 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		IronTheme.delta_color(inf_net),
 		"影响力：建立哨站（及日后的战争宣称）所需的政治点数\n月入：爵位 +%d、府邸议事厅王宫 +%d、声望 +%d\n超出帝国容量：%d" % [int(inf_items.get("stage", 0)), int(inf_items.get("buildings", 0)), int(inf_items.get("reputation", 0)), int(inf_items.get("overCapacity", 0))],
 		IronTheme.INK_PRIMARY
+	))
+	var power := TurnEngine.construction_power(state)
+	_metrics_box.add_child(_make_metric_chip(
+		"建造力", "%d/%d" % [power.current, power.cap], "+%d/月" % power.monthly, IronTheme.MOSS_BRIGHT,
+		"全国共享建造力。新建、升级和扩建在开工时扣除，可同时开工多项。\n每月恢复 %d 点，最多储存 %d 点。拆除或催工不返还建造力。" % [power.monthly, power.cap]
 	))
 	var cap_info: Dictionary = prev_ledger.get("capacity", {}) if prev_ledger.get("capacity", {}) is Dictionary else {}
 	var cap_over := int(cap_info.get("over", 0))

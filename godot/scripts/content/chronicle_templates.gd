@@ -21,7 +21,6 @@ const RESOURCE_ORDER: Array = [
 	"stone",
 	"ironOre",
 	"metal",
-	"gems",
 	"manaCrystal",
 	"magicMaterials",
 	"herbs",

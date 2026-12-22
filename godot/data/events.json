@@ -439,13 +439,13 @@
           }
         },
         {
-          "hint": "省心收租，顺便换些宝石商货",
+          "hint": "收取 25 金租金和 1 块魔晶原石",
           "id": "lease_silver_mine",
           "label": "将矿场租给商会包销",
           "outcome": {
             "reputationDelta": 2,
             "resourceDelta": {
-              "gems": 1,
+              "manaCrystal": 1,
               "gold": 25
             },
             "summaryText": "地精商会的账房在矿口搭起木棚，银锭装上卡车，留下一份齐整的租金。"
@@ -530,15 +530,15 @@
           "cost": {
             "gold": 20
           },
-          "hint": "花 20 金雇工收割熏制，换宝石与金币",
+          "hint": "花 20 金雇工收割熏制，换魔晶原石与金币",
           "id": "trade_spice_cash",
           "label": "现银交易，整批出货",
           "outcome": {
             "resourceDelta": {
-              "gems": 8,
+              "manaCrystal": 8,
               "gold": 25
             },
-            "summaryText": "一船香料在码头上过了秤，银币与宝石叮当落进钱箱，海风里都是辛香。"
+            "summaryText": "一船香料在码头上过了秤，银币与魔晶原石叮当落进钱箱，海风里都是辛香。"
           }
         },
         {
@@ -552,7 +552,7 @@
           "outcome": {
             "orderDelta": 1,
             "resourceDelta": {
-              "gems": 12,
+              "manaCrystal": 12,
               "gold": 10
             },
             "summaryText": "新搭的蒸坊冒出腾腾白汽，精炼香脂装进锡罐，价钱比粗货翻了不止一倍。"
@@ -572,7 +572,7 @@
           }
         }
       ],
-      "description": "香料庄园里豆蔻与香脂成熟，安纳拉香料贸易联盟的商船顺着暖风靠岸。船长捻着胡须开价，既愿现银收购，也愿用宝石与精炼器具易货。",
+      "description": "香料庄园里豆蔻与香脂成熟，安纳拉香料贸易联盟的商船顺着暖风靠岸。船长捻着胡须开价，既愿现银收购，也愿用魔晶原石与精炼器具易货。",
       "id": "evt_spice_estate_caravan",
       "seasonTag": "香料",
       "title": "香料庄园的远洋商船"
@@ -1312,7 +1312,7 @@
             "orderDelta": 2,
             "reputationDelta": 6,
             "resourceDelta": {
-              "gems": 2
+              "manaCrystal": 2
             },
             "summaryText": "议事厅里烛火通明，诸侯们在一纸盟约上按下印戒，地方商路从此有了明文规矩。"
           }
@@ -1362,10 +1362,10 @@
         {
           "cost": {
             "food": 25,
-            "gems": 2,
+            "manaCrystal": 2,
             "gold": 50
           },
-          "hint": "花 50 金、25 石粮与 2 颗宝石，换声望与遗物",
+          "hint": "花 50 金、25 石粮与 2 块魔晶原石，换声望与遗物",
           "id": "host_feast",
           "label": "大摆会盟宴，厚待列国使节",
           "outcome": {
@@ -1379,10 +1379,10 @@
         },
         {
           "cost": {
-            "gems": 3,
+            "manaCrystal": 3,
             "gold": 35
           },
-          "hint": "花 35 金与 3 颗宝石置办聘礼，换长久声望",
+          "hint": "花 35 金与 3 块魔晶原石置办聘礼，换长久声望",
           "id": "marriage_alliance",
           "label": "以联姻结盟，稳固侧翼",
           "outcome": {
@@ -1424,23 +1424,23 @@
             "gold": 60,
             "relics": 1
           },
-          "hint": "花 60 金与 1 件遗物，换声望与宝石商货",
+          "hint": "花 60 金与 1 件遗物，换声望与 4 块魔晶原石",
           "id": "grand_diplomacy",
           "label": "以国礼昭告列强，广结邦交",
           "outcome": {
             "orderDelta": 3,
             "reputationDelta": 10,
             "resourceDelta": {
-              "gems": 4
+              "manaCrystal": 4
             },
             "summaryText": "王宫钟声连鸣九响，列强使节在盟约上依次落印，新王国的名字被郑重写进诸国舆图。"
           }
         },
         {
           "cost": {
-            "gems": 2
+            "manaCrystal": 2
           },
-          "hint": "出 2 颗宝石换 70 金与工具，先富起来",
+          "hint": "出 2 块魔晶原石换 70 金与工具，先富起来",
           "id": "trade_pact",
           "label": "先签通商条约，以利相交",
           "outcome": {
@@ -1558,16 +1558,16 @@
           "requiresMinArmySize": 100
         },
         {
-          "hint": "少收一笔钱，换来声望、秩序与宝石",
+          "hint": "少收一笔钱，换来声望、秩序与魔晶原石",
           "id": "reduce_tribute",
           "label": "减免岁贡，换取属国归心",
           "outcome": {
             "orderDelta": 2,
             "reputationDelta": 6,
             "resourceDelta": {
-              "gems": 2
+              "manaCrystal": 2
             },
-            "summaryText": "减贡诏书一下，属国使团感激涕零，主动献上族中珍藏的宝石，边关也安稳了许多。"
+            "summaryText": "减贡诏书一下，属国使团感激涕零，主动献上族中珍藏的魔晶原石，边关也安稳了许多。"
           }
         },
         {
@@ -1764,12 +1764,12 @@
         },
         {
           "cost": {
-            "gems": 3,
+            "manaCrystal": 3,
             "gold": 45
           },
-          "hint": "花 45 金与 3 颗宝石，稳住列强再图后计",
+          "hint": "花 45 金与 3 块魔晶原石，稳住列强再图后计",
           "id": "offer_peace_cup",
-          "label": "以金帛与宝石换取暂时安宁",
+          "label": "以金帛与魔晶原石换取暂时安宁",
           "outcome": {
             "orderDelta": 2,
             "reputationDelta": 6,
@@ -2496,13 +2496,13 @@
           "cost": {
             "tools": 1
           },
-          "hint": "出 1 套工具拓印，换宝石与金币商利",
+          "hint": "出 1 套工具拓印，换 3 块魔晶原石与 25 金",
           "id": "stele_map",
           "label": "按碑背古道重绘商路图",
           "outcome": {
             "reputationDelta": 2,
             "resourceDelta": {
-              "gems": 3,
+              "manaCrystal": 3,
               "gold": 25
             },
             "storyFlag": "flag:stele_mapped",
@@ -2631,7 +2631,7 @@
             "moraleDelta": 5,
             "reputationDelta": 12,
             "resourceDelta": {
-              "gems": 6,
+              "manaCrystal": 6,
               "magicMaterials": 8
             },
             "storyFlag": "flag:chain_dragon_covenant",
@@ -2809,7 +2809,7 @@
             },
             "reputationDelta": 4,
             "resourceDelta": {
-              "gems": 1
+              "manaCrystal": 1
             },
             "storyFlag": "flag:egg_aleketr",
             "summaryText": "Aleketr 激动地合上龙裔考据手册，当即应允效忠，只求将来云端使节降临时能站前排。"

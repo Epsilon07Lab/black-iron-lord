@@ -79,9 +79,9 @@ black-iron-lord/
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
 │   │   │   ├── tutorial_guide.gd      # TutorialGuide：非阻塞交互式新手教程引导浮层
-│   │   │   ├── top_bar.gd             # TopBar：年月季节、13 项资源净值与推进下月
-│   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、6 槽建升拆
-│   │   │   ├── tech_panel.gd          # TechPanel：竖向科技树、搜索与跳转
+│   │   │   ├── top_bar.gd             # TopBar：年月季节、18 项资源净值与推进下月
+│   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、并行施工与槽位扩建
+│   │   │   ├── tech_panel.gd          # TechPanel：竖向科技树、研究队列、搜索与跳转
 │   │   │   ├── exchange_panel.gd      # ExchangePanel：黑铁交易所页签（股市行情、买卖与物资商栈）
 │   │   │   ├── stock_chart.gd         # StockChart：股价涨跌折线图（近 24 月走势、基准价/均价线、悬停读数）
 │   │   │   ├── military_panel.gd      # MilitaryPanel：六维军团、分类征募与换装、酒馆与继承人
@@ -160,7 +160,20 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.9.0）
+## 7. 本版技术记录（0.10.1）
+
+- **施工**　TurnEngine.construction_power 和 construction_cost 统一计算全国余额、恢复、上限及工程耗点。区块可并行开工，同一座在建建筑不能重复升级。领地、枢密院入口和月末提示共用引擎限制。
+- **存档**　继续使用 v6。缺少 constructionPower 时补当前爵位一个月的额度，移除旧 startedTurn，保留在建项目。玩家 tech.queues 可选，各科最多预排五项。
+- **科研**　60 项科技沿用三级研究院。TechEngine 按学科并行研究，月初统一定价，结余只分配一次。月初与结算后选取各科首个可研项目，月末接续的项目下月计点。规划超限时整条退回，取消保留进度。电脑国家仍逐项研究。
+- **平衡**　新增科技效果由 TechEngine.bonus 汇总，产业配方走 EconomyEngine.tech_recipe，兵种攻防和军粮按军团所属国计算。爵位是建造力恢复量的唯一来源。试算假设见 [科技树设计](docs/TECH_TREE.md)。
+- **征兵**　MilitaryEngine.unit_limit 按未被占领的区块及投产等级累加。全国现役人数包含外出军团，超额时保留现役，暂停新增。旧靶场沿用原槽位和等级，普通骑兵需另建马厩。
+- **建筑与地图**　政治建筑、酒馆与研究院共用全国限建检查。原有重复建筑保留。新局在近郊采石场设置煤层，原地图沿用已有矿藏。
+- **经济与读档**　沿用 v6。读入含宝石的旧档时按原基准价折现，清理订单、货栈记录和旧市场生产计划，待处理事件改用魔晶原石。
+- **桌面界面**　合入 #32 的 2K 字体、Esc 系统菜单与 Style B 图标，军团页显示全国名额。TechPanel 加大卡片间距，滚动区域支持从搜索结果、研究队列和前置链接定位选中项。
+
+## 8. 历史技术记录
+
+### 0.9.0
 
 - **研究**　`TechEngine` 负责研究推进、总院等级、识字率、学术交流和 AI 选题。建造和招募统一用 `missing_tech` 判断解锁，规则见 [科技树设计](docs/TECH_TREE.md)。
 - **兵种**　通用兵种共用基础数值，种族只提供名称、增减益和缺失名单，见 [四族兵种表](docs/RACE_UNITS.md)。AI 与玩家受同样的科技限制。
@@ -169,8 +182,6 @@ node tools/check-release-notes.mjs
 - **界面**　`IronTheme` 统一收敛描边、标签和禁用按钮，最小字号 11。`TechPanel` 按层级和连线深度排布节点。征兵区每行只留名称、攻防、人数和加减号。自动贸易改用下拉框。
 - **新手引导**　前 7 步走完第一个月，后 6 步为进阶内容。招募步骤在单次招募 5 人以上时达成，由 `on_action_succeeded` 的 `count` 参数判断。
 - **验证**　运行引擎回归和全部界面检查，新增 `verify_tech_tree.gd` 覆盖科技树布局、搜索与跳转。用隔离数据目录验证源码和 Windows 导出程序启动。
-
-## 8. 历史技术记录
 
 ### 0.8.1
 

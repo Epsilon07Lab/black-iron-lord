@@ -11,6 +11,7 @@ signal action_requested(action: Dictionary)
 signal district_selected(district_id: String)
 signal jump_to_map()
 signal jump_to_empire()
+signal tech_requested(tech_id: String)
 
 const DISTRICT_KIND_LABELS: Dictionary = {
 	"manor": "核心庄园",
@@ -26,7 +27,7 @@ const BUILDING_ORDER: Array[String] = [
 	"farm", "lumber_camp", "quarry", "iron_mine", "coal_mine", "stud_farm",
 	"smelter", "forge", "workshop", "alchemy_lab", "mana_refinery",
 	"steelworks", "machine_works", "steam_plant", "mithril_foundry", "rune_works", "harvest_circle",
-	"housing", "tavern", "market", "stock_exchange", "trade_center", "trade_port",
+	"housing", "institute", "tavern", "market", "stock_exchange", "trade_center", "trade_port",
 	"barracks", "archery_range", "city_wall", "arcane_spire", "griffin_aerie", "academy",
 	"manor_hall", "council_hall", "royal_palace", "imperial_senate",
 ]
@@ -149,12 +150,14 @@ func _rebuild() -> void:
 		_production_open = not _production_open
 		_rebuild()
 	)
+	production.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(production)
 
 	var btn_map := Button.new()
 	btn_map.text = "前往地图开辟新区块"
 	IronTheme.style_button(btn_map, "steel", true)
 	btn_map.pressed.connect(func() -> void: jump_to_map.emit())
+	btn_map.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(btn_map)
 	_content.add_child(header)
 	if _production_open:
@@ -250,9 +253,8 @@ func _rebuild() -> void:
 					gov_name = str(c.get("name", "总督"))
 					break
 
-		var right_tools := HFlowContainer.new()
-		right_tools.add_theme_constant_override("h_separation", 6)
-		right_tools.add_theme_constant_override("v_separation", 4)
+		var right_tools := HBoxContainer.new()
+		right_tools.add_theme_constant_override("separation", 6)
 		if typeof(linked_hex) == TYPE_DICTIONARY and HexMapEngine.is_coastal_hex(linked_hex as Dictionary, hexes):
 			right_tools.add_child(IronTheme.make_badge("沿海省份", "bronze"))
 		right_tools.add_child(IronTheme.make_badge("总督：%s" % gov_name, "steel"))
@@ -317,7 +319,7 @@ func _rebuild() -> void:
 			var empty_card := PanelContainer.new()
 			empty_card.custom_minimum_size = Vector2(0, 118)
 			empty_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			empty_card.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER_STRONG, 5, 1, 8, 8))
+			empty_card.add_theme_stylebox_override("panel", IronTheme.make_box(Color.TRANSPARENT, IronTheme.BORDER, 5, 1, 8, 8))
 			var empty_lbl := IronTheme.make_label("+ 空建筑槽\n" + ("可在下方建筑蓝图中选择兴建" if work.is_empty() else "本区施工名额已占用"), 12, IronTheme.INK_MUTED, false, true)
 			empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -405,7 +407,8 @@ func _show_production() -> void:
 	for key in GameConstants.RESOURCE_KEYS:
 		var focus := Button.new()
 		focus.text = IronTheme.res_name(key)
-		IronTheme.style_button(focus, "selected" if key == _resource_focus else "default", true)
+		IronTheme.style_button(focus, "selected" if key == _resource_focus else "ghost", true)
+		focus.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		focus.pressed.connect(func() -> void:
 			_resource_focus = key
 			_rebuild()
@@ -540,7 +543,7 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 		card.tooltip_text = str(WorldLore.BUILDING_LORE[btype])
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
 		IronTheme.BG_PARCHMENT if is_working else IronTheme.BG_INSET,
-		IronTheme.AMBER_BORDER if is_working else IronTheme.BORDER_STRONG,
+		IronTheme.AMBER_BORDER if is_working else IronTheme.BORDER_SUBTLE,
 		5,
 		1,
 		9,
@@ -558,12 +561,12 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 	nlbl.clip_text = true
 	nlbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(nlbl)
-	head.add_child(IronTheme.make_badge("Lv.%d" % level, "bronze"))
-	head.add_child(IronTheme.make_badge(str(WorldLore.BUILDING_CATEGORY_LABELS.get(str(bdef.get("category", "")), ""))))
+	head.add_child(IronTheme.make_label(str(WorldLore.BUILDING_CATEGORY_LABELS.get(str(bdef.get("category", "")), "")), 11, IronTheme.INK_MUTED))
+	head.add_child(IronTheme.make_label("%d 级" % level, 12, IronTheme.BRONZE_BRIGHT, true))
 	vb.add_child(head)
 
 	if is_working:
-		var status_txt := ("建造中 · 余 %d 月" % months_left) if active_level == 0 else ("扩建中（现按Lv.%d运作）· 余 %d 月" % [active_level, months_left])
+		var status_txt := ("建造中 · 余 %d 月" % months_left) if active_level == 0 else ("扩建中（现按 %d 级运作）· 余 %d 月" % [active_level, months_left])
 		vb.add_child(IronTheme.make_badge(status_txt, "amber"))
 
 	var eff_lv := maxi(1, active_level if active_level > 0 else level)
@@ -623,9 +626,9 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 			if not up_risks.is_empty():
 				vb.add_child(IronTheme.make_label("⚠ 升级风险：%s" % str(up_risks[0]), 10, IronTheme.RUST_BRIGHT, false, true))
 			var btn_up := Button.new()
-			btn_up.text = "升至 Lv.%d" % next_lv
+			btn_up.text = "升至 %d 级" % next_lv
 			btn_up.disabled = not can_up
-			var tip_parts: Array[String] = ["升级至 Lv.%d 造价：%s（工期 %d 月）" % [next_lv, IronTheme.format_cost(cost, mult), int(up_prev.get("months", 1))]]
+			var tip_parts: Array[String] = ["升至 %d 级造价：%s（工期 %d 月）" % [next_lv, IronTheme.format_cost(cost, mult), int(up_prev.get("months", 1))]]
 			if not job.is_empty(): tip_parts.append(job)
 			if not up_eff.is_empty():
 				tip_parts.append("预计净变化：%s" % up_eff)
@@ -643,7 +646,7 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 		btn_del.text = "拆除"
 		btn_del.disabled = is_last_hall
 		btn_del.tooltip_text = "全领地最后一座核心领主府邸不可拆除" if is_last_hall else "拆除建筑并返还 50% 木/石/金属"
-		IronTheme.style_button(btn_del, "danger", true)
+		IronTheme.style_button(btn_del, "danger_quiet", true)
 		btn_del.pressed.connect(func() -> void:
 			_confirm_demolish_id = slot_id
 			_rebuild()
@@ -663,6 +666,17 @@ func _catalog_lock_reason(active_dist: Dictionary, bdef: Dictionary, built_types
 		return "需建立帝国"
 	if current_stage_order < req_stage_order:
 		return "需阶段：%s" % str((WorldLore.STAGE_LORE.get(req_stage, {}) as Dictionary).get("title", req_stage))
+	if GameConstants.race_lacks_building(str(_state.get("race", "")), btype):
+		return "本族没有骑兵，用不上"
+	var need := TechEngine.missing_tech(_state, bdef)
+	if not need.is_empty():
+		return "需要科技：" + TechEngine.tech_name(need)
+	if btype == "institute":
+		if str(active_dist.get("id", "")) != str(TechEngine.capital_district(_state).get("id", "")):
+			return "须建在首都区块"
+		for d_var in _state.get("districts", []):
+			if not GameConstants.lookup(d_var.buildings, btype, "type").is_empty():
+				return "全国限建 1 座"
 	var req_bldg := str(bdef.get("requiredBuilding", "")) if bdef.get("requiredBuilding", null) != null else ""
 	if not req_bldg.is_empty() and not built_types.has(req_bldg):
 		return "需前置：%s" % str((GameConstants.BUILDING_DEFS.get(req_bldg, {}) as Dictionary).get("name", req_bldg))
@@ -696,7 +710,7 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 		card.tooltip_text = str(WorldLore.BUILDING_LORE[btype])
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
 		IronTheme.BG_VOID if is_locked else IronTheme.BG_INSET,
-		IronTheme.BORDER_SUBTLE if is_locked else IronTheme.BORDER_STRONG,
+		IronTheme.BORDER_SUBTLE,
 		5,
 		1,
 		9,
@@ -726,7 +740,7 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 		vb.add_child(IronTheme.make_label("开工余量 · " + " ".join(remaining), 10, IronTheme.INK_SECONDARY, false, true))
 	if bdef.category == "industry" and bdef.has("consumes"):
 		var tools := 0 if btype == "workshop" else GameConstants.INDUSTRY_TOOL_UPKEEP
-		vb.add_child(IronTheme.make_label("每级 %d 名工人 · 每月维护 %d 工具" % [GameConstants.INDUSTRY_WORKERS_PER_LEVEL, tools], 11, IronTheme.STEEL_BRIGHT, false, true))
+		vb.add_child(IronTheme.make_label("每级 %d 名工人 · 每月维护 %d 工具" % [TechEngine.workers_per_level(_state), tools], 11, IronTheme.STEEL_BRIGHT, false, true))
 	var eff_months := int(b_prev.get("months", int(bdef.get("months", 1))))
 	vb.add_child(IronTheme.make_label("工期：%d 月 · 维护：%d金/月" % [eff_months, int(bdef.get("upkeepGold", 0))], 11, IronTheme.INK_MUTED))
 	var eff_txt := _format_preview_effects(b_prev)
@@ -738,8 +752,18 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 6)
-	var status_badge := IronTheme.make_badge(lock_reason if is_locked else "可兴建", "rust" if is_locked else "moss")
-	foot.add_child(status_badge)
+	var need_tech := TechEngine.missing_tech(_state, bdef)
+	if not need_tech.is_empty() and lock_reason.ends_with(TechEngine.tech_name(need_tech)):
+		var btn_tech := Button.new()
+		btn_tech.name = "Tech_" + need_tech
+		btn_tech.text = lock_reason + " ›"
+		btn_tech.tooltip_text = "在科技树中查看"
+		IronTheme.style_button(btn_tech, "ghost", true)
+		btn_tech.add_theme_color_override("font_color", IronTheme.STEEL_BRIGHT)
+		btn_tech.pressed.connect(func() -> void: tech_requested.emit(need_tech))
+		foot.add_child(btn_tech)
+	else:
+		foot.add_child(IronTheme.make_badge(lock_reason if is_locked else "可兴建", "rust" if is_locked else "moss"))
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(sp)

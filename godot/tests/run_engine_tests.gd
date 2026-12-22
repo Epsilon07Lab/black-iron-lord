@@ -13,6 +13,7 @@ const L = preload("res://scripts/content/battle_report_lore.gd")
 const P = preload("res://scripts/engine/action_preview.gd")
 const TR = preload("res://scripts/engine/territory.gd")
 const W = preload("res://scripts/engine/war.gd")
+const Tech = preload("res://scripts/engine/tech.gd")
 const Interactions = preload("res://scripts/content/character_interactions.gd")
 const AiService = preload("res://scripts/services/ai_chronicler.gd")
 var checks = 0
@@ -21,7 +22,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_colonies,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_planned_routes,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_tech_tree,_tech_effects,_tech_saves,_race_roster,_reequip,_nation_research,_muster_and_gear,_tech_path,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_colonies,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_planned_routes,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -118,9 +119,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.8 regional economy and race place-name baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.8 regional economy, race place-names weighted battle losses, v6 unit roster, nation research and equipment upkeep baseline).
 	# Keep the latest ledger and omit prose and previous ledgers (already hashed).
-	var expected = "36be2814dbcd44972a9af7c9f9122bdba7980ab706a013bd1b05f49cd490144e"
+	var expected = "d43436327411d4779d1b2c20a757d069149b6160a7c0b6b54d96dc4b757df525"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -144,7 +145,13 @@ func _replay():
 func _rich():
 	var s = _game()
 	for k in s.resources: s.resources[k] = 10000
+	_learn_unlocks(s)
 	return s
+
+# 只给没有国家加成的科技，数值断言不受影响
+func _learn_unlocks(s):
+	s.tech.known = C.TECH_DEFS.keys().filter(func(id): return C.TECH_DEFS[id].effects.is_empty())
+	s.tech.known.append_array(["general_staff","standing_army"])
 
 func _empire():
 	var s = _rich()
@@ -194,13 +201,448 @@ func _move(s,id):
 func _build(s,kind):
 	return _run(s,{"type":"BUILD_BUILDING","districtId":"manor","buildingType":kind})
 
+# ---------------- 科技与研究院 ----------------
+
+func _tech_tree():
+	var s = _game()
+	_check(s.tech == {"known":[],"current":"","progress":{},"carry":0} and s.districts.all(func(d): return d.literacy == 10),"new game starts without techs")
+	# 数据自洽：前置不高于自身层级，每个解锁条件都存在，每项科技都有用处
+	for id in C.TECH_DEFS:
+		var info = C.TECH_DEFS[id]
+		_check(info.page in C.TECH_PAGES and info.requires.all(func(k): return C.TECH_DEFS.has(k) and C.TECH_DEFS[k].tier <= info.tier),"tech prerequisites " + id)
+		_check(not Tech.describe(id,"human").is_empty() and info.effects.keys().all(func(k): return Tech.EFFECT_TEXT.has(k)),"tech has a described use " + id)
+	for table in [C.BUILDING_DEFS,C.UNIT_DEFS]:
+		for kind in table:
+			var need = str(table[kind].get("requiredTech",""))
+			_check(need.is_empty() or (C.TECH_DEFS.has(need) and table[kind].requiredStage == "manor_lord"),"tech replaces rank " + kind)
+	# 晋升所需建筑都不受科技限制，避免卡死
+	for stage in C.STAGE_ORDER:
+		var need = C.STAGE_DEFS[stage].get("nextRequirements")
+		if need: _check(not C.BUILDING_DEFS.get(need.get("requiredBuilding",""),{}).has("requiredTech"),"promotion never needs tech " + stage)
+	_check(["council_hall","royal_palace","imperial_senate"].all(func(k): return not C.BUILDING_DEFS[k].has("requiredTech")),"political buildings stay on rank")
+	# 基础科技无需研究院，更高层不能提前
+	_check(Tech.available(s).size() == 7 and Tech.available(s).all(func(id): return C.TECH_DEFS[id].tier == 0),"tier zero is open at start")
+	_fail(s,{"type":"SET_RESEARCH","tech":"academia"})
+	_fail(s,{"type":"SET_RESEARCH","tech":"blast_furnace"})
+	_fail(s,{"type":"SET_RESEARCH","tech":"nonsense"})
+	_check(P.collect_end_month_reminders(s).any(func(r): return r.id == "no_research" and r.tab == "research"),"idle research reminder")
+	var idle = _month(s)
+	_check(idle.tech.progress.is_empty() and idle.tech.carry == 0,"no research selected, nothing accrues")
+	s = _run(s,{"type":"SET_RESEARCH","tech":"household_registry"})
+	_check(not P.collect_end_month_reminders(s).any(func(r): return r.id == "no_research"),"reminder clears")
+	_check(Tech.points(s,"household_registry").total == 10 and Tech.months_left(s,"household_registry") == 3,"base research speed")
+	s = _quiet_month(s)
+	_check(s.tech.progress == {"household_registry":10},"monthly progress")
+	# 改研其他科技后，原进度保留
+	s = _run(s,{"type":"SET_RESEARCH","tech":"coal_mining"})
+	s = _quiet_month(s)
+	_check(s.tech.progress == {"household_registry":10,"coal_mining":10},"switching keeps progress")
+	s = _run(s,{"type":"SET_RESEARCH","tech":"household_registry"})
+	s = _quiet_month(_quiet_month(s))
+	_check(s.tech.known == ["household_registry"] and s.tech.current == "" and not s.tech.progress.has("household_registry"),"research completes")
+	_check(s.chronicles[0].ledger.actionsTaken.any(func(n): return n.begins_with("研究完成：户籍登记")),"completion is reported")
+	_fail(s,{"type":"SET_RESEARCH","tech":"household_registry"})
+	# 结余转入下一项
+	s.tech.progress.coal_mining = 36
+	s = _quiet_month(_run(s,{"type":"SET_RESEARCH","tech":"coal_mining"}))
+	_check(s.tech.known.has("coal_mining") and s.tech.carry == 6,"overflow is carried")
+	s = _quiet_month(_run(s,{"type":"SET_RESEARCH","tech":"academia"}))
+	_check(s.tech.progress.academia == 16 and s.tech.carry == 0,"overflow feeds next tech")
+	# 学术圈 → 研究院 → 第 1 层
+	for k in s.resources: s.resources[k] = 10000
+	var build = {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"institute"}
+	_fail(s,build)
+	s.tech.known.append("academia")
+	s.tech.current = ""
+	s.tech.progress.erase("academia")
+	_check("研究院" in Tech.research_lock(s,"civil_service"),"academia alone does not open tier one")
+	_fail(s,build.merged({"districtId":"village"},true))
+	s = _run(s,build)
+	_fail(s,build)
+	_check(Tech.institute_level(s) == 0,"institute under construction is idle")
+	s = _quiet_month(_quiet_month(s))
+	_check(Tech.institute_level(s) == 1 and Tech.points(s,"civil_service").institute == 5,"institute opens")
+	_fail(s,build)
+	_check(Tech.research_lock(s,"civil_service").is_empty() and "二级" in Tech.research_lock(_know(s,["civil_service"]),"local_autonomy"),"institute level gates each tier")
+	s = _run(s,{"type":"SET_RESEARCH","tech":"civil_service"})
+	s = _quiet_month(s)
+	var banked = s.tech.progress.civil_service
+	# 首都被占领：高阶研究暂停，进度保留，基础科技照常
+	C.lookup(s.hexes,_start_id(s)).occupierId = "green"
+	_check(Tech.institute_level(s) == 0 and P.collect_end_month_reminders(s).any(func(r): return r.id == "research_paused"),"occupied institute pauses research")
+	Tech.step_month(s)
+	_check(s.tech.progress.civil_service == banked and s.tech.current == "civil_service" and Tech.research_lock(s,"trade_contracts").is_empty(),"paused progress is kept")
+	C.lookup(s.hexes,_start_id(s)).occupierId = null
+	Tech.step_month(s)
+	_check(s.tech.progress.civil_service > banked,"research resumes")
+	# 拆除研究院后已学会的科技保留
+	var slot = C.lookup(C.lookup(s.districts,"manor").buildings,"institute","type")
+	var razed = _run(s,{"type":"DEMOLISH_BUILDING","districtId":"manor","buildingId":slot.id})
+	_check(Tech.has_tech(razed,"academia") and Tech.institute_level(razed) == 0,"known techs survive losing the institute")
+	return true
+
+func _quiet_month(s):
+	s.pendingEvent = null
+	return _month(s)
+
+func _know(s,ids):
+	var out = s.duplicate(true)
+	for id in ids:
+		if not out.tech.known.has(id): out.tech.known.append(id)
+	return out
+
+func _tech_effects():
+	var s = _game()
+	var fx = func(id): return _know(s,[id])
+	_check(TR.empire_capacity(fx.call("household_registry")).cap == TR.empire_capacity(s).cap+1 and TR.empire_capacity(fx.call("local_autonomy")).cap == TR.empire_capacity(s).cap+2,"capacity techs")
+	_check(TR.governor_cap(fx.call("local_autonomy")) == TR.governor_cap(s)+1 and E.get_company_cap(fx.call("company_law")) == E.get_company_cap(s)+1,"governor and company caps")
+	var rise = func(x):
+		var h = C.lookup(x.hexes,_start_id(x))
+		h.control = 40
+		TR.step_control_month(x)
+		return int(h.control)-40
+	_check(rise.call(s.duplicate(true)) == C.CONTROL_RISE_PER_MONTH and rise.call(fx.call("civil_service")) == C.CONTROL_RISE_PER_MONTH+1,"control recovery tech")
+	var home = C.lookup(s.hexes,_start_id(s))
+	_check(W.unrest_delta(fx.call("labor_law"),home,false) == W.unrest_delta(s,home,false)-2,"labor law calms unrest")
+	_check(E.compute_preview_ledger(fx.call("public_health")).populationGrowth > E.compute_preview_ledger(s).populationGrowth and E.compute_preview_ledger(fx.call("conscription")).populationGrowth <= E.compute_preview_ledger(s).populationGrowth,"growth techs")
+	var harvest = E.compute_preview_ledger(fx.call("crop_rotation")).income.food-E.compute_preview_ledger(s).income.food
+	_check(harvest >= 2 and harvest <= 3,"crop rotation adds 5% of the farm only")
+	var crowd = s.duplicate(true)
+	crowd.population.civilians = 1000
+	_check(M.get_force_limit(_know(crowd,["conscription"])).softCap == roundi(M.get_force_limit(crowd).softCap*1.1),"conscription raises force limit")
+	crowd.legions[0].units.light_infantry = 300
+	crowd.legions[0].merge(M.recalculate_legion(crowd.legions[0],crowd),true)
+	_check(E.compute_preview_ledger(_know(crowd,["standing_army"])).goldBreakdown.expenses.army < E.compute_preview_ledger(crowd).goldBreakdown.expenses.army,"standing army cuts pay")
+	var tired = s.duplicate(true)
+	tired.legions[0].organization = 20
+	_check(_quiet_month(_know(tired,["general_staff"])).legions[0].organization == _quiet_month(tired.duplicate(true)).legions[0].organization+5,"general staff restores organization")
+	_check(M.battle_org_loss({"light_infantry":100},{"light_infantry":50},-10) < M.battle_org_loss({"light_infantry":100},{"light_infantry":50}) and M.battle_org_loss({"spearman":100},{"spearman":50},-10) == M.battle_org_loss({"spearman":100},{"spearman":50}),"drill helps light infantry only")
+	# 操练经实际作战生效，且不影响敌方
+	var lost = {}
+	for drilled in [false,true]:
+		var war = _know(s,["militia_drill"]) if drilled else s.duplicate(true)
+		var target = _adj_neutral(war,_start_id(war))
+		target.garrisonPower = 400
+		F.invade(war,war.legions[0],target,func(): return 0.5)
+		lost[drilled] = 100-int(war.legions[0].organization)
+	_check(lost[true] < lost[false],"drill applies in real battles")
+	# 劳工法：同样人手能开动的工厂变少
+	var hands = s.duplicate(true)
+	_active(hands,"smelter")
+	hands.resources.ironOre = 100
+	hands.resources.tools = 100
+	hands.population.civilians = 11
+	_check(E.calculate_district_bonuses(hands).workers == 10 and E.calculate_district_bonuses(_know(hands,["labor_law"])).workers == 0,"labor law needs more workers")
+	# 总督金币代价
+	var ruled = s.duplicate(true)
+	ruled.roster = [ruled.tavernCandidates[0].duplicate(true)]
+	ruled.empire.governors = [{"districtId":"manor","characterId":ruled.roster[0].id,"policy":"balanced","autonomy":50}]
+	_check(E.compute_preview_ledger(_know(ruled,["local_autonomy"])).income.gold < E.compute_preview_ledger(ruled).income.gold,"autonomy costs governed gold")
+	# 识字率
+	_check(Tech.literacy_target(s,s.districts[0]) == 20 and Tech.literacy_target(s,s.districts[1]) == 10,"housing raises literacy")
+	_active(s,"institute")
+	_check(Tech.literacy_target(s,s.districts[0]) == 30 and Tech.literacy_target(_know(s,["public_education"]),s.districts[0]) == 50,"literacy cap and target techs")
+	Tech.step_month(s)
+	_check(s.districts[0].literacy == 12 and s.districts[1].literacy == 10 and s.districts[0].literacy is int,"literacy drifts by two")
+	C.lookup(s.hexes,_start_id(s)).occupierId = "green"
+	Tech.step_month(s)
+	_check(s.districts[0].literacy == 9,"occupation erodes literacy")
+	C.lookup(s.hexes,_start_id(s)).occupierId = null
+	for d in s.districts: d.literacy = 50
+	_check(Tech.points(s,"coal_mining").total == roundi(15*1.1),"literacy speeds research")
+	# 种族倾向
+	_check(Tech.points(_game("elf"),"alchemy").total == 12 and Tech.points(_game("elf"),"coal_mining").total == 8 and Tech.points(_game("giant"),"coal_mining").total == 12 and Tech.points(_game("undead"),"trade_contracts").total == 9,"race research tilt")
+	# 兵种与补员同样受科技限制，爵位不再是条件
+	s = _game()
+	for k in s.resources: s.resources[k] = 10000
+	for kind in ["archery_range","barracks"]: _active(s,kind)
+	var cavalry = {"type":"RECRUIT_UNITS","legionId":"private","unitType":"cavalry","count":5}
+	_fail(s,cavalry)
+	s.legions[0]["autoReplenish"] = true
+	s.legions[0]["autoReplenishTarget"] = {"cavalry":5}
+	_check(_quiet_month(s.duplicate(true)).legions[0].units.cavalry == 0,"auto replenish respects tech")
+	s = _run(_know(s,["standing_army"]),cavalry)
+	_check(s.stage == "manor_lord" and s.legions[0].units.cavalry == 5,"tech replaces rank for units")
+	# Mod 可改费用与加成，坏数据会被修正
+	var mod = C.apply_balance_overrides({"techDefs":{"coal_mining":{"cost":-5,"tier":9},"crop_rotation":{"effects":{"farmFoodPct":20},"requires":["crop_rotation","ghost"]}},"buildingDefs":{"coal_mine":{"requiredTech":"ghost"}}})
+	_check("techDefs" in mod.appliedKeys and C.TECH_DEFS.coal_mining.cost == 1 and C.TECH_DEFS.coal_mining.tier == 3 and C.TECH_DEFS.crop_rotation.requires.is_empty() and Tech.bonus(_know(_game(),["crop_rotation"]),"farmFoodPct") == 20 and C.BUILDING_DEFS.coal_mine.requiredTech == "coal_mining","mods can tune techs safely")
+	C.reset_balance_overrides()
+	_check(C.TECH_DEFS.coal_mining.cost == 40,"tech overrides reset")
+	return true
+
+func _tech_saves():
+	var s = _run(_game(),{"type":"SET_RESEARCH","tech":"alchemy"})
+	s = _quiet_month(s)
+	_check(T.deserialize_game_state(T.serialize_game_state(s)) == s,"tech state round trips")
+	# 旧版存档不再读取，但能识别出来；坏文件不算旧档
+	for version in [2,5,7]:
+		var old = T.serialize_game_state(s.merged({"version":version},true))
+		_check(T.deserialize_game_state(old) == null and T.is_outdated_save(old),"version %d save is refused" % version)
+	_check(not T.is_outdated_save(T.serialize_game_state(s)) and not T.is_outdated_save("[]") and not T.is_outdated_save("{") and not T.is_outdated_save("{}"),"current and broken files are not outdated")
+	for part in ["battleReports","raidWarnings","wars","claims","commerce","scouts","pendingEnvoys"]:
+		var holed = s.duplicate(true)
+		holed.erase(part)
+		_check(T.deserialize_game_state(T.serialize_game_state(holed)) == null,"missing %s is refused" % part)
+	# 损坏或未知的科技数据被清理，不会让存档作废
+	var dirty = s.duplicate(true)
+	dirty.tech = {"known":["academia","academia","removed_mod_tech",7],"current":"academia","progress":{"alchemy":12,"ghost":3,"coal_mining":-4},"carry":-2}
+	var clean = T.deserialize_game_state(T.serialize_game_state(dirty))
+	_check(clean.tech == {"known":["academia"],"current":"","progress":{"alchemy":12},"carry":0},"tech data is sanitized")
+	dirty.tech = "broken"
+	_check(T.deserialize_game_state(T.serialize_game_state(dirty)).tech == Tech.default_state(),"broken tech data resets")
+	dirty = s.duplicate(true)
+	dirty.factions[0].tech = 5
+	_check(T.deserialize_game_state(T.serialize_game_state(dirty)).factions[0].tech == Tech.default_state(),"faction tech is sanitized")
+	return true
+
+func _race_roster():
+	# 通用兵种四族数值相同，只有名称不同；专属空军与近卫除外
+	for race in C.RACE_MODIFIERS:
+		var names := {}
+		for k in C.UNIT_TYPES:
+			var u = C.unit_def(k,race)
+			names[u.name] = true
+			if k not in ["griffin_rider","special"]: _check(u.attack == C.UNIT_DEFS[k].attack and u.defense == C.UNIT_DEFS[k].defense and u.mobility == C.UNIT_DEFS[k].mobility,"shared stats %s %s" % [race,k])
+		_check(names.size() == C.UNIT_TYPES.size(),"unique names " + race)
+		_check(not C.RACE_LACKING_UNITS.get(race,[]).any(func(k): return k not in C.UNIT_TYPES),"lacking list " + race)
+		# 每一项可研究的科技都能研究到：前置不会卡在不适用的科技上
+		var known := {}
+		var ids = Tech.ids_for(race)
+		for _i in ids.size():
+			for id in ids:
+				if Tech.requires_for(id,race).all(func(n): return known.has(n)): known[id] = true
+		_check(known.size() == ids.size(),"tech tree completes for " + race)
+	_check(Tech.ids_for("human").size() == C.TECH_DEFS.size() and not Tech.applies("horse_breeding","giant") and not Tech.applies("jager_tactics","giant") and not Tech.applies("siege_shell","elf") and not Tech.applies("canister_shot","elf") and not Tech.applies("jager_tactics","undead") and Tech.applies("horse_breeding","elf"),"useless techs are skipped")
+	_check(Tech.requires_for("light_carriage","giant") == ["cannon_casting","crop_rotation"] and Tech.requires_for("entrenchment","undead") == ["volley_fire"],"skipped techs pass on their prerequisites")
+	var g = _game("giant")
+	_fail(g,{"type":"SET_RESEARCH","tech":"horse_breeding"})
+	# 没有的兵种和建筑
+	g.tech.known = C.TECH_DEFS.keys()
+	for k in g.resources: g.resources[k] = 10000
+	for kind in ["archery_range","barracks","forge","academy"]: _active(g,kind)
+	for k in C.RACE_LACKING_UNITS.giant: _fail(g,{"type":"RECRUIT_UNITS","legionId":"private","unitType":k,"count":1})
+	_fail(g,{"type":"BUILD_BUILDING","districtId":"manor","buildingType":"academy"})
+	var horses = int(g.resources.horses)
+	g = _run(g,{"type":"RECRUIT_UNITS","legionId":"private","unitType":"horse_gun","count":5})
+	_check(int(g.resources.horses) == horses,"giants carry their guns without horses")
+	# 种族专长只作用于对应兵种
+	var base = _game()
+	var power = func(race,k):
+		var x = base.duplicate(true)
+		x.race = race
+		return float(M.recalculate_legion(M.new_legion("t","t","player",_start_id(x),{k:100}),x).attack)/(100.0*C.unit_def(k,race).attack*C.RACE_MODIFIERS[race].attack)
+	for row in [["human","volley_infantry",1.1],["human","field_gun",1.1],["human","heavy_infantry",1.0],["elf","volley_infantry",0.85],["elf","jager",1.15],["undead","cavalry",1.15],["undead","lancer",1.15],["human","dragoon",1.1]]:
+		_check(absf(power.call(row[0],row[1])-row[2]) < 0.02,"specialty %s" % str(row))
+	# 巨人：步兵追击、骑兵克制减半、雪鸮侦察
+	_check(M._pursuit({"heavy_infantry":50},2,"plains","giant") > 0.0 and M._pursuit({"heavy_infantry":50},2,"plains","human") == 0.0,"giant infantry pursues")
+	_check(M._pursuit({"cavalry":50},4) == M._pursuit({"lancer":50},4) and is_equal_approx(M._pursuit({"dragoon":50},4)*2.0,M._pursuit({"cavalry":50},4)),"pursuit by horse type")
+	var cav = C.empty_units().merged({"cavalry":50},true)
+	var bows = C.empty_units().merged({"archer":50},true)
+	_check(is_equal_approx((float(M._advantage(cav,bows,"human","giant"))-1.0)*2.0,float(M._advantage(cav,bows,"human","human"))-1.0) and float(M._advantage(bows,cav,"giant","human")) > float(M._advantage(bows,cav,"human","human")),"giants shrug off cavalry")
+	var scouts = _game("giant")
+	scouts.legions[0].units = C.empty_units().merged({"griffin_rider":3,"light_infantry":7},true)
+	scouts.legions[0].size = 10
+	_check(H.is_scout_legion(scouts.legions[0],scouts),"owls scout for giants")
+	scouts.race = "human"
+	_check(not H.is_scout_legion(scouts.legions[0],scouts),"griffins are no substitute where cavalry exists")
+	# 同类型号不重复算混编；重炮也能削弱工事
+	_check(M.combined_arms_summary({"light_infantry":30,"volley_infantry":30,"jager":30}).pct == 0 and M.combined_arms_summary({"volley_infantry":30,"field_gun":20,"horse_gun":20}).pct == 5,"variants of one arm count once")
+	var fort = {"units":C.empty_units().merged({"heavy_infantry":50},true),"attack":200,"defense":300,"morale":80,"organization":100}
+	var siege = {}
+	for k in ["artillery","canister_gun"]:
+		var a = M.new_legion("a","a","player",_start_id(base),{k:50,"heavy_infantry":100})
+		a.merge(M.recalculate_legion(a,base),true)
+		siege[k] = int(M.resolve_combat(a,fort,"plains",60.0,func(): return 0.5).airshipSiegeBreakPct)
+	_check(siege.artillery > 0 and siege.canister_gun == 0,"only siege guns break walls")
+	# 名称：战报、文案按种族取名，Mod 改名仍生效
+	const Lore = preload("res://scripts/content/world_lore.gd")
+	_check(L.unit_name("light_infantry","undead") == "骸骨战士" and L.unit_name("light_infantry") == "征召民兵" and Lore.unit_name("special","elf") == "巡岭古木","race names")
+	Lore.apply_lore_overrides({"unitLore":{"light_infantry":{"name":"乡勇"}}})
+	_check(Lore.unit_name("light_infantry","elf") == "乡勇","lore override wins")
+	Lore.reset_lore_overrides()
+	return true
+
+func _reequip():
+	var s = _rich()
+	for kind in ["barracks","archery_range","forge"]: _active(s,kind)
+	var act = {"type":"REEQUIP_UNITS","legionId":"private","unitType":"light_infantry","toType":"volley_infantry","count":10}
+	_fail(_game(),act)
+	for bad in [{"count":31},{"count":0},{"toType":"jager"},{"toType":"nonsense"},{"unitType":"archer"}]: _fail(s,act.merged(bad,true))
+	var r = _run(s,act)
+	var l = r.legions[0]
+	var price = T.reequip_cost(C.UNIT_DEFS.light_infantry,C.UNIT_DEFS.volley_infantry)
+	_check(l.units.light_infantry == 20 and l.units.volley_infantry == 10 and l.size == s.legions[0].size and r.population == s.population,"reequip swaps in place")
+	_check(price.keys().all(func(k): return is_equal_approx(float(s.resources[k])-float(r.resources[k]),float(price[k])*10.0)) and price.weapons == 1,"pays the difference")
+	_check(l.movesLeft == 0 and l.organization == 100-C.REEQUIP_ORG_COST and l.attack > s.legions[0].attack,"retraining costs time and order")
+	r = _run(r,act)
+	_check(r.legions[0].organization == 100-C.REEQUIP_ORG_COST,"organization is charged once a month")
+	_check(T.deserialize_game_state(T.serialize_game_state(r)) == r,"reequip round trips")
+	# 自动补员目标随之改变，不会把旧型号补回来
+	var auto = _run(_run(s,{"type":"SET_LEGION_AUTO_REPLENISH","legionId":"private","enabled":true}),act)
+	_check(auto.legions[0].autoReplenishTarget.light_infantry == 20 and auto.legions[0].autoReplenishTarget.volley_infantry == 10,"replenish target follows")
+	auto = _quiet_month(auto)
+	_check(auto.legions[0].units.light_infantry == 20 and auto.legions[0].units.volley_infantry == 10 and auto.legions[0].movesLeft > 0,"no old models come back")
+	# 须在国内、付得起
+	var poor = s.duplicate(true)
+	poor.resources.weapons = 9
+	_fail(poor,act)
+	var abroad = s.duplicate(true)
+	abroad.legions[0].hexId = C.lookup(abroad.factions,"green").capitalHexId
+	_fail(abroad,act)
+	_check(T.reequip_options(s,"light_infantry") == ["volley_infantry"] and T.reequip_options(_game(),"light_infantry").is_empty(),"options list")
+	return true
+
+func _tech_path():
+	var s = _game()
+	s.race = "human"
+	s.tech.known = ["militia_drill"]
+	_check(Tech.missing_path(s,"militia_drill").is_empty() and Tech.missing_path(s,"academia") == ["household_registry","academia"],"path stops at known techs")
+	var path = Tech.missing_path(s,"siege_shell")
+	_check(path == ["cannon_casting","crop_rotation","horse_breeding","light_carriage","coal_mining","blast_furnace","mechanics","siege_shell"],"path is ordered and free of repeats")
+	s.race = "giant"
+	_check(not Tech.missing_path(s,"siege_shell").has("horse_breeding"),"path skips techs the race lacks")
+	return true
+
+func _muster_and_gear():
+	var s = _rich()
+	for kind in ["barracks","archery_range"]: _active(s,kind)
+	var add = func(st,kind,n): return _run(st,{"type":"RECRUIT_UNITS","legionId":"private","unitType":kind,"count":n})
+	var drop = func(st,kind,n): return _run(st,{"type":"DISBAND_UNITS","legionId":"private","unitType":kind,"count":n})
+	# 误点可撤回：当月新兵全额退款，老兵不退，连续点击只留一条政令
+	var a = add.call(add.call(add.call(s,"volley_infantry",1),"volley_infantry",5),"volley_infantry",10)
+	_check(a.turnActions.size() == 1 and "招募16名" in a.turnActions[0] and T.refundable(a,a.legions[0],"volley_infantry") == 16,"clicks merge into one entry")
+	_check(T.deserialize_game_state(T.serialize_game_state(a)) == a,"muster log round trips")
+	var b = drop.call(a,"volley_infantry",16)
+	_check(b.resources == s.resources and b.population.civilians == s.population.civilians and b.turnActions.is_empty(),"undo restores everything")
+	b = drop.call(add.call(s,"light_infantry",5),"light_infantry",12)
+	_check(b.resources.gold == s.resources.gold and b.legions[0].units.light_infantry == 23 and "遣散7名" in b.turnActions[0],"veterans give no refund")
+	b = _quiet_month(a)
+	_check(not b.has("muster") and T.refundable(b,b.legions[0],"volley_infantry") == 0,"refund ends with the month")
+	# 换装后，原型号的可退人数不会超过剩余人数
+	b = add.call(s,"light_infantry",10)
+	b = _run(b,{"type":"REEQUIP_UNITS","legionId":"private","unitType":"light_infantry","toType":"volley_infantry","count":38})
+	_check(T.refundable(b,b.legions[0],"light_infantry") == 2 and T.refundable(b,b.legions[0],"volley_infantry") == 0,"reequip trims refunds")
+	_check(T.max_recruit(s,s.legions[0],C.UNIT_DEFS.volley_infantry) >= 1 and T.max_recruit(s,s.legions[0],C.UNIT_DEFS.volley_infantry,3) == 3 and T._recruit_issue(s,s.legions[0],C.UNIT_DEFS.volley_infantry,T.max_recruit(s,s.legions[0],C.UNIT_DEFS.volley_infantry)+1) != "","max recruit is exact")
+	# 默认兵种
+	var fresh = _game()
+	_check(T.default_unit(fresh,"infantry") == "light_infantry" and T.default_unit(fresh,"artillery") == "","fallback default")
+	_fail(fresh,{"type":"SET_DEFAULT_UNIT","category":"infantry","unitType":"volley_infantry"})
+	_fail(s,{"type":"SET_DEFAULT_UNIT","category":"cavalry","unitType":"volley_infantry"})
+	_fail(s,{"type":"SET_DEFAULT_UNIT","category":"nonsense","unitType":"volley_infantry"})
+	b = _run(s,{"type":"SET_DEFAULT_UNIT","category":"infantry","unitType":"volley_infantry"})
+	_check(T.default_unit(b,"infantry") == "volley_infantry" and T.deserialize_game_state(T.serialize_game_state(b)) == b,"default unit is kept")
+	var grouped = []
+	for list in C.UNIT_CATEGORIES.values(): grouped.append_array(list)
+	_check(grouped.size() == C.UNIT_TYPES.size() and C.UNIT_TYPES.all(func(k): return k in grouped),"every unit has one category")
+	# 逐兵种补员目标
+	var goal = {"type":"SET_REPLENISH_TARGET","legionId":"private","unitType":"volley_infantry","count":20}
+	_fail(s,goal)
+	b = _run(s,{"type":"SET_LEGION_AUTO_REPLENISH","legionId":"private","enabled":true})
+	for bad in [{"count":-1},{"count":2.5},{"count":999},{"unitType":"nonsense"},{"unitType":"artillery"},{"unitType":"light_infantry","count":29}]: _fail(b,goal.merged(bad,true))
+	b = _run(b,goal)
+	_check(b.legions[0].autoReplenishTarget.volley_infantry == 20,"target set")
+	_check(int(_quiet_month(b).legions[0].units.volley_infantry) > 0,"target is filled over time")
+	# 装备消耗：合计后取整，零星部队不计
+	_check(M.gear_need([{"units":{"volley_infantry":20}}],"human").is_empty() and M.gear_need([{"units":{"volley_infantry":20}},{"units":{"volley_infantry":30}}],"human") == {"weapons":1} and M.gear_need([{"units":{"light_infantry":500,"archer":500}}],"human").is_empty(),"gear need is pooled")
+	_check(M.gear_need([{"units":{"artillery":100}}],"human") == {"steel":6,"parts":2} and not M.gear_need([{"units":{"horse_gun":100}}],"giant").has("horses"),"gear by unit and race")
+	# 越高级的步兵和火炮，维护越贵
+	var bill = func(k):
+		var u = C.UNIT_DEFS[k]
+		var sum = float(u.upkeepGold)+float(u.upkeepFood)*C.RESOURCE_MARKET_PRICES.food
+		for g in u.upkeepGoods: sum += float(u.upkeepGoods[g])*C.RESOURCE_MARKET_PRICES[g]
+		return sum
+	for line in [["light_infantry","volley_infantry","jager","trench_grenadier"],["cavalry","dragoon","lancer"],["field_gun","horse_gun","canister_gun","artillery"]]:
+		for i in line.size()-1: _check(bill.call(line[i]) < bill.call(line[i+1]),"upkeep rises %s < %s" % [line[i],line[i+1]])
+	var war = _rich()
+	war.population.civilians = 400
+	war.legions[0].units.merge({"volley_infantry":100,"light_infantry":0,"archer":0},true)
+	T._refresh(war)
+	var full = int(war.legions[0].attack)
+	_check(war.previewLedger.consumption.weapons == 2 and war.previewLedger.gear == {"need":{"weapons":2},"paidPct":{"weapons":100}},"ledger shows gear")
+	var paid = _quiet_month(war)
+	_check(paid.resources.weapons == war.resources.weapons-2 and not paid.has("gear"),"gear is paid monthly")
+	war.resources.weapons = 0
+	T._refresh(war)
+	_check(war.previewLedger.gear.paidPct.weapons == 0 and P.collect_end_month_reminders(war).any(func(r): return r.id == "gear_shortage") and war.previewLedger.alerts.any(func(t): return "装备不足" in t),"shortage is announced")
+	var steps = []
+	for _i in 4:
+		war.resources.weapons = 0
+		war = _quiet_month(war)
+		steps.append(int(war.gear.weapons))
+	_check(steps == [65,30,0,0] and int(war.legions[0].units.volley_infantry) == 100,"shortage bites step by step and kills nobody")
+	_check(absf(float(war.legions[0].attack)/full-0.7) < 0.02,"at most 30% weaker")
+	_check(T.deserialize_game_state(T.serialize_game_state(war)) == war,"gear state round trips")
+	war.resources.weapons = 100
+	for _i in 3: war = _quiet_month(war)
+	_check(not war.has("gear") and int(war.legions[0].attack) == full,"supply restores strength")
+	# 坏数据
+	var dirty = s.duplicate(true)
+	dirty.merge({"muster":{"x":3,"a|b":{"net":1,"fresh":-2,"line":""}},"defaultUnits":{"infantry":"ghost"},"gear":{"weapons":-4,"ghost":3,"steel":40}},true)
+	dirty.factions[0]["gear"] = "broken"
+	var clean = T.deserialize_game_state(T.serialize_game_state(dirty))
+	_check(not clean.has("muster") and not clean.has("defaultUnits") and clean.gear == {"steel":40} and not clean.factions[0].has("gear"),"army prefs are sanitized")
+	# 电脑国家：装备折成金币，付不起时同样变弱
+	var f = _game().factions[0]
+	var army = {"units":C.empty_units().merged({"volley_infantry":300},true)}
+	f.treasury = 100
+	F._npc_pay_gear(f,[army])
+	_check(f.treasury == 70 and not f.has("gear"),"nations pay for gear")
+	f.treasury = 0
+	F._npc_pay_gear(f,[army])
+	_check(f.treasury == 0 and f.gear == {"weapons":65},"broke nations run short")
+	return true
+
+func _nation_research():
+	var s = _game()
+	for f in s.factions:
+		var need = {"empire":true,"kingdom":false,"duchy":false}.get(f.tier,false)
+		_check(f.tech.known.has("volley_fire") == need,"only empires start with volley fire " + f.id)
+		for id in f.tech.known: _check(C.TECH_DEFS[id].requires.all(func(n): return f.tech.known.has(n)),"start techs are coherent " + id)
+	var fields = func(st):
+		for l in st.legions:
+			var f = C.lookup(st.factions,l.ownerId)
+			if f.is_empty(): continue
+			for k in l.units:
+				if int(l.units[k]) > 0 and not Tech.npc_can_field(f,k): return "%s %s" % [f.id,k]
+		return ""
+	_check(fields.call(s) == "","opening armies obey tech and race: " + fields.call(s))
+	_check(s.legions.any(func(l): return C.lookup(s.factions,l.ownerId).get("tier","") == "empire" and int(l.units.volley_infantry) > 0),"empires field volley infantry at start")
+	var start = {}
+	for f in s.factions: start[f.id] = f.tech.known.size()
+	for _i in 72: s = _quiet_month(s)
+	_check(fields.call(s) == "","armies still obey tech after six years: " + fields.call(s))
+	for f in s.factions:
+		if not f.alive or not start.has(f.id): continue
+		_check(f.tech.known.size() > start[f.id],"nation advances " + f.id)
+		_check(f.tech.known.all(func(id): return Tech.applies(id,f.race)) and f.tech.known.has("academia"),"nation tech is sensible " + f.id)
+	var veterans = s.legions.filter(func(l): return C.lookup(s.factions,l.ownerId).get("tier","") == "empire")
+	_check(veterans.is_empty() or veterans.any(func(l): return int(l.units.volley_infantry) > int(l.units.light_infantry)),"empires modernize")
+	# 首都失守降低虚拟研究院等级
+	var emp = s.factions.filter(func(f): return f.alive and f.tier in ["empire","kingdom"])[0]
+	var level = Tech.npc_institute(s,emp)
+	C.lookup(s.hexes,emp.capitalHexId).occupierId = "player"
+	_check(Tech.npc_institute(s,emp) == level-1,"losing the capital slows research")
+	# 学术交流：学会学术圈后，友好国家已掌握的科技更便宜
+	var x = _game()
+	var friends = x.factions.filter(func(f): return f.tech.known.has("coal_mining"))
+	_check(friends.size() >= 2,"enough learned nations")
+	for f in friends: f.hasTradePact = true
+	_check(Tech.exchange_pct(x,"coal_mining") == 0,"no exchange before academia")
+	x.tech.known.append_array(["household_registry","academia"])
+	_check(Tech.exchange_pct(x,"coal_mining") == mini(30,friends.size()*10) and Tech.exchange_pct(x,"steam_power") == 0,"exchange discount")
+	x.tech.current = "coal_mining"
+	x.tech.progress = {"coal_mining":Tech.cost(x,"coal_mining")-1}
+	Tech.step_month(x)
+	_check(x.tech.known.has("coal_mining"),"discounted cost completes research")
+	return true
+
 func _calendar():
 	var games = {}
 	for race in C.RACE_MODIFIERS:
 		games[race] = _game(race)
 		_check(games[race].population.civilians==(40 if race=="giant" else 120),race)
 	var s = games.human
-	_check(s.version==4 and s.resources.ironOre==C.STARTING_RESOURCES.ironOre and s.wars.is_empty() and s.claims.is_empty() and s.turn==1 and s.year==1952 and s.month==3 and s.stage=="manor_lord" and not s.has("ap"),"start")
+	_check(s.version==T.SAVE_VERSION and s.resources.ironOre==C.STARTING_RESOURCES.ironOre and s.wars.is_empty() and s.claims.is_empty() and s.turn==1 and s.year==1952 and s.month==3 and s.stage=="manor_lord" and not s.has("ap"),"start")
 	_check(s.districts.size()==2 and s.districts[0].buildings.map(func(b): return b.type)==["manor_hall","housing"],"manor")
 	_check(s.districts[1].buildings[0].type=="farm" and s.previewLedger.populationGrowth==7,"village")
 	_check(s.population.military==40 and s.legions[0].units.archer==10 and s.legions[0].units.light_infantry==30,"guard")
@@ -737,6 +1179,42 @@ func _fight(s,a,b,power,wall=0,morale=80):
 	l.morale = morale
 	return M.resolve_combat(M.recalculate_legion(l,s),{"units":{b:40},"power":power},"plains",wall,func(): return 0.5)
 
+# 步炮协同：掩护、加权伤亡与会战组织度
+func _gun_screening(s):
+	_check(M.gun_screen({"heavy_infantry":30}) == 1.0 and M.gun_screen({"artillery":10}) == 0.0,"screen needs guns and foot")
+	_check(is_equal_approx(M.gun_screen({"artillery":20,"spearman":20}),0.5) and M.gun_screen({"artillery":20,"archer":80}) == 0.0,"only line troops screen guns")
+	var bare = M.gun_screen_summary({"artillery":20})
+	_check(is_equal_approx(bare.attackMult,0.6) and is_equal_approx(bare.defenseMult,0.6),"unscreened guns fight at 60%")
+	var full = M.gun_screen_summary({"artillery":20,"heavy_infantry":40})
+	_check(full.attackMult == 1.0 and full.defenseMult == 1.0,"two screens per gun restore full power")
+	# 总伤亡不变，任何比例下都不会超过实有人数
+	for units in [{"artillery":33,"heavy_infantry":67},{"light_infantry":7,"archer":90,"artillery":3},{"golem":1,"mage":2,"artillery":1},{"light_infantry":40}]:
+		for step in 21:
+			var rate = step / 20.0
+			var lost = M.combat_losses(units,rate)
+			_check(M.size_of(lost) == roundi(M.size_of(units)*rate) and units.keys().all(func(k): return lost[k] >= 0 and lost[k] <= units[k]),"weighted losses %s at %s" % [units,rate])
+	var mixed_loss = M.combat_losses({"artillery":30,"heavy_infantry":70},0.3)
+	_check(mixed_loss.heavy_infantry / 70.0 > 2.0 * mixed_loss.artillery / 30.0,"screen absorbs casualties for guns")
+	_check(M.battle_org_loss({"cavalry":100},{"cavalry":0}) == 10 and M.battle_org_loss({"cavalry":100},{"cavalry":60}) == 25,"organization loss range")
+	_check(M.battle_org_loss({"spearman":50,"cavalry":50},{"cavalry":60}) == 15,"foot troops steady the ranks")
+	# 相近花费下，步炮混编攻守都胜过纯炮兵
+	var guns = M.recalculate_legion(M.new_legion("guns","炮兵","player",_start_id(s),{"artillery":50}),s)
+	var combined = M.recalculate_legion(M.new_legion("mixed","步炮","player",_start_id(s),{"heavy_infantry":67,"artillery":33}),s)
+	var mid = func(): return 0.5
+	var push = M.resolve_combat(combined,guns,"plains",0.0,mid)
+	_check(push.won and push.defenderScreenPct == -40 and push.attackerScreenPct == 0,"combined arms beats massed guns on attack")
+	_check(not M.resolve_combat(guns,combined,"plains",0.0,mid).won,"combined arms holds against massed guns")
+	_check(push.defenderOrgLoss > push.attackerOrgLoss and push.attackerOrgLoss > 0,"loser is more disorganized")
+	var worn = combined.duplicate(true)
+	M.apply_losses(worn,push.attackerLosses,push.attackerMoraleDelta,push.attackerOrgLoss)
+	_check(worn.organization == 100-push.attackerOrgLoss,"battle lowers organization")
+	worn.organization = 3
+	M.apply_losses(worn,C.empty_units(),0,25)
+	_check(worn.organization == 0,"organization never goes negative")
+	var lines = "\n".join(L.modifier_lines({"modifiers":[{"key":"attackerScreen","value":-40},{"key":"defenderScreen","value":-12}]}))
+	_check("攻方火炮缺少步兵掩护" in lines and "守方火炮缺少步兵掩护" in lines and "-40%" in lines,"screen wording")
+	_check(not "组织度" in L.engagement_power_line({"won":true}) and "攻方 -9、守方 -25" in L.engagement_power_line({"won":true,"attackerOrgLoss":9,"defenderOrgLoss":25}),"organization wording keeps old reports")
+
 func _military():
 	var s = _game()
 	_fail(s,{"type":"RECRUIT_UNITS","unitType":"special","count":1,"legionId":"private"})
@@ -746,8 +1224,8 @@ func _military():
 	var create = {"type":"CREATE_LEGION","name":"近卫","hexId":s_sid,"isImperial":true}
 	_fail(s,create)
 	s = _empire()
-	s.population.civilians = 160 # 扩充兵种后，全兵种征募测试需要相应的动员上限
-	for kind in ["barracks","archery_range","arcane_spire","griffin_aerie","workshop","tavern","academy","machine_works","rune_works"]: _active(s,kind)
+	s.population.civilians = 400 # 扩充兵种后，全兵种征募测试需要相应的动员上限
+	for kind in ["barracks","archery_range","arcane_spire","griffin_aerie","workshop","tavern","academy","machine_works","rune_works","forge","steelworks"]: _active(s,kind)
 	s = _run(s,create)
 	var id = s.legions.back().id
 	for k in C.UNIT_TYPES:
@@ -780,6 +1258,7 @@ func _military():
 	_check(M.combined_arms_summary({"light_infantry":95,"archer":5}).pct == 0,"<10% filler no synergy")
 	_check(M.combined_arms_summary({"light_infantry":40,"archer":20}).pct == 5,"2-unit synergy")
 	_check(M.combined_arms_summary({"light_infantry":20,"archer":20,"spearman":20}).pct == 10,"3-unit synergy")
+	_gun_screening(s)
 	# 种族地形长短板
 	_check(M.race_terrain_mult("elf","forest") > 1.0 and M.race_terrain_mult("elf","plains") < 1.0,"elf terrain trait")
 	_check(M.race_terrain_mult("giant","mountain") > 1.0 and M.race_terrain_mult("giant","swamp") < 1.0,"giant terrain trait")
@@ -1323,17 +1802,7 @@ func _intel():
 	W.eliminate(ds2,C.lookup(ds2.factions,green3.id))
 	_check(killed.ownerBeforeName==green3.name and ds2.battleReports[0].ownerBeforeName==green3.name and not C.lookup(ds2.factions,green3.id).alive,"record kept after faction eliminated")
 
-	# 5. 旧档缺失字段视为空历史，读入后继续记录；新档存读一致
-	var base = _game()
-	var base_tid := str(_adj_neutral(base, _start_id(base)).id)
-	_war_hex(base,base_tid)
-	var parsed = JSON.parse_string(T.serialize_game_state(base))
-	parsed.erase("battleReports")
-	var legacy = T.deserialize_game_state(JSON.stringify(parsed))
-	_check(legacy is Dictionary and legacy.battleReports.is_empty(),"legacy missing field empty history")
-	_check(T.deserialize_game_state(T.serialize_game_state(legacy))==legacy,"legacy resave")
-	var legacy_moved = _move(legacy,base_tid)
-	_check(legacy_moved.battleReports.size()==1 and legacy_moved.battleReports[0].kind=="occupation","legacy records after load")
+	# 5. 战报历史存读一致
 	var rt_raw = T.serialize_game_state(s2)
 	var rt_loaded = T.deserialize_game_state(rt_raw)
 	_check(rt_loaded==s2 and rt_loaded.battleReports==s2.battleReports and T.serialize_game_state(rt_loaded)==rt_raw,"save roundtrip history")
@@ -1366,7 +1835,7 @@ func _intel():
 	for i in 2: c_rs = (1664525*c_rs+1013904223)&0xFFFFFFFF
 	_check(int(cs2.rngState)==c_rs,"counter modifiers consume no extra rng")
 	var mod_text = "\n".join(L.modifier_lines(c_rec.engagements[0]))
-	_check("攻方兵种克制" in mod_text and "骑兵克弓弩兵" in mod_text and "攻方骑兵追击" in mod_text and "攻方地形适应" in mod_text,"counter and terrain lore wording")
+	_check("攻方兵种克制" in mod_text and "骠骑兵克弓弩兵" in mod_text and "攻方追击" in mod_text and "攻方地形适应" in mod_text,"counter and terrain lore wording")
 	_check("结算有效战力：" in L.engagement_power_line(c_rec.engagements[0]),"engagement power wording")
 	var c_raw = T.serialize_game_state(cs2)
 	var c_loaded = T.deserialize_game_state(c_raw)
@@ -1504,11 +1973,6 @@ func _limits_fog_raids():
 	var raider_camps = rs2.hexes.filter(func(h): return h.ownerId == "raiders")
 	var raider_legions = rs2.legions.filter(func(l): return l.ownerId == "raiders")
 	_check(not raider_camps.is_empty() and not raider_legions.is_empty(),"raid warning spawns raider camp & legion")
-	# 旧档缺失 raidWarnings 兼容
-	var legacy_json = JSON.parse_string(T.serialize_game_state(_game()))
-	legacy_json.erase("raidWarnings")
-	var legacy_loaded = T.deserialize_game_state(JSON.stringify(legacy_json))
-	_check(legacy_loaded is Dictionary and legacy_loaded.raidWarnings.is_empty(),"legacy save missing raidWarnings compat")
 	return true
 
 func _vision_index():
@@ -1649,14 +2113,14 @@ func _colonies():
 
 
 func _territory():
-	# 1. 影响力收支与存档兼容
+	# 1. 影响力收支与坏值修复
 	var s = _game()
 	_check(int(s.influence) == C.INFLUENCE_START and int(s.previewLedger.influence.net) == 3,"influence start and income")
 	s = _month(s)
 	_check(int(s.influence) == C.INFLUENCE_START + 3,"influence accrues monthly")
 	var raw = JSON.parse_string(T.serialize_game_state(s))
 	raw.erase("influence")
-	_check(int(T.deserialize_game_state(JSON.stringify(raw)).influence) == C.INFLUENCE_START,"legacy save backfills influence")
+	_check(int(T.deserialize_game_state(JSON.stringify(raw)).influence) == C.INFLUENCE_START,"broken influence resets")
 	# 2. 哨站校验：须相邻、已肃清、影响力充足、受同时筹建上限约束
 	s = _game()
 	var t_start_h = H.find_hex(s.hexes, _start_id(s))
@@ -2052,21 +2516,6 @@ func _war_goals():
 	ky.opinion = -50
 	ky.powerRating = 999
 	_check(not W.step_vassals_month(vs).is_empty() and W.player_war_with(vs,"kyria").goal.kind == "independence" and ky.atWarWithPlayer and not ky.isVassalOfPlayer,"vassal independence war")
-	# 8. 旧档迁移：v2 交战状态补建战争记录
-	var old = _game()
-	old.factions[0].atWarWithPlayer = true
-	var raw = JSON.parse_string(T.serialize_game_state(old))
-	raw.version = 2
-	raw.erase("wars")
-	raw.erase("claims")
-	var migrated = T.deserialize_game_state(JSON.stringify(raw))
-	_check(migrated.version == 4 and W.player_war_with(migrated,"green").goal.kind == "reparations","v2 war migrates")
-	raw = JSON.parse_string(T.serialize_game_state(_game()))
-	raw.version = 3
-	raw.resources.erase("ironOre")
-	raw.resources.erase("manaCrystal")
-	migrated = T.deserialize_game_state(JSON.stringify(raw))
-	_check(migrated.version == 4 and migrated.resources.ironOre == 0 and migrated.resources.manaCrystal == 0,"v3 industry migrates")
 	return true
 
 func _industrial_routes():
@@ -2077,11 +2526,6 @@ func _industrial_routes():
 		var special := H.strategic_resource(h)
 		counts[special] = int(counts.get(special, 0)) + 1
 	_check(counts.has_all(["coal", "horses", "mithril"]) and counts.mithril < counts.coal, "rare veins")
-	var old = s.duplicate(true)
-	for h in old.hexes: h.erase("deposit")
-	for key in C.STRATEGIC_RESOURCES: old.resources.erase(key)
-	var migrated = T.deserialize_game_state(T.serialize_game_state(old))
-	_check(migrated.resources.coal == 0 and migrated.hexes.map(H.strategic_resource) == s.hexes.map(H.strategic_resource), "deterministic old-world deposits")
 	_fail(s, {"type":"BUILD_BUILDING", "buildingType":"coal_mine", "districtId":"manor"})
 	H.find_hex(s.hexes, _start_id(s)).deposit = "coal"
 	var mine = _build(s, "coal_mine")
@@ -2482,11 +2926,15 @@ func _air_force():
 	_active(s, "workshop")
 	_fail(s, {"type": "RECRUIT_UNITS", "unitType": "griffin_rider", "count": 10, "legionId": "private"})
 	var aerie := {"type": "BUILD_BUILDING", "districtId": "village", "buildingType": "griffin_aerie"}
-	_fail(s.merged({"stage": "regional_lord"}, true), aerie)
 	_fail(s, aerie)
 	_active(s, "arcane_spire")
-	_check(_run(s, aerie).districts[1].buildings.any(func(b): return b.type == "griffin_aerie" and int(b.monthsLeft) == 3), "griffin aerie needs duke + arcane spire")
+	var untaught = s.duplicate(true)
+	untaught.tech.known.erase("beast_taming")
+	_fail(untaught, aerie)
+	s.stage = "manor_lord"
+	_check(_run(s, aerie).districts[1].buildings.any(func(b): return b.type == "griffin_aerie" and int(b.monthsLeft) == 3), "griffin aerie needs beast taming + arcane spire, not rank")
 	_active(s, "griffin_aerie")
+	s.stage = "duke"
 	s = _run(s, {"type": "RECRUIT_UNITS", "unitType": "griffin_rider", "count": 10, "legionId": "private"})
 	s = _run(s, {"type": "RECRUIT_UNITS", "unitType": "steam_airship", "count": 5, "legionId": "private"})
 	_check(M.has_air_units(s.legions[0]) and not M.is_pure_air_legion(s.legions[0]), "mixed army has air units")
@@ -2553,15 +3001,8 @@ func _air_force():
 	_check(int(C.unit_def("griffin_rider", "elf").attack) == 7, "reset restores race unit variants")
 	var air_mods: Array = F._battle_modifiers({"terrain": "mountain", "nodeType": "fortress", "garrisonPower": 0}, 0, false, att_ship.units, def_garrison.units, combat_res, false)
 	var mod_txt := "\n".join(L.modifier_lines({"modifiers": air_mods}))
-	_check("制空权" in mod_txt and "黑铁飞艇高空轰炸" in mod_txt, "battle report lore includes air superiority and airship bombardment")
+	_check("制空权" in mod_txt and "飞艇或重炮轰击" in mod_txt, "battle report lore includes air superiority and airship bombardment")
 
-	# 4. 旧档缺失空军字段自动补 0 兼容
-	var raw_old = JSON.parse_string(T.serialize_game_state(_game()))
-	for l_var in raw_old.legions:
-		(l_var as Dictionary).units.erase("griffin_rider")
-		(l_var as Dictionary).units.erase("steam_airship")
-	var compat_loaded = T.deserialize_game_state(JSON.stringify(raw_old))
-	_check(compat_loaded is Dictionary and int(compat_loaded.legions[0].units.griffin_rider) == 0 and int(compat_loaded.legions[0].units.steam_airship) == 0, "legacy save missing air unit keys backfills 0")
 	return true
 
 
@@ -3039,27 +3480,11 @@ func _saves():
 	_check(T.deserialize_game_state(JSON.stringify(loaded))==null,"invalid level")
 	for key in ["factions","legions","districts","roster","hexes","chronicles"]:
 		_check(T.deserialize_game_state(JSON.stringify(s.merged({key:[null]},true)))==null,key)
-	var leg_old = JSON.parse_string(raw)
-	leg_old.legions[0].erase("organization")
-	leg_old.legions[0].erase("forcedMarch")
-	leg_old.legions[0].erase("isEmbarked")
-	leg_old.legions[0].erase("domesticMovesLeft")
-	leg_old.legions[0].erase("roadMovesLeft")
-	leg_old.legions[0].erase("marchTargetHexId")
-	leg_old.erase("market")
 	var hist_old = JSON.parse_string(raw)
 	hist_old.stocks.iron_arms.erase("history")
 	var hist_loaded = T.deserialize_game_state(JSON.stringify(hist_old))
 	_check(hist_loaded is Dictionary and hist_loaded.stocks.iron_arms.history == [int(hist_old.stocks.iron_arms.prevPrice)],"legacy stock missing history backfills prevPrice")
-	leg_old.erase("stocks")
-	leg_old.erase("companies")
-	leg_old.erase("taxPolicy")
-	leg_old.erase("autoTrades")
-	leg_old.factions[0].erase("vassalContract")
-	var leg_loaded = T.deserialize_game_state(JSON.stringify(leg_old))
-	_check(leg_loaded is Dictionary and leg_loaded.legions[0].organization == 100 and not leg_loaded.legions[0].forcedMarch and not leg_loaded.legions[0].isEmbarked and int(leg_loaded.legions[0].domesticMovesLeft) == 0 and int(leg_loaded.legions[0].roadMovesLeft) == 0 and leg_loaded.legions[0].marchTargetHexId == null and int(leg_loaded.market.food) == 100 and int(leg_loaded.stocks.iron_arms.price) == 40 and str(leg_loaded.taxPolicy.level) == "normal","legacy save missing org/forcedMarch/market/stocks/taxPolicy compat")
-	_check(leg_loaded is Dictionary and leg_loaded.companies == [] and leg_loaded.autoTrades == {} and leg_loaded.factions[0].vassalContract == C.default_vassal_contract(),"legacy save missing companies/autoTrades/vassalContract")
-	return actions.size()==58 and actions.has_all(["PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
+	return actions.size()==63 and actions.has_all(["PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
 
 func _regional_trade():
 	var trade = T.Commerce
@@ -3123,11 +3548,4 @@ func _regional_trade():
 	paid = _run(paid,{"type":"REGIONAL_ORDER","resource":"coal","mode":"cancel"})
 	paid = _run(paid,{"type":"MARKET_UNION","mode":"leave"})
 	_check(paid.commerce.orders.is_empty() and paid.commerce.members.is_empty(),"解除订单与共同市场")
-	var old = _game("elf",63,"small")
-	for tile in old.hexes:
-		if str(tile.ownerId).begins_with("caravan-"): tile.ownerId = null
-	old.erase("commerce")
-	for k in C.STRATEGIC_RESOURCES: old.resources.erase(k)
-	var migrated = T.deserialize_game_state(T.serialize_game_state(old))
-	_check(migrated.resources.coal == 0 and migrated.commerce.posts.has(id),"旧档补齐商站与新库存")
 	return true

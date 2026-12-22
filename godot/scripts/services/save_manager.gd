@@ -102,12 +102,29 @@ func load_game(slot_id: String) -> Variant:
 	return _read_save(_slot_path(slot_id)).get("state")
 
 
+func is_outdated(slot_id: String) -> bool:
+	if not is_valid_slot(slot_id): return false
+	return TurnEngine.is_outdated_save(FileAccess.get_file_as_string(_slot_path(slot_id)))
+
+
+# 旧版存档只取出名称与日期供辨认，文件保持原样
+func _outdated_summary(slot_id: String) -> Dictionary:
+	var path := _slot_path(slot_id)
+	var parsed: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var st: Dictionary = parsed.get("state", parsed)
+	var out := {"slotId": slot_id, "outdated": true, "updatedAt": int(FileAccess.get_modified_time(path)) * 1000}
+	for key in ["manorName", "lordName", "race", "stage"]: out[key] = str(st.get(key, ""))
+	for key in ["turn", "year", "month"]: out[key] = int(st[key]) if st.get(key) is float else 1
+	return out
+
+
 func list_save_slots() -> Array:
 	var results: Array = []
 	for slot_id in SLOT_IDS:
 		var path := _slot_path(slot_id)
 		var save := _read_save(path)
 		if save.is_empty():
+			if is_outdated(slot_id): results.append(_outdated_summary(slot_id))
 			continue
 		var st: Dictionary = save.state
 		var saved_at: int = save.savedAt
@@ -126,7 +143,9 @@ func list_save_slots() -> Array:
 			"updatedAt": saved_at,
 		})
 
+	# 读不了的旧版存档排在最后，"最近存档"始终取可读的
 	results.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.has("outdated") != b.has("outdated"): return b.has("outdated")
 		return int(a.get("updatedAt", 0)) > int(b.get("updatedAt", 0))
 	)
 	return results

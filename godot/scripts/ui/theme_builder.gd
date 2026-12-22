@@ -17,7 +17,7 @@ const BG_SCRIM := Color(0.035, 0.031, 0.027, 0.80)
 const INK_PRIMARY := Color("#efe6d5")
 const INK_BODY := Color("#e8dfd0")
 const INK_SECONDARY := Color("#a99d8b")
-const INK_MUTED := Color("#898074")
+const INK_MUTED := Color("#958b7e")
 const INK_INVERSE := Color("#141311")
 
 const BRONZE := Color("#c89b54")
@@ -84,7 +84,8 @@ static func get_font_size_delta() -> int:
 static func scaled_font_size(base_size: int) -> int:
 	if base_size >= 36:
 		return base_size
-	return clampi(base_size + _font_size_delta, 9, 32)
+	# 正文最小 11 号，更小的字长时间看会累
+	return clampi(maxi(base_size, 11) + _font_size_delta, 10, 32)
 
 
 static func apply_font_size_recursive(node: Node) -> void:
@@ -128,7 +129,8 @@ static func make_box(
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
-	sb.set_border_width_all(border_w)
+	# 透明描边在圆角处会留下虚点，直接不画
+	sb.set_border_width_all(border_w if border.a > 0.0 else 0)
 	sb.set_corner_radius_all(radius)
 	sb.content_margin_left = pad_h
 	sb.content_margin_right = pad_h
@@ -258,6 +260,9 @@ static func style_button(btn: Button, variant: String = "default", compact: bool
 	var font_sz := 12 if compact else 13
 	btn.set_meta("_iron_base_font_size", font_sz)
 	btn.add_theme_font_size_override("font_size", scaled_font_size(font_sz))
+	# 不可用的按钮只留淡字，内边距与常态一致，启用前后不挪位
+	btn.add_theme_stylebox_override("disabled", make_box(Color(BG_ELEVATED, 0.35), Color.TRANSPARENT, 4, 1, pad_h, pad_v))
+	btn.add_theme_color_override("font_disabled_color", Color(INK_MUTED, 0.6))
 
 	match variant:
 		"primary":
@@ -276,6 +281,14 @@ static func style_button(btn: Button, variant: String = "default", compact: bool
 			btn.add_theme_stylebox_override("pressed", make_box(Color("#8c3528"), RUST_BRIGHT, 4, 1, pad_h, pad_v))
 			btn.add_theme_color_override("font_color", RUST_BRIGHT)
 			btn.add_theme_color_override("font_hover_color", INK_PRIMARY)
+			btn.add_theme_color_override("font_pressed_color", INK_PRIMARY)
+		"danger_quiet":
+			# 重复出现的次要危险操作：平时低调，指到才变红
+			btn.add_theme_stylebox_override("normal", make_box(Color.TRANSPARENT, Color.TRANSPARENT, 4, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("hover", make_box(RUST_SUBTLE, RUST_BORDER, 4, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("pressed", make_box(RUST, RUST_BRIGHT, 4, 1, pad_h, pad_v))
+			btn.add_theme_color_override("font_color", INK_MUTED)
+			btn.add_theme_color_override("font_hover_color", RUST_BRIGHT)
 			btn.add_theme_color_override("font_pressed_color", INK_PRIMARY)
 		"moss":
 			btn.add_theme_stylebox_override("normal", make_box(MOSS_SUBTLE, MOSS_BORDER, 4, 1, pad_h, pad_v))
@@ -299,7 +312,7 @@ static func style_button(btn: Button, variant: String = "default", compact: bool
 			btn.add_theme_color_override("font_hover_color", INK_INVERSE)
 			btn.add_theme_color_override("font_pressed_color", INK_PRIMARY)
 		"ghost":
-			btn.add_theme_stylebox_override("normal", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 4, 0, pad_h, pad_v))
+			btn.add_theme_stylebox_override("normal", make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 4, 1, pad_h, pad_v))
 			btn.add_theme_stylebox_override("hover", make_box(BG_HOVER, BORDER_STRONG, 4, 1, pad_h, pad_v))
 			btn.add_theme_stylebox_override("pressed", make_box(BG_INSET, BRONZE_DIM, 4, 1, pad_h, pad_v))
 			btn.add_theme_color_override("font_color", INK_SECONDARY)
@@ -314,7 +327,7 @@ static func style_button(btn: Button, variant: String = "default", compact: bool
 			btn.add_theme_color_override("font_pressed_color", BRONZE_BRIGHT)
 			btn.add_theme_font_override("font", get_font(true))
 		"nav":
-			btn.add_theme_stylebox_override("normal", make_box(Color(0, 0, 0, 0), BORDER_SUBTLE, 5, 1, 10, 8))
+			btn.add_theme_stylebox_override("normal", make_box(Color(0, 0, 0, 0), Color.TRANSPARENT, 5, 1, 10, 8))
 			btn.add_theme_stylebox_override("hover", make_box(BG_ELEVATED, BORDER_STRONG, 5, 1, 10, 8))
 			btn.add_theme_stylebox_override("pressed", make_box(BG_PARCHMENT, BRONZE_BORDER, 5, 1, 10, 8))
 			btn.add_theme_color_override("font_color", INK_SECONDARY)
@@ -366,9 +379,12 @@ static func make_badge(text: String, variant: String = "default", custom_border:
 			border = ARCANE_BORDER
 			fg = ARCANE_BRIGHT
 
+	# 标签只用底色区分，不描边；一屏标签多时，边框最抢眼
+	border.a = 0.0
 	if custom_border.a > 0.01:
 		border = custom_border
 		fg = INK_PRIMARY
+	pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 	pc.add_theme_stylebox_override("panel", make_box(bg, border, 3, 1, 6, 2))
 	var lbl := Label.new()
@@ -395,9 +411,9 @@ static func make_label(text: String, font_size: int = 13, color: Color = INK_BOD
 
 static func make_section(title: String, right_control: Control = null) -> Dictionary:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", make_box(BG_PANEL, BORDER, 6, 1, 12, 10))
+	panel.add_theme_stylebox_override("panel", make_box(BG_PANEL, BORDER_SUBTLE, 6, 1, 14, 12))
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 8)
+	root.add_theme_constant_override("separation", 10)
 	panel.add_child(root)
 
 	var head := HBoxContainer.new()
@@ -408,9 +424,6 @@ static func make_section(title: String, right_control: Control = null) -> Dictio
 	if right_control != null:
 		head.add_child(right_control)
 	root.add_child(head)
-
-	var sep := HSeparator.new()
-	root.add_child(sep)
 
 	var body := VBoxContainer.new()
 	body.add_theme_constant_override("separation", 8)

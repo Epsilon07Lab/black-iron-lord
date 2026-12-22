@@ -756,7 +756,7 @@ func _build_vassal_section(vassal_factions: Array) -> VBoxContainer:
 		var b_lev := Button.new()
 		b_lev.text = "征召附庸军"
 		b_lev.disabled = levy_n <= 0
-		b_lev.tooltip_text = "当前契约免除军事义务" if levy_n <= 0 else "征调 %d 名轻步兵（忠诚 -%d，需忠诚 %d）" % [levy_n, int(mil_def.get("levyLoyaltyCost", 15)), int(mil_def.get("levyMinLoyalty", 30))]
+		b_lev.tooltip_text = "当前契约免除军事义务" if levy_n <= 0 else "征调 %d 名%s（忠诚 -%d，需忠诚 %d）" % [levy_n, WorldLore.unit_name("light_infantry", str(_state.get("race", ""))), int(mil_def.get("levyLoyaltyCost", 15)), int(mil_def.get("levyMinLoyalty", 30))]
 		IronTheme.style_button(b_lev, "steel", true)
 		b_lev.pressed.connect(func() -> void: action_requested.emit({ "type": "VASSAL_ACTION", "factionId": vid, "mode": "levy_troops" }))
 		vh.add_child(b_lev)

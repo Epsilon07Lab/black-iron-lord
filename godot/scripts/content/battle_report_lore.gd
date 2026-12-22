@@ -5,9 +5,8 @@ extends RefCounted
 # 情报官军情与单场战报的确定性文案（只陈述引擎快照中的事实，不推断败因）
 # ============================================================================
 
-static func unit_name(key: String) -> String:
-	var lore: Dictionary = WorldLore.UNIT_LORE.get(key, {})
-	return str(lore.get("name", key))
+static func unit_name(key: String, race: String = "") -> String:
+	return WorldLore.unit_name(key, race)
 
 static func _fmt_num(value) -> String:
 	if typeof(value) == TYPE_INT:
@@ -193,7 +192,7 @@ static func unit_loss_text(entry: Dictionary) -> String:
 	for key in GameConstants.UNIT_TYPES:
 		var n := int(losses.get(key, 0))
 		if n > 0:
-			parts.append("%s %d" % [unit_name(str(key)), n])
+			parts.append("%s %d" % [unit_name(str(key), str(entry.get("race", ""))), n])
 			total += n
 	if parts.is_empty():
 		return "无人员损失"
@@ -247,7 +246,7 @@ static func modifier_lines(engagement: Dictionary) -> Array:
 			"defenderAirSuperiority":
 				out.append("守方制空权优势：守方有效防御 +%d%%" % int(round(float(value))))
 			"airshipSiegeBreak":
-				out.append("黑铁飞艇高空轰炸：削减守方城防与地形掩体 -%d%%" % int(round(float(value))))
+				out.append("飞艇或重炮轰击：削减守方城防与地形掩体 -%d%%" % int(round(float(value))))
 			"amphibious":
 				out.append("抢滩登陆：跨海强攻海岸，攻方有效攻击 -%d%%" % int(round(float(value))))
 			"ambush":
@@ -306,12 +305,16 @@ static func modifier_lines(engagement: Dictionary) -> Array:
 				out.append("攻方组织度折损：攻方有效战力 %s%%" % _fmt_signed(int(round(float(value)))))
 			"defenderOrg":
 				out.append("守方组织度折损：守方有效战力 %s%%" % _fmt_signed(int(round(float(value)))))
+			"attackerScreen":
+				out.append("攻方火炮缺少步兵掩护：攻方有效战力 %s%%" % _fmt_signed(int(round(float(value)))))
+			"defenderScreen":
+				out.append("守方火炮缺少步兵掩护：守方有效战力 %s%%" % _fmt_signed(int(round(float(value)))))
 			"defenderForcedMarch":
 				out.append("守方急行军遭袭：纵队未展开防线，守方野战防御 %s%%" % _fmt_signed(int(round(float(value)))))
 			"attackerPursuit":
-				out.append("攻方骑兵追击：守方败退额外伤亡 +%d%%" % int(round(float(value))))
+				out.append("攻方追击：守方败退额外伤亡 +%d%%" % int(round(float(value))))
 			"defenderPursuit":
-				out.append("守方骑兵追击：攻方败退额外伤亡 +%d%%" % int(round(float(value))))
+				out.append("守方追击：攻方败退额外伤亡 +%d%%" % int(round(float(value))))
 			_:
 				out.append("%s：%s" % [str(m.get("key", "")), _fmt_num(value)])
 	return out
@@ -320,7 +323,13 @@ static func engagement_power_line(engagement: Dictionary) -> String:
 	var att_p := int(round(float(engagement.get("attackPower", 0))))
 	var def_p := int(round(float(engagement.get("defensePower", 0))))
 	var outcome := "攻方胜" if bool(engagement.get("won", false)) else "守方胜"
-	return "结算有效战力：攻方 %d vs 守方 %d（%s）" % [att_p, def_p, outcome]
+	var line := "结算有效战力：攻方 %d vs 守方 %d（%s）" % [att_p, def_p, outcome]
+	# 旧战报没有组织度记录，不显示这一段
+	if engagement.has("attackerOrgLoss"):
+		line += " · 组织度 攻方 -%d" % int(engagement.attackerOrgLoss)
+		if str(engagement.get("defenderType", "")) != "garrison":
+			line += "、守方 -%d" % int(engagement.get("defenderOrgLoss", 0))
+	return line
 
 static func engagement_heading(engagement: Dictionary, index: int) -> String:
 	return "第 %d 次交锋 · 对 %s（%s）" % [

@@ -586,7 +586,7 @@ func _build_settings_modal() -> void:
 	if _settings_game != null:
 		var b_saves := Button.new()
 		b_saves.text = "本地存档管理（%d 槽）" % SaveManager.SLOT_IDS.size()
-		IronTheme.style_button(b_saves, "primary" if _settings_tab == "saves" else "default", false)
+		IronTheme.style_button(b_saves, "selected" if _settings_tab == "saves" else "ghost", false)
 		b_saves.pressed.connect(func() -> void:
 			_settings_tab = "saves"
 			_render_active.call_deferred()
@@ -595,7 +595,7 @@ func _build_settings_modal() -> void:
 
 	var b_disp := Button.new()
 	b_disp.text = "显示与视听"
-	IronTheme.style_button(b_disp, "primary" if _settings_tab == "display" else "default", false)
+	IronTheme.style_button(b_disp, "selected" if _settings_tab == "display" else "ghost", false)
 	b_disp.pressed.connect(func() -> void:
 		_settings_tab = "display"
 		_render_active.call_deferred()
@@ -605,7 +605,7 @@ func _build_settings_modal() -> void:
 	var b_keys := Button.new()
 	b_keys.name = "ShortcutSettingsTab"
 	b_keys.text = "按键"
-	IronTheme.style_button(b_keys, "primary" if _settings_tab == "shortcuts" else "default", false)
+	IronTheme.style_button(b_keys, "selected" if _settings_tab == "shortcuts" else "ghost", false)
 	b_keys.pressed.connect(func() -> void:
 		_settings_tab = "shortcuts"
 		_render_active.call_deferred()
@@ -614,7 +614,7 @@ func _build_settings_modal() -> void:
 
 	var b_ai := Button.new()
 	b_ai.text = "外部 AI 史官接口"
-	IronTheme.style_button(b_ai, "primary" if _settings_tab == "ai" else "default", false)
+	IronTheme.style_button(b_ai, "selected" if _settings_tab == "ai" else "ghost", false)
 	b_ai.pressed.connect(func() -> void:
 		_settings_tab = "ai"
 		_render_active.call_deferred()
@@ -802,6 +802,7 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 			tline.add_child(IronTheme.make_badge(str(summary.get("manorName", "")), "bronze"))
 			var st_k := str(summary.get("stage", "manor_lord"))
 			tline.add_child(IronTheme.make_badge(str((WorldLore.STAGE_LORE.get(st_k, {}) as Dictionary).get("title", st_k)), "steel"))
+			if summary.has("outdated"): tline.add_child(IronTheme.make_badge("版本过旧，无法读取", "rust"))
 		else:
 			tline.add_child(IronTheme.make_badge("空槽位"))
 		meta.add_child(tline)
@@ -834,13 +835,13 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 		if in_game and not is_auto:
 			var btn_save := Button.new()
 			btn_save.text = "覆盖保存" if has_summary else "保存至此"
-			IronTheme.style_button(btn_save, "primary", true)
+			IronTheme.style_button(btn_save, "moss", true)
 			btn_save.pressed.connect(save_to_slot_requested.emit.bind(slot_id))
 			acts.add_child(btn_save)
 		if has_summary:
 			var btn_del := Button.new()
 			btn_del.text = "删除"
-			IronTheme.style_button(btn_del, "danger", true)
+			IronTheme.style_button(btn_del, "danger_quiet", true)
 			btn_del.pressed.connect(delete_slot_requested.emit.bind(slot_id))
 			acts.add_child(btn_del)
 		rh.add_child(acts)

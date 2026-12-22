@@ -40,6 +40,7 @@ var _nav_advice_divider: HSeparator
 var _nav_summary_divider: HSeparator
 var _hex_map_view: HexMapView
 var _territory_panel: TerritoryPanel
+var _tech_panel: TechPanel
 var _exchange_panel: ExchangePanel
 var _military_panel: MilitaryPanel
 var _empire_panel: EmpirePanel
@@ -217,7 +218,12 @@ func _build_root_layout() -> void:
 	_territory_panel.district_selected.connect(func(did: String) -> void: _selected_district_id = did)
 	_territory_panel.jump_to_map.connect(func() -> void: _set_active_tab("map"))
 	_territory_panel.jump_to_empire.connect(func() -> void: _set_active_tab("empire"))
+	_territory_panel.tech_requested.connect(_open_tech)
 	center_margin.add_child(_territory_panel)
+
+	_tech_panel = TechPanel.new()
+	_tech_panel.action_requested.connect(_dispatch_player_action)
+	center_margin.add_child(_tech_panel)
 
 	_exchange_panel = ExchangePanel.new()
 	_hex_map_view.open_market.connect(func(partner: String):
@@ -241,6 +247,7 @@ func _build_root_layout() -> void:
 		if _game_state != null:
 			_modals.show_character(cid, _game_state as Dictionary)
 	)
+	_military_panel.tech_requested.connect(_open_tech)
 	center_margin.add_child(_military_panel)
 
 	_empire_panel = EmpirePanel.new()
@@ -473,6 +480,11 @@ func _set_active_tab(tab: String) -> void:
 		_tutorial_guide.on_tab_changed(tab, _game_state as Dictionary)
 
 
+func _open_tech(tech_id: String) -> void:
+	_set_active_tab("research")
+	_tech_panel.focus_tech(tech_id)
+
+
 func _refresh_desk(force_map_fit: bool) -> void:
 	if _game_state == null:
 		return
@@ -484,6 +496,7 @@ func _refresh_desk(force_map_fit: bool) -> void:
 
 	_set_map_hud_visible(_active_tab == "map")
 	_territory_panel.visible = _active_tab == "territory"
+	_tech_panel.visible = _active_tab == "research"
 	_exchange_panel.visible = _active_tab == "exchange"
 	_military_panel.visible = _active_tab == "military"
 	_empire_panel.visible = _active_tab == "empire"
@@ -493,6 +506,8 @@ func _refresh_desk(force_map_fit: bool) -> void:
 			_hex_map_view.update_view(st, _selected_hex_id, force_map_fit)
 		"territory":
 			_territory_panel.update_view(st, _selected_district_id)
+		"research":
+			_tech_panel.update_view(st)
 		"exchange":
 			_exchange_panel.update_view(st)
 		"military":
@@ -671,6 +686,7 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	var nav_items: Array = [
 		{ "id": "map", "label": "六边形地图", "tail": "%d格" % owned_hexes },
 		{ "id": "territory", "label": "领地与建设", "tail": "缺粮!" if food_shortage else ("%d区" % districts_cnt) },
+		{ "id": "research", "label": "科技与研究", "tail": _research_nav_tail(st) },
 		{ "id": "exchange", "label": "黑铁交易所", "tail": _exchange_nav_tail(st) },
 		{ "id": "military", "label": "军团与人物", "tail": "%d人" % total_army },
 		{ "id": "empire", "label": "外交与帝国", "tail": "可晋升" if stage_ready else ("帝国" if empire_est else stage_badge) },
@@ -679,10 +695,19 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 		var nid := str(item["id"])
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.text = "%s  [%s]" % [str(item["label"]), str(item["tail"])]
+		btn.text = str(item["label"])
 		btn.clip_text = true
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		btn.tooltip_text = btn.text
+		btn.tooltip_text = "%s：%s" % [item["label"], item["tail"]]
+		var tail := IronTheme.make_label(str(item["tail"]), 11, IronTheme.BRONZE_BRIGHT if _active_tab == nid else IronTheme.INK_MUTED)
+		tail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		tail.offset_right = -10
+		tail.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		tail.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(tail)
+		# 导航栏太窄时省去尾标，免得压住名称
+		btn.resized.connect(func() -> void: tail.visible = btn.size.x >= btn.get_theme_font("font").get_string_size(btn.text, HORIZONTAL_ALIGNMENT_LEFT, -1, btn.get_theme_font_size("font_size")).x + tail.get_combined_minimum_size().x + 28)
 		IronTheme.style_button(btn, "nav_active" if _active_tab == nid else "nav", false)
 		btn.pressed.connect(func() -> void: _set_active_tab(nid))
 		_nav_buttons_box.add_child(btn)
@@ -706,6 +731,13 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	_nav_summary_box.add_child(IronTheme.make_label("爵位：%s" % str((WorldLore.STAGE_LORE.get(stage_key, {}) as Dictionary).get("title", stage_key)), 11, IronTheme.INK_SECONDARY))
 	var heir_txt := str(heir.get("name", "")) if bool(heir.get("registered", false)) else "未册封（高危）"
 	_nav_summary_box.add_child(IronTheme.make_label("继承人：%s" % heir_txt, 11, IronTheme.MOSS_BRIGHT if bool(heir.get("registered", false)) else IronTheme.RUST_BRIGHT, false, true))
+
+
+func _research_nav_tail(st: Dictionary) -> String:
+	var tech: Dictionary = st.get("tech", {})
+	var id := str(tech.get("current", ""))
+	if id.is_empty(): return "%d项" % (tech.get("known", []) as Array).size() if TechEngine.available(st).is_empty() else "待选定"
+	return "余%d月" % TechEngine.months_left(st, id) if TechEngine.research_lock(st, id).is_empty() else "暂停"
 
 
 func _jump_to_reminder(reminder: Dictionary) -> void:
@@ -951,7 +983,8 @@ func _dispatch_player_action(action: Dictionary) -> void:
 			if card.has_meta("march_order"):
 				_toast_stack.remove_child(card)
 				card.queue_free()
-	if not notice.is_empty():
+	# 征募、补员目标和选定科技在面板上即时可见，不弹提示
+	if not notice.is_empty() and act_type not in ["RECRUIT_UNITS", "DISBAND_UNITS", "SET_REPLENISH_TARGET", "SET_DEFAULT_UNIT", "SET_RESEARCH"]:
 		_push_toast("error" if notice.begins_with("行军中止") else "info", notice)
 		if act_type in ["PLAN_MARCH", "MARCH_LEGIONS"]:
 			_toast_stack.get_child(-1).set_meta("march_order", true)
@@ -960,6 +993,8 @@ func _dispatch_player_action(action: Dictionary) -> void:
 		for note in next_state.chronicles[0].ledger.actionsTaken:
 			if "殖民据点" in str(note) and ("落成" in str(note) or "作废" in str(note)):
 				_push_toast("error" if "作废" in str(note) else "success", str(note))
+			elif str(note).begins_with("研究完成："):
+				_push_toast("success", str(note))
 		_notify_stock_month(current, next_state)
 		var stops: Array[String] = []
 		var arrivals: Array[String] = []
@@ -995,7 +1030,7 @@ func _dispatch_player_action(action: Dictionary) -> void:
 
 	_refresh_desk(false)
 	if _tutorial_guide != null:
-		_tutorial_guide.on_action_succeeded(act_type, next_state, _active_tab)
+		_tutorial_guide.on_action_succeeded(act_type, next_state, _active_tab, int(action.get("count", 0)))
 
 	# 若推进月份并启用了 AI 史官，异步润色最新一卷离线编年史
 	if act_type == "END_MONTH" and bool(_ai_chronicler.config.get("enabled", false)):
@@ -1130,7 +1165,7 @@ func _play_action_sfx(
 	match act_type:
 		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_BUILDING_SLOTS", "EXPAND_DISTRICT", "BUILD_OUTPOST":
 			_audio_manager.play_sfx("build")
-		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER", "CREATE_SCOUT":
+		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "REEQUIP_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER", "CREATE_SCOUT":
 			_audio_manager.play_sfx("recruit")
 		"DISBAND_SCOUT":
 			_audio_manager.play_sfx("ui_click")
@@ -1186,7 +1221,7 @@ func _on_save_to_slot(slot_id: String) -> void:
 func _on_load_from_slot(slot_id: String) -> void:
 	var loaded: Variant = _save_manager.load_game(slot_id)
 	if typeof(loaded) != TYPE_DICTIONARY:
-		_push_toast("error", "存档文件损坏或不存在。")
+		_push_toast("error", "存档版本过旧，无法读取，请开始新游戏。" if _save_manager.is_outdated(slot_id) else "存档文件损坏或不存在。")
 		return
 	var st: Dictionary = loaded
 	_ai_chronicler.bump_session_epoch()
@@ -1532,6 +1567,11 @@ func _resolve_tutorial_target(target_key: String) -> Control:
 			return _exchange_panel
 		"military_workspace":
 			return _military_panel
+		"research_workspace":
+			return _tech_panel
+		"muster":
+			var group := _military_panel.find_child("Group_infantry", true, false)
+			return group.get_parent() if group != null else _military_panel
 		"empire_workspace":
 			return _empire_panel
 		"intel_panel":

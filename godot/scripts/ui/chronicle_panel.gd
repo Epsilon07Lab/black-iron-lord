@@ -12,6 +12,7 @@ signal polish_entry_requested(entry: Dictionary)
 var _preview_box: VBoxContainer
 var _feed_count_lbl: Label
 var _feed_list: VBoxContainer
+var _open_entries: Dictionary = {}
 var _expanded_settlement_id := ""
 
 
@@ -125,7 +126,7 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel", IronTheme.make_box(
 			IronTheme.BG_PARCHMENT if is_ai else IronTheme.BG_INSET,
-			IronTheme.BRONZE_BORDER if is_ai else IronTheme.BORDER,
+			IronTheme.BRONZE_BORDER if is_ai else IronTheme.BORDER_SUBTLE,
 			5,
 			1,
 			10,
@@ -144,11 +145,25 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 		], 10, IronTheme.INK_MUTED)
 		mlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		meta.add_child(mlbl)
-		meta.add_child(IronTheme.make_badge("AI 润色" if is_ai else "离线史官", "bronze" if is_ai else "default"))
+		if is_ai: meta.add_child(IronTheme.make_badge("AI 润色", "bronze"))
+		# 默认只展开最新一卷，旧卷点开再读
+		var open: bool = _open_entries.get(eid, entry_var == chronicles[0])
+		var fold := Button.new()
+		fold.name = "Fold"
+		fold.text = "收起" if open else "展开"
+		IronTheme.style_button(fold, "ghost", true)
+		meta.add_child(fold)
 		cv.add_child(meta)
 
 		cv.add_child(IronTheme.make_label(str(entry.get("headline", "")), 13, IronTheme.INK_PRIMARY, true, true))
-		cv.add_child(IronTheme.make_label(str(entry.get("body", "")), 12, IronTheme.INK_BODY, false, true))
+		var prose := IronTheme.make_label(str(entry.get("body", "")), 12, IronTheme.INK_BODY, false, true)
+		prose.add_theme_constant_override("line_spacing", 5)
+		prose.visible = open
+		cv.add_child(prose)
+		fold.pressed.connect(func() -> void:
+			prose.visible = not prose.visible
+			_open_entries[eid] = prose.visible
+			fold.text = "收起" if prose.visible else "展开")
 
 		var e_ledger: Dictionary = entry.get("ledger", {})
 		for report: String in e_ledger.get("marchNotices", []):

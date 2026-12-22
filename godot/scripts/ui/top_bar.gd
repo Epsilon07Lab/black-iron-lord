@@ -61,7 +61,7 @@ func _ready() -> void:
 	_primary_row.add_child(scroll_metrics)
 
 	_metrics_box = HBoxContainer.new()
-	_metrics_box.add_theme_constant_override("separation", 6)
+	_metrics_box.add_theme_constant_override("separation", 8)
 	scroll_metrics.add_child(_metrics_box)
 
 	var right_box := HBoxContainer.new()
@@ -81,7 +81,7 @@ func _ready() -> void:
 	_btn_tutorial = Button.new()
 	_btn_tutorial.text = "新手引导"
 	_btn_tutorial.tooltip_text = "打开或收起新手教程引导"
-	IronTheme.style_button(_btn_tutorial, "default", true)
+	IronTheme.style_button(_btn_tutorial, "ghost", true)
 	_btn_tutorial.pressed.connect(func() -> void: tutorial_requested.emit())
 	right_box.add_child(_btn_tutorial)
 
@@ -278,7 +278,7 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 	IronTheme.clear_children(_secondary_row)
 	var sec_left := HFlowContainer.new()
 	sec_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sec_left.add_theme_constant_override("h_separation", 10)
+	sec_left.add_theme_constant_override("h_separation", 14)
 	sec_left.add_theme_constant_override("v_separation", 3)
 	_secondary_row.add_child(sec_left)
 
@@ -295,7 +295,7 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		]
 		item.add_child(IronTheme.make_label(IronTheme.res_short(res_key), 11, IronTheme.INK_SECONDARY))
 		item.add_child(IronTheme.make_label(str(val), 12, IronTheme.INK_PRIMARY, true))
-		item.add_child(IronTheme.make_label("(%s)" % IronTheme.fmt_signed(net), 11, IronTheme.delta_color(net)))
+		if roundi(net) != 0: item.add_child(IronTheme.make_label(IronTheme.fmt_signed(net), 11, IronTheme.delta_color(net)))
 		sec_left.add_child(item)
 
 	var sec_tags := HFlowContainer.new()
@@ -342,7 +342,7 @@ func _make_metric_chip(
 	val_col: Color = IronTheme.INK_PRIMARY
 ) -> PanelContainer:
 	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 4))
+	pc.add_theme_stylebox_override("panel", IronTheme.make_box(Color.TRANSPARENT, Color.TRANSPARENT, 4, 0, 6, 4))
 	pc.tooltip_text = tip
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 1)
@@ -392,11 +392,11 @@ func _sync_button_labels() -> void:
 	if _btn_left_rail != null:
 		_btn_left_rail.text = "左栏 ◂" if _left_rail_open else "左栏 ▸"
 		_btn_left_rail.tooltip_text = "收起左侧操作栏" if _left_rail_open else "恢复左侧操作栏"
-		IronTheme.style_button(_btn_left_rail, "steel" if _left_rail_open else "ghost", true)
+		IronTheme.style_button(_btn_left_rail, "ghost", true)
 	if _btn_right_rail != null:
 		_btn_right_rail.text = "右栏 ▸" if _right_rail_open else "右栏 ◂"
 		_btn_right_rail.tooltip_text = "收起右侧地块详情、军情与编年史" if _right_rail_open else "恢复右侧地块详情、军情与编年史"
-		IronTheme.style_button(_btn_right_rail, "steel" if _right_rail_open else "ghost", true)
+		IronTheme.style_button(_btn_right_rail, "ghost", true)
 	if _last_has_event:
 		_btn_end_month.text = "下月 ▶" if _compact_mode else "推进下月 ▶"
 	elif _last_danger_cnt > 0:
@@ -410,7 +410,7 @@ func _sync_button_labels() -> void:
 func set_tutorial_active(active: bool) -> void:
 	if _btn_tutorial == null:
 		return
-	IronTheme.style_button(_btn_tutorial, "steel" if active else "default", true)
+	IronTheme.style_button(_btn_tutorial, "steel" if active else "ghost", true)
 
 
 func get_end_month_button() -> Button:

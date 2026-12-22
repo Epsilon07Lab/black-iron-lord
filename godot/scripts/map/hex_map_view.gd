@@ -1237,7 +1237,7 @@ class HexCanvas extends Control:
 				best_cnt = c
 				best_type = str(k)
 		match best_type:
-			"cavalry":
+			"cavalry", "dragoon", "knight", "lancer":
 				draw_line(pos + Vector2(-s * 0.8, s * 0.7), pos + Vector2(s * 0.8, -s * 0.7), col, 1.6, true)
 				draw_circle(pos + Vector2(s * 0.5, -s * 0.4), s * 0.35, col)
 			"archer":
@@ -1246,7 +1246,10 @@ class HexCanvas extends Control:
 			"mage", "special":
 				var dia := PackedVector2Array([pos + Vector2(0, -s), pos + Vector2(s * 0.75, 0), pos + Vector2(0, s), pos + Vector2(-s * 0.75, 0)])
 				draw_colored_polygon(dia, Color("#b893e6") if best_type == "mage" else col)
-			"griffin_rider", "steam_airship":
+			"field_gun", "horse_gun", "canister_gun", "artillery":
+				draw_line(pos + Vector2(-s * 0.3, s * 0.1), pos + Vector2(s * 0.9, -s * 0.6), col, 2.4, true)
+				draw_circle(pos + Vector2(-s * 0.3, s * 0.35), s * 0.42, col)
+			"griffin_rider", "steam_airship", "arcane_airship":
 				draw_line(pos + Vector2(-s, -s * 0.35), pos, col, 1.5, true)
 				draw_line(pos, pos + Vector2(s, -s * 0.35), col, 1.5, true)
 				draw_line(pos, pos + Vector2(0, s * 0.7), col, 1.3, true)
@@ -3273,7 +3276,7 @@ func _rebuild_drawer(
 		u_head.add_child(IronTheme.make_badge("(%d,%d)" % [int(selected_hex.get("q", 0)), int(selected_hex.get("r", 0))]))
 		_drawer_body.add_child(u_head)
 		_drawer_body.add_child(IronTheme.make_badge("未探索区域 · 地形与敌情未知", "steel"))
-		_drawer_body.add_child(IronTheme.make_label("派遣军团靠近或编入骑兵斥候（≥30%骑兵）可提前探明此地迷雾；盲目踏入隐蔽地形可能遭遇伏击。", 11, IronTheme.INK_SECONDARY, false, true))
+		_drawer_body.add_child(IronTheme.make_label("派遣军团靠近，或让骠骑兵占军团三成以上（没有骑兵的种族改由空骑侦察），可提前探明此地迷雾；盲目踏入隐蔽地形可能遭遇伏击。", 11, IronTheme.INK_SECONDARY, false, true))
 		if terrain != "ocean" and not active_legion.is_empty():
 			var leg_hid := str(active_legion.get("hexId", ""))
 			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
@@ -3350,7 +3353,7 @@ func _rebuild_drawer(
 		tags.add_child(market_button)
 	var tp_lv := int(_canvas.trade_port_hex_ids.get(hid, 0))
 	if tp_lv > 0:
-		tags.add_child(IronTheme.make_badge("殖民港" if selected_hex.get("colony") == "sea" else "贸易港 Lv.%d" % tp_lv, "bronze"))
+		tags.add_child(IronTheme.make_badge("殖民港" if selected_hex.get("colony") == "sea" else "贸易港 %d 级" % tp_lv, "bronze"))
 	if vis_state == "fog":
 		tags.add_child(IronTheme.make_badge("战争迷雾 · 实时敌情未知", "amber"))
 	var supply: Dictionary = SUPPLY_ZONES.get(_canvas.supply_zones.get(hid, ""), {})

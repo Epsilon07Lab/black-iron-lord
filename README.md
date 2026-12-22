@@ -6,7 +6,7 @@
 ![GDScript](https://img.shields.io/badge/GDScript-478cbf)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 
-> 当前版本：`0.8.1` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
+> 当前版本：`0.9.0` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
 
 ## 核心特性
 
@@ -17,7 +17,8 @@
 - **六边形战役地图**　开局聚焦本国庄园。向下滚动鼠标滚轮可查看整个世界，指向目标向上滚动即可放大，默认按 Home 返回本国。四档世界和旧档地图均支持七种图层与自定义地图按键。
 - **月度大战略与经济**　每回合推进一个月，四季影响耕种与补给。可扩建领地、调度产业链，通过贸易中心向中立行商和其他国家采购稀缺物资。
 - **开局与存档**　留空随机换种，开局沿用预览种子。共十个存档位，包含一个自动档和九个手动档。
-- **军团与动态势力**：支持兵种资料、联军编组、改名、自动补员与将领委任；开局可调初始 AI 势力上限和国库难度。
+- **科技与研究**　竖向科技树分社会、生产、军事三页。研究学术圈后在首都建研究院，逐级开放高级建筑和兵种。
+- **军团与动态势力**：22 种兵种按种族分出强弱，支持步炮协同、换装、装备维护、联军编组、自动补员与将领委任；开局可调初始 AI 势力上限和国库难度。
 - **五阶段帝国治理**：`庄园领主 → 地方领主 → 大公/公爵 → 国王 → 皇帝`，称帝后解锁枢密院、总督自治、臣属国、帝国法令与霸权外交。
 - **离线史官与可选润色**：默认纯离线零费用运行，可选接入任意 OpenAI 兼容接口生成战报，异常时自动回退离线模板。
 
@@ -55,6 +56,8 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 
 - 开发者交接：[HANDOFF.md](./HANDOFF.md)
 - 路线图：[docs/ROADMAP.md](./docs/ROADMAP.md)
+- 科技树与研究院设计：[docs/TECH_TREE.md](./docs/TECH_TREE.md)
+- 四族兵种表：[docs/RACE_UNITS.md](./docs/RACE_UNITS.md)
 - Mod 制作：[docs/MODDING.md](./docs/MODDING.md)
 - 性能测量：[docs/PERFORMANCE.md](./docs/PERFORMANCE.md)
 - 外交重做设计草案：[docs/DIPLOMACY_REWORK.md](./docs/DIPLOMACY_REWORK.md)

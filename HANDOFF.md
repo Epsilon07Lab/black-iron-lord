@@ -61,7 +61,8 @@ black-iron-lord/
 │   │   │   ├── constants.gd           # GameConstants：季节、资源、建筑、兵种、阶段、法令、种族常量
 │   │   │   ├── hex_map.gd             # HexMapEngine：大小六边形棋盘、地图生成、视野与寻路
 │   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
-│   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、8 兵种克制与战斗结算
+│   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、兵种克制、步炮协同与战斗结算
+│   │   │   ├── tech.gd                # TechEngine：研究推进、研究院、识字率、学术交流与 AI 选题
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
 │   │   │   ├── territory.gd           # TerritoryEngine：影响力、哨站占地、帝国容量、每格控制力与 NPC 打分扩张
 │   │   │   ├── war.gd                 # WarEngine：宣称与外交博弈、占领与战争分数、和谈兑现、附庸忠诚、民怨与叛乱独立
@@ -80,15 +81,16 @@ black-iron-lord/
 │   │   │   ├── tutorial_guide.gd      # TutorialGuide：非阻塞交互式新手教程引导浮层
 │   │   │   ├── top_bar.gd             # TopBar：年月季节、13 项资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、6 槽建升拆
+│   │   │   ├── tech_panel.gd          # TechPanel：竖向科技树、搜索与跳转
 │   │   │   ├── exchange_panel.gd      # ExchangePanel：黑铁交易所页签（股市行情、买卖与物资商栈）
 │   │   │   ├── stock_chart.gd         # StockChart：股价涨跌折线图（近 24 月走势、基准价/均价线、悬停读数）
-│   │   │   ├── military_panel.gd      # MilitaryPanel：六维军团、8 兵种征募、酒馆与继承人
+│   │   │   ├── military_panel.gd      # MilitaryPanel：六维军团、分类征募与换装、酒馆与继承人
 │   │   │   ├── empire_panel.gd        # EmpirePanel：5 阶段晋升、帝国枢密院/法令/总督/臣属与外交
 │   │   │   ├── intelligence_panel.gd  # IntelligencePanel：情报官 · 本月军情（按月回看、定位与战报入口）
 │   │   │   ├── chronicle_panel.gd     # ChroniclePanel：右侧编年史与月度流水
 │   │   │   └── modals.gd              # GameModals：事件决断、设置（存档+AI）、单场战报、结局弹窗
 │   │   └── services/
-│   │       ├── save_manager.gd        # SaveManager：user://saves/ 原子落盘读写删（兼容 version=2）
+│   │       ├── save_manager.gd        # SaveManager：user://saves/ 原子落盘读写删（只读当前存档版本）
 │   │       ├── ai_chronicler.gd       # AiChronicler：HTTPRequest 异步润色、事实锚点与防串档校验
 │   │       ├── mod_manager.gd         # ModManager：本地 Mod 扫描、启停持久化、示例生成与安全覆盖钩子
 │   │       ├── user_settings.gd       # UserSettings：user://user_settings.json 显示/缩放/字号/音量原子持久化
@@ -118,7 +120,7 @@ black-iron-lord/
 
 - 存档槽位只接受 [CONTRACT.md](godot/CONTRACT.md) §4.1 中的固定白名单。列出槽位和读档共用 `TurnEngine.deserialize_save`，一次解析即可取得状态和保存时间。
 - 写入采用 `.tmp` 临时文件 + `DirAccess.rename_absolute` 原子落盘，包装格式 `{ "savedAt", "state" }`（兼容裸 `GameState`）。
-- `GameState.version` 当前固定为 `2`，与 `godot/project.godot` 的 `config/version` 独立演化。
+- `GameState.version` 以 `TurnEngine.SAVE_VERSION` 为准，只接受当前版本，与 `godot/project.godot` 的 `config/version` 独立演化。
 
 ### 4.3 AI 史官契约（`godot/scripts/services/ai_chronicler.gd`）
 
@@ -158,7 +160,19 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.8.1）
+## 7. 本版技术记录（0.9.0）
+
+- **研究**　`TechEngine` 负责研究推进、总院等级、识字率、学术交流和 AI 选题。建造和招募统一用 `missing_tech` 判断解锁，规则见 [科技树设计](docs/TECH_TREE.md)。
+- **兵种**　通用兵种共用基础数值，种族只提供名称、增减益和缺失名单，见 [四族兵种表](docs/RACE_UNITS.md)。AI 与玩家受同样的科技限制。
+- **战斗与维护**　火炮掩护、伤亡权重和交战组织度损失在 `MilitaryEngine` 结算。装备消耗记入月度账本，AI 没有物资库存，按市价一半折成金币支付。
+- **存档**　格式升到 v6 并删除旧迁移代码。旧档在列表中标明无法读取，文件保留。
+- **界面**　`IronTheme` 统一收敛描边、标签和禁用按钮，最小字号 11。`TechPanel` 按层级和连线深度排布节点。征兵区每行只留名称、攻防、人数和加减号。自动贸易改用下拉框。
+- **新手引导**　前 7 步走完第一个月，后 6 步为进阶内容。招募步骤在单次招募 5 人以上时达成，由 `on_action_succeeded` 的 `count` 参数判断。
+- **验证**　运行引擎回归和全部界面检查，新增 `verify_tech_tree.gd` 覆盖科技树布局、搜索与跳转。用隔离数据目录验证源码和 Windows 导出程序启动。
+
+## 8. 历史技术记录
+
+### 0.8.1
 
 - **交互优化**　战役地图统一使用完整地块集，镜头从本国庄园近景连续缩放到世界全景。按实际地块边界和侧栏之间的可用区域计算缩放下限，兼容没有 `worldRadius` 的旧档。
 - **选择与定位**　普通点选仅更新选中地块。军团、军情和宣称定位通过 `focus_hex` 居中并拉近目标。复位和缩放沿用玩家的自定义按键。
@@ -166,8 +180,6 @@ node tools/check-release-notes.mjs
 - **殖民地发展**　殖民队与在建据点接入视野、月结和存档校验，沿用 v4 兼容字段。殖民港支持海运、组建舰队及港口调遣。飞地判定供产出、控制力、商路和地块详情共用，规则见 [疆域契约](godot/CONTRACT.md)。
 - **首次引导**　标题页根据全部可读存档（含自动档）设置教程默认值，允许手动覆盖。教程增加可跳过的殖民步骤。
 - **验证**　用 `verify_regional_closeup_and_units.gd` 验证滚轮缩放、边缘地块点选、窗口适配和殖民队操作，用 `verify_map_controls_and_roster.gd` 验证提醒跳转、工具栏、复位与自定义按键，另用 `verify_trade_blocks.gd` 检查商路诊断。
-
-## 8. 历史技术记录
 
 ### 0.8.0
 

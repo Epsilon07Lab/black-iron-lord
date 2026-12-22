@@ -20,6 +20,7 @@ func _check(ok: bool, label: String) -> void:
 func _settle() -> void:
 	await create_timer(0.15).timeout
 	await process_frame
+	await process_frame
 
 
 func _click(target: Control) -> void:

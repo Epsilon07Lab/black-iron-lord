@@ -2910,7 +2910,7 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		replenish.text = "自动补员"
 		replenish.button_pressed = bool(l.get("autoReplenish", false))
 		replenish.tooltip_text = "每月按设定人数上限补回编制内的损失。仅限未被占领的本土且未登船，照常消耗征募资源。"
-		replenish.add_theme_font_size_override("font_size", 11)
+		replenish.add_theme_font_size_override("font_size", IronTheme.scaled_font_size(12))
 		replenish.toggled.connect(func(enabled: bool) -> void:
 			action_requested.emit({"type": "SET_LEGION_AUTO_REPLENISH", "legionId": lid, "enabled": enabled})
 		)
@@ -3092,7 +3092,7 @@ func _add_legion_rename(card: VBoxContainer, caption: HBoxContainer, legion: Dic
 	name_edit.tooltip_text = "最多 %d 个字符，按 Enter 确定，Esc 取消" % TurnEngine.LEGION_NAME_MAX_LENGTH
 	name_edit.max_length = TurnEngine.LEGION_NAME_MAX_LENGTH
 	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_edit.add_theme_font_size_override("font_size", 11)
+	name_edit.add_theme_font_size_override("font_size", IronTheme.scaled_font_size(12))
 	edit_row.add_child(name_edit)
 	var confirm := Button.new()
 	confirm.name = "ConfirmLegionRename"
@@ -3156,7 +3156,7 @@ func _add_legion_replenish_limit(card: VBoxContainer, legion: Dictionary) -> voi
 	limit.step = 1.0
 	limit.suffix = "人"
 	limit.value = current
-	limit.add_theme_font_size_override("font_size", 11)
+	limit.add_theme_font_size_override("font_size", IronTheme.scaled_font_size(12))
 	limit.tooltip_text = "可设 1–%d 人。不会超过实缺人数，征募条件和可用资源也会影响实补人数。" % TurnEngine.AUTO_REPLENISH_MAX_LIMIT
 	row.add_child(limit)
 	var save := Button.new()
@@ -3778,6 +3778,24 @@ func _place_world_moves() -> void:
 	await get_tree().process_frame
 	if _map_moves.visible:
 		_map_moves.size = Vector2(width, _map_moves.get_combined_minimum_size().y)
+
+
+func has_cancelable_interaction() -> bool:
+	if not is_visible_in_tree() or _state.is_empty():
+		return false
+	if _unit_reference_overlay != null and _unit_reference_overlay.visible:
+		return true
+	if _map_moves != null and _map_moves.is_visible_in_tree():
+		return true
+	if _planning or (_canvas != null and not _canvas.trade_block.is_empty()):
+		return true
+	if _colonists_active or _selected_legion_ids.size() > 1:
+		return true
+	var unit := _order_unit()
+	if not unit.get("march", []).is_empty():
+		return true
+	var act := GameConstants.lookup(_get_player_legions(), _active_legion_id)
+	return not act.is_empty() and act.get("marchTargetHexId", null) != null
 
 
 func _map_shortcuts_enabled() -> bool:

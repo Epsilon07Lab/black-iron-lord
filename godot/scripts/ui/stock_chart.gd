@@ -77,7 +77,7 @@ func _month_label(offset: int) -> String:
 func _draw() -> void:
 	var r := _plot_rect()
 	var font := IronTheme.get_font()
-	var fs := IronTheme.scaled_font_size(10)
+	var fs := IronTheme.scaled_font_size(12)
 	if not compact:
 		draw_style_box(IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 0, 0), Rect2(Vector2.ZERO, size))
 	if _series.is_empty():

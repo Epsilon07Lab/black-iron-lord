@@ -602,7 +602,7 @@ class TreeCanvas extends Control:
 			var middle := (top + bottom) / 2.0
 			var lines := ["基础科技", "无需研究院"] if tier == 0 else ["%s级" % TIER_NUMERALS[tier], "研究院", "已开放" if open else "未达到"]
 			for i in lines.size():
-				var px := IronTheme.scaled_font_size(12 if i == 0 else 10)
+				var px := IronTheme.scaled_font_size(12)
 				draw_string(font if i == 0 else small, Vector2(2, middle + (i - (lines.size() - 1) / 2.0) * (px + 6.0) + px * 0.4), lines[i],
 					HORIZONTAL_ALIGNMENT_CENTER, GUTTER - 10.0, px, (IronTheme.BRONZE_BRIGHT if i == 0 else IronTheme.INK_SECONDARY) if open else IronTheme.INK_MUTED)
 			r = last + 1

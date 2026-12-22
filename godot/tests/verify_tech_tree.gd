@@ -35,19 +35,115 @@ func _click(target: Control) -> void:
 			break
 		parent = parent.get_parent()
 	var at := target.get_global_rect().get_center()
+	_motion(at)
+	for down in [true, false]:
+		_button(at, MOUSE_BUTTON_LEFT, down)
+		await process_frame
+	await _settle()
+
+
+func _motion(at: Vector2, relative := Vector2.ZERO, mask := 0) -> void:
 	var move := InputEventMouseMotion.new()
 	move.position = at
 	move.global_position = at
+	move.relative = relative
+	move.button_mask = mask
 	root.push_input(move)
-	for down in [true, false]:
-		var event := InputEventMouseButton.new()
-		event.button_index = MOUSE_BUTTON_LEFT
-		event.pressed = down
-		event.position = at
-		event.global_position = at
-		root.push_input(event)
+
+
+func _button(at: Vector2, index: MouseButton, down: bool, shift := false) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = index
+	event.pressed = down
+	event.shift_pressed = shift
+	event.position = at
+	event.global_position = at
+	if index == MOUSE_BUTTON_LEFT and down: event.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(event)
+
+
+func _drag(at: Vector2, delta: Vector2) -> void:
+	_motion(at)
+	_button(at, MOUSE_BUTTON_LEFT, true)
+	await process_frame
+	for i in [1, 2]:
+		_motion(at + delta * i / 2.0, delta / 2.0, MOUSE_BUTTON_MASK_LEFT)
 		await process_frame
+	_button(at + delta, MOUSE_BUTTON_LEFT, false)
 	await _settle()
+
+
+func _check_pan(panel: Control, game: Control, card: Control) -> void:
+	var scroll: ScrollContainer = panel.get("_scroll")
+	var summary: Control = panel.get("_summary")
+	var detail: Control = panel.find_child("Detail", true, false)
+	var header_rect := summary.get_global_rect()
+	var detail_rect := detail.get_global_rect()
+	var selected: String = panel.get("_selected")
+	var research: Control = card.find_child("Research", true, false)
+	if research == null:
+		_check(false, "missing research button for pan test")
+		return
+	scroll.ensure_control_visible(card)
+	await _settle()
+	var bounds := card.get_global_rect()
+	# 从列间空白拖动，再从卡片内反向拖回。两次松手都不应切换选中项。
+	var origin := Vector2i(scroll.scroll_horizontal, scroll.scroll_vertical)
+	await _drag(Vector2(bounds.position.x - 10, bounds.get_center().y), Vector2(-60, -40))
+	var offset := Vector2i(scroll.scroll_horizontal, scroll.scroll_vertical)
+	_check(offset - origin == Vector2i(60, 40), "empty canvas follows mouse movement on both axes")
+	_check(header_rect == summary.get_global_rect() and detail_rect == detail.get_global_rect(), "panning leaves summary and details fixed")
+	if not is_instance_valid(card):
+		_check(false, "drag unexpectedly rebuilt the tree")
+		return
+	await _drag(card.get_global_rect().get_center(), Vector2(60, 40))
+	_check(Vector2i(scroll.scroll_horizontal, scroll.scroll_vertical) == origin and panel.get("_selected") == selected, "card drag reverses both axes without selecting")
+	if not is_instance_valid(research):
+		_check(false, "card drag removed the research button")
+		return
+	# 在按钮内部松手，确保拖动不会被识别为一次研究指令。
+	var x := scroll.scroll_horizontal
+	await _drag(research.get_global_rect().get_center(), Vector2(-20, 0))
+	_check(scroll.scroll_horizontal > x and game.get("_game_state").tech.current == "" and panel.get("_selected") == selected, "drag from research button pans without starting research")
+	var at := scroll.get_global_rect().get_center()
+	_motion(at)
+	x = scroll.scroll_horizontal
+	for index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
+		var y := scroll.scroll_vertical
+		for down in [true, false]: _button(at, index, down, index == MOUSE_BUTTON_WHEEL_UP)
+		await _settle()
+		var moved := scroll.scroll_vertical > y if index == MOUSE_BUTTON_WHEEL_DOWN else scroll.scroll_vertical < y
+		_check(moved and scroll.scroll_horizontal == x, "wheel and Shift+wheel scroll vertically only")
+	var before := Vector2i(scroll.scroll_horizontal, scroll.scroll_vertical)
+	for down in [true, false]: _button(at, MOUSE_BUTTON_WHEEL_RIGHT, down)
+	await _settle()
+	_check(Vector2i(scroll.scroll_horizontal, scroll.scroll_vertical) == before, "horizontal wheel does not pan the tree")
+	# 退回原点仍算拖动，松手不能误触按钮。
+	var start := research.get_global_rect().get_center()
+	_motion(start)
+	_button(start, MOUSE_BUTTON_LEFT, true)
+	_motion(start - Vector2(18, 0), Vector2(-18, 0), MOUSE_BUTTON_MASK_LEFT)
+	_motion(start, Vector2(18, 0), MOUSE_BUTTON_MASK_LEFT)
+	_button(start, MOUSE_BUTTON_LEFT, false)
+	await _settle()
+	_check(game.get("_game_state").tech.current.is_empty(), "dragging back to the press point does not start research")
+	# 半露在右边的卡片不能在按下时抢先滚到焦点。
+	var view := scroll.get_global_rect()
+	var tiles: Dictionary = panel.find_child("Tree", true, false).get("cards")
+	var tested_edge := false
+	for tile: Control in tiles.values():
+		var rect := tile.get_global_rect()
+		if rect.end.x <= view.end.x or view.intersection(rect).size.x < 80.0 or not view.has_point(rect.position + Vector2(40, 30)): continue
+		x = scroll.scroll_horizontal
+		await _drag(rect.position + Vector2(40, 30), Vector2(-18, 0))
+		_check(scroll.scroll_horizontal == x + 18, "partial card does not jump into focus before panning")
+		tested_edge = true
+		break
+	_check(tested_edge, "tested a partially visible card")
+	var keyboard_target: Control = tiles.arcane_aviation
+	keyboard_target.grab_focus()
+	await _settle()
+	_check(view.has_point(keyboard_target.get_global_rect().get_center()), "keyboard focus still scrolls to offscreen cards")
 
 
 func _shot(name: String) -> void:
@@ -110,6 +206,7 @@ func _test() -> void:
 		var box: Control = tree.get("cards")[id]
 		_check(box.get_combined_minimum_size().x <= box.size.x + 0.5 and box.get_child(0).get_combined_minimum_size().y <= box.size.y + 0.5, "%s fits its card" % id)
 	await _shot("tech_production")
+	await _check_pan(panel, game, card.call("blast_furnace"))
 	# 点卡片只选中，点按钮才研究
 	await _click(card.call("blast_furnace"))
 	_check(panel.get("_selected") == "blast_furnace" and game.get("_game_state").tech.current == "", "card click only selects")

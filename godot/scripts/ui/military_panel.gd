@@ -868,6 +868,9 @@ func _make_unit_row(leg: Dictionary, kind: String, goals: bool) -> PanelContaine
 	line.add_child(title)
 	var weak := roundi((1.0 - MilitaryEngine.gear_mult_of(_state.get("gear", {}), u)) * 100.0)
 	var note := lock if not lock.is_empty() else "缺装备，战力 -%d%%" % weak if weak > 0 and count > 0 else "攻 %d  防 %d" % [u.attack, u.defense]
+	var limit := MilitaryEngine.unit_limit(_state, u)
+	if not limit.is_empty() and lock.is_empty():
+		note = "全国 %d/%d · " % [limit.current, limit.cap] + note
 	var note_label := IronTheme.make_label(note, 11, IronTheme.RUST_BRIGHT if weak > 0 and count > 0 and lock.is_empty() else IronTheme.INK_MUTED)
 	note_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	note_label.clip_text = true
@@ -943,7 +946,14 @@ func _make_reequip_button(leg: Dictionary, udef: Dictionary, count: int) -> Menu
 	var popup := btn.get_popup()
 	for to_type: String in options:
 		var price := TurnEngine.reequip_cost(udef, GameConstants.unit_def(to_type, str(_state.race)))
-		var sizes := [count] if count <= 10 else [10, count]
+		var limit := MilitaryEngine.unit_limit(_state, GameConstants.unit_def(to_type, str(_state.race)))
+		var room := mini(count, int(limit.get("free", count)))
+		if room == 0:
+			popup.add_item(_unit_display_name(to_type) + "（全国名额已满）")
+			popup.set_item_disabled(-1, true)
+			choices.append({})
+			continue
+		var sizes := [room] if room <= 10 else [10, room]
 		for n: int in sizes:
 			popup.add_item("%d 人 → %s（%s）" % [n, _unit_display_name(to_type), "无需补差价" if price.is_empty() else IronTheme.format_cost(price, float(n))])
 			popup.set_item_disabled(-1, not IronTheme.can_afford(_state, price, float(n)))
@@ -955,6 +965,9 @@ func _make_reequip_button(leg: Dictionary, udef: Dictionary, count: int) -> Menu
 func _unit_detail_tooltip(utype: String, udef: Dictionary) -> String:
 	var lines: Array[String] = []
 	lines.append("攻 %d · 防 %d · 机动 %d" % [int(udef.attack), int(udef.defense), int(udef.mobility)])
+	var limit := MilitaryEngine.unit_limit(_state, udef)
+	if not limit.is_empty():
+		lines.append("全国 %d/%d · 每座%s为本兵种提供 %s 个名额" % [limit.current, limit.cap, GameConstants.BUILDING_DEFS[udef.requiredBuilding].name, "/".join(MilitaryEngine.UNIT_CAPACITY.slice(1))])
 	lines.append("每人招募：%s" % IronTheme.format_cost(udef.recruitCost))
 	lines.append("每 100 人月耗：%s" % _upkeep_text(udef, 100))
 	if udef.get("upkeepGoods", {}).values().any(func(v): return float(v) > 0.0):

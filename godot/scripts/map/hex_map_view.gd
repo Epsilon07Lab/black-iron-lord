@@ -574,14 +574,16 @@ class HexCanvas extends Control:
 				_draw_centered_text(font_bold,sc+Vector2(0,5),"商",15,Color("#fff1bd"))
 				continue
 			var deposit := HexMapEngine.strategic_resource(hex)
-			if deposit != "" and zoom_level >= ALL_NODE_LABELS_ZOOM:
+			if deposit == "coal":
+				node_tag = "煤矿"
+			elif deposit != "" and zoom_level >= ALL_NODE_LABELS_ZOOM:
 				node_tag = IronTheme.res_name(deposit)
 			var close_labels := zoom_level > 2.3
 			var label_sz := clampi(int(round(10.5 * zoom_level)), 8, 22 if close_labels else 15)
 			var sub_sz := clampi(int(round(8.5 * zoom_level)), 7, 17 if close_labels else 12)
 
 			# 远景仅保留庄园、城镇、港口和要塞；放大后再逐步显示资源标签。
-			var landmark := ntype in LANDMARK_TYPES or hid == str(owner_fac.get("capitalHexId", ""))
+			var landmark := deposit == "coal" or ntype in LANDMARK_TYPES or hid == str(owner_fac.get("capitalHexId", ""))
 			if not node_tag.is_empty() and (zoom_level >= ALL_NODE_LABELS_ZOOM or (landmark and detailed)):
 				# 驻军底座会遮住格子中心，文字和徽记依次排在底座上方。
 				var has_unit := not my_all.is_empty() or not enemy_unit.is_empty()
@@ -3314,7 +3316,9 @@ func _rebuild_drawer(
 		_drawer_body.add_child(visit)
 		return
 	var deposit := HexMapEngine.strategic_resource(selected_hex)
-	if deposit != "": _drawer_body.add_child(IronTheme.make_badge("当地资源 · "+IronTheme.res_name(deposit),"moss"))
+	if deposit == "coal":
+		_drawer_body.add_child(IronTheme.make_badge("煤矿场 · 研究采煤后可在此设区建矿", "moss"))
+	elif deposit != "": _drawer_body.add_child(IronTheme.make_badge("当地资源 · "+IronTheme.res_name(deposit),"moss"))
 
 	# 标签流
 	var tags := HFlowContainer.new()

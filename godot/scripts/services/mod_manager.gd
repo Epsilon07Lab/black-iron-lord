@@ -230,7 +230,6 @@ func create_sample_mod() -> Dictionary:
 			"wood": 4,
 			"stone": 5,
 			"metal": 7,
-			"gems": 12,
 			"magicMaterials": 15,
 			"herbs": 6,
 			"tools": 9,

@@ -411,7 +411,18 @@ func _rebuild() -> void:
 		pch.add_child(pcv)
 		if not has_pc:
 			var btn_pc := Button.new()
-			btn_pc.text = "兴建枢密院"
+			var power := TurnEngine.construction_cost("imperial_senate")
+			var info: Dictionary = GameConstants.BUILDING_DEFS.imperial_senate
+			var reason := TurnEngine.national_building_lock(_state, info)
+			if reason.is_empty():
+				reason = "没有可用建筑槽"
+				for district in _state.districts:
+					if district.buildings.size() < district.maxBuildings and TurnEngine.construction_lock(_state, district).is_empty():
+						reason = TurnEngine.building_lock(_state, district, info.type)
+						break
+			btn_pc.text = "兴建枢密院 · 建造力 %d" % power
+			btn_pc.disabled = not reason.is_empty()
+			btn_pc.tooltip_text = IronTheme.format_cost(info.cost) + ("\n" + reason if btn_pc.disabled else "")
 			IronTheme.style_button(btn_pc, "primary", true)
 			btn_pc.pressed.connect(func() -> void: action_requested.emit({ "type": "BUILD_PRIVY_COUNCIL" }))
 			pch.add_child(btn_pc)

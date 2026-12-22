@@ -44,23 +44,28 @@ static func preview_building(
 	building_id: String = ""
 ) -> Dictionary:
 	var bdef: Dictionary = C.BUILDING_DEFS.get(building_type, {})
-	if bdef.is_empty():
-		return {"netDelta": C.empty_resources(), "popGrowthDelta": 0, "popCapDelta": 0, "orderDelta": 0, "defenseDelta": 0, "months": 1, "risks": []}
+	var base_months := int(bdef.get("months", 1))
+	var power: int = T.construction_power(state).current
+	var empty_preview := {
+		"netDelta": C.empty_resources(), "popGrowthDelta": 0, "popCapDelta": 0,
+		"orderDelta": 0, "defenseDelta": 0, "months": base_months, "risks": [],
+		"powerCost": 0, "powerAfter": power,
+	}
+	if bdef.is_empty(): return empty_preview
 
 	var base_bonuses: Dictionary = E.calculate_district_bonuses(state)
 	var base_ledger: Dictionary = E.ledger(state, base_bonuses)
 	var sim := state.duplicate(true)
 	var dist := C.lookup(sim.get("districts", []), district_id)
-	if dist.is_empty():
-		return {"netDelta": C.empty_resources(), "popGrowthDelta": 0, "popCapDelta": 0, "orderDelta": 0, "defenseDelta": 0, "months": int(bdef.get("months", 1)), "risks": []}
+	if dist.is_empty(): return empty_preview
 
 	var cost := {}
-	var base_months := int(bdef.get("months", 1))
+	var power_cost := T.construction_cost(building_type)
 	if mode == "upgrade":
 		var bldg := C.lookup(dist.get("buildings", []), building_id)
-		if bldg.is_empty():
-			return {"netDelta": C.empty_resources(), "popGrowthDelta": 0, "popCapDelta": 0, "orderDelta": 0, "defenseDelta": 0, "months": base_months, "risks": []}
+		if bldg.is_empty(): return empty_preview
 		var next_lv := mini(3, int(bldg.get("level", 1)) + 1)
+		power_cost = T.construction_cost(building_type, next_lv)
 		var mult := float(bdef.get("upgradeMult2", 1.5)) if next_lv == 2 else float(bdef.get("upgradeMult3", 2.0))
 		cost = _scaled_cost(bdef.get("cost", {}), mult)
 		base_months = int(bdef.get("months", 1)) + next_lv - 2
@@ -72,7 +77,7 @@ static func preview_building(
 		var b_arr: Array = dist.get("buildings", [])
 		b_arr.append({"id": "__preview__", "type": building_type, "level": 1, "activeLevel": 1, "monthsLeft": 0})
 
-	var affordable_now := E.has_resources(sim.get("resources", {}), cost)
+	var affordable_now := power >= power_cost and E.has_resources(sim.get("resources", {}), cost)
 	_apply_cost_clamped(sim["resources"], cost)
 
 	var sim_bonuses: Dictionary = E.calculate_district_bonuses(sim)
@@ -108,6 +113,8 @@ static func preview_building(
 
 	return {
 		"afterCost": sim.resources,
+		"powerCost": power_cost,
+		"powerAfter": maxi(0, power - power_cost),
 		"netDelta": net_delta,
 		"popGrowthDelta": int(sim_ledger.get("populationGrowth", 0)) - int(base_ledger.get("populationGrowth", 0)),
 		"popCapDelta": int(sim_ledger.get("populationCap", 0)) - int(base_ledger.get("populationCap", 0)),
@@ -158,6 +165,8 @@ static func preview_recruit(state: Dictionary, legion_id: String, unit_type: Str
 	var over_order := int(fl_after.get("orderPenalty", 0))
 
 	var risks: Array[String] = []
+	var issue := M.unit_limit_issue(state, udef, count)
+	if not issue.is_empty(): risks.append(issue)
 	for i in sim_bonuses.lines.size():
 		var line: Dictionary = sim_bonuses.lines[i]
 		if line.running < base_bonuses.lines[i].running:
@@ -784,22 +793,25 @@ static func collect_end_month_reminders(state: Dictionary) -> Array:
 			"tab": "empire",
 		})
 
-	# 尚未选定研究，或失去研究院等级而暂停
-	var research := str(state.get("tech", {}).get("current", ""))
-	if research.is_empty() and state.has("tech") and not M.Tech.available(state).is_empty():
+	# 队列等待前置条件时仍保留规划，避免提示玩家重复选题。
+	var tech: Dictionary = state.get("tech", {})
+	var active := M.Tech.active(tech)
+	var waiting: bool = not tech.get("queues", {}).is_empty()
+	if active.is_empty() and state.has("tech") and (waiting or not M.Tech.available(state).is_empty()):
 		out.append({
 			"id": "no_research",
 			"severity": "warning",
-			"title": "尚未选定研究的科技",
-			"detail": "没有选定科技时，本月研究点不会保留。",
+			"title": "研究队列等待条件" if waiting else "尚未选定研究的科技",
+			"detail": "请检查队列中的前置科技和研究院等级，也可先研究其他科技。" if waiting else "没有选定科技时，本月研究点不会保留。",
 			"tab": "research",
 		})
-	elif not research.is_empty() and not M.Tech.research_lock(state, research).is_empty():
+	for id: String in active:
+		if M.Tech.research_lock(state, id).is_empty(): continue
 		out.append({
 			"id": "research_paused",
 			"severity": "warning",
-			"title": "「%s」研究暂停" % M.Tech.tech_name(research),
-			"detail": "%s。进度会保留，也可以先改研其他科技。" % M.Tech.research_lock(state, research),
+			"title": "「%s」研究暂停" % M.Tech.tech_name(id),
+			"detail": "%s。进度会保留，也可以先改研其他科技。" % M.Tech.research_lock(state, id),
 			"tab": "research",
 		})
 
@@ -822,17 +834,16 @@ static func collect_end_month_reminders(state: Dictionary) -> Array:
 	var free_ids: Array[String] = []
 	for d_var in state.get("districts", []):
 		var d: Dictionary = d_var
-		var b_arr: Array = d.get("buildings", [])
-		if b_arr.size() < int(d.get("maxBuildings", 6)) and T.district_work(state, d).is_empty():
+		if T.can_start_building(state, d):
 			free_districts.append(d.name)
 			free_ids.append(d.id)
-	if not free_districts.is_empty() and int(resources.get("gold", 0)) >= 20 and int(resources.get("wood", 0)) >= 10:
+	if not free_districts.is_empty():
 		out.append({
 			"id": "idle_build_slot",
 			"districtIds": free_ids,
 			"severity": "info",
 			"title": "%d 个区块有空槽可开工" % free_districts.size(),
-			"detail": "空闲区块有%s。点击可依次打开各区建筑蓝图。" % "、".join(free_districts),
+			"detail": "%s有可开工的建筑。点击可依次打开各区建筑蓝图。" % "、".join(free_districts),
 			"tab": "territory",
 		})
 
@@ -847,7 +858,6 @@ static func _resource_short(key: String) -> String:
 		"metal": return "金属"
 		"ironOre": return "铁矿石"
 		"manaCrystal": return "魔晶原石"
-		"gems": return "宝石"
 		"magicMaterials": return "魔材"
 		"herbs": return "草药"
 		"tools": return "工具"

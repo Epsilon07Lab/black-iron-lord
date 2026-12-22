@@ -10,7 +10,6 @@ const RESOURCE_KEYS: Array = [
 	"stone",
 	"ironOre",
 	"metal",
-	"gems",
 	"manaCrystal",
 	"magicMaterials",
 	"herbs",
@@ -64,7 +63,7 @@ const RACE_LACKING_UNITS: Dictionary = {
 	"giant": ["cavalry", "dragoon", "knight", "lancer", "jager"],
 	"undead": ["jager", "dragoon"]
 }
-const RACE_LACKING_BUILDINGS: Dictionary = {"giant": ["stud_farm", "academy"]}
+const RACE_LACKING_BUILDINGS: Dictionary = {"giant": ["stud_farm", "stable", "academy"]}
 # 招募界面的兵种大类，每类可设一个默认招募的兵种
 const UNIT_CATEGORIES: Dictionary = {
 	"infantry": ["light_infantry", "heavy_infantry", "spearman", "volley_infantry", "jager", "trench_grenadier", "heavy_armor"],
@@ -131,7 +130,6 @@ const EMPTY_RESOURCES: Dictionary = {
 	"stone": 0,
 	"ironOre": 0,
 	"metal": 0,
-	"gems": 0,
 	"manaCrystal": 0,
 	"magicMaterials": 0,
 	"herbs": 0,
@@ -153,7 +151,6 @@ const _BASE_STARTING_RESOURCES: Dictionary = {
 	"stone": 80,
 	"ironOre": 12,
 	"metal": 32,
-	"gems": 6,
 	"manaCrystal": 4,
 	"magicMaterials": 8,
 	"herbs": 20,
@@ -175,7 +172,6 @@ const _BASE_RESOURCE_MARKET_PRICES: Dictionary = {
 	"stone": 3,
 	"ironOre": 2,
 	"metal": 5,
-	"gems": 12,
 	"manaCrystal": 5,
 	"magicMaterials": 10,
 	"herbs": 4,
@@ -196,7 +192,6 @@ const TRADABLE_RESOURCES: Array = [
 	"stone",
 	"ironOre",
 	"metal",
-	"gems",
 	"manaCrystal",
 	"magicMaterials",
 	"herbs",
@@ -217,7 +212,6 @@ const MARKET_ACCESS_TIERS: Dictionary = {
 	"metal": 1,
 	"tools": 1,
 	"weapons": 1,
-	"gems": 2,
 	"magicMaterials": 3
 }
 # 购入魔材另须持证建筑；每月限购 = 持证建筑最高等级 × 每级额度
@@ -234,8 +228,7 @@ const MARKET_IMPACT_PER_10: Dictionary = {
 	"metal": 6,
 	"tools": 7,
 	"weapons": 7,
-	"magicMaterials": 12,
-	"gems": 8
+	"magicMaterials": 12
 }
 
 # firearm 火枪、gun 火炮、jager 猎兵、horse 骑兵、mage 魔法兵：只乘对应兵种的攻击（龙骑兵算火枪）
@@ -327,12 +320,13 @@ const _BASE_BUILDING_DEFS: Dictionary = {
 	"harvest_circle": {"type":"harvest_circle","category":"industry","name":"丰饶法阵","cost":{"gold":65,"stone":20,"magicMaterials":6},"produces":{"food":55},"shortEffect":"消耗魔材催熟粮食","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":3,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredTech":"alchemy","uniquePerDistrict":true,"consumes":{"magicMaterials":2}},
 	"housing": {"type":"housing","category":"civic","name":"民居","cost":{"gold":16,"wood":10,"stone":6},"produces":{},"shortEffect":"每月增员5/9/14，扩容40/75/120","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":1,"popCapBonus":40,"popGrowthPerMonth":5,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"tavern": {"type":"tavern","category":"civic","name":"酒馆","cost":{"gold":28,"wood":14,"stone":6},"produces":{"gold":10},"shortEffect":"延揽人才","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
-	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":36},"shortEffect":"每级8金，另用2宝石赚28金","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","consumes":{"gems":2}},
+	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":16},"shortEffect":"每级征收16金商业税，开放基础物资交易","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"stock_exchange": {"type":"stock_exchange","category":"civic","name":"黑铁交易所","cost":{"gold":90,"wood":24,"stone":24,"metal":8},"produces":{"gold":12},"shortEffect":"解锁股市交易，升级降印花税并增印花收益","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredTech":"securities","requiredBuilding":"market","uniquePerDistrict":true},
 	"institute": {"type":"institute","category":"civic","name":"研究院","cost":{"gold":100,"wood":20,"stone":30,"tools":2},"produces":{},"shortEffect":"首都限建一座。提高研究速度，每升一级开放一层科技","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":5,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredTech":"academia","uniquePerDistrict":true},
-	"trade_port": {"type":"trade_port","category":"civic","name":"贸易港","cost":{"gold":45,"wood":26,"stone":16},"produces":{"gold":32,"gems":1},"shortEffect":"仅沿海可建：海贸增收、深化商栈并可组建舰队出海","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":3,"popCapBonus":20,"popGrowthPerMonth":0,"defenseBonus":12,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
+	"trade_port": {"type":"trade_port","category":"civic","name":"贸易港","cost":{"gold":45,"wood":26,"stone":16},"produces":{"gold":38},"shortEffect":"仅沿海可建：海贸增收、深化商栈并可组建舰队出海","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":3,"popCapBonus":20,"popGrowthPerMonth":0,"defenseBonus":12,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
 	"barracks": {"type":"barracks","category":"military","name":"兵营","cost":{"gold":30,"wood":16,"stone":8},"produces":{},"shortEffect":"训练步兵、枪兵与重装兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":8,"requiredStage":"manor_lord","uniquePerDistrict":true},
-	"archery_range": {"type":"archery_range","category":"military","name":"靶场与马厩","cost":{"gold":36,"wood":18,"stone":6},"produces":{},"shortEffect":"训练弓弩兵、骠骑兵、龙骑兵和胸甲骑兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
+	"archery_range": {"type":"archery_range","category":"military","name":"靶场","cost":{"gold":26,"wood":18,"stone":6},"produces":{},"shortEffect":"训练弓弩兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
+	"stable": {"type":"stable","category":"military","name":"马厩","cost":{"gold":36,"wood":18,"stone":6},"produces":{},"shortEffect":"训练骠骑兵、龙骑兵和胸甲骑兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"city_wall": {"type":"city_wall","category":"military","name":"城墙","cost":{"gold":50,"wood":12,"stone":35},"produces":{},"shortEffect":"加强防御和治安","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":85,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"arcane_spire": {"type":"arcane_spire","category":"military","name":"法师塔","cost":{"gold":80,"stone":28,"magicMaterials":10},"produces":{},"shortEffect":"训练魔法兵与种族特兵","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":25,"requiredStage":"manor_lord","requiredTech":"arcane_studies","uniquePerDistrict":true},
 	"griffin_aerie": {"type":"griffin_aerie","category":"military","name":"魔兽苑","cost":{"gold":120,"wood":20,"stone":30,"magicMaterials":12},"produces":{},"shortEffect":"研究魔能驯化，解锁狮鹫骑兵等魔法生物","upgradeMult2":1.5,"upgradeMult3":2,"months":3,"upkeepGold":5,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredTech":"beast_taming","requiredBuilding":"arcane_spire","uniquePerDistrict":true},
@@ -353,11 +347,11 @@ const _BASE_NODE_YIELDS: Dictionary = {
 	"gold_mine": {"name":"金矿场","yields":{"gold":42},"baseGarrison":40,"canExpandDistrict":true},
 	"silver_mine": {"name":"银矿场","yields":{"gold":18,"ironOre":5},"baseGarrison":18,"canExpandDistrict":true},
 	"mana_crystal": {"name":"魔晶矿","yields":{"manaCrystal":10},"baseGarrison":32,"canExpandDistrict":true},
-	"spice_estate": {"name":"香料庄园","yields":{"gems":5,"gold":10},"baseGarrison":15,"canExpandDistrict":true},
+	"spice_estate": {"name":"香料庄园","yields":{"gold":40},"baseGarrison":15,"canExpandDistrict":true},
 	"ancient_ruin": {"name":"古代遗迹","yields":{},"baseGarrison":30,"canExpandDistrict":true},
 	"fortress": {"name":"军事要塞","yields":{},"baseGarrison":110,"canExpandDistrict":true},
-	"port": {"name":"港口","yields":{"gold":26,"gems":4},"baseGarrison":40,"canExpandDistrict":true},
-	"city": {"name":"王都","yields":{"gold":38,"food":22,"gems":2},"baseGarrison":80,"canExpandDistrict":true}
+	"port": {"name":"港口","yields":{"gold":50},"baseGarrison":40,"canExpandDistrict":true},
+	"city": {"name":"王都","yields":{"gold":50,"food":22},"baseGarrison":80,"canExpandDistrict":true}
 }
 
 const _BASE_UNIT_DEFS: Dictionary = {
@@ -368,9 +362,9 @@ const _BASE_UNIT_DEFS: Dictionary = {
 	"jager": {"type":"jager","name":"猎兵","attack":8,"defense":5,"mobility":3,"upkeepGold":0.5,"upkeepFood":0.25,"upkeepMagic":0,"upkeepGoods":{"weapons":0.02},"recruitCost":{"gold":8,"weapons":1},"counters":["archer","field_gun","horse_gun","canister_gun","artillery"],"counteredBy":["knight","lancer","canister_gun"],"requiredBuilding":"barracks","requiredStage":"manor_lord","requiredTech":"jager_tactics"},
 	"trench_grenadier": {"type":"trench_grenadier","name":"堑壕掷弹兵","attack":8,"defense":11,"mobility":2,"upkeepGold":0.75,"upkeepFood":0.35,"upkeepMagic":0,"upkeepGoods":{"weapons":0.04,"steel":0.01},"recruitCost":{"gold":11,"weapons":2,"steel":1},"counters":["cavalry","dragoon","knight","lancer"],"counteredBy":["mage","artillery"],"requiredBuilding":"barracks","requiredStage":"manor_lord","requiredTech":"entrenchment"},
 	"heavy_armor": {"type":"heavy_armor","name":"重装兵","attack":8,"defense":9,"mobility":1,"upkeepGold":0.75,"upkeepFood":0.45,"upkeepMagic":0,"upkeepGoods":{"weapons":0.02,"metal":0.02},"recruitCost":{"gold":8,"metal":2,"weapons":2},"counters":["heavy_infantry","cavalry","dragoon","knight"],"counteredBy":["mage","artillery","special","steam_airship","arcane_airship"],"requiredBuilding":"barracks","requiredStage":"manor_lord","requiredTech":"blast_furnace"},
-	"cavalry": {"type":"cavalry","name":"骠骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"upkeepGoods":{"horses":0.01},"recruitCost":{"gold":5,"horses":1},"counters":["archer","mage","field_gun","horse_gun","canister_gun","artillery"],"counteredBy":["spearman","trench_grenadier","heavy_armor","dragoon","lancer","griffin_rider"],"requiredBuilding":"archery_range","requiredStage":"manor_lord","requiredTech":"standing_army"},
-	"dragoon": {"type":"dragoon","name":"龙骑兵","attack":8,"defense":6,"mobility":3,"upkeepGold":0.65,"upkeepFood":0.45,"upkeepMagic":0,"upkeepGoods":{"weapons":0.01,"horses":0.01},"recruitCost":{"gold":8,"weapons":1,"horses":1},"counters":["cavalry","archer"],"counteredBy":["trench_grenadier","heavy_armor","lancer"],"requiredBuilding":"archery_range","requiredStage":"manor_lord","requiredTech":"volley_fire"},
-	"knight": {"type":"knight","name":"胸甲骑兵","attack":10,"defense":9,"mobility":3,"upkeepGold":1.0,"upkeepFood":0.6,"upkeepMagic":0,"upkeepGoods":{"weapons":0.02,"horses":0.01},"recruitCost":{"gold":12,"horses":1,"weapons":2,"metal":2},"counters":["archer","light_infantry","jager"],"counteredBy":["spearman","trench_grenadier","heavy_armor","lancer","golem"],"requiredBuilding":"archery_range","requiredStage":"manor_lord","requiredTech":"volley_fire"},
+	"cavalry": {"type":"cavalry","name":"骠骑兵","attack":6,"defense":4,"mobility":4,"upkeepGold":0.5,"upkeepFood":0.4,"upkeepMagic":0,"upkeepGoods":{"horses":0.01},"recruitCost":{"gold":5,"horses":1},"counters":["archer","mage","field_gun","horse_gun","canister_gun","artillery"],"counteredBy":["spearman","trench_grenadier","heavy_armor","dragoon","lancer","griffin_rider"],"requiredBuilding":"stable","requiredStage":"manor_lord","requiredTech":"standing_army"},
+	"dragoon": {"type":"dragoon","name":"龙骑兵","attack":8,"defense":6,"mobility":3,"upkeepGold":0.65,"upkeepFood":0.45,"upkeepMagic":0,"upkeepGoods":{"weapons":0.01,"horses":0.01},"recruitCost":{"gold":8,"weapons":1,"horses":1},"counters":["cavalry","archer"],"counteredBy":["trench_grenadier","heavy_armor","lancer"],"requiredBuilding":"stable","requiredStage":"manor_lord","requiredTech":"volley_fire"},
+	"knight": {"type":"knight","name":"胸甲骑兵","attack":10,"defense":9,"mobility":3,"upkeepGold":1.0,"upkeepFood":0.6,"upkeepMagic":0,"upkeepGoods":{"weapons":0.02,"horses":0.01},"recruitCost":{"gold":12,"horses":1,"weapons":2,"metal":2},"counters":["archer","light_infantry","jager"],"counteredBy":["spearman","trench_grenadier","heavy_armor","lancer","golem"],"requiredBuilding":"stable","requiredStage":"manor_lord","requiredTech":"volley_fire"},
 	"lancer": {"type":"lancer","name":"枪骑兵","attack":11,"defense":6,"mobility":4,"upkeepGold":0.85,"upkeepFood":0.5,"upkeepMagic":0,"upkeepGoods":{"weapons":0.02,"horses":0.01},"recruitCost":{"gold":11,"weapons":1,"horses":1},"counters":["cavalry","dragoon","knight","jager"],"counteredBy":["spearman","trench_grenadier","archer"],"requiredBuilding":"academy","requiredStage":"manor_lord","requiredTech":"general_staff"},
 	"archer": {"type":"archer","name":"弓弩兵","attack":5,"defense":2,"mobility":3,"upkeepGold":0.25,"upkeepFood":0.2,"upkeepMagic":0,"upkeepGoods":{},"recruitCost":{"gold":3,"wood":1},"counters":["light_infantry","spearman","special","lancer","griffin_rider","steam_airship"],"counteredBy":["heavy_infantry","jager","cavalry","dragoon","knight"],"requiredBuilding":"archery_range","requiredStage":"manor_lord"},
 	"mage": {"type":"mage","name":"魔法兵","attack":10,"defense":2,"mobility":2,"upkeepGold":0.6,"upkeepFood":0.2,"upkeepMagic":0.15,"upkeepGoods":{},"recruitCost":{"gold":8,"magicMaterials":2},"counters":["heavy_armor","heavy_infantry","trench_grenadier","griffin_rider","steam_airship","golem","arcane_airship"],"counteredBy":["cavalry","special"],"requiredBuilding":"arcane_spire","requiredStage":"manor_lord","requiredTech":"arcane_studies"},
@@ -607,7 +601,7 @@ const REBEL_COLORS: Array = ["#b0413e", "#9a6a2f", "#7a5a8c", "#4f7a6a", "#8c3f5
 const IMPERIAL_DECREES: Dictionary = {
 	"pax_cultivation": {"id":"pax_cultivation","name":"垦殖安民令","summary":"粮食+20%，增长+25%，治安+2/月"},
 	"iron_mobilization": {"id":"iron_mobilization","name":"黑铁总动员","summary":"武器+25%，军团攻击+12%，军饷-10%"},
-	"mercantile_charter": {"id":"mercantile_charter","name":"帝国通商敕令","summary":"金币与宝石+25%，外交好感+1/月"},
+	"mercantile_charter": {"id":"mercantile_charter","name":"帝国通商敕令","summary":"金币+25%，外交好感+1/月"},
 	"arcane_inquisition": {"id":"arcane_inquisition","name":"抑魔肃清令","summary":"魔材+20%，抵御危机与魔法兵防御+20%"},
 	"vassal_levy": {"id":"vassal_levy","name":"诸侯纳贡令","summary":"贡赋+40%，臣属忠诚-2/月"}
 }
@@ -653,7 +647,7 @@ const COMPANY_SECTOR_ORDER: Array = ["arms", "grain", "trade", "arcane", "mining
 
 # 玩家公司：按行业绑定领地建筑与同行业股票（行情系数取该股票现价 / 基准价）
 const COMPANY_SECTORS: Dictionary = {
-	"arms": {"id":"arms","name":"军工","stockId":"iron_arms","buildings":["barracks","forge","archery_range","city_wall"]},
+	"arms": {"id":"arms","name":"军工","stockId":"iron_arms","buildings":["barracks","forge","archery_range","stable","city_wall"]},
 	"grain": {"id":"grain","name":"农粮","stockId":"grain_guild","buildings":["farm"]},
 	"trade": {"id":"trade","name":"商贸","stockId":"maritime_trade","buildings":["market","tavern","stock_exchange","trade_port"]},
 	"arcane": {"id":"arcane","name":"魔导","stockId":"arcane_spire_co","buildings":["alchemy_lab","mana_refinery","arcane_spire","griffin_aerie"]},
@@ -747,15 +741,15 @@ const ENVOY_RACE_META: Dictionary = {
 
 const FACTION_PREFERRED_GIFTS: Dictionary = {
 	"byId": {
-		"kyria": {"resource": "gems", "amount": 2, "label": "宝石×2"},
-		"aurelia": {"resource": "gems", "amount": 2, "label": "宝石×2"},
+		"kyria": {"resource": "manaCrystal", "amount": 4, "label": "魔晶原石×4"},
+		"aurelia": {"resource": "manaCrystal", "amount": 4, "label": "魔晶原石×4"},
 	},
 	"byRace": {
 		"human": {"resource": "weapons", "amount": 4, "label": "武器×4"},
 		"elf": {"resource": "herbs", "amount": 8, "label": "草药×8"},
 		"giant": {"resource": "food", "amount": 35, "label": "粮食×35"},
 		"undead": {"resource": "magicMaterials", "amount": 3, "label": "魔材×3"},
-		"vampire": {"resource": "gems", "amount": 2, "label": "宝石×2"},
+		"vampire": {"resource": "manaCrystal", "amount": 4, "label": "魔晶原石×4"},
 		"goblin": {"resource": "tools", "amount": 4, "label": "工具×4"},
 	},
 }
@@ -771,8 +765,8 @@ const _BASE_TAX_LEVELS: Dictionary = {
 # 层级 0 无需研究院，1～3 需要同级研究院。effects 为国家加成，由 TechEngine.bonus() 汇总，键名见 TechEngine.EFFECT_TEXT。
 # 建筑与兵种以 requiredTech 指向所需科技。某族用不上的科技会被跳过，见 TechEngine.applies。
 const TECH_PAGES: Array[String] = ["social", "production", "military"]
-const RESEARCH_BASE: int = 10
-const RESEARCH_PER_INSTITUTE_LEVEL: int = 5
+const RESEARCH_BASE: int = 15
+const RESEARCH_INSTITUTE_BONUS: Array[int] = [0, 10, 25, 45]
 const RESEARCH_LITERACY_PCT: int = 20
 const LITERACY_BASE: int = 10
 const LITERACY_PER_HOUSING: int = 10
@@ -782,8 +776,8 @@ const LITERACY_CAP_BASE: int = 30
 const EXCHANGE_PCT_PER_NATION: int = 10
 const EXCHANGE_PCT_MAX: int = 30
 # 电脑国家的研究：每月点数、虚拟研究院等级随年代提升的月份、开局科技
-const NPC_RESEARCH_POINTS: Dictionary = {"empire":18, "kingdom":14, "duchy":10}
-const NPC_RESEARCH_POINTS_DEFAULT: int = 8
+const NPC_RESEARCH_POINTS: Dictionary = {"empire":28, "kingdom":22, "duchy":15}
+const NPC_RESEARCH_POINTS_DEFAULT: int = 12
 const NPC_GEAR_COST_MULT: float = 0.5
 const NPC_REEQUIP_PER_MONTH: int = 6
 const NPC_INSTITUTE_TURNS: Dictionary = {"empire":[1, 36, 72], "kingdom":[1, 36]}
@@ -805,39 +799,66 @@ const RACE_RESEARCH: Dictionary = {
 	"undead": {"magic":1.1,"social":0.9}
 }
 const _BASE_TECH_DEFS: Dictionary = {
-	"household_registry": {"name":"户籍登记","page":"social","tier":0,"cost":30,"requires":[],"effects":{"capacity":1},"tag":"social","desc":"逐户造册，赋役与田界第一次有据可查。"},
-	"trade_contracts": {"name":"商路契约","page":"social","tier":0,"cost":40,"requires":[],"effects":{},"tag":"social","desc":"统一契约与度量，让远方商队愿意常驻。"},
-	"academia": {"name":"学术圈","page":"social","tier":0,"cost":50,"requires":["household_registry"],"effects":{},"tag":"social","desc":"各自闭门造车的学者开始通信、辩难、合著，研究从此成为一门事业。"},
-	"civil_service": {"name":"文官制度","page":"social","tier":1,"cost":80,"requires":["academia"],"effects":{"controlRise":1},"tag":"social","desc":"以考核取代世袭，政令得以抵达边境村落。"},
-	"public_education": {"name":"识字教育","page":"social","tier":1,"cost":90,"requires":["academia"],"effects":{"literacyCap":30,"literacyTarget":10},"tag":"social","desc":"村塾教孩童读写，也教他们质疑。"},
-	"securities": {"name":"证券交易","page":"social","tier":1,"cost":80,"requires":["trade_contracts"],"effects":{},"tag":"social","desc":"把矿山与商船拆成一张张可以转手的纸。"},
-	"local_autonomy": {"name":"地方自治","page":"social","tier":2,"cost":170,"requires":["civil_service"],"effects":{"governorCap":1,"capacity":2,"governorGoldPct":-5},"tag":"social","desc":"放权给行省，也让出一部分税收。"},
-	"public_health": {"name":"公共卫生","page":"social","tier":2,"cost":170,"requires":["public_education"],"effects":{"popGrowthPct":10},"tag":"social","desc":"清洁水源与隔离病坊，挽回的人命多过任何神迹。"},
-	"company_law": {"name":"公司法","page":"social","tier":2,"cost":170,"requires":["securities"],"effects":{"companyCap":1},"tag":"social","desc":"有限责任让更多人敢于下注。"},
-	"labor_law": {"name":"劳工法","page":"social","tier":3,"cost":250,"requires":["public_health","company_law"],"effects":{"unrest":-2,"literacyCap":20,"industryWorkers":2},"tag":"social","desc":"限定工时，工厂因此需要更多人手。"},
-	"crop_rotation": {"name":"轮作","page":"production","tier":0,"cost":30,"requires":[],"effects":{"farmFoodPct":5},"tag":"","desc":"让土地轮流休息，收成反而更多。"},
-	"coal_mining": {"name":"采煤","page":"production","tier":0,"cost":40,"requires":[],"effects":{},"tag":"steam","desc":"竖井与支护，把黑色的火种带到地面。"},
-	"alchemy": {"name":"炼金术","page":"production","tier":0,"cost":40,"requires":[],"effects":{},"tag":"magic","desc":"从秘传手稿里整理出可以重复的配方。"},
-	"horse_breeding": {"name":"牧马","page":"production","tier":1,"cost":75,"requires":["crop_rotation"],"effects":{},"tag":"","desc":"以饲草养育良种，骑兵与炮队都离不开它。"},
-	"blast_furnace": {"name":"高炉炼钢","page":"production","tier":1,"cost":90,"requires":["coal_mining"],"effects":{},"tag":"steam","desc":"鼓风与焦炭，让铁变成钢。"},
-	"mithril_smelting": {"name":"魔金冶炼","page":"production","tier":1,"cost":90,"requires":["alchemy"],"effects":{},"tag":"magic","desc":"在魔力潮汐的低谷，魔金才肯熔化。"},
-	"arcane_studies": {"name":"奥术研习","page":"production","tier":1,"cost":90,"requires":["alchemy"],"effects":{},"tag":"magic","desc":"把施法拆成可以传授的课程。"},
-	"mechanics": {"name":"机械制造","page":"production","tier":2,"cost":170,"requires":["blast_furnace"],"effects":{},"tag":"steam","desc":"标准零件让机器可以修理，也可以量产。"},
-	"rune_carving": {"name":"符文刻印","page":"production","tier":2,"cost":170,"requires":["mithril_smelting"],"effects":{},"tag":"magic","desc":"在魔金上刻下能自行运转的指令。"},
-	"beast_taming": {"name":"魔能驯化","page":"production","tier":2,"cost":180,"requires":["arcane_studies"],"effects":{},"tag":"magic","desc":"以魔力共鸣取代锁链，与天空的猛兽结盟。"},
-	"steam_power": {"name":"蒸汽动力","page":"production","tier":3,"cost":250,"requires":["mechanics"],"effects":{},"tag":"steam","desc":"一座锅炉带动整片田野与矿坑。"},
-	"arcane_aviation": {"name":"魔导航空","page":"production","tier":3,"cost":250,"requires":["mechanics","rune_carving"],"effects":{},"tag":"","desc":"齿轮负责推进，符文负责不坠落。"},
-	"militia_drill": {"name":"民兵操练","page":"military","tier":0,"cost":30,"requires":[],"effects":{"militiaOrgPct":-10},"tag":"","desc":"农闲列队，战时便不至于一哄而散。"},
-	"conscription": {"name":"征兵制","page":"military","tier":0,"cost":40,"requires":[],"effects":{"forceLimitPct":10,"popGrowthPct":-5},"tag":"","desc":"按户出丁，田里从此少了年轻人。"},
-	"standing_army": {"name":"常备军","page":"military","tier":1,"cost":75,"requires":["conscription"],"effects":{"armyGoldPct":-5},"tag":"","desc":"常年在营、按月发饷，军需从此有账可查。"},
-	"volley_fire": {"name":"排枪齐射","page":"military","tier":1,"cost":80,"requires":["militia_drill"],"effects":{},"tag":"","desc":"三列轮放，让火枪不再是一次性的赌注。"},
-	"cannon_casting": {"name":"铸炮术","page":"military","tier":1,"cost":90,"requires":["militia_drill"],"effects":{},"tag":"steam","desc":"铸钟匠改铸炮管，教堂从此安静了许多。"},
-	"jager_tactics": {"name":"猎兵战术","page":"military","tier":2,"cost":150,"requires":["volley_fire"],"effects":{},"tag":"","desc":"散开、瞄准、换位，林地成了最好的掩体。"},
-	"light_carriage": {"name":"机动炮架","page":"military","tier":2,"cost":170,"requires":["cannon_casting","horse_breeding"],"effects":{},"tag":"steam","desc":"减重的炮架，让火炮跟得上行军的脚步。"},
-	"general_staff": {"name":"参谋部","page":"military","tier":2,"cost":180,"requires":["standing_army"],"effects":{"orgRecovery":5},"tag":"","desc":"地图、时刻表与预案，比勇气更可靠。"},
+	"household_registry": {"name":"户籍登记","page":"social","tier":0,"cost":15,"requires":[],"effects":{"capacity":1},"tag":"social","desc":"逐户造册，赋役与田界第一次有据可查。"},
+	"trade_contracts": {"name":"商路契约","page":"social","tier":0,"cost":25,"requires":[],"effects":{},"tag":"social","desc":"统一契约与度量，让远方商队愿意常驻。"},
+	"academia": {"name":"学术圈","page":"social","tier":0,"cost":30,"requires":["household_registry"],"effects":{},"tag":"social","desc":"各自闭门造车的学者开始通信、辩难、合著，研究从此成为一门事业。"},
+	"homestead_plots": {"name":"宅地丈量","page":"social","tier":0,"cost":20,"requires":[],"effects":{"housingCap":5},"tag":"social","desc":"划清宅地与巷道的界线，院里便能多安置一户人家。"},
+	"market_stalls": {"name":"集市摊籍","page":"social","tier":0,"cost":20,"requires":[],"effects":{"marketGoldPct":10},"tag":"social","desc":"给摊位编号，收市前按册收取摊租。"},
+	"civil_service": {"name":"文官制度","page":"social","tier":1,"cost":60,"requires":["academia"],"effects":{"controlRise":1},"tag":"social","desc":"以考核取代世袭，政令得以抵达边境村落。"},
+	"public_education": {"name":"识字教育","page":"social","tier":1,"cost":65,"requires":["academia"],"effects":{"literacyCap":30,"literacyTarget":10},"tag":"social","desc":"村塾教孩童读写，也教他们质疑。"},
+	"securities": {"name":"证券交易","page":"social","tier":1,"cost":55,"requires":["trade_contracts"],"effects":{},"tag":"social","desc":"把矿山与商船拆成一张张可以转手的纸。"},
+	"customs_union": {"name":"关税互惠","page":"social","tier":1,"cost":60,"requires":["trade_contracts"],"effects":{"tradePactPct":12},"tag":"social","desc":"两国约定沿途只收一次关税，商队从此多跑一趟。"},
+	"harbor_pilotage": {"name":"港口引航","page":"social","tier":1,"cost":50,"requires":["market_stalls"],"effects":{"portGoldPct":10},"tag":"social","desc":"渔夫登船引航，满载的大船也敢趁夜入港。"},
+	"local_autonomy": {"name":"地方自治","page":"social","tier":2,"cost":130,"requires":["civil_service"],"effects":{"governorCap":1,"capacity":2,"governorGoldPct":-5},"tag":"social","desc":"放权给行省，也让出一部分税收。"},
+	"public_health": {"name":"公共卫生","page":"social","tier":2,"cost":140,"requires":["public_education"],"effects":{"popGrowthPct":10},"tag":"social","desc":"清洁水源与隔离病坊，挽回的人命多过任何神迹。"},
+	"company_law": {"name":"公司法","page":"social","tier":2,"cost":150,"requires":["securities"],"effects":{"companyCap":1},"tag":"social","desc":"有限责任让更多人敢于下注。"},
+	"clearing_house": {"name":"票据清算","page":"social","tier":2,"cost":130,"requires":["customs_union","harbor_pilotage"],"effects":{"marketImpactPct":-15},"tag":"social","desc":"商行先抵销彼此的买卖，再到市面上补足差额。"},
+	"lending_library": {"name":"巡回书库","page":"social","tier":2,"cost":120,"requires":["public_education"],"effects":{"literacyTarget":10},"tag":"social","desc":"驿车将书箱送往偏远村落，再带回借书人的抄本。"},
+	"labor_law": {"name":"劳工法","page":"social","tier":3,"cost":270,"requires":["public_health","company_law"],"effects":{"unrest":-2,"literacyCap":20,"industryWorkers":2},"tag":"social","desc":"限定工时，工厂因此需要更多人手。"},
+	"provincial_councils": {"name":"行省议会","page":"social","tier":3,"cost":260,"requires":["local_autonomy"],"effects":{"governorCap":1},"tag":"social","desc":"议员代为审议地方法案，王庭得以再委派一位总督。"},
+	"cadastral_atlas": {"name":"全国地籍图","page":"social","tier":3,"cost":250,"requires":["local_autonomy","lending_library"],"effects":{"capacity":2},"tag":"social","desc":"各郡按同一比例绘图，边境的田界也能在王都核对。"},
+	"public_petitions": {"name":"请愿法庭","page":"social","tier":3,"cost":240,"requires":["lending_library","public_health"],"effects":{"unrest":-1},"tag":"social","desc":"法庭定期受理联名诉状，地方纠纷可以公开裁决。"},
+	"joint_ventures": {"name":"联营商社","page":"social","tier":3,"cost":270,"requires":["company_law","clearing_house"],"effects":{"companyPremiumPct":15},"tag":"social","desc":"各家商社共用货栈与销路，把生意做到更远的地方。"},
+	"crop_rotation": {"name":"轮作","page":"production","tier":0,"cost":15,"requires":[],"effects":{"farmFoodPct":5},"tag":"","desc":"让土地轮流休息，收成反而更多。"},
+	"coal_mining": {"name":"采煤","page":"production","tier":0,"cost":25,"requires":[],"effects":{},"tag":"steam","desc":"将标有煤矿的采石场或银矿场设为区块，即可建造煤矿，供应高炉与动力站。"},
+	"alchemy": {"name":"炼金术","page":"production","tier":0,"cost":30,"requires":[],"effects":{},"tag":"magic","desc":"从秘传手稿里整理出可以重复的配方。"},
+	"forest_rotation": {"name":"林地轮伐","page":"production","tier":0,"cost":20,"requires":[],"effects":{"lumberYieldPct":10},"tag":"","desc":"分片采伐，留下树荫供药草与幼苗生长。"},
+	"stone_splitting": {"name":"楔石法","page":"production","tier":0,"cost":20,"requires":[],"effects":{"quarryYieldPct":10},"tag":"","desc":"沿岩脉凿孔打楔，整块石料便能顺势剥离。"},
+	"horse_breeding": {"name":"牧马","page":"production","tier":1,"cost":50,"requires":["crop_rotation"],"effects":{},"tag":"","desc":"以饲草养育良种，骑兵与炮队都离不开它。"},
+	"blast_furnace": {"name":"高炉炼钢","page":"production","tier":1,"cost":65,"requires":["coal_mining"],"effects":{},"tag":"steam","desc":"鼓风与焦炭，让铁变成钢。"},
+	"mithril_smelting": {"name":"魔金冶炼","page":"production","tier":1,"cost":70,"requires":["alchemy"],"effects":{},"tag":"magic","desc":"在魔力潮汐的低谷，魔金才肯熔化。"},
+	"arcane_studies": {"name":"奥术研习","page":"production","tier":1,"cost":75,"requires":["alchemy"],"effects":{},"tag":"magic","desc":"把施法拆成可以传授的课程。"},
+	"ore_sorting": {"name":"矿石分选","page":"production","tier":1,"cost":55,"requires":["stone_splitting"],"effects":{"ironYieldPct":12},"tag":"","desc":"矿工在井口分拣矿车，矿砂与碎石各有去处。"},
+	"mechanics": {"name":"机械制造","page":"production","tier":2,"cost":140,"requires":["blast_furnace"],"effects":{},"tag":"steam","desc":"标准零件让机器可以修理，也可以量产。"},
+	"rune_carving": {"name":"符文刻印","page":"production","tier":2,"cost":145,"requires":["mithril_smelting"],"effects":{},"tag":"magic","desc":"在魔金上刻下能自行运转的指令。"},
+	"beast_taming": {"name":"魔能驯化","page":"production","tier":2,"cost":150,"requires":["arcane_studies"],"effects":{},"tag":"magic","desc":"以魔力共鸣取代锁链，与天空的猛兽结盟。"},
+	"heat_recovery": {"name":"余热冶炼","page":"production","tier":2,"cost":130,"requires":["ore_sorting","blast_furnace"],"effects":{"smelterMetal":1},"tag":"steam","desc":"把炉气引回进风口，趁炉温未散多炼一锭。"},
+	"crystal_recovery": {"name":"残晶回收","page":"production","tier":2,"cost":120,"requires":["mithril_smelting"],"effects":{"refineryCrystal":-1},"tag":"magic","desc":"将精炼留下的碎晶重新聚合，送回下一炉。"},
+	"steam_power": {"name":"蒸汽动力","page":"production","tier":3,"cost":260,"requires":["mechanics"],"effects":{},"tag":"steam","desc":"一座锅炉带动整片田野与矿坑。"},
+	"arcane_aviation": {"name":"魔导航空","page":"production","tier":3,"cost":300,"requires":["mechanics","rune_carving"],"effects":{},"tag":"","desc":"齿轮负责推进，符文负责不坠落。"},
+	"pit_drainage": {"name":"深井排水","page":"production","tier":3,"cost":240,"requires":["heat_recovery"],"effects":{"coalYieldPct":20},"tag":"steam","desc":"往复水泵昼夜不停，旧矿井露出更深的煤层。"},
+	"assembly_line": {"name":"流水作业","page":"production","tier":3,"cost":280,"requires":["mechanics"],"effects":{"industryWorkers":-1},"tag":"steam","desc":"工件沿轨道移到下一道工序，省下车间里搬运的人手。"},
+	"seasonal_runes": {"name":"四季符阵","page":"production","tier":3,"cost":260,"requires":["crystal_recovery","rune_carving"],"effects":{"circleFood":12},"tag":"magic","desc":"按物候更换阵纹，法阵中的作物便能错峰收割。"},
+	"militia_drill": {"name":"民兵操练","page":"military","tier":0,"cost":15,"requires":[],"effects":{"militiaOrgPct":-10},"tag":"","desc":"农闲列队，战时便不至于一哄而散。"},
+	"conscription": {"name":"征兵制","page":"military","tier":0,"cost":25,"requires":[],"effects":{"forceLimitPct":10,"popGrowthPct":-5},"tag":"","desc":"按户出丁，田里从此少了年轻人。"},
+	"shield_wall": {"name":"盾墙","page":"military","tier":0,"cost":20,"requires":[],"effects":{"footDefensePct":5},"tag":"","desc":"盾缘彼此搭接，后排抵住前排的肩背。"},
+	"range_drill": {"name":"校射","page":"military","tier":0,"cost":20,"requires":[],"effects":{"archerAttackPct":6},"tag":"","desc":"在靶场立起测距桩，让每一轮齐射都能修正落点。"},
+	"field_rations": {"name":"行军干粮","page":"military","tier":0,"cost":25,"requires":[],"effects":{"armyFoodPct":-8},"tag":"","desc":"烘干的薄饼按日分装，减少辎重途中霉坏的粮食。"},
+	"standing_army": {"name":"常备军","page":"military","tier":1,"cost":55,"requires":["conscription"],"effects":{"armyGoldPct":-5},"tag":"","desc":"常年在营、按月发饷，军需从此有账可查。"},
+	"volley_fire": {"name":"排枪齐射","page":"military","tier":1,"cost":60,"requires":["militia_drill"],"effects":{},"tag":"","desc":"三列轮放，让火枪不再是一次性的赌注。"},
+	"cannon_casting": {"name":"铸炮术","page":"military","tier":1,"cost":70,"requires":["militia_drill"],"effects":{},"tag":"steam","desc":"铸钟匠改铸炮管，教堂从此安静了许多。"},
+	"bastions": {"name":"棱堡","page":"military","tier":1,"cost":65,"requires":["shield_wall"],"effects":{"wallDefense":15},"tag":"","desc":"城墙向外突出，一段墙下的死角正好落入邻堡的射界。"},
+	"line_advance": {"name":"步阵推进","page":"military","tier":1,"cost":60,"requires":["militia_drill"],"effects":{"footAttackPct":5},"tag":"","desc":"依鼓点交替前进，让整排步兵在同一刻接敌。"},
+	"jager_tactics": {"name":"猎兵战术","page":"military","tier":2,"cost":125,"requires":["volley_fire"],"effects":{},"tag":"","desc":"散开、瞄准、换位，林地成了最好的掩体。"},
+	"light_carriage": {"name":"机动炮架","page":"military","tier":2,"cost":140,"requires":["cannon_casting","horse_breeding"],"effects":{},"tag":"steam","desc":"减重的炮架，让火炮跟得上行军的脚步。"},
+	"general_staff": {"name":"参谋部","page":"military","tier":2,"cost":155,"requires":["standing_army"],"effects":{"orgRecovery":5},"tag":"","desc":"地图、时刻表与预案，比勇气更可靠。"},
+	"ballistics": {"name":"弹道测算","page":"military","tier":2,"cost":140,"requires":["cannon_casting"],"effects":{"gunAttackPct":8},"tag":"steam","desc":"记录装药量、仰角与落点，编成炮手随身携带的射表。"},
+	"spell_volley": {"name":"法术合击","page":"military","tier":2,"cost":130,"requires":["line_advance","arcane_studies"],"effects":{"mageAttackPct":8},"tag":"magic","desc":"法师循旗号轮流引导，让数道法术同时落在一点。"},
 	"entrenchment": {"name":"堑壕工事","page":"military","tier":3,"cost":250,"requires":["jager_tactics"],"effects":{},"tag":"","desc":"铁锹救下的人，不比盾牌少。"},
 	"canister_shot": {"name":"霰雨弹","page":"military","tier":3,"cost":240,"requires":["light_carriage","blast_furnace"],"effects":{},"tag":"steam","desc":"薄壳里装满弹丸，出膛便是一场铁雨。"},
-	"siege_shell": {"name":"破城弹","page":"military","tier":3,"cost":250,"requires":["light_carriage","mechanics"],"effects":{},"tag":"steam","desc":"延时引信，让城墙从内部崩开。"}
+	"siege_shell": {"name":"破城弹","page":"military","tier":3,"cost":280,"requires":["light_carriage","mechanics"],"effects":{},"tag":"steam","desc":"延时引信，让城墙从内部崩开。"},
+	"aerial_escort": {"name":"空中护航","page":"military","tier":3,"cost":260,"requires":["general_staff","beast_taming"],"effects":{"airDefensePct":10},"tag":"","desc":"编队轮流警戒上空与侧翼，给受袭的同伴留下回旋余地。"},
+	"palace_guard": {"name":"近卫轮值","page":"military","tier":3,"cost":240,"requires":["general_staff"],"effects":{"guardDefensePct":10},"tag":"","desc":"近卫分队轮流守护军旗，疲惫的队伍得以退到阵后整备。"}
 }
 
 static var SEASON_EFFECTS: Dictionary = _BASE_SEASON_EFFECTS.duplicate(true)

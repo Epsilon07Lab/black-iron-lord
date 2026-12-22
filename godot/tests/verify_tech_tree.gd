@@ -24,7 +24,21 @@ func _settle() -> void:
 
 
 func _click(target: Control) -> void:
+	if target == null:
+		_check(false, "click target missing")
+		return
+	var parent := target.get_parent()
+	while parent != null:
+		if parent is ScrollContainer:
+			parent.ensure_control_visible(target)
+			await _settle()
+			break
+		parent = parent.get_parent()
 	var at := target.get_global_rect().get_center()
+	var move := InputEventMouseMotion.new()
+	move.position = at
+	move.global_position = at
+	root.push_input(move)
 	for down in [true, false]:
 		var event := InputEventMouseButton.new()
 		event.button_index = MOUSE_BUTTON_LEFT
@@ -41,6 +55,21 @@ func _shot(name: String) -> void:
 	if args.is_empty() or DisplayServer.get_name() == "headless": return
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("%s/%s.png" % [args[0], name])
+
+
+# 在模拟点击自动滚屏之前检查焦点和详情，避免点击辅助方法掩盖定位错误。
+func _check_selection(panel: Control, id: String, action: String) -> void:
+	var card: Control = panel.find_child("Tech_" + id, true, false)
+	var scroll: ScrollContainer = panel.get("_scroll")
+	var detail: Control = panel.find_child("Detail", true, false)
+	var viewport := root.get_visible_rect()
+	var visible := scroll.get_global_rect().intersection(viewport)
+	var context := "%s at %s" % [id, root.size]
+	_check(card != null and panel.get("_selected") == id and visible.has_point(card.get_global_rect().get_center()), context + " scrolls the selected card into view")
+	_check(not scroll.get_global_rect().intersects(detail.get_global_rect()), context + " keeps details clear of the tree")
+	for key in ["Gains", "Cost", action]:
+		var field: Control = detail.find_child(key, true, false)
+		_check(field != null and field.is_visible_in_tree() and viewport.encloses(field.get_global_rect()), context + " shows " + key)
 
 
 func _test() -> void:
@@ -68,10 +97,15 @@ func _test() -> void:
 	var card := func(id: String) -> Control: return panel.find_child("Tech_" + id, true, false)
 	var known := func() -> Array: return game.get("_game_state").tech.known
 
+	_check(not game.get("_right_slide_slot").visible, "automatic right sidebar leaves space for the tree")
+	_check(panel.get("_scroll").size.y > panel.size.y * 0.5, "idle research leaves space for the tree")
 	await _shot("tech_social")
 	# 分页与卡片
 	await _click(panel.find_child("Page_production", true, false))
 	_check(panel.get("_page") == "production" and card.call("blast_furnace") != null and card.call("civil_service") == null, "page switches")
+	if card.call("blast_furnace") == null:
+		quit(1)
+		return
 	for id in tree.get("cards"):
 		var box: Control = tree.get("cards")[id]
 		_check(box.get_combined_minimum_size().x <= box.size.x + 0.5 and box.get_child(0).get_combined_minimum_size().y <= box.size.y + 0.5, "%s fits its card" % id)
@@ -87,6 +121,7 @@ func _test() -> void:
 	await _settle()
 	_check(tree.get("route") == ["cannon_casting", "crop_rotation", "horse_breeding", "light_carriage", "blast_furnace", "mechanics", "siege_shell"], "route lists every missing step")
 	_check(card.call("siege_shell").get_global_rect().intersects(panel.get("_scroll").get_global_rect()), "focused card is on screen")
+	_check_selection(panel, "siege_shell", "Plan")
 	_check("共 7 项" in panel.find_child("Cost", true, false).text and "三级研究院" in panel.find_child("Cost", true, false).text, "detail sums the route")
 	await _shot("tech_military")
 	await _click(card.call("siege_shell").find_child("Abroad", true, false))
@@ -114,11 +149,42 @@ func _test() -> void:
 	search.clear()
 	search.text_changed.emit("")
 	search.release_focus()
+	# 在另一页启动研究，不应替换已有的高炉研究。
+	for id in ["trade_contracts", "conscription"]:
+		panel.call("focus_tech", id)
+		await _settle()
+		await _click(card.call(id).find_child("Research", true, false))
+	_check(Tech.active(game.get("_game_state").tech) == ["conscription", "trade_contracts", "blast_furnace"], "three disciplines remain active")
+	_check(panel.get("_summary").get_child(0).get_child_count() == 3, "all research projects have summary links")
+	# 当前学科有在研项，规划跨科路线，再取消目标，前置计划仍保留。
+	panel.call("focus_tech", "siege_shell")
+	await _settle()
+	var detail := panel.find_child("Detail", true, false)
+	await _click(detail.find_child("Plan", true, false))
+	# 改变窗口宽度后仍有足够空间阅读和操作，窄一些的窗口可以滚动。
+	for resolution in [Vector2i(1920, 1080), Vector2i(1360, 860)]:
+		root.size = resolution
+		await _settle()
+		panel.call("focus_tech", "siege_shell")
+		await _settle()
+		_check_selection(panel, "siege_shell", "Cancel")
+		_check(game.get("_right_slide_slot").visible == (resolution.x == 1920), "automatic sidebar at %s" % resolution)
+		var selected: Control = card.call("siege_shell")
+		var em := IronTheme.scaled_font_size(12)
+		_check(selected != null and selected.size.x >= 14 * em and selected.size.y >= 9 * em, "readable card at %s" % resolution)
+		await _shot("tech_queues_1080p" if resolution.x == 1920 else "tech_queues")
+	var queued := panel.find_child("Queue_siege_shell", true, false)
+	_check(queued != null and Tech.planned(game.get("_game_state").tech,"mechanics"), "planning fills both discipline queues")
+	if queued != null:
+		await _click(queued)
+		await _click(detail.find_child("Cancel", true, false))
+		_check(not Tech.planned(game.get("_game_state").tech,"siege_shell") and Tech.planned(game.get("_game_state").tech,"light_carriage"), "removing a queued target keeps prerequisites")
 	# 兵种与建筑的锁定提示跳转
 	game.get("_military_panel").set("_show_locked_units", true)
 	game.call("_set_active_tab", "military")
 	await _settle()
 	await _shot("tech_from_military")
+	_check(game.get("_right_slide_slot").visible, "leaving research restores the sidebar")
 	var link: Control = game.get("_military_panel").find_child("LockedTechs", true, false)
 	if link == null:
 		var legion: String = game.get("_game_state").legions[0].id
@@ -133,6 +199,14 @@ func _test() -> void:
 	game.get("_territory_panel").set("_show_locked", true)
 	game.call("_set_active_tab", "territory")
 	await _settle()
+	var territory: Control = game.get("_territory_panel")
+	for kind in ["farm", "lumber_camp"]:
+		await _click(territory.find_child("Build_" + kind, true, false))
+	var current: Dictionary = game.get("_game_state")
+	_check(current.constructionPower == 2 and current.districts[0].buildings.size() == 5, "two projects in the same district")
+	_check(territory.find_child("Build_barracks", true, false).disabled and not territory.find_child("Build_quarry", true, false).disabled, "remaining construction power gates blueprints")
+	_check(territory.find_child("Upgrade_" + current.districts[0].buildings[-1].id, true, false) == null and territory.find_child("Upgrade_housing", true, false) != null, "only completed buildings offer upgrades")
+	await _shot("construction")
 	var building: Control = game.get("_territory_panel").find_child("Tech_mechanics", true, false)
 	_check(building != null, "locked buildings name their tech")
 	if building != null: building.pressed.emit()
@@ -145,16 +219,23 @@ func _test() -> void:
 	root.size = Vector2i(900, 700)
 	IronTheme.set_font_size_preset("large")
 	game.call("_refresh_desk", false)
+	await _settle()
 	panel.call("focus_tech", "arcane_aviation")
 	await _settle()
 	_check(card.call("arcane_aviation").get_global_rect().intersects(panel.get("_scroll").get_global_rect()), "narrow window scrolls to the card")
 	for id in tree.get("cards"):
 		var box: Control = tree.get("cards")[id]
 		_check(box.get_child(0).get_combined_minimum_size().y <= box.size.y + 0.5, "%s fits with large text" % id)
+	_check_selection(panel, "arcane_aviation", "Plan")
 	await _shot("tech_narrow")
+	# 窄窗下从队列跳到科技，再用下方的前置链接返回最初的在研项。
+	await _click(panel.find_child("Queue_mechanics", true, false))
+	_check_selection(panel, "mechanics", "Cancel")
+	await _click(detail.find_child("Link_blast_furnace", true, false))
+	_check_selection(panel, "blast_furnace", "Cancel")
 	IronTheme.set_font_size_preset("normal")
 	game.queue_free()
-	await process_frame
+	await _settle()
 	print("Tech tree UI: %d failures" % _failed)
 	quit(1 if _failed else 0)
 

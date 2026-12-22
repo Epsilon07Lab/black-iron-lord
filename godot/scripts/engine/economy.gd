@@ -45,7 +45,7 @@ static func _produce(s,income,output,factor,tax,collect):
 	for k in output:
 		var mult = float(factor)
 		match k:
-			"gold","gems": mult *= tax*season.tradeMult*race.trade*(1.25 if decree == "mercantile_charter" else 1.0)
+			"gold": mult *= tax*season.tradeMult*race.trade*(1.25 if decree == "mercantile_charter" else 1.0)
 			"food": mult *= season.foodMult*(1.2 if decree == "pax_cultivation" else 1.0)
 			"magicMaterials", "manaCrystal":
 				if decree == "arcane_inquisition": mult *= 1.2
@@ -57,6 +57,28 @@ static func _produce(s,income,output,factor,tax,collect):
 			if k != "gold": mult *= 1+minf(0.25,s.resources.tools*0.01)
 		income[k] += output[k]*mult
 
+
+# 生产、库存预览与领地面板共用每级配方，不改写全局建筑定义。
+const TECH_RECIPES := {
+	"smelter": ["produces", "metal", "smelterMetal"],
+	"mana_refinery": ["consumes", "manaCrystal", "refineryCrystal"],
+	"harvest_circle": ["produces", "food", "circleFood"]
+}
+
+static func tech_recipe(state: Dictionary, info: Dictionary) -> Dictionary:
+	if info.get("type") == "city_wall":
+		var wall_bonus := Tech.bonus(state, "wallDefense")
+		if wall_bonus == 0: return info
+		var wall := info.duplicate()
+		wall.defenseBonus += wall_bonus
+		return wall
+	var rule: Array = TECH_RECIPES.get(info.get("type", ""), [])
+	if rule.is_empty() or not info.get(rule[0], {}).has(rule[1]): return info
+	var delta := Tech.bonus(state, rule[2])
+	if delta == 0: return info
+	var recipe := info.duplicate(true)
+	recipe[rule[0]][rule[1]] = maxi(1, int(info[rule[0]][rule[1]]) + delta)
+	return recipe
 
 # 蒸汽增产计为独立加工批次，不在月内循环供料。停机时保留基础采集。
 const STEAM_OUTPUT := {"farm":["food",35], "lumber_camp":["wood",14], "iron_mine":["ironOre",14], "quarry":["stone",20]}
@@ -115,7 +137,16 @@ static func calculate_district_bonuses(s):
 	var yusang_active = _has_active_officer(s, "egg_char_yusang")
 	var apxia_active = _has_active_officer(s, "egg_char_apxia")
 	var governed_gold := Tech.pct(s, "governorGoldPct")
-	var farm_mult := Tech.pct(s, "farmFoodPct")
+	var output_mult := {
+		"farm": Tech.pct(s, "farmFoodPct"),
+		"market": Tech.pct(s, "marketGoldPct"),
+		"trade_port": Tech.pct(s, "portGoldPct"),
+		"lumber_camp": Tech.pct(s, "lumberYieldPct"),
+		"quarry": Tech.pct(s, "quarryYieldPct"),
+		"iron_mine": Tech.pct(s, "ironYieldPct"),
+		"coal_mine": Tech.pct(s, "coalYieldPct")
+	}
+	var housing_cap := Tech.bonus(s, "housingCap")
 	var workers_each := Tech.workers_per_level(s)
 	for h in s.hexes:
 		if h.ownerId != "player": continue
@@ -154,7 +185,7 @@ static func calculate_district_bonuses(s):
 		for b in district.get("buildings",[]):
 			var level = int(b.activeLevel)
 			if not level: continue
-			var info = district_recipe(C.BUILDING_DEFS[b.type], district, h)
+			var info = district_recipe(tech_recipe(s, C.BUILDING_DEFS[b.type]), district, h)
 			defense[h.id] += info.defenseBonus*level
 			var plan: Dictionary = b.get("production", {})
 			var idle: bool = plan.get("mode") == "paused" or _holding(s, plan, info.produces)
@@ -164,7 +195,7 @@ static func calculate_district_bonuses(s):
 			type_upkeep[b.type] = int(type_upkeep.get(b.type, 0)) + upkeep
 			if b.type == "city_wall": order += level
 			if b.type == "housing":
-				capacity += C.HOUSING_LEVELS[level].cap
+				capacity += C.HOUSING_LEVELS[level].cap + housing_cap * level
 				growth += C.HOUSING_LEVELS[level].growth*pop
 			else: capacity += info.popCapBonus*level
 			if info.has("consumes"):
@@ -174,7 +205,7 @@ static func calculate_district_bonuses(s):
 			else:
 				var g_before_bldg := float(income.gold)
 				var f_before_bldg := float(income.food)
-				_produce(s,income,info.produces,level*cmult*H.site_multiplier(h,b.type)*(farm_mult if b.type == "farm" else 1.0),tax,info.category == "economy")
+				_produce(s,income,info.produces,level*cmult*H.site_multiplier(h,b.type)*float(output_mult.get(b.type, 1.0)),tax,info.category == "economy")
 				if b.type == "farm" and t_food_mult > 1.0:
 					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
@@ -198,15 +229,6 @@ static func calculate_district_bonuses(s):
 		if is_industry and info.type != "workshop":
 			needs["tools"] = int(needs.get("tools", 0)) + C.INDUSTRY_TOOL_UPKEEP
 		var output: Dictionary = info.produces
-		if info.type == "market":
-			output = output.duplicate()
-			var base := mini(8, int(output.gold))
-			output.gold -= base
-			var before := float(income.gold)
-			_produce(s, income, {"gold":base}, batch.level * batch.delivery, batch.tax, false)
-			industry_gold += float(income.gold) - before
-			type_ind_gold[info.type] = float(income.gold) - before + float(type_ind_gold.get(info.type, 0))
-			type_levels[info.type] = int(type_levels.get(info.type, 0)) + batch.level
 		var line := {"name":batch.name, "districtId":batch.districtId, "buildingId":batch.buildingId,
 			"type":info.type, "level":batch.level, "running":0, "needs":needs, "output":output,
 			"plan":batch.plan, "reason":"", "missing":[]}
@@ -223,7 +245,7 @@ static func calculate_district_bonuses(s):
 				for k in needs:
 					if available.get(k, 0) < needs[k]: line.missing.append(k)
 				line.reason = "缺少工具维护" if has_resources(available,info.consumes) else "原料不足"
-				alerts.append(batch.name + ("宝石不足，仍征收本地商业税" if info.type == "market" else line.reason+"，部分或全部停工"))
+				alerts.append(batch.name + line.reason+"，部分或全部停工")
 				break
 			line.running += 1
 			if is_industry: workers_left -= workers_each
@@ -234,7 +256,7 @@ static func calculate_district_bonuses(s):
 			_produce(s,income,output,factory_factor * batch.delivery,batch.tax,false)
 			industry_gold += float(income.gold) - g_before_ind
 			type_ind_gold[info.type] = float(type_ind_gold.get(info.type, 0.0)) + float(income.gold) - g_before_ind
-			if info.type != "market": type_levels[info.type] = int(type_levels.get(info.type, 0)) + 1
+			type_levels[info.type] = int(type_levels.get(info.type, 0)) + 1
 			if info.type == "alchemy_lab": labs += 1
 		for k in needs:
 			unmet[k] += needs[k] * (batch.level - line.running)
@@ -278,7 +300,7 @@ static func get_market_depth_factor(state: Dictionary) -> float:
 		if bool(f.get("alive", false)) and not bool(f.get("atWarWithPlayer", false)) and bool(f.get("hasTradePact", false)):
 			pacts += 1
 	var port_lv := mini(6, get_total_trade_port_levels(state))
-	return maxf(0.45, 1.0 - 0.10 * float(mini(4, pacts)) - 0.04 * float(port_lv))
+	return maxf(0.45, 1.0 - 0.10 * float(mini(4, pacts)) - 0.04 * float(port_lv)) * Tech.pct(state, "marketImpactPct")
 
 static func get_market_equilibrium(state: Dictionary, res_key: String) -> int:
 	var eq := 100
@@ -353,6 +375,7 @@ static func compute_trade_pact_details(state: Dictionary) -> Dictionary:
 	var decree := str((state.get("empire", {}) as Dictionary).get("activeDecree", ""))
 	var decree_mult := 1.25 if decree == "mercantile_charter" else 1.0
 	var aleketr_mult := 1.25 if _has_active_officer(state, "egg_char_aleketr") else 1.0
+	var pact_mult := Tech.pct(state, "tradePactPct")
 	var port_mult := 1.0 + minf(0.48, float(get_total_trade_port_levels(state)) * 0.08)
 	var items: Array = []
 	var total := 0
@@ -365,7 +388,7 @@ static func compute_trade_pact_details(state: Dictionary) -> Dictionary:
 			continue
 		idx += 1
 		var eff := 1.0 if idx <= 2 else (0.75 if idx <= 4 else 0.50)
-		var raw := 14.0 * season_mult * race_trade * decree_mult * aleketr_mult * port_mult * eff
+		var raw := 14.0 * season_mult * race_trade * decree_mult * aleketr_mult * port_mult * eff * pact_mult
 		var g := roundi(raw)
 		total += g
 		items.append({
@@ -555,7 +578,7 @@ static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> Arr
 		if "探索" in a or "古代遗物" in a: explored_ruin = true
 		if "开建" in a or "升级" in a:
 			any_build = true
-			if "兵营" in a or "锻造厂" in a or "靶场" in a or "城墙" in a: built_military = true
+			if "兵营" in a or "锻造厂" in a or "靶场" in a or "马厩" in a or "城墙" in a: built_military = true
 			if "农场" in a: built_farm = true
 			if "市场" in a or "黑铁交易所" in a or "贸易港" in a: built_trade = true
 			if "法师塔" in a or "炼金室" in a: built_magic = true
@@ -989,7 +1012,7 @@ static func company_finance(state: Dictionary, company: Dictionary, bonuses: Dic
 	out.transferBuildingGold = roundi(bldg_gold * share)
 	out.transferIndustryGold = roundi(ind_gold * share)
 	out.transferUpkeep = roundi(upkeep * share)
-	out.premium = roundi(float(C.COMPANY_PREMIUM_BASE + C.COMPANY_PREMIUM_PER_LEVEL * funded) * sentiment * ramp)
+	out.premium = roundi(float(C.COMPANY_PREMIUM_BASE + C.COMPANY_PREMIUM_PER_LEVEL * funded) * sentiment * ramp * Tech.pct(state, "companyPremiumPct"))
 	out.overhead = C.COMPANY_OVERHEAD_BASE + C.COMPANY_OVERHEAD_PER_LEVEL * funded
 	out.revenue = int(out.transferBuildingGold) + int(out.transferIndustryGold) + int(out.premium)
 	out.cost = int(out.transferUpkeep) + int(out.overhead)

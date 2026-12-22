@@ -396,8 +396,12 @@ func _position_toasts() -> void:
 	var height := _toast_stack.get_combined_minimum_size().y
 	var bottom := Rect2((size.x - TOAST_WIDTH) * 0.5, size.y - height - 16.0, TOAST_WIDTH, height)
 	var above := bottom.intersects(_tutorial_guide.overlay_rect())
+	# 科技详情与操作固定在底部，短暂通知放在顶部资源栏区域。
+	var in_research := _active_tab == "research" and _game_state != null
+	above = above or in_research
 	var anchor := 0.0 if above else 1.0
 	var edge := _top_bar.get_global_rect().end.y + 10.0 if above else -16.0
+	if in_research: edge = 8.0
 	_toast_stack.anchor_top = anchor
 	_toast_stack.anchor_bottom = anchor
 	_toast_stack.grow_vertical = Control.GROW_DIRECTION_END if above else Control.GROW_DIRECTION_BEGIN
@@ -502,7 +506,10 @@ func _refresh_desk(force_map_fit: bool) -> void:
 
 	_set_map_hud_visible(_active_tab == "map")
 	_territory_panel.visible = _active_tab == "territory"
-	_tech_panel.visible = _active_tab == "research"
+	if _tech_panel.visible != (_active_tab == "research"):
+		_tech_panel.visible = _active_tab == "research"
+		_apply_responsive_layout()
+		_position_toasts()
 	_exchange_panel.visible = _active_tab == "exchange"
 	_military_panel.visible = _active_tab == "military"
 	_empire_panel.visible = _active_tab == "empire"
@@ -742,7 +749,12 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 func _research_nav_tail(st: Dictionary) -> String:
 	var tech: Dictionary = st.get("tech", {})
 	var id := str(tech.get("current", ""))
+	if id.is_empty() and tech.has("queues"): return "等待条件"
 	if id.is_empty(): return "%d项" % (tech.get("known", []) as Array).size() if TechEngine.available(st).is_empty() else "待选定"
+	var active := TechEngine.active(tech)
+	if active.size() > 1:
+		var running := active.filter(func(k): return TechEngine.research_lock(st, k).is_empty())
+		return "%d项在研" % running.size() if not running.is_empty() else "暂停"
 	return "余%d月" % TechEngine.months_left(st, id) if TechEngine.research_lock(st, id).is_empty() else "暂停"
 
 
@@ -1425,7 +1437,7 @@ func _slide_sidebar(slot: Control, rail: Control, opened: bool, left: bool) -> v
 		prior.kill()
 	var edge := _left_edge_button if left else _right_edge_button
 	edge.hide()
-	if initial or not _desk_root.is_visible_in_tree():
+	if initial or not _desk_root.is_visible_in_tree() or (_active_tab == "research" and not left and _sidebar_prefs.rightMode == "auto"):
 		slot.custom_minimum_size.x = target
 		slot.visible = opened
 		rail.visible = opened
@@ -1579,8 +1591,13 @@ func _apply_responsive_layout() -> void:
 	_right_stack.custom_minimum_size = Vector2(224.0 if bool(_sidebar_prefs.get("rightCompact", false)) else standard_right, 0)
 
 	var right_mode := str(_sidebar_prefs.get("rightMode", "auto"))
-	var show_right := right_mode == "show" or (right_mode == "auto" and w >= 1120.0)
 	var show_left := bool(_sidebar_prefs.get("leftVisible", true))
+	# 只在自动模式下给科技树让出五列的空间，离开页面后恢复战役侧栏。
+	var threshold := 1120.0
+	if _active_tab == "research":
+		threshold = TechPanel.preferred_width() + 20.0 + _right_stack.custom_minimum_size.x
+		if show_left: threshold += _nav_rail.custom_minimum_size.x
+	var show_right := right_mode == "show" or (right_mode == "auto" and w >= threshold)
 	_slide_sidebar(_left_slide_slot, _nav_rail, show_left, true)
 	_slide_sidebar(_right_slide_slot, _right_stack, show_right, false)
 	_position_sidebar_edges()

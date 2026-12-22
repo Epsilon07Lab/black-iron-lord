@@ -27,7 +27,7 @@ const ROLE_GIFTS: Dictionary = {
 	],
 	"merchant": [
 		{ "id": "gift_port_pass", "label": "内港免检通行帖", "cost": { "gold": 22 }, "affinityGain": 8, "isFavorite": false, "reply": "「省了这道关防盘查，货船能早半天进港——这人情我记在账上了。」" },
-		{ "id": "gift_appraise_gems", "label": "南陆切面原石", "cost": { "gems": 1 }, "affinityGain": 11, "isFavorite": true, "reply": "「成色极正的南陆原石！拿去百舌港转手至少能撬动三倍行市，领主真是慷慨。」" },
+		{ "id": "gift_appraise_gems", "label": "南陆魔晶原石", "cost": { "manaCrystal": 1 }, "affinityGain": 11, "isFavorite": true, "reply": "「成色极正的南陆原石！拿去百舌港转手至少能撬动三倍行市，领主真是慷慨。」" },
 	],
 	"priest": [
 		{ "id": "gift_incense", "label": "白银灰约静心香", "cost": { "gold": 18 }, "affinityGain": 8, "isFavorite": false, "reply": "「愿炉火与古誓的余晖同在。这缕静心香正适合晚祷时燃起。」" },
@@ -38,10 +38,10 @@ const ROLE_GIFTS: Dictionary = {
 const EGG_GIFTS: Dictionary = {
 	"egg_char_apxia": [
 		{ "id": "gift_apxia_tea", "label": "星火糖霜茶点", "cost": { "gold": 15 }, "affinityGain": 10, "isFavorite": false, "reply": "阿普希娅双眸一亮，接过点心盒轻声笑道：「炉火边配上热茶和糖霜，爸爸以前熬夜铸铁时也总偷吃这个呢。」" },
-		{ "id": "gift_apxia_gem", "label": "星纹赤晶发饰", "cost": { "gems": 2 }, "affinityGain": 14, "isFavorite": true, "reply": "她把晶石别在垂落的大波浪白发间，赤瞳映着灯火弯成新月：「哇，和黑铁星徽很配吧？领主大人今天怎么这么会哄人！」" },
+		{ "id": "gift_apxia_gem", "label": "星纹赤晶发饰", "cost": { "manaCrystal": 2 }, "affinityGain": 14, "isFavorite": true, "reply": "她把晶石别在垂落的大波浪白发间，赤瞳映着灯火弯成新月：「哇，和黑铁星徽很配吧？领主大人今天怎么这么会哄人！」" },
 	],
 	"egg_char_aleketr": [
-		{ "id": "gift_aleketr_lens", "label": "高透观龙双合镜片", "cost": { "gems": 2 }, "affinityGain": 13, "isFavorite": true, "reply": "Aleketr 如获至宝地擦拭镜片，立刻朝云端比划：「这个透光度！下次利维希德龙使飞过时，连龙尾银鳞的反光都能数清！」" },
+		{ "id": "gift_aleketr_lens", "label": "高透观龙双合镜片", "cost": { "manaCrystal": 2 }, "affinityGain": 13, "isFavorite": true, "reply": "Aleketr 如获至宝地擦拭镜片，立刻朝云端比划：「这个透光度！下次利维希德龙使飞过时，连龙尾银鳞的反光都能数清！」" },
 		{ "id": "gift_aleketr_tome", "label": "龙裔风物考据抄本", "cost": { "magicMaterials": 2 }, "affinityGain": 12, "isFavorite": true, "reply": "「竟然还有白银灰约前的龙角形制插图？我今晚就通宵校勘，外交礼书的含金量又要翻倍了！」" },
 	],
 	"egg_char_yusang": [
@@ -361,7 +361,7 @@ static func get_mission_options(ch: Dictionary, state: Dictionary) -> Array:
 				out.append({
 					"id": "egg_aleketr_notes",
 					"label": "装订观龙手札（里程碑）",
-					"desc": "需已遇利维希德龙使或信赖 ≥ 85 · 一次性：魔材 +6、宝石 +2、声望 +8",
+					"desc": "需已遇利维希德龙使或信赖 ≥ 85 · 一次性：魔材 +6、魔晶原石 +2、声望 +8",
 					"cost": {},
 					"cooldownMonths": 0,
 					"requiresDragonOrAffinity": 85,

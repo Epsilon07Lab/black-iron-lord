@@ -1375,7 +1375,7 @@ static func generate_seeded(race, manor_name, random, world_size: String = "medi
 
 	var guaranteed := [
 		["iron_mine", "浅层铁矿", 18, 1, 2],
-		["stone_quarry", "灰岩采石", 0, 1, 2],
+		["stone_quarry", "灰岩煤矿场", 0, 1, 2],
 		["forest_grove", "苍松密林", 12, 1, 2],
 		["farmland", "丰穗良田", 0, 1, 2],
 		["mana_crystal", "紫雾魔晶矿", 24, 3, 4],
@@ -1396,6 +1396,7 @@ static func generate_seeded(race, manor_name, random, world_size: String = "medi
 			var ph: Dictionary = pick
 			var p_xy: Vector2i = coord_of[str(ph.id)]
 			_place_hex(ph, g_kind, g_name, p_xy.y, rows, null, g_gar)
+			if g_kind == "stone_quarry": ph["deposit"] = "coal"
 			placed_specials.append(ph)
 
 	reveal(tiles, start)

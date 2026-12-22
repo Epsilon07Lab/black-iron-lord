@@ -27,12 +27,6 @@ static func _apply_cost_clamped(resources: Dictionary, cost: Dictionary) -> void
 			resources[k] = maxi(0, int(resources.get(k, 0)) - v)
 
 static func _unit_display_name(state: Dictionary, unit_type: String) -> String:
-	if unit_type == "special":
-		match str(state.get("race", "human")):
-			"elf": return "林庭秘卫"
-			"giant": return "泰坦重锤"
-			"undead": return "骸骨死骑"
-			_: return "铁誓近卫"
 	return str(C.unit_def(unit_type, str(state.get("race", "human"))).get("name", unit_type))
 
 static func _effective_build_months(state: Dictionary, base_months: int) -> int:
@@ -208,11 +202,18 @@ static func preview_recruit(state: Dictionary, legion_id: String, unit_type: Str
 		"risks": risks,
 	}
 
+static func _note_gun_screen(units: Dictionary, race: String, army: Dictionary, mod_notes: Array[String], risks: Array[String]) -> void:
+	var pct := M._screen_pct(M.gun_screen_summary(units, race), army, 0.7)
+	if pct <= -1:
+		mod_notes.append("火炮缺掩护 %d%%" % pct)
+		risks.append("火炮缺少步兵掩护（战力 %d%%），每门炮宜配两名步兵、重装兵或魔像" % pct)
+
 static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target_hex: Dictionary, defenders: Array, att_roll: float, def_roll: float) -> Dictionary:
 	var bonuses: Dictionary = E.calculate_district_bonuses(state)
 	var alchemy := int(bonuses.get("alchemy", 0)) > 0
 	var sim_army: Dictionary = M.stats(legion, state, alchemy)
 	sim_army["race"] = str(state.get("race", "human"))
+	sim_army["militiaOrgPct"] = M.Tech.bonus(state, "militiaOrgPct")
 	var origin_hex := C.lookup(state.get("hexes", []), str(legion.get("hexId", "")))
 	if bool(legion.get("isEmbarked", false)) and str(origin_hex.get("terrain", "")) == "ocean":
 		sim_army["amphibious"] = true
@@ -224,6 +225,7 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 	var first_att_power := 0.0
 	var first_def_power := 0.0
 	var first := true
+	var org_loss := 0
 
 	for enemy_var in defenders:
 		var defense := {}
@@ -246,7 +248,8 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 			first_att_power = float(battle.get("attackPower", 0.0))
 			first_def_power = float(battle.get("defensePower", 0.0))
 			first = false
-		M.apply_losses(sim_army, battle.attackerLosses, battle.attackerMoraleDelta)
+		M.apply_losses(sim_army, battle.attackerLosses, battle.attackerMoraleDelta, battle.attackerOrgLoss)
+		org_loss += int(battle.attackerOrgLoss)
 		sim_army = M.stats(sim_army, state, alchemy)
 		garrison = 0
 		if not bool(battle.get("won", false)):
@@ -260,6 +263,7 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 		"wipeout": start_size > 0 and int(sim_army.get("size", 0)) <= 0,
 		"attackPower": roundi(first_att_power),
 		"defensePower": roundi(first_def_power),
+		"orgLoss": org_loss,
 	}
 
 static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: String) -> Dictionary:
@@ -315,7 +319,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 		if bool(legion.get("forcedMarch", false)):
 			risks.append("正处于急行军状态，踏入迷雾将遭遇重创伏击（攻方有效战力 -30%）")
 		else:
-			risks.append("目标处于战争迷雾或隐蔽地形，敌军兵力不明，直接进攻将遭遇伏击（攻方攻击 -15%）；可先派骑兵斥候或靠近破雾")
+			risks.append("目标处于战争迷雾或隐蔽地形，敌军兵力不明，直接进攻将遭遇伏击（攻方攻击 -15%）；可先派斥候、骠骑兵或靠近破雾")
 		return {
 			"kind": "fog",
 			"visibility": vis_state,
@@ -374,6 +378,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 	var att_syn := M.combined_arms_summary(att_units)
 	if int(att_syn.get("pct", 0)) > 0:
 		mod_notes.append("多兵种协同 +%d%%（%d 兵种）" % [int(att_syn.get("pct", 0)), int(att_syn.get("activeTypes", 0))])
+	_note_gun_screen(att_units, str(state.get("race", "human")), legion, mod_notes, risks)
 	var att_org := int(legion.get("organization", 100))
 	var att_org_pct := roundi((M.org_combat_mult(att_org) - 1.0) * 100.0)
 	if att_org_pct < 0:
@@ -444,6 +449,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 	var mid := _simulate_combat_chain(state, legion, target_hex, defenders, 0.5, 0.5)
 	var worst := _simulate_combat_chain(state, legion, target_hex, defenders, 0.0, 1.0)
 
+	mod_notes.append("预计组织度 -%d%%" % int(mid.orgLoss))
 	var loss_min := mini(best.lossTotal, mini(mid.lossTotal, worst.lossTotal))
 	var loss_max := maxi(best.lossTotal, maxi(mid.lossTotal, worst.lossTotal))
 	var wipeout := bool(worst.wipeout)
@@ -499,6 +505,7 @@ static func _simulate_joint_chain(state: Dictionary, att_base: Dictionary, targe
 	var first_att_power := 0.0
 	var first_def_power := 0.0
 	var first := true
+	var org_loss := 0
 	for enemy_var in defenders:
 		var defense := {}
 		if enemy_var != null:
@@ -518,7 +525,8 @@ static func _simulate_joint_chain(state: Dictionary, att_base: Dictionary, targe
 			first_att_power = float(battle.get("attackPower", 0.0))
 			first_def_power = float(battle.get("defensePower", 0.0))
 			first = false
-		M.apply_losses(sim_army, battle.attackerLosses, battle.attackerMoraleDelta)
+		M.apply_losses(sim_army, battle.attackerLosses, battle.attackerMoraleDelta, battle.attackerOrgLoss)
+		org_loss += int(battle.attackerOrgLoss)
 		garrison = 0
 		if not bool(battle.get("won", false)):
 			won = false
@@ -530,6 +538,7 @@ static func _simulate_joint_chain(state: Dictionary, att_base: Dictionary, targe
 		"wipeout": start_size > 0 and int(sim_army.get("size", 0)) <= 0,
 		"attackPower": roundi(first_att_power),
 		"defensePower": roundi(first_def_power),
+		"orgLoss": org_loss,
 	}
 
 static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_hex_id: String) -> Dictionary:
@@ -609,6 +618,7 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 	var att_syn := M.combined_arms_summary(joint.get("units", {}))
 	if int(att_syn.get("pct", 0)) > 0:
 		mod_notes.append("联军兵种协同 +%d%%" % int(att_syn.get("pct", 0)))
+	_note_gun_screen(joint.get("units", {}), str(state.get("race", "human")), joint, mod_notes, risks)
 	if defenders.is_empty():
 		return {
 			"kind": "occupation",
@@ -633,6 +643,7 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 	var best := _simulate_joint_chain(state, joint, target_hex, defenders, 1.0, 0.0)
 	var mid := _simulate_joint_chain(state, joint, target_hex, defenders, 0.5, 0.5)
 	var worst := _simulate_joint_chain(state, joint, target_hex, defenders, 0.0, 1.0)
+	mod_notes.append("预计组织度 -%d%%" % int(mid.orgLoss))
 	var loss_min := mini(best.lossTotal, mini(mid.lossTotal, worst.lossTotal))
 	var loss_max := maxi(best.lossTotal, maxi(mid.lossTotal, worst.lossTotal))
 	var wipeout := bool(worst.wipeout)
@@ -707,6 +718,17 @@ static func collect_end_month_reminders(state: Dictionary) -> Array:
 				"tab": "territory",
 			})
 
+	var gear: Dictionary = ledger.get("gear", {}).get("paidPct", {})
+	var short: Array = gear.keys().filter(func(k): return int(gear[k]) < 100)
+	if not short.is_empty():
+		out.append({
+			"id": "gear_shortage",
+			"severity": "warning",
+			"title": "下月军队装备不足",
+			"detail": "%s供应不足，相关兵种战力将逐月下降，最多降低 %d%%。" % ["、".join(short.map(func(k): return C.GEAR_LABELS.get(k, k))), roundi(C.GEAR_MAX_PENALTY * 100.0)],
+			"tab": "military",
+		})
+
 	var raid_warnings: Array = state.get("raidWarnings", []) if state.get("raidWarnings", []) is Array else []
 	if not raid_warnings.is_empty():
 		var w0: Dictionary = raid_warnings[0]
@@ -760,6 +782,25 @@ static func collect_end_month_reminders(state: Dictionary) -> Array:
 			"title": "已满足晋升「%s」条件" % next_title,
 			"detail": "可前往「外交与帝国」立即晋升爵位并解锁新上限。",
 			"tab": "empire",
+		})
+
+	# 尚未选定研究，或失去研究院等级而暂停
+	var research := str(state.get("tech", {}).get("current", ""))
+	if research.is_empty() and state.has("tech") and not M.Tech.available(state).is_empty():
+		out.append({
+			"id": "no_research",
+			"severity": "warning",
+			"title": "尚未选定研究的科技",
+			"detail": "没有选定科技时，本月研究点不会保留。",
+			"tab": "research",
+		})
+	elif not research.is_empty() and not M.Tech.research_lock(state, research).is_empty():
+		out.append({
+			"id": "research_paused",
+			"severity": "warning",
+			"title": "「%s」研究暂停" % M.Tech.tech_name(research),
+			"detail": "%s。进度会保留，也可以先改研其他科技。" % M.Tech.research_lock(state, research),
+			"tab": "research",
 		})
 
 	# 3. info 级常规待办

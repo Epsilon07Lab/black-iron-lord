@@ -5,6 +5,7 @@ extends RefCounted
 
 const C = preload("constants.gd")
 const H = preload("hex_map.gd")
+const Tech = preload("tech.gd")
 
 
 static func hex_index(s: Dictionary) -> Dictionary:
@@ -47,13 +48,13 @@ static func _building_levels(s: Dictionary, table: Dictionary) -> int:
 # ---------------- 帝国容量 ----------------
 
 static func governor_cap(s: Dictionary) -> int:
-	return int(C.GOVERNOR_CAPS.get(_stage(s), 0))
+	return int(C.GOVERNOR_CAPS.get(_stage(s), 0)) + Tech.bonus(s, "governorCap")
 
 
 static func empire_capacity(s: Dictionary) -> Dictionary:
 	var empire: Dictionary = s.get("empire", {})
 	var governors: Array = empire.get("governors", []) if empire.get("governors", []) is Array else []
-	var cap := int(C.EMPIRE_CAPACITY.get(_stage(s), 6)) + _building_levels(s, C.CAPACITY_BUILDING_BONUS) + governors.size() * C.CAPACITY_PER_GOVERNOR
+	var cap := int(C.EMPIRE_CAPACITY.get(_stage(s), 6)) + _building_levels(s, C.CAPACITY_BUILDING_BONUS) + governors.size() * C.CAPACITY_PER_GOVERNOR + Tech.bonus(s, "capacity")
 	var used := owned_land_count(s, "player")
 	return {"cap": cap, "used": used, "over": maxi(0, used - cap)}
 
@@ -390,6 +391,7 @@ static func control_targets(s: Dictionary, index: Dictionary = {}) -> Dictionary
 
 static func step_control_month(s: Dictionary) -> void:
 	var targets := control_targets(s)
+	var rise := C.CONTROL_RISE_PER_MONTH + Tech.bonus(s, "controlRise")
 	for h_var in s.get("hexes", []):
 		var h: Dictionary = h_var
 		var t: Variant = targets.get(str(h.get("id", "")), null)
@@ -398,7 +400,7 @@ static func step_control_month(s: Dictionary) -> void:
 		var cur := control_of(h)
 		var goal := int((t as Dictionary).target)
 		if goal > cur:
-			cur = mini(goal, cur + C.CONTROL_RISE_PER_MONTH)
+			cur = mini(goal, cur + rise)
 		elif goal < cur:
 			cur = maxi(goal, cur - C.CONTROL_FALL_PER_MONTH)
 		h["control"] = cur

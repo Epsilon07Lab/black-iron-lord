@@ -3,8 +3,8 @@ extends Control
 
 # ============================================================================
 # 《黑铁领主》非阻塞交互式新手教程引导浮层
-# - 12 步核心引导：界面总览 → 开局路线 → 地图开疆 → 地图图层 → 殖民队与飞地 → 情报战报 → 领地建设 → 黑铁交易所
-#   → 军团与继承人 → 外交晋升 → 推进下月 → 启程
+# - 前 7 步走完第一个月：界面 → 建造 → 科技 → 招兵 → 行军 → 推进下月 → 战报
+# - 后 6 步为进阶内容：将领、贸易、外交、图层、殖民、第一年目标
 # - 支持目标控件高亮脉冲框、智能防遮挡定位、标题栏拖拽、收起胶囊与跳过
 # - 独立持久化于 user://tutorial_config.json（原子写入，不改动 GameState）
 # ============================================================================
@@ -23,6 +23,7 @@ const NAV_SAFE_LEFT := 194.0
 const TAB_LABELS: Dictionary = {
 	"map": "六边形地图",
 	"territory": "领地与建设",
+	"research": "科技与研究",
 	"exchange": "黑铁交易所",
 	"military": "军团与人物",
 	"empire": "外交与帝国",
@@ -32,39 +33,116 @@ const STEPS: Array[Dictionary] = [
 	{
 		"id": "overview",
 		"badge": "基础界面",
-		"title": "认识战略案台与月度节奏",
-		"body": "本作采用「无行动点（AP）」的月度回合制，每回合即一个月。上方状态栏展示资源存量与下月预计净变动（绿增红减）；左栏切换地图、领地、交易所、军团与外交五大页签；右侧战役侧栏分为「地块详情」「军团编队」「军情与编年」三个页签。",
-		"objective": "浏览顶部资源栏与左右两侧栏，随时点击「下一步」进入实战。",
-		"tip": "鼠标悬停任意资源或徽章可查看详细说明与季节系数；两侧栏可用「收起」让出更大地图。",
+		"title": "先认识界面",
+		"body": "每回合是一个月，没有行动点限制。上方是物资和下月预计增减，左栏切换六个页面，右栏查看地块、军团和军情。接下来带你走完第一个月：建造、选科技、招兵、行军、推进下月。",
+		"objective": "看一眼顶部物资和左栏，然后点「下一步」。",
+		"tip": "鼠标停在物资或按钮上会显示详细说明。本窗口可以拖动，也可以收起。",
 		"required_tab": "",
 		"target_key": "top_bar",
 		"optional": true,
 	},
 	{
-		"id": "opening_paths",
-		"badge": "庄园第一年",
-		"title": "开局任选：冶铁或开疆",
-		"body": "【先冶铁】在有空槽的区块建矿井和冶炼厂。矿石不是金属；投产后还要留木材、工具和人手。\n【先开疆】建酒馆招斥候，先探附近无主地，再用庄园卫队清守军。选中地块建立哨站，下月才归你管。",
-		"objective": "任选一个目标：月报出现自炼金属，或拿下第一块哨站领地。",
-		"tip": "先看下月收支再花钱。出生点和事件各局不同，这两条不是限时任务。",
-		"required_tab": "",
-		"target_key": "end_month_btn",
-		"optional": true,
+		"id": "territory_build",
+		"badge": "领地建设",
+		"title": "先盖一座建筑",
+		"body": "每个区块开局有 6 个建筑槽，每月能开工一项，新建、升级和扩建共用这个名额。两个区块可以同时施工。",
+		"objective": "在庄园或村庄新建、升级一座建筑。",
+		"tip": "拿不准就先建伐木场或矿井。拆除返还 50% 木、石和金属。国王以后可以扩建到 8 个槽。",
+		"required_tab": "territory",
+		"target_key": "territory_workspace",
+		"optional": false,
+	},
+	{
+		"id": "research",
+		"badge": "科技研究",
+		"title": "选一项科技开始研究",
+		"body": "科技解锁高级建筑和兵种，并带来长期加成。开局可以研究基础科技，研究「户籍登记」和「学术圈」后，就能在首都建研究院，逐级开放更高阶的科技。",
+		"objective": "在科技树上点任意一张卡片的「研究」。",
+		"tip": "点卡片可以看前置路线，右上角能搜索建筑和兵种。没选科技时，这个月的研究点会浪费。",
+		"required_tab": "research",
+		"target_key": "research_workspace",
+		"optional": false,
+	},
+	{
+		"id": "recruit",
+		"badge": "招募兵团",
+		"title": "一次招募一批士兵",
+		"body": "点加号招 1 人，点减号减 1 人。不用一个个点：\n【按住 Ctrl】每次 5 人\n【按住 Shift】每次 10 人\n【Ctrl + Shift】点加号一次招满\n标题行的加号会招本类的默认兵种，点「默认」可以更换。",
+		"objective": "按住 Shift，点一下步兵里第一个兵种的加号，一次招 10 人。",
+		"tip": "招多了也不要紧，当月新招的兵减回去全额退款。人手、钱粮或编制不够时，会按能招的最多人数招募。",
+		"required_tab": "military",
+		"target_key": "muster",
+		"optional": false,
 	},
 	{
 		"id": "map_march",
-		"badge": "地图开疆",
-		"title": "兵棋位置、行军肃清与哨站开疆",
-		"body": "开局聚焦庄园。滚轮向下看全世界，指向目标向上滚动放大，默认按 Home 回到本国。左键选我方兵棋，右键相邻格行军或进攻。选中军团、斥候或殖民队，点「规划路线」再选终点，可预览耗时和损失。确认后逐月自动前进，遇敌或受阻会停下提醒。",
-		"objective": "左键选中我方庄园卫队兵棋，再右键相邻地块完成首次行军或肃清。",
-		"tip": "按 Esc 退出预览。选中行军中的队伍可改道或停止。按 Tab 轮选待命军团，Shift+左键编组夹击。肃清守军后可在地块详情建立哨站，下月纳入版图。",
+		"badge": "行军开疆",
+		"title": "派庄园卫队走出第一步",
+		"body": "左键选中我方兵棋，再右键相邻地块，就能行军或进攻。路远时点「规划路线」选终点，之后每月自动前进，遇敌或受阻会停下提醒。滚轮缩放地图，按 Home 回到本国。",
+		"objective": "左键选中庄园卫队，右键相邻地块完成一次行军。",
+		"tip": "按 Tab 轮选待命军团，按 Esc 退出预览。肃清守军后可在地块详情建立哨站，下月纳入版图。",
 		"required_tab": "map",
 		"target_key": "map_workspace",
 		"optional": false,
 	},
 	{
+		"id": "end_month",
+		"badge": "月度结算",
+		"title": "推进到下个月",
+		"body": "点右上角「推进下月」，结算收支、工期、研究和各国动向，并自动存档。有事没处理时会先提醒，点提醒可以直接跳过去。",
+		"objective": "点击右上角「推进下月」，完成第一个月。",
+		"tip": "左栏「本月建议」会列出还能做的事。冬季军团机动 -1，补给消耗 +35%。",
+		"required_tab": "",
+		"target_key": "end_month_btn",
+		"optional": false,
+	},
+	{
+		"id": "intel_reports",
+		"badge": "情报战报",
+		"title": "查看军情和战报",
+		"body": "右栏上方按月记录与你有关的战事，点「查看战报」可以看伤亡和克制明细。下方的编年史记录每月收支，旧月份点「展开」再读。",
+		"objective": "有战事时，点「查看战报」或「定位」。没有战事可以直接下一步。",
+		"tip": "基础流程到这里就结束了。后面是进阶内容，可以现在看，也可以点「跳过」，之后从顶部「新手引导」重开。",
+		"required_tab": "",
+		"target_key": "intel_panel",
+		"optional": true,
+	},
+	{
+		"id": "military_heir",
+		"badge": "进阶 · 将领",
+		"title": "任命将领，确认继承人",
+		"body": "「酒馆与继承」里可以招募将领、总督和学者，再到军团标题右侧任命主将。领主遇刺时，由合法继承人接位。没有继承人就会直接败亡。",
+		"objective": "打开「酒馆与继承」，确认已经册封继承人。",
+		"tip": "将领能提高军团的攻防。开局勾选过预册封，就已经有继承人。",
+		"required_tab": "military",
+		"target_key": "military_workspace",
+		"optional": true,
+	},
+	{
+		"id": "exchange_market",
+		"badge": "进阶 · 贸易",
+		"title": "买卖物资与股市",
+		"body": "在「证券与商栈」按行情买卖物资，也可设置月末自动买卖。找到中立行商后，切换到「地区市场与商路」购买煤炭等战略资源。建成贸易中心后可与其他国家交易。商路受阻时查看原因，已探明的断点可在地图上定位。",
+		"objective": "前往「黑铁交易所」页签，看看物资行情与每月自动贸易委托。",
+		"tip": "地区交易要看含运税的单价和剩余运力。从飞地发货或采购会产生接驳费。",
+		"required_tab": "exchange",
+		"target_key": "exchange_workspace",
+		"optional": false,
+	},
+	{
+		"id": "empire_diplomacy",
+		"badge": "进阶 · 外交",
+		"title": "爵位进阶与列强外交",
+		"body": "在「外交与帝国」页签可追踪五阶段晋升（庄园领主→地方领主→大公→国王→皇帝）及各国动向。未选中军团、斥候或殖民队时，可在地图上右键他国地块制造宣称，也可在国家详情里查看并定位已宣称地块。政治与外交图层以金色斜纹「宣」标出这些地块；宣称就绪后可发难进入外交博弈，期满开战。加冕称帝后不会结束游戏，而是开启枢密院、帝国法令、行省总督与世界霸权新纪元！",
+		"objective": "前往「外交与帝国」页签，查看爵位晋升条件与列强外交关系。",
+		"tip": "赠礼改善关系后可缔结通商或同盟，降低多线受敌风险。",
+		"required_tab": "empire",
+		"target_key": "empire_workspace",
+		"optional": false,
+	},
+	{
 		"id": "map_layers",
-		"badge": "地图图层",
+		"badge": "进阶 · 图层",
 		"title": "地图图层与宣称标记",
 		"body": "地图左上角的下拉框可切换七种图层：【政治】势力疆域；【地形】只看山川林泽；【控制力】我方各地统治是否稳固；【种族】各地统治者的种族；【资源】粮食、木石铁、金银魔晶与据点分布；【外交】各国对我方的态度；【补给】驻军维护费的本土/前沿/境外分区。专题图层在左下角附有图例。",
 		"objective": "在地图左上角的下拉框中切换到任意一种专题图层（如「控制力」或「外交」）。",
@@ -75,7 +153,7 @@ const STEPS: Array[Dictionary] = [
 	},
 	{
 		"id": "colonies",
-		"badge": "殖民与飞地",
+		"badge": "进阶 · 殖民",
 		"title": "带够人手，在远方建立据点",
 		"body": "选中本土，在「地块详情」花 40 金、30 粮、20 木招募 30 名平民。右键相邻格移动，每月一格，走陆地损失 2 人，进入海格损失 3 人。点击地图上方的殖民队可找回队伍。",
 		"objective": "找一处无主且无守军的陆地建点。剩 22 人以上需 3 个月，14 至 21 人需 5 个月，8 至 13 人需 7 个月。少于 8 人无法建点。",
@@ -85,78 +163,12 @@ const STEPS: Array[Dictionary] = [
 		"optional": true,
 	},
 	{
-		"id": "intel_reports",
-		"badge": "情报战报",
-		"title": "情报官军情与单场战报",
-		"body": "右栏「军情与编年」页签上方为「情报官 · 本月军情」，按月记录与我方相关的交战与占领消息（可用 ◀ ▶ 回看历史月份），下方为「皇家史官编年史」收支账本与预警。每条军情支持一键「定位」至地图交战格，或点击「查看战报」展开各兵种伤亡、士气与地形/克制修正明细。",
-		"objective": "在右栏「军情与编年」中点击任意军情的「查看战报」或「定位」。",
-		"tip": "若尚未触发战事，可先回到上一步向相邻有守军的荒野格行军肃清；纯列强互打不会刷屏占用我方军情。",
-		"required_tab": "",
-		"target_key": "intel_panel",
-		"optional": false,
-	},
-	{
-		"id": "territory_build",
-		"badge": "领地建设",
-		"title": "领地建设与民生经济",
-		"body": "每区初始 6 槽，每月可开工一次。新建、升级、扩建共用一个施工名额，工程结束前可去其他区块施工。国王用满槽位后可扩建至 8 槽，全国限扩 3 次，称帝后累计 6 次。拆楼返还 50% 木、石和金属。",
-		"objective": "在「领地与建设」页签为庄园或村庄兴建/升级一座建筑。",
-		"tip": "沿海省份可建「贸易港」增幅海贸并组建舰队出海；亡灵领地无需口粮消耗，缺物资时可到「黑铁交易所」应急买卖。",
-		"required_tab": "territory",
-		"target_key": "territory_workspace",
-		"optional": false,
-	},
-	{
-		"id": "exchange_market",
-		"badge": "黑铁交易所",
-		"title": "物资商栈、自动贸易与股市",
-		"body": "在「证券与商栈」按行情买卖物资，也可设置月末自动买卖。找到中立行商后，切换到「地区市场与商路」购买煤炭等战略资源。建成贸易中心后可与其他国家交易。商路受阻时查看原因，已探明的断点可在地图上定位。",
-		"objective": "前往「黑铁交易所」页签，看看物资行情与每月自动贸易委托。",
-		"tip": "地区交易要看含运税的单价和剩余运力。从飞地发货或采购会产生接驳费。",
-		"required_tab": "exchange",
-		"target_key": "exchange_workspace",
-		"optional": false,
-	},
-	{
-		"id": "military_heir",
-		"badge": "军团人物",
-		"title": "军团编制、酒馆与继承人",
-		"body": "在「军团与人物」页签可查看军团六维属性（人数/攻/防/机动/士气/维护）、组建新军团、招募兵种（需对应前置建筑）及酒馆奇才。请务必留意底部的「法定继承人」——若未册封且领主遇刺，将直接断嗣败亡。",
-		"objective": "前往「军团与人物」页签，查看军团编制与合法继承人状态。",
-		"tip": "可将闲置将领委任为军团指挥官，显著提升攻防与机动。",
-		"required_tab": "military",
-		"target_key": "military_workspace",
-		"optional": false,
-	},
-	{
-		"id": "empire_diplomacy",
-		"badge": "外交晋升",
-		"title": "爵位进阶与列强外交",
-		"body": "在「外交与帝国」页签可追踪五阶段晋升（庄园领主→地方领主→大公→国王→皇帝）及各国动向。未选中军团、斥候或殖民队时，可在地图上右键他国地块制造宣称，也可在国家详情里查看并定位已宣称地块。政治与外交图层以金色斜纹「宣」标出这些地块；宣称就绪后可发难进入外交博弈，期满开战。加冕称帝后不会结束游戏，而是开启枢密院、帝国法令、行省总督与世界霸权新纪元！",
-		"objective": "前往「外交与帝国」页签，查看爵位晋升条件与列强外交关系。",
-		"tip": "赠礼改善关系后可缔结通商或同盟，降低多线受敌风险。",
-		"required_tab": "empire",
-		"target_key": "empire_workspace",
-		"optional": false,
-	},
-	{
-		"id": "end_month",
-		"badge": "月度结算",
-		"title": "推进下月与月度事件",
-		"body": "当本月部署就绪，点击右上角「推进下月 ▶」即可结算资源收支、建筑工期、人口增长、军团机动恢复与列强动态，并生成一卷编年史与自动存档。点击月末提醒或左栏「本月建议」可依次定位待命军团、打开空闲区块的建筑蓝图。",
-		"objective": "点击右上角「推进下月 ▶」，完成第一轮月度结算。",
-		"tip": "严冬（12~2 月）军团机动 -1 且补给消耗 +35%，出征前注意季节。",
-		"required_tab": "",
-		"target_key": "end_month_btn",
-		"optional": false,
-	},
-	{
 		"id": "complete",
-		"badge": "启程寄语",
-		"title": "黑铁基业已启",
-		"body": "您已掌握核心治国循环：地图开疆 → 查看图层 → 殖民拓展 → 查情报战报 → 区块建设 → 交易所调剂物资 → 扩军招贤 → 外交晋升 → 推进月度。之后可随时点击顶部「新手引导」按钮重温本指南，或在「存档/设置」中配置外部 AI 史官润色编年史。",
-		"objective": "祝领主武运昌隆，统御第四纪元双大陆秩序！",
-		"tip": "点击「完成引导」后新开局将不再自动弹出本窗口，仍可手动打开。",
+		"badge": "第一年目标",
+		"title": "接下来：冶铁或开疆",
+		"body": "【先冶铁】建矿井和冶炼厂，把矿石炼成金属，同时留够木材、工具和人手。\n【先开疆】建酒馆招斥候，探明附近的无主地，再派卫队清守军、建哨站。\n两条路都可以走，不限时间。",
+		"objective": "任选一个目标：炼出第一批金属，或拿下第一块哨站领地。",
+		"tip": "花钱前先看下月收支。随时可以点顶部「新手引导」重看，新开局不会再自动弹出。",
 		"required_tab": "",
 		"target_key": "tutorial_btn",
 		"optional": true,
@@ -339,11 +351,12 @@ func on_tab_changed(tab: String, state: Dictionary) -> void:
 	queue_redraw()
 
 
-func on_action_succeeded(action_type: String, state: Dictionary, active_tab: String) -> void:
+func on_action_succeeded(action_type: String, state: Dictionary, active_tab: String, count: int = 0) -> void:
 	_state = state
 	_active_tab = active_tab
 	if _active and not action_type.is_empty():
 		_completed_actions[action_type] = true
+		if action_type == "RECRUIT_UNITS" and count >= 5: _completed_actions["RECRUIT_BATCH"] = true
 	if not _active:
 		return
 	_refresh_card()
@@ -444,7 +457,7 @@ func _build_ui() -> void:
 	hh.add_theme_constant_override("separation", 6)
 	_card_header.add_child(hh)
 
-	_step_badge = IronTheme.make_badge("新手引导 · 1/8", "bronze")
+	_step_badge = IronTheme.make_badge("新手引导 · 1/13", "bronze")
 	_step_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hh.add_child(_step_badge)
 
@@ -469,7 +482,7 @@ func _build_ui() -> void:
 	btn_skip.pressed.connect(_on_dismiss_pressed)
 	hh.add_child(btn_skip)
 
-	# 7 段进度条
+	# 分段进度条
 	_progress_bar_box = HBoxContainer.new()
 	_progress_bar_box.add_theme_constant_override("separation", 4)
 	root.add_child(_progress_bar_box)
@@ -532,7 +545,7 @@ func _build_ui() -> void:
 	_pill.add_child(ph)
 
 	_pill_expand_btn = Button.new()
-	_pill_expand_btn.text = "新手引导 (1/8) · 展开 ▲"
+	_pill_expand_btn.text = "新手引导 (1/13) · 展开 ▲"
 	IronTheme.style_button(_pill_expand_btn, "steel", true)
 	_pill_expand_btn.pressed.connect(_on_expand_pressed)
 	ph.add_child(_pill_expand_btn)
@@ -563,8 +576,6 @@ func _is_step_done(step: Dictionary) -> bool:
 			return bool(_completed_actions.get("CHANGE_MAP_LAYER", false))
 		"exchange_market":
 			return bool(_visited_tabs.get("exchange", false))
-		"intel_reports":
-			return bool(_completed_actions.get("VIEW_BATTLE_REPORT", false)) or bool(_completed_actions.get("LOCATE_BATTLE_REPORT", false))
 		"territory_build":
 			if bool(_completed_actions.get("BUILD_BUILDING", false)) or bool(_completed_actions.get("UPGRADE_BUILDING", false)):
 				return true
@@ -576,13 +587,10 @@ func _is_step_done(step: Dictionary) -> bool:
 					if int((b_var as Dictionary).get("monthsLeft", 0)) > 0:
 						return true
 			return total_b > 3
-		"military_heir":
-			if bool(_visited_tabs.get("military", false)):
-				return true
-			for act_k in ["CREATE_LEGION", "RECRUIT_UNITS", "HIRE_CHARACTER", "REGISTER_HEIR", "ASSIGN_COMMANDER"]:
-				if bool(_completed_actions.get(act_k, false)):
-					return true
-			return false
+		"research":
+			return not str((_state.get("tech", {}) as Dictionary).get("current", "")).is_empty()
+		"recruit":
+			return bool(_completed_actions.get("RECRUIT_BATCH", false))
 		"empire_diplomacy":
 			if bool(_visited_tabs.get("empire", false)):
 				return true

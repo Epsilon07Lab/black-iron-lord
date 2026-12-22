@@ -932,7 +932,7 @@ func set_tutorial_default(enabled: bool) -> void:
 func set_saves(saves: Array) -> void:
 	_saves = saves
 	_recent.text = "暂无档案"
-	if not saves.is_empty():
+	if not saves.is_empty() and not saves[0].has("outdated"):
 		var latest: Dictionary = saves[0]
 		_recent.text = "最近  ·  %s   /   %d 年 %d 月" % [str(latest.manorName).left(14), int(latest.year), int(latest.month)]
 	if not _rebuild_pending:
@@ -969,7 +969,7 @@ func _rebuild_saves_list() -> void:
 		var note := IronTheme.make_label("从「开始游戏」择族建领，第一卷编年史将在此归档。",13,IronTheme.INK_SECONDARY)
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_saves_list_box.add_child(note)
-	else:
+	elif not _saves[0].has("outdated"):
 		var latest: Dictionary = _saves[0]
 		var latest_slot := str(latest.slotId)
 		var quick := IronTheme.ForgedButton.new("继续最近档案   ·   %s   /   %d 年 %d 月" % [
@@ -1014,6 +1014,7 @@ func _rebuild_saves_list() -> void:
 		title_line.add_child(manor_label)
 		title_line.add_child(IronTheme.make_badge(IronTheme.slot_display_name(slot_id, false), "bronze"))
 		title_line.add_child(IronTheme.make_badge(stage_title, "steel"))
+		if slot.has("outdated"): title_line.add_child(IronTheme.make_badge("版本过旧，无法读取", "rust"))
 		meta.add_child(title_line)
 
 		meta.add_child(IronTheme.make_label(
@@ -1042,6 +1043,7 @@ func _rebuild_saves_list() -> void:
 		acts.add_theme_constant_override("separation", 12)
 		var btn_load := Button.new()
 		btn_load.text = "读取"
+		btn_load.disabled = slot.has("outdated")
 		IronTheme.style_button(btn_load, "primary")
 		btn_load.pressed.connect(load_save_requested.emit.bind(slot_id))
 		acts.add_child(btn_load)

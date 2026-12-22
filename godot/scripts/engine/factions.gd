@@ -7,6 +7,7 @@ const M = preload("military.gd")
 const E = preload("economy.gd")
 const TR = preload("territory.gd")
 const W = preload("war.gd")
+const Tech = preload("tech.gd")
 const DIFFICULTY = preload("game_difficulty.gd")
 
 static func create_initial_factions(faction_capitals: Dictionary, player_race: String = "human") -> Array:
@@ -31,7 +32,7 @@ static func create_initial_factions(faction_capitals: Dictionary, player_race: S
 			"alive":true,"opinion":clampi(init_op, -100, 100),
 			"atWarWithPlayer":false,"hasTradePact":false,"hasAlliance":false,"isVassalOfPlayer":false,
 			"discovered":false,"contacted":false,"hasScoutTransit":false,"nonAggressionMonths":0,
-			"vassalLoyalty":0,"tributeGold":0,"vassalContract":C.default_vassal_contract(),"treasury":int(tier_treasury.get(tier, 120)),"powerRating":50,"lastMoveNote":"整备守军"}
+			"vassalLoyalty":0,"tributeGold":0,"vassalContract":C.default_vassal_contract(),"treasury":int(tier_treasury.get(tier, 120)),"powerRating":50,"lastMoveNote":"整备守军","tech":Tech.npc_default(tier)}
 		update_relation(f)
 		factions.append(f)
 	return factions
@@ -51,6 +52,9 @@ static func _pick_guard_hex_id(f_id: String, capital_id: String, hexes: Array) -
 				best_id = str(h.get("id", ""))
 	return best_id
 
+static func _flank_name(f: Dictionary) -> String:
+	return "游骑" if Tech.npc_can_field(f, "cavalry") else "前锋"
+
 static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array:
 	var armies = []
 	var context = {"season":"spring","factions":factions,"roster":[]}
@@ -59,13 +63,13 @@ static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array:
 		var tier := str(f.get("tier", "lord"))
 		if tier == "empire":
 			var main_army = M.new_legion("army-"+f.id,f.shortName+"禁卫军",f.id,f.capitalHexId,
-				{"heavy_infantry":40,"archer":25,"spearman":25,"cavalry":20},true)
+				_muster(f,{"heavy_infantry":40,"archer":25,"spearman":25,"cavalry":20}),true)
 			main_army = M.recalculate_legion(main_army,context)
 			main_army.movesLeft = main_army.mobility
 			armies.append(main_army)
 			var guard_hex := _pick_guard_hex_id(str(f.id), str(f.capitalHexId), hexes)
 			var guard_army = M.new_legion("guard-"+f.id,f.shortName+"边防军",f.id,guard_hex,
-				{"light_infantry":35,"heavy_infantry":20,"archer":25})
+				_muster(f,{"volley_infantry":35,"heavy_infantry":20,"archer":25}))
 			guard_army = M.recalculate_legion(guard_army,context)
 			guard_army.movesLeft = guard_army.mobility
 			armies.append(guard_army)
@@ -76,8 +80,8 @@ static func create_initial_npc_legions(factions: Array, hexes: Array) -> Array:
 			main_army.movesLeft = main_army.mobility
 			armies.append(main_army)
 			var flank_hex := _pick_guard_hex_id(str(f.id), str(f.capitalHexId), hexes)
-			var flank_army = M.new_legion("flank-"+f.id,f.shortName+"游骑",f.id,flank_hex,
-				{"cavalry":15,"archer":15,"light_infantry":15})
+			var flank_army = M.new_legion("flank-"+f.id,f.shortName+_flank_name(f),f.id,flank_hex,
+				_muster(f,{"cavalry":15,"archer":15,"light_infantry":15}))
 			flank_army = M.recalculate_legion(flank_army,context)
 			flank_army.movesLeft = flank_army.mobility
 			armies.append(flank_army)
@@ -155,7 +159,7 @@ static func _next_report_id(s):
 static func _new_report(s,army,target):
 	return {"id":_next_report_id(s),"turn":int(s.turn),"year":int(s.year),"month":int(s.month),
 		"hexId":str(target.id),"hexName":str(target.name),"terrain":str(target.terrain),"kind":"battle","playerInvolved":true,
-		"attacker":{"ownerId":str(army.ownerId),"ownerName":_owner_name(s,army.ownerId),"legionId":str(army.id),
+		"attacker":{"ownerId":str(army.ownerId),"race":_owner_race(s,str(army.ownerId)),"ownerName":_owner_name(s,army.ownerId),"legionId":str(army.id),
 			"legionName":str(army.name),"isPlayer":army.ownerId=="player","startUnits":_units_copy(army.units),
 			"startSize":M.size_of(army.units),"losses":C.empty_units(),"lossTotal":0,
 			"moraleBefore":int(army.morale),"moraleAfter":int(army.morale),"moraleDelta":0,"survived":true},
@@ -169,7 +173,7 @@ static func _new_defender_entry(s,target,enemy):
 			"isPlayer":target.ownerId=="player","legionId":"","legionName":"本地守军",
 			"startUnits":C.empty_units(),"startSize":0,"losses":C.empty_units(),"lossTotal":0,
 			"moraleBefore":0,"moraleAfter":0,"moraleDelta":0,"destroyed":false,"retreated":false,"defeated":false}
-	return {"type":"legion","ownerId":str(enemy.ownerId),"ownerName":_owner_name(s,enemy.ownerId),
+	return {"type":"legion","ownerId":str(enemy.ownerId),"race":_owner_race(s,str(enemy.ownerId)),"ownerName":_owner_name(s,enemy.ownerId),
 		"isPlayer":enemy.ownerId=="player","legionId":str(enemy.id),"legionName":str(enemy.name),
 		"startUnits":_units_copy(enemy.units),"startSize":M.size_of(enemy.units),
 		"losses":C.empty_units(),"lossTotal":0,"moraleBefore":int(enemy.morale),"moraleAfter":int(enemy.morale),
@@ -225,6 +229,8 @@ static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = 
 	var att_org_pct := roundi((float(battle.get("attackerOrgMult", 1.0)) - 1.0) * 100.0)
 	if att_org_pct <= -1:
 		mods.append({"key":"attackerOrg","value":att_org_pct})
+	if int(battle.get("attackerScreenPct", 0)) <= -1:
+		mods.append({"key":"attackerScreen","value":int(battle.attackerScreenPct)})
 	if not def_units.is_empty():
 		var cs = M.counter_summary(att_units,def_units,str(battle.get("attackerRace","")),str(battle.get("defenderRace","")))
 		var att_pct = roundi((float(battle.get("attackerCounterMult",1.0))-1.0)*100.0)
@@ -249,6 +255,8 @@ static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = 
 		var def_org_pct := roundi((float(battle.get("defenderOrgMult", 1.0)) - 1.0) * 100.0)
 		if def_org_pct <= -1:
 			mods.append({"key":"defenderOrg","value":def_org_pct})
+		if int(battle.get("defenderScreenPct", 0)) <= -1:
+			mods.append({"key":"defenderScreen","value":int(battle.defenderScreenPct)})
 		if bool(battle.get("defenderForcedMarch", false)):
 			mods.append({"key":"defenderForcedMarch","value":-20})
 		var att_pursuit_pct = roundi(float(battle.get("attackerPursuit",0.0))*100.0)
@@ -263,6 +271,7 @@ static func _new_engagement(enemy,battle,mods):
 	return {"defenderType":"garrison" if enemy == null else "legion",
 		"defenderLegionId":str(enemy.id) if enemy else "","defenderName":str(enemy.name) if enemy else "本地守军",
 		"won":bool(battle.won),"attackPower":roundi(battle.attackPower),"defensePower":roundi(battle.defensePower),
+		"attackerOrgLoss":int(battle.attackerOrgLoss),"defenderOrgLoss":int(battle.defenderOrgLoss),
 		"modifiers":mods}
 
 static func _finalize_report(s,report,army,target):
@@ -299,6 +308,7 @@ static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = 
 			defense.leadership = M.leadership(enemy,s)
 			defense.season = s.season
 			defense["race"] = _owner_race(s, str(enemy.ownerId))
+			if enemy.ownerId == "player": defense["militiaOrgPct"] = M.Tech.bonus(s, "militiaOrgPct")
 			if enemy.ownerId == "player" and army.units.mage and s.empire.activeDecree == "arcane_inquisition":
 				defense.ward = 1.2
 		var use_ambush = ambushed and army.ownerId == "player"
@@ -306,6 +316,7 @@ static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = 
 			defense["ambush"] = true
 		var att_ctx = army.duplicate()
 		att_ctx["race"] = _owner_race(s, str(army.ownerId))
+		if army.ownerId == "player": att_ctx["militiaOrgPct"] = M.Tech.bonus(s, "militiaOrgPct")
 		if amphibious and army.ownerId == "player":
 			att_ctx["amphibious"] = true
 		var att_units_before = _units_copy(army.units) if tracked else {}
@@ -314,9 +325,9 @@ static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = 
 		var battle = M.resolve_combat(att_ctx,defense,target.terrain,bonus+target.garrisonPower,roll)
 		var mods = _battle_modifiers(target,local,defense.get("ward",1.0)>1.0,att_units_before,def_units_before,battle,use_ambush) if tracked else []
 		reports.append(battle.summary)
-		M.apply_losses(army,battle.attackerLosses,battle.attackerMoraleDelta)
+		M.apply_losses(army,battle.attackerLosses,battle.attackerMoraleDelta,battle.attackerOrgLoss)
 		if enemy:
-			M.apply_losses(enemy,battle.defenderLosses,battle.defenderMoraleDelta)
+			M.apply_losses(enemy,battle.defenderLosses,battle.defenderMoraleDelta,battle.defenderOrgLoss)
 			if battle.won: _retreat(s,enemy,target)
 			else: enemy.merge(M.recalculate_legion(enemy,s),true)
 			if not enemy.size: s.legions.erase(enemy)
@@ -382,6 +393,7 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 		"playerInvolved": true,
 		"attacker": {
 			"ownerId": "player",
+			"race": str(s.race),
 			"ownerName": _owner_name(s, "player"),
 			"legionId": lead_id,
 			"legionName": str(joint_init.get("name", "联军")),
@@ -435,7 +447,7 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 		var next_alive: Array = []
 		for i in range(alive_attackers.size()):
 			var al: Dictionary = alive_attackers[i]
-			M.apply_losses(al, dist_losses[i], battle.attackerMoraleDelta)
+			M.apply_losses(al, dist_losses[i], battle.attackerMoraleDelta, battle.attackerOrgLoss)
 			if int(al.size) <= 0:
 				s.legions.erase(al)
 			else:
@@ -443,7 +455,7 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 				next_alive.append(al)
 		alive_attackers = next_alive
 		if enemy:
-			M.apply_losses(enemy, battle.defenderLosses, battle.defenderMoraleDelta)
+			M.apply_losses(enemy, battle.defenderLosses, battle.defenderMoraleDelta, battle.defenderOrgLoss)
 			if battle.won: _retreat(s, enemy, target)
 			else: enemy.merge(M.recalculate_legion(enemy, s), true)
 			if not enemy.size: s.legions.erase(enemy)
@@ -590,24 +602,73 @@ static func _step(graph,f,army,roll,s={}):
 	var pick = floori(roll.call()*patrol.size())
 	return patrol[pick] if patrol else null
 
-static func _npc_pick_unit(f,turn: int,roll_fn: Callable) -> String:
-	var r = roll_fn.call()
-	if turn >= 21:
-		if (f.tier in ["kingdom","empire"]) and int(f.treasury) >= 40 and r < 0.12: return "special"
-		if r < 0.30: return "heavy_armor"
-		if r < 0.48: return "mage"
-		if r < 0.68: return "cavalry"
-		if r < 0.84: return "heavy_infantry"
-		return "archer"
-	if turn >= 9:
-		if r < 0.26: return "heavy_infantry"
-		if r < 0.50: return "cavalry"
-		if r < 0.72: return "archer"
-		if r < 0.86: return "spearman"
-		return "light_infantry"
-	if r < 0.38: return "light_infantry"
-	if r < 0.70: return "spearman"
-	return "archer"
+# 电脑国家征兵的偏好权重；基础兵种随新型号出现而减少，火炮不超过全军两成
+const NPC_UNIT_WEIGHTS := {"light_infantry":4.0, "heavy_infantry":3.0, "spearman":2.5, "volley_infantry":5.0, "jager":2.0,
+	"trench_grenadier":3.0, "heavy_armor":2.0, "cavalry":2.0, "dragoon":1.5, "knight":1.5, "lancer":1.5, "archer":3.0, "mage":2.0,
+	"field_gun":2.0, "horse_gun":1.5, "canister_gun":1.5, "artillery":1.5, "special":1.5}
+const NPC_OUTDATED_BY := {"light_infantry":"volley_infantry", "heavy_infantry":"volley_infantry", "spearman":"volley_infantry",
+	"archer":"volley_infantry", "field_gun":"horse_gun"}
+
+static func _npc_pick_unit(f: Dictionary, army: Dictionary, turn: int, roll_fn: Callable) -> String:
+	var guns := 0
+	for k in C.GUN_UNITS: guns += int(army.units[k])
+	var mods: Dictionary = C.RACE_MODIFIERS.get(f.race, C.RACE_MODIFIERS.human)
+	var pool := {}
+	var total := 0.0
+	for k in C.UNIT_TYPES:
+		if not NPC_UNIT_WEIGHTS.has(k) or not Tech.npc_can_field(f, k): continue
+		# 开局几个月只补基础兵员
+		if turn < 9 and (k == "heavy_infantry" or k in C.HORSE_UNITS): continue
+		if k in C.GUN_UNITS and guns * 5 >= int(army.size): continue
+		if k == "special" and (f.tier not in ["kingdom", "empire"] or int(f.treasury) < 40): continue
+		var weight: float = NPC_UNIT_WEIGHTS[k] * M.race_attack_factor(k, C.unit_def(k, f.race), mods)
+		if NPC_OUTDATED_BY.has(k) and Tech.npc_can_field(f, NPC_OUTDATED_BY[k]): weight *= 0.3
+		pool[k] = weight
+		total += weight
+	var pick: float = roll_fn.call() * total
+	for k in pool:
+		pick -= pool[k]
+		if pick < 0.0: return k
+	return "light_infantry"
+
+# 开局与扩编的编制：没有的兵种改为重步兵，尚未掌握的改为民兵
+static func _muster(f: Dictionary, units: Dictionary) -> Dictionary:
+	var out := {}
+	for k in units:
+		var kind: String = k if Tech.npc_can_field(f, k) else "heavy_infantry" if C.race_lacks_unit(f.race, k) else "light_infantry"
+		out[kind] = int(out.get(kind, 0)) + int(units[k])
+	return out
+
+# 逐月把本土驻军换成更新的型号，每人 2 金（与征兵同价）。第三项是新型号在两者中的占比上限，留出基础兵员
+const NPC_REEQUIP := [["light_infantry","volley_infantry",1.0], ["volley_infantry","trench_grenadier",0.3], ["volley_infantry","jager",0.15],
+	["cavalry","lancer",0.4], ["field_gun","artillery",0.4], ["field_gun","canister_gun",0.4], ["field_gun","horse_gun",0.5]]
+
+static func _npc_reequip(f: Dictionary, army: Dictionary, on_home_soil: bool) -> void:
+	if not on_home_soil: return
+	var left := mini(C.NPC_REEQUIP_PER_MONTH, maxi(0, int(f.treasury)) / 2)
+	for row in NPC_REEQUIP:
+		if left <= 0: return
+		if not Tech.npc_can_field(f, row[1]): continue
+		var old := int(army.units[row[0]])
+		var fresh := int(army.units[row[1]])
+		var n := mini(mini(old, left), floori((old + fresh) * float(row[2])) - fresh)
+		if n <= 0: continue
+		army.units[row[0]] = old - n
+		army.units[row[1]] = fresh + n
+		f.treasury -= n * 2
+		left -= n
+
+# 电脑国家没有物资库存，装备维护按市价的一半（约为自产成本）折成金币；付不足时战力同样下降
+static func _npc_pay_gear(f: Dictionary, armies: Array) -> void:
+	var need := M.gear_need(armies, f.race)
+	var bill := 0
+	for k in need: bill += int(need[k]) * int(C.RESOURCE_MARKET_PRICES[k])
+	bill = ceili(bill * C.NPC_GEAR_COST_MULT)
+	var paid := mini(bill, maxi(0, int(f.treasury)))
+	f.treasury -= paid
+	var pct := {}
+	for k in need: pct[k] = paid * 100 / bill if bill > 0 else 100
+	M.step_gear(f, pct)
 
 static func _record_raid_report(s: Dictionary, attacker_id: String, attacker_name: String, target: Dictionary, won: bool, loot_gold: int, loot_food: int) -> void:
 	var rep := {
@@ -638,6 +699,7 @@ static func _record_raid_report(s: Dictionary, attacker_id: String, attacker_nam
 		"defenders": [{
 			"type": "garrison",
 			"ownerId": "player",
+			"race": str(s.race),
 			"ownerName": _owner_name(s, "player"),
 			"isPlayer": true,
 			"legionId": "",
@@ -864,6 +926,7 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 				f.vassalLoyalty -= 2
 			if extortion_tax:
 				f.vassalLoyalty -= 1
+		var learned := Tech.step_npc(s, f)
 		update_relation(f)
 		var expand_note := TR.step_npc_expansion(s, f, index)
 		var f_legions = s.legions.filter(func(l): return l.ownerId == f.id)
@@ -872,21 +935,23 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 			s.legions.append(new_army)
 			f_legions = [new_army]
 		if int(s.turn) >= 8 and (f.tier in ["kingdom","empire"] or count >= 6) and f_legions.size() < 2 and int(f.treasury) >= 80:
-			var flank = M.new_legion("flank-"+f.id,f.shortName+"游骑",f.id,f.capitalHexId,{"cavalry":12,"archer":10,"light_infantry":10})
+			var flank = M.new_legion("flank-"+f.id,f.shortName+_flank_name(f),f.id,f.capitalHexId,_muster(f,{"cavalry":12,"archer":10,"light_infantry":10}))
 			f.treasury -= 60
 			s.legions.append(flank)
 			f_legions.append(flank)
 		if int(s.turn) >= 12 and f.tier == "empire" and f_legions.size() < 3 and int(f.treasury) >= 100:
-			var third = M.new_legion("third-"+f.id,f.shortName+"巡洋铁骑",f.id,f.capitalHexId,{"cavalry":15,"heavy_infantry":15,"archer":10})
+			var third = M.new_legion("third-"+f.id,f.shortName+("巡洋铁骑" if Tech.npc_can_field(f,"cavalry") else "巡洋铁卫"),f.id,f.capitalHexId,_muster(f,{"cavalry":15,"heavy_infantry":15,"archer":10}))
 			f.treasury -= 70
 			s.legions.append(third)
 			f_legions.append(third)
+		_npc_pay_gear(f, f_legions)
 		var cap_per_legion = mini(360, 140 + count*14 + mini(100, int(s.turn)*2))
 		for army in f_legions:
 			var recruits = maxi(0,min(4+floori(roll_fn.call()*6),floori(f.treasury/2.0),cap_per_legion-army.size))
-			var unit_pick = _npc_pick_unit(f, int(s.turn), roll_fn)
+			var unit_pick = _npc_pick_unit(f, army, int(s.turn), roll_fn)
 			army.units[unit_pick] += recruits
 			f.treasury -= recruits*2
+			_npc_reequip(f, army, W.controller_of(C.lookup(s.hexes, army.hexId)) == f.id)
 			army.merge(M.recalculate_legion(army,s),true)
 			var dest = _step(graph,f,army,roll_fn,s)
 			if dest and W.controller_of(dest) != str(f.id):
@@ -898,6 +963,7 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 				f.lastMoveNote = "向"+dest.name+"调防"
 			else: f.lastMoveNote = "在首府补充%d名士兵" % recruits
 		if not expand_note.is_empty(): f.lastMoveNote += "，" + expand_note
+		if not learned.is_empty(): f.lastMoveNote += "，学会" + Tech.tech_name(learned)
 		if not f.atWarWithPlayer and f.opinion >= 20 and roll_fn.call() < 0.5:
 			f.opinion = mini(100,f.opinion+1)
 			f.lastMoveNote += "，商队如期抵达" if f.hasTradePact else "，遣使商议通商"

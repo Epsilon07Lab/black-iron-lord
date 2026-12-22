@@ -8,6 +8,7 @@ const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const M = preload("military.gd")
 const TR = preload("territory.gd")
+const Tech = preload("tech.gd")
 
 
 # —— 基础查询 ——
@@ -609,21 +610,6 @@ static func make_peace(s: Dictionary, war: Dictionary, mode: String) -> String:
 
 # —— 月度结算 ——
 
-# 旧数据中只有 atWarWithPlayer 标记的战争补建为「索要赔款」战争
-static func ensure_war_records(s: Dictionary) -> void:
-	if not (s.get("wars") is Array):
-		s["wars"] = []
-	if not (s.get("claims") is Array):
-		s["claims"] = []
-	for f in (s.factions if s.get("factions") is Array else []):
-		if not (f is Dictionary):
-			continue
-		if bool(f.get("alive", false)) and bool(f.get("atWarWithPlayer", false)) and player_war_with(s, str(f.id)).is_empty():
-			s.wars.append({"id": "war-%d-player-%s" % [int(s.get("turn", 1)), str(f.id)], "attackerId": "player",
-				"defenderId": str(f.id), "goal": {"kind": "reparations", "hexIds": []}, "phase": "war",
-				"monthsLeft": 0, "months": 0, "battleScore": 0, "score": 0, "startTurn": int(s.get("turn", 1))})
-
-
 static func _npc_concedes(s: Dictionary, war: Dictionary, roll_fn: Callable) -> bool:
 	var dfn := C.lookup(s.factions, str(war.defenderId))
 	if dfn.is_empty() or bool(dfn.get("isRebel", false)) or str(dfn.personality) in ["expansionist", "zealot"]:
@@ -710,7 +696,6 @@ static func _npc_declare(s: Dictionary, roll_fn: Callable, urgent: Array, news: 
 
 # 返回 {"urgent": [...], "news": [...]}
 static func step_wars_month(s: Dictionary, roll_fn: Callable) -> Dictionary:
-	ensure_war_records(s)
 	var urgent: Array = []
 	var news: Array = []
 	s.claims = claims(s).filter(func(c): return bool(C.lookup(s.factions, str(c.factionId)).get("alive", false)))
@@ -871,6 +856,7 @@ static func unrest_delta(s: Dictionary, h: Dictionary, over_capacity: bool) -> i
 		d += 1
 	if c >= C.CONTROL_MIN_FOR_DISTRICT:
 		d -= 4
+	d += TR.Tech.bonus(s, "unrest")
 	for l in s.legions:
 		if str(l.ownerId) == "player" and str(l.hexId) == str(h.id) and int(l.size) > 0:
 			d -= 3
@@ -880,8 +866,8 @@ static func unrest_delta(s: Dictionary, h: Dictionary, over_capacity: bool) -> i
 
 static func spawn_rebels(s: Dictionary, overlord: String, hex_ids: Array) -> Dictionary:
 	var seed_h := C.lookup(s.hexes, str(hex_ids[0]))
-	# 去掉「铁矿」「农庄」等节点后缀，叛军以地名本身为号（旧档的「类型·坐标」名取点号前半）。
-	var region := str(seed_h.name).split("·")[0].trim_suffix(str(H.NODE_PLACE_SUFFIX.get(str(seed_h.get("nodeType", "")), "")))
+	# 去掉「铁矿」「农庄」等节点后缀，叛军以地名本身为号。
+	var region := str(seed_h.name).trim_suffix(str(H.NODE_PLACE_SUFFIX.get(str(seed_h.get("nodeType", "")), "")))
 	var fid := "rebel-%d-%d" % [int(s.turn), s.factions.size()]
 	var race := str(s.race) if overlord == "player" else str(C.lookup(s.factions, overlord).get("race", "human"))
 	var suffix: String = ["义民同盟", "自由邦", "独立军", "起义领"][s.factions.size() % 4]
@@ -890,7 +876,8 @@ static func spawn_rebels(s: Dictionary, overlord: String, hex_ids: Array) -> Dic
 		"alive": true, "opinion": -50, "atWarWithPlayer": false, "hasTradePact": false, "hasAlliance": false, "isVassalOfPlayer": false,
 		"discovered": true, "contacted": true, "hasScoutTransit": false, "nonAggressionMonths": 0,
 		"vassalLoyalty": 0, "tributeGold": 0, "vassalContract": C.default_vassal_contract(), "treasury": 60, "powerRating": 0, "lastMoveNote": "揭竿而起",
-		"influence": 0, "isRebel": true, "rebelOf": overlord, "relation": "hostile"}
+		"influence": 0, "tech": {"known": (Tech.known(s) if overlord == "player" else C.lookup(s.factions, overlord).get("tech", {}).get("known", [])).duplicate(), "current": "", "progress": {}, "carry": 0},
+		"isRebel": true, "rebelOf": overlord, "relation": "hostile"}
 	for hid in hex_ids:
 		var h := C.lookup(s.hexes, str(hid))
 		h.ownerId = fid

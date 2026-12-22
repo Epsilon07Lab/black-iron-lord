@@ -15,6 +15,7 @@ const March = preload("march.gd")
 const Commerce = preload("commerce.gd")
 const F = preload("factions.gd")
 const TR = preload("territory.gd")
+const Tech = preload("tech.gd")
 const W = preload("war.gd")
 const Events = preload("../content/events_data.gd")
 const History = preload("../content/chronicle_templates.gd")
@@ -211,7 +212,7 @@ static func _active(kind):
 	return {"id":kind,"type":kind,"level":1,"monthsLeft":0,"activeLevel":1}
 
 static func _district(id,label,tile,kind,buildings):
-	return {"id":id,"name":label,"hexId":tile,"kind":kind,"maxBuildings":6,"buildings":buildings,"governorId":null}
+	return {"id":id,"name":label,"hexId":tile,"kind":kind,"maxBuildings":6,"buildings":buildings,"governorId":null,"literacy":C.LITERACY_BASE}
 
 static func _start_world_size(config: Dictionary) -> String:
 	var size := str(config.get("worldSize", "medium"))
@@ -258,13 +259,15 @@ static func preview_start(config: Dictionary) -> Dictionary:
 		"island": str(home.zone) == "islands", "terrain": str(home.terrain), "zone": str(home.zone),
 		"place": str(home.name), "factionCount": world.factionCapitals.size(), "worldRadius": int(world.radius)}
 
+const SAVE_VERSION := 6
+
 static func create_new_game(config: Dictionary) -> Dictionary:
 	var initial_seed = int(config.get("seed",42)) & 0xFFFFFFFF
 	var race = config.get("race","human")
 	var world_size := _start_world_size(config)
 	var manor = _name(config.get("manorName",""),"黑铁庄园")
 	var registered = config.get("registerHeir",false)
-	var s = {"version":4,"seed":initial_seed,"rngState":initial_seed,"worldSize":world_size,"turn":1,"year":1952,"month":3,
+	var s = {"version":SAVE_VERSION,"seed":initial_seed,"rngState":initial_seed,"worldSize":world_size,"turn":1,"year":1952,"month":3,
 		"season":"spring","race":race,"manorName":manor,"lordName":_name(config.get("lordName",""),"黑铁领主"),
 		"stage":"manor_lord","reputation":0,"influence":C.INFLUENCE_START,"empire":{"established":false,"establishedYear":null,
 			"establishedMonth":null,"empireName":"","hasPrivyCouncil":false,"imperialLegionCapBonus":0,
@@ -275,6 +278,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 		"stocks":C.default_stocks(),
 		"exchange":C.default_exchange(),
 		"companies":[],
+		"tech":Tech.default_state(),
 		"taxPolicy":C.default_tax_policy(),
 		"heir":{"registered":registered,"name":_name(config.get("heirName",""),"少领主") if registered else "","title":"法定继承人"},
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
@@ -371,7 +375,6 @@ static func district_work(s: Dictionary, d: Dictionary) -> String:
 	var projects: Array[String] = []
 	if d.get("expansionMonths", 0) > 0:
 		projects.append("扩建至 %d 槽 · 余 %d 月" % [int(d.maxBuildings) + 1, d.expansionMonths])
-	# 旧档中的并行工程照常完工，全部结束前不能再开工。
 	for b in d.buildings:
 		if b.monthsLeft > 0:
 			projects.append("%s · 余 %d 月" % [C.BUILDING_DEFS[b.type].name, b.monthsLeft])
@@ -417,6 +420,10 @@ static func _build(s,d,kind):
 	var b = C.BUILDING_DEFS.get(kind)
 	if not b or not _at_least(s,b.requiredStage) or (b.get("requiresEmpire") and not s.empire.established):
 		return _error("爵位不足")
+	if C.race_lacks_building(s.race, kind): return _error("本族没有骑兵，用不上" + b.name)
+	var need := Tech.missing_tech(s, b)
+	if not need.is_empty(): return _error("需要科技：" + Tech.tech_name(need))
+	if kind == "institute" and d.id != Tech.capital_district(s).get("id"): return _error("研究院须建在首都区块")
 	if b.has("deposit") and H.strategic_resource(C.lookup(s.hexes,d.hexId)) != b.deposit:
 		return _error(b.shortEffect)
 	if b.get("requiresCoastal") and not H.is_coastal_hex(C.lookup(s.hexes, d.hexId), s.hexes):
@@ -425,7 +432,7 @@ static func _build(s,d,kind):
 	if b.get("uniquePerDistrict") and C.lookup(d.buildings,kind,"type"): return _error("本区块已有该建筑")
 	var slots = []
 	for district in s.districts: slots.append_array(district.buildings)
-	if kind=="imperial_senate" and C.lookup(slots,kind,"type"): return _error("枢密院已存在或在建")
+	if kind in ["imperial_senate", "institute"] and C.lookup(slots,kind,"type"): return _error(b.name + "已存在或在建")
 	if not _pay(s,b.cost): return _error("资源不足")
 	d["startedTurn"] = s.turn
 	d.buildings.append({"id":_next_id("slot-",slots),"type":kind,"monthsLeft":b.months,"level":1,"activeLevel":0})
@@ -836,7 +843,7 @@ static func _step_auto_marches(s: Dictionary, orders: Array, ledger: Dictionary)
 			March.clear(u)
 			note = "行军中止 · %s驻地遭袭，请重新下令" % order.name
 		elif not u.has("march"):
-			# 兼容旧档中仅有目标、没有逐格路线的军团。
+			# 仅有目标、没有逐格路线：重新规划
 			var plan := preview_march(s, order.kind, order.id, str(u.get("marchTargetHexId", "")))
 			if plan.has("error"):
 				March.clear(u)
@@ -872,6 +879,22 @@ static func _army_action(s,a):
 		if not _valid_auto_replenish_limit(limit): return _error("月度补员上限必须为 %d–%d 之间的整数" % [1, AUTO_REPLENISH_MAX_LIMIT])
 		l["autoReplenishLimit"] = int(limit)
 		return "%s：月度自动补员上限设为 %d 人" % [l.name, int(limit)]
+	if a.type=="SET_REPLENISH_TARGET":
+		if not bool(l.get("autoReplenish", false)): return _error("请先开启自动补员")
+		var goal: Variant = a.get("count")
+		var kind := str(a.get("unitType", ""))
+		if not kind in C.UNIT_TYPES or not _count(goal): return _error("补员目标无效")
+		if int(goal) < int(l.units[kind]): return _error("补员目标不能低于现有人数")
+		var u := C.unit_def(kind, s.race)
+		if int(goal) > int(l.units[kind]):
+			var locked := unit_lock(s, u)
+			if not locked.is_empty(): return _error(locked)
+		var wanted := int(goal)
+		for k in C.UNIT_TYPES:
+			if k != kind: wanted += maxi(int(l.units[k]), int(l.autoReplenishTarget.get(k, 0)))
+		if wanted > _capacity(l, s) and int(goal) > int(l.autoReplenishTarget.get(kind, 0)): return _error("补员目标合计超出军团编制")
+		l.autoReplenishTarget[kind] = int(goal)
+		return "%s：%s补员目标设为 %d 人" % [l.name, u.name, int(goal)]
 	if a.type=="SET_LEGION_AUTO_REPLENISH":
 		var enabled: Variant = a.get("enabled")
 		if not enabled is bool: return _error("自动补员设置无效")
@@ -948,15 +971,19 @@ static func _army_action(s,a):
 		if l.units[u.type]<n: return _error("兵力不足")
 		l.units[u.type] -= n
 		s.population.civilians += n
+		var refund := _note_muster(s, l, u, -n)
+		if refund > 0: E.add_resources(s.resources, _refund_of(u, refund))
 		if bool(l.get("autoReplenish", false)):
 			var target: Dictionary = l.get("autoReplenishTarget", {})
 			target[u.type] = maxi(int(l.units[u.type]), int(target.get(u.type, 0)) - n)
 			l["autoReplenishTarget"] = target
 		if not M.size_of(l.units): s.legions.erase(l)
-		return "遣散%d名%s" % [n,u.name]
+		return "遣散%d名%s" % [n,u.name] + ("，退回 %d 人的征募花费" % refund if refund > 0 else "")
+	if a.type=="REEQUIP_UNITS": return _reequip(s, l, u, str(a.get("toType", "")), n)
 	var issue := _recruit_issue(s, l, u, n)
 	if not issue.is_empty(): return _error(issue)
 	_recruit_units(s, l, u, n)
+	_note_muster(s, l, u, n)
 	if bool(l.get("autoReplenish", false)):
 		var target: Dictionary = l.get("autoReplenishTarget", {})
 		target[u.type] = maxi(int(l.units[u.type]), int(target.get(u.type, 0)))
@@ -964,12 +991,118 @@ static func _army_action(s,a):
 	return "招募%d名%s" % [n,u.name]
 
 
+# 本月逐次点击的征募与遣散合并成一条政令，并记下可退款的新兵人数。返回本次遣散中可退款的人数。
+static func _note_muster(s: Dictionary, l: Dictionary, u: Dictionary, delta: int) -> int:
+	var book: Dictionary = s.get_or_add("muster", {})
+	var key := "%s|%s" % [l.id, u.type]
+	var row: Dictionary = book.get_or_add(key, {"net": 0, "fresh": 0, "line": ""})
+	var refund := 0
+	if delta < 0:
+		refund = mini(-delta, int(row.fresh))
+		row.fresh = int(row.fresh) - refund
+	else:
+		row.fresh = int(row.fresh) + delta
+	row.net = int(row.net) + delta
+	s.turnActions.erase(row.line)
+	row.line = "" if row.net == 0 else "%s%s%d名%s" % [l.name, "招募" if row.net > 0 else "遣散", absi(row.net), u.name]
+	if not row.line.is_empty(): s.turnActions.append(row.line)
+	return refund
+
+
+static func _refund_of(u: Dictionary, n: int) -> Dictionary:
+	var out := {}
+	for k in u.recruitCost: out[k] = floori(float(u.recruitCost[k]) * n)
+	return out
+
+
+# 本月招募、尚可全额退款的人数
+static func refundable(s: Dictionary, l: Dictionary, unit_type: String) -> int:
+	var row: Dictionary = s.get("muster", {}).get("%s|%s" % [l.id, unit_type], {})
+	return mini(int(row.get("fresh", 0)), int(l.units.get(unit_type, 0)))
+
+
+# 换装、战损后剩余人数可能少于登记的新兵
+static func _trim_muster(s: Dictionary) -> void:
+	for key: String in s.get("muster", {}):
+		var parts := key.rsplit("|", true, 1)
+		var l := C.lookup(s.legions, parts[0])
+		s.muster[key].fresh = mini(int(s.muster[key].fresh), int(l.get("units", {}).get(parts[1], 0)))
+
+
+# 某大类的默认招募兵种：玩家指定且仍可招的优先，否则取第一个可招的；全都不可招时为空串
+static func default_unit(s: Dictionary, category: String) -> String:
+	var list: Array = C.UNIT_CATEGORIES.get(category, [])
+	var chosen := str(s.get("defaultUnits", {}).get(category, ""))
+	if chosen in list and unit_lock(s, C.unit_def(chosen, s.race)).is_empty(): return chosen
+	for k in list:
+		if unit_lock(s, C.unit_def(k, s.race)).is_empty(): return k
+	return ""
+
+
+# 目前最多还能征募多少人（不超过 limit）
+static func max_recruit(s: Dictionary, l: Dictionary, u: Dictionary, limit: int = 100000) -> int:
+	var low := 0
+	var high := mini(limit, int(s.population.civilians))
+	while low < high:
+		var mid := (low + high + 1) >> 1
+		if _recruit_issue(s, l, u, mid).is_empty(): low = mid
+		else: high = mid - 1
+	return low
+
+
+# 兵种尚不能征募的原因（种族、科技、爵位、建筑），空串表示已解锁
+static func unit_lock(s: Dictionary, u: Dictionary) -> String:
+	if C.race_lacks_unit(s.race, u.type): return "本族没有这一兵种"
+	var need := Tech.missing_tech(s, u)
+	if not need.is_empty(): return "需要科技：" + Tech.tech_name(need)
+	if not _at_least(s, u.requiredStage): return "爵位不足"
+	if E.has_building(s, u.requiredBuilding) or (u.type == "light_infantry" and E.has_building(s, "barracks")): return ""
+	return "需要建筑：" + str(C.BUILDING_DEFS[u.requiredBuilding].name)
+
+
+# 换装差价：新旧招募花费逐项相减，已有的不退
+static func reequip_cost(from: Dictionary, to: Dictionary) -> Dictionary:
+	var out := {}
+	for k in to.recruitCost:
+		var extra: float = float(to.recruitCost[k]) - float(from.recruitCost.get(k, 0))
+		if extra > 0.0: out[k] = extra
+	return out
+
+
+# 可换装的新型号：本族有、且已解锁
+static func reequip_options(s: Dictionary, unit_type: String) -> Array:
+	return C.REEQUIP_PATHS.get(unit_type, []).filter(func(k): return unit_lock(s, C.unit_def(k, s.race)).is_empty())
+
+
+static func _reequip(s: Dictionary, l: Dictionary, from: Dictionary, to_type: String, n: int) -> Variant:
+	if to_type not in C.REEQUIP_PATHS.get(from.type, []): return _error("不能这样换装")
+	var to: Dictionary = C.unit_def(to_type, s.race)
+	var locked := unit_lock(s, to)
+	if not locked.is_empty(): return _error(locked)
+	if int(l.units[from.type]) < n: return _error("兵力不足")
+	if bool(l.get("isEmbarked", false)) or M.get_supply_zone(l, s).zone != "domestic": return _error("须在本国领地内换装")
+	if not _pay(s, E.scaled(reequip_cost(from, to), n)): return _error("资源不足")
+	l.units[from.type] -= n
+	l.units[to_type] += n
+	if bool(l.get("autoReplenish", false)):
+		var target: Dictionary = l.autoReplenishTarget
+		target[to_type] = maxi(int(l.units[to_type]), int(target.get(to_type, 0)) + n)
+		target[from.type] = maxi(int(l.units[from.type]), int(target.get(from.type, 0)) - n)
+	# 重新操练：当月不再行动；同月多次换装只扣一次组织度
+	March.clear(l)
+	for key in ["movesLeft", "domesticMovesLeft", "roadMovesLeft"]: l[key] = 0
+	if int(l.get("reequipTurn", 0)) != int(s.turn):
+		l["organization"] = maxi(0, int(l.organization) - C.REEQUIP_ORG_COST)
+		l["reequipTurn"] = int(s.turn)
+	return "%s：%d名%s换装为%s" % [l.name, n, from.name, to.name]
+
+
 static func _recruit_issue(s: Dictionary, l: Dictionary, u: Dictionary, n: int) -> String:
 	if s.population.civilians<n or M.size_of(l.units)+n>_capacity(l, s): return "人口不足或超出编制"
 	var fl = M.get_force_limit(s)
 	if fl.current+n>fl.hardCap: return "超出全军最大动员极限（%d/%d）" % [fl.current+n, fl.hardCap]
-	var training = E.has_building(s,u.requiredBuilding) or (u.type=="light_infantry" and E.has_building(s,"barracks"))
-	if not _at_least(s,u.requiredStage) or not training: return "缺少征募建筑或爵位不足"
+	var locked := unit_lock(s, u)
+	if not locked.is_empty(): return locked
 	if not E.has_resources(s.resources,E.scaled(u.recruitCost,n)): return "资源不足"
 	return ""
 
@@ -1001,15 +1134,7 @@ static func _step_auto_replenish(s: Dictionary, ledger: Dictionary) -> bool:
 			var shortage := clampi(int(target.get(unit_type, 0)) - int(l.units.get(unit_type, 0)), 0, budget)
 			if shortage == 0: continue
 			var u: Dictionary = C.unit_def(unit_type, str(s.race))
-			var low := 0
-			var high := shortage
-			while low < high:
-				var mid := (low + high + 1) >> 1
-				if _recruit_issue(s, l, u, mid).is_empty():
-					low = mid
-				else:
-					high = mid - 1
-			var n := low
+			var n := max_recruit(s, l, u, shortage)
 			if n == 0: continue
 			_recruit_units(s, l, u, n)
 			s.population.military += n
@@ -1079,7 +1204,7 @@ static func _diplomacy(s,a):
 					if l.size + levy_n <= _capacity(l, s) and int(f.vassalLoyalty) >= min_loy:
 						l.units.light_infantry += levy_n
 						f.vassalLoyalty = maxi(0, int(f.vassalLoyalty) - loy_cost)
-						return "%s征调 %d 名轻步兵入伍（忠诚 -%d）" % [str(f.name), levy_n, loy_cost]
+						return "%s征调 %d 名%s入伍（忠诚 -%d）" % [str(f.name), levy_n, C.unit_def("light_infantry", s.race).name, loy_cost]
 				return _error("军团编制或忠诚不足（需忠诚 %d）" % min_loy)
 			"integrate":
 				if not _at_least(s,"king"): return _error("晋升国王后方可整合吞并附庸")
@@ -1267,6 +1392,11 @@ static func _act(s,a):
 				plan["holding"] = factory.get("production", {}).get("holding", false)
 			factory["production"] = plan
 			return d.name + " · " + recipe.name + "已调整生产计划"
+		"SET_RESEARCH":
+			var tech_id := str(a.get("tech", ""))
+			var tech_error := Tech.set_research(s, tech_id)
+			if not tech_error.is_empty(): return _error(tech_error)
+			return "开始研究" + Tech.tech_name(tech_id)
 		"BUILD_BUILDING": return _build(s,d,a.get("buildingType"))
 		"EXPAND_BUILDING_SLOTS":
 			var reason := expansion_lock(s, d)
@@ -1415,7 +1545,15 @@ static func _act(s,a):
 			if not found_names.is_empty():
 				msg += "，发现新势力：%s" % "、".join(found_names)
 			return msg
-		"RECRUIT_UNITS","DISBAND_UNITS","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
+		"SET_DEFAULT_UNIT":
+			var category := str(a.get("category", ""))
+			var kind := str(a.get("unitType", ""))
+			if not kind in C.UNIT_CATEGORIES.get(category, []): return _error("兵种不属于该类别")
+			var locked := unit_lock(s, C.unit_def(kind, s.race))
+			if not locked.is_empty(): return _error(locked)
+			s.get_or_add("defaultUnits", {})[category] = kind
+			return "默认招募兵种设为%s" % C.unit_def(kind, s.race).name
+		"RECRUIT_UNITS","DISBAND_UNITS","REEQUIP_UNITS","SET_REPLENISH_TARGET","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
 		"PLAN_MARCH": return _plan_march(s, str(a.get("unitKind", "")), str(a.get("unitId", "")), str(a.get("targetHexId", "")))
 		"MARCH_LEGIONS": return _march_legions(s,a)
 		"CANCEL_MARCH": return _cancel_march(s,a)
@@ -1723,7 +1861,7 @@ static func _act(s,a):
 			var raw_amt: Variant = a.get("amount", 0)
 			if mode == "none":
 				s.autoTrades.erase(res_key)
-				return "取消%s每月自动贸易" % res_key
+				return "取消%s每月自动贸易" % WorldLore.RESOURCE_LORE[res_key].name
 			if mode not in ["buy", "sell"] or not _count(raw_amt):
 				return _error("自动贸易方式或数量无效")
 			var amt := int(raw_amt)
@@ -1733,7 +1871,7 @@ static func _act(s,a):
 			if not bool(access.ok):
 				return _error(str(access.reason))
 			s.autoTrades[res_key] = {"mode": mode, "amount": amt}
-			return "设定每月自动%s %s %d 单位" % ["购入" if mode == "buy" else "售出", res_key, amt]
+			return "设定每月自动%s%s %d 单位" % ["购入" if mode == "buy" else "售出", WorldLore.RESOURCE_LORE[res_key].name, amt]
 		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
 		"CHARACTER_INTERACT": return _character_interact(s,a)
 	return _error("未知指令")
@@ -2268,6 +2406,7 @@ static func _month(s):
 	TR.apply_influence_month(s)
 	var treasury_before := int(s.resources.gold)
 	_apply_delta(s,ledger.net)
+	M.step_gear(s, ledger.gear.paidPct)
 	var trade_settlement := _step_auto_trades(s)
 	if not trade_settlement.is_empty():
 		ledger["autoTradeSettlement"] = {"orders": trade_settlement.orders, "net": trade_settlement.net}
@@ -2312,6 +2451,7 @@ static func _month(s):
 		var still_at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
 		if not still_at_war:
 			s.taxPolicy["warTax"] = false
+	var org_tech := Tech.bonus(s, "orgRecovery")
 	for l in s.legions:
 		if bool(l.get("forcedMarch", false)):
 			continue
@@ -2324,8 +2464,10 @@ static func _month(s):
 			var lh := C.lookup(s.hexes, str(l.get("hexId", "")))
 			if not lh.is_empty() and str(lh.get("ownerId", "")) == "player" and lh.get("districtId", null) != null:
 				rec += 5
+		if owner_id == "player": rec += org_tech
 		l["organization"] = clampi(int(l.get("organization", 100)) + rec, 0, 100)
 	ledger.worldChanges = s.lastWorldMoves.duplicate()
+	for note in Tech.step_month(s): ledger.actionsTaken.append(note)
 	var yusang_speed = 1 if _has_active_officer(s, "egg_char_yusang") else 0
 	for d in s.districts:
 		d.erase("startedTurn")
@@ -2350,6 +2492,7 @@ static func _month(s):
 	if s.ending: return
 	s.turn += 1
 	s.turnActions = []
+	s.erase("muster")
 	s.month += 1
 	if s.month>12:
 		s.month = 1
@@ -2379,7 +2522,9 @@ static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary
 		notice = _act(s,action)
 		if notice is Dictionary: return _reject(state,notice.error)
 		if not _eligible(s): return _reject(state,"请保留至少一个可用的事件选项")
-		s.turnActions.append(notice)
+		# 征募与遣散已在 _note_muster 里合并记录；界面偏好不算政令
+		if action.type not in ["RECRUIT_UNITS", "DISBAND_UNITS", "SET_DEFAULT_UNIT", "SET_REPLENISH_TARGET"]: s.turnActions.append(notice)
+		_trim_muster(s)
 		_refresh(s)
 		if not s.ending and _lost(s): _finish(s,"nameless_defeat")
 	return {"ok":true,"state":s,"error":"","notice":s.ending.title if s.ending else notice}
@@ -2405,19 +2550,46 @@ static func _counts(obj,keys):
 static func deserialize_game_state(raw_json: String) -> Variant:
 	return deserialize_save(raw_json).get("state")
 
+# 其他版本留下的存档：能识别但不再读取
+static func is_outdated_save(raw_json: String) -> bool:
+	var parser := JSON.new()
+	if parser.parse(raw_json) != OK or not parser.data is Dictionary: return false
+	var state: Variant = parser.data.get("state", parser.data)
+	return state is Dictionary and state.has("hexes") and state.has("version") and not is_same(_normalize(state.version), SAVE_VERSION)
+
+# 可选字段：本月征募登记、默认兵种、装备供应率。坏数据直接丢弃，等同缺省
+static func _clean_army_prefs(s: Dictionary) -> void:
+	var book := {}
+	if s.get("muster") is Dictionary:
+		for key in s.muster:
+			var row: Variant = s.muster[key]
+			if row is Dictionary and row.get("net") is int and _count(row.get("fresh")) and row.get("line") is String and "|" in key: book[key] = row
+	if book.is_empty(): s.erase("muster")
+	else: s["muster"] = book
+	var defaults := {}
+	if s.get("defaultUnits") is Dictionary:
+		for cat in C.UNIT_CATEGORIES:
+			if s.defaultUnits.get(cat) in C.UNIT_CATEGORIES[cat]: defaults[cat] = s.defaultUnits[cat]
+	if defaults.is_empty(): s.erase("defaultUnits")
+	else: s["defaultUnits"] = defaults
+	for owner in [s] + (s.factions if s.get("factions") is Array else []):
+		if not owner is Dictionary or not owner.has("gear"): continue
+		var gear := {}
+		if owner.gear is Dictionary:
+			for k in C.RESOURCE_KEYS:
+				if _count(owner.gear.get(k)) and int(owner.gear[k]) < 100: gear[k] = int(owner.gear[k])
+		if gear.is_empty(): owner.erase("gear")
+		else: owner["gear"] = gear
+
 static func deserialize_save(raw_json: String) -> Dictionary:
 	var parser = JSON.new()
 	if parser.parse(raw_json)!=OK or not parser.data is Dictionary: return {}
 	var parsed = parser.data
 	var state = parsed.get("state",parsed)
-	if not state is Dictionary or not (state.get("version") in [2, 3, 4, 2.0, 3.0, 4.0]): return {}
+	if not state is Dictionary or not is_same(_normalize(state.get("version")), SAVE_VERSION): return {}
 	var saved_at = parsed.get("savedAt",0) if parsed.has("state") else 0
 	if not _count(saved_at): return {}
 	var s = _normalize(state)
-	if not s.has("battleReports"): s["battleReports"] = []
-	if not s.has("raidWarnings"): s["raidWarnings"] = []
-	if not (s.get("scouts") is Array): s["scouts"] = []
-	if not (s.get("pendingEnvoys") is Array): s["pendingEnvoys"] = []
 	s["magicPurchasedThisMonth"] = int(s.magicPurchasedThisMonth) if _count(s.get("magicPurchasedThisMonth")) else 0
 	s["influence"] = int(s.influence) if _count(s.get("influence")) else C.INFLUENCE_START
 	if not C.WORLD_SIZE_DEFS.has(str(s.get("worldSize", ""))):
@@ -2429,26 +2601,15 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 		else:
 			s["worldRadius"] = int(radius)
 	_store_start_options(s, s, str(s.worldSize))
-	# v2 → v3：战争改为战争目标制，旧档的交战状态在校验后补建为「索要赔款」战争
-	s["version"] = 4
-	# v3 → v4：产业链拆分新增「铁矿石」「魔晶原石」，旧档库存与账本补 0
-	if s.get("resources") is Dictionary:
-		for rk in ["ironOre", "manaCrystal"] + C.STRATEGIC_RESOURCES:
-			if not s.resources.has(rk): s.resources[rk] = 0
-	if s.get("previewLedger") is Dictionary:
-		for part in ["consumption", "income", "net"]:
-			if s.previewLedger.get(part) is Dictionary:
-				for rk in C.RESOURCE_KEYS:
-					if not s.previewLedger[part].has(rk): s.previewLedger[part][rk] = 0
-	if not (s.get("wars") is Array): s["wars"] = []
-	if not (s.get("claims") is Array): s["claims"] = []
+	s["tech"] = Tech.sanitize(s.get("tech"))
+	_clean_army_prefs(s)
+	if s.get("districts") is Array:
+		for d in s.districts:
+			if d is Dictionary: d["literacy"] = clampi(int(d.literacy), 0, 100) if _count(d.get("literacy")) else C.LITERACY_BASE
 	if s.get("factions") is Array:
 		for f in s.factions:
 			if f is Dictionary:
-				if not f.has("discovered"): f["discovered"] = true
-				if not f.has("contacted"): f["contacted"] = true
-				if not f.has("hasScoutTransit"): f["hasScoutTransit"] = false
-				if not f.has("nonAggressionMonths"): f["nonAggressionMonths"] = 0
+				f["tech"] = Tech.sanitize(f.get("tech"))
 				f["vassalContract"] = C.sanitize_vassal_contract(f.get("vassalContract", null))
 	var raw_auto: Variant = s.get("autoTrades", {})
 	var clean_auto := {}
@@ -2558,12 +2719,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	if s.get("legions") is Array:
 		for l in s.legions:
 			if l is Dictionary:
-				if not l.has("organization"): l["organization"] = 100
-				if not l.has("forcedMarch"): l["forcedMarch"] = false
-				if not l.has("isEmbarked"): l["isEmbarked"] = false
-				if not l.has("domesticMovesLeft"): l["domesticMovesLeft"] = 0
-				if not l.has("roadMovesLeft"): l["roadMovesLeft"] = 0
-				if not l.has("marchTargetHexId") or (l.get("marchTargetHexId") != null and not (l.get("marchTargetHexId") is String)):
+				if l.get("marchTargetHexId") != null and not (l.get("marchTargetHexId") is String):
 					l["marchTargetHexId"] = null
 				if l.has("autoReplenishLimit"):
 					if str(l.get("ownerId", "")) == "player" and _valid_auto_replenish_limit(l.get("autoReplenishLimit")):
@@ -2580,17 +2736,8 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 						if _count(value):
 							normalized_target[uk] = int(value)
 					l["autoReplenishTarget"] = normalized_target
-				if l.get("units") is Dictionary:
-					var u_dict: Dictionary = l["units"]
-					for uk in C.UNIT_TYPES:
-						if not u_dict.has(uk):
-							u_dict[uk] = 0
 	if not _valid_state(s): return {}
-	if not s.hexes.any(func(h): return h.has("deposit")):
-		H.seed_deposits(s.hexes, int(s.seed))
-	W.ensure_war_records(s)
-	if not s.has("commerce"): Commerce.setup(s)
-	elif not Commerce.valid(s): return {}
+	if not Commerce.valid(s): return {}
 	return {"state":s,"savedAt":int(saved_at)}
 
 static func _valid_state(s) -> bool:
@@ -2656,7 +2803,7 @@ static func _valid_state(s) -> bool:
 	for f in s.factions:
 		if not f is Dictionary or not f.has_all(["id","name","shortName","race","tier","personality","capitalHexId",
 			"alive","opinion","atWarWithPlayer","hasTradePact","hasAlliance","isVassalOfPlayer","vassalLoyalty",
-			"tributeGold","treasury","powerRating"]): return false
+			"tributeGold","treasury","powerRating","discovered","contacted","hasScoutTransit","nonAggressionMonths"]): return false
 		if f.alive and tiles.get(f.capitalHexId,{}).get("ownerId")!=f.id: return false
 	for c in s.roster+s.tavernCandidates:
 		if not c is Dictionary or not c.has_all(["id","name","injuredMonthsLeft","command","stewardship","diplomacy","upkeepGold","hireCostGold"]): return false
@@ -2688,7 +2835,7 @@ static func _valid_state(s) -> bool:
 	if quota.used + quota.pending > quota.limit: return false
 	for l in s.legions:
 		if not l is Dictionary or not _counts(l.get("units"),C.UNIT_TYPES): return false
-		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale"]): return false
+		if not l.has_all(["id","name","ownerId","isImperial","commanderId","size","attack","defense","mobility","movesLeft","morale","isEmbarked","forcedMarch","marchTargetHexId"]) or not _counts(l,["organization","domesticMovesLeft","roadMovesLeft"]): return false
 		if not March.valid(l, tiles): return false
 		var h = tiles.get(l.get("hexId"))
 		if not h or (h.terrain=="ocean" and not bool(l.get("isEmbarked", false)) and not M.is_pure_air_legion(l)): return false

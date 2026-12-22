@@ -5,6 +5,7 @@ const C = preload("constants.gd")
 const M = preload("military.gd")
 const TR = preload("territory.gd")
 const H = preload("hex_map.gd")
+const Tech = preload("tech.gd")
 
 static func has_resources(current: Dictionary, cost: Dictionary) -> bool:
 	for k in C.RESOURCE_KEYS:
@@ -113,6 +114,9 @@ static func calculate_district_bonuses(s):
 	var type_upkeep := {}
 	var yusang_active = _has_active_officer(s, "egg_char_yusang")
 	var apxia_active = _has_active_officer(s, "egg_char_apxia")
+	var governed_gold := Tech.pct(s, "governorGoldPct")
+	var farm_mult := Tech.pct(s, "farmFoodPct")
+	var workers_each := Tech.workers_per_level(s)
 	for h in s.hexes:
 		if h.ownerId != "player": continue
 		var district = C.lookup(s.districts,h.id,"hexId")
@@ -124,6 +128,7 @@ static func calculate_district_bonuses(s):
 		var delivery := 1.0 - float(TR.ENCLAVE_LOSS.get(regions.get(h.id, ""), 0)) / 100.0
 		var cmult := TR.control_output_mult(h) * delivery
 		var tax = 1+skill*(2 if gov.get("policy") == "tax_focus" else 1)
+		if skill > 0.0: tax *= governed_gold
 		var pop = 1+skill*(2 if gov.get("policy") == "growth_focus" else 1)
 		defense[h.id] = roundi(skill*(250 if gov.get("policy") == "frontier_defense" else 50))
 		var terrain_key := str(h.get("terrain", ""))
@@ -169,7 +174,7 @@ static func calculate_district_bonuses(s):
 			else:
 				var g_before_bldg := float(income.gold)
 				var f_before_bldg := float(income.food)
-				_produce(s,income,info.produces,level*cmult*H.site_multiplier(h,b.type),tax,info.category == "economy")
+				_produce(s,income,info.produces,level*cmult*H.site_multiplier(h,b.type)*(farm_mult if b.type == "farm" else 1.0),tax,info.category == "economy")
 				if b.type == "farm" and t_food_mult > 1.0:
 					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
@@ -210,9 +215,9 @@ static func calculate_district_bonuses(s):
 			line.reason = "主动暂停" if batch.plan.mode == "paused" else "库存达标"
 			continue
 		for i in batch.level:
-			if is_industry and workers_left < C.INDUSTRY_WORKERS_PER_LEVEL:
+			if is_industry and workers_left < workers_each:
 				line.reason = "人手不足"
-				alerts.append(batch.name+"人手不足（每级需 %d 名领民），部分或全部停工" % C.INDUSTRY_WORKERS_PER_LEVEL)
+				alerts.append(batch.name+"人手不足（每级需 %d 名领民），部分或全部停工" % workers_each)
 				break
 			if not has_resources(available,needs):
 				for k in needs:
@@ -221,7 +226,7 @@ static func calculate_district_bonuses(s):
 				alerts.append(batch.name + ("宝石不足，仍征收本地商业税" if info.type == "market" else line.reason+"，部分或全部停工"))
 				break
 			line.running += 1
-			if is_industry: workers_left -= C.INDUSTRY_WORKERS_PER_LEVEL
+			if is_industry: workers_left -= workers_each
 			spend_resources(available,needs)
 			add_resources(costs,needs)
 			var factory_factor = 1.2 if yusang_active and info.category == "industry" else 1.0
@@ -951,7 +956,7 @@ static func company_found_cost(state: Dictionary, sector: String) -> int:
 	return C.COMPANY_FOUND_COST + C.COMPANY_FOUND_COST_PER_LEVEL * company_sector_levels(state, sector)
 
 static func get_company_cap(state: Dictionary) -> int:
-	return int(C.COMPANY_CAPS_BY_STAGE.get(str(state.get("stage", "manor_lord")), 1))
+	return int(C.COMPANY_CAPS_BY_STAGE.get(str(state.get("stage", "manor_lord")), 1)) + Tech.bonus(state, "companyCap")
 
 static func company_finance(state: Dictionary, company: Dictionary, bonuses: Dictionary = {}, steady: bool = false) -> Dictionary:
 	# 公司接手本行业已注资建筑的经营：其金币产出与维护费从国库划到公司账上（实物产出仍归领地），
@@ -1249,13 +1254,15 @@ static func ledger(s,bonuses):
 	var fl = M.get_force_limit(s)
 	var fl_mult = float(fl.upkeepMult)
 	var war_upkeep_mult := 0.85 if war_tax_active else 1.0
+	var army_gold := Tech.pct(s, "armyGoldPct")
 	var army_up := 0
 	for army in s.legions:
 		if army.ownerId != "player": continue
 		var stats = M.stats(army,s,bonuses.alchemy>0)
-		army_up += ceili(float(stats.upkeepGold)*fl_mult*war_upkeep_mult - 1e-9)
+		army_up += ceili(float(stats.upkeepGold)*fl_mult*war_upkeep_mult*army_gold - 1e-9)
 		costs.food += ceili(float(stats.upkeepFood)*fl_mult - 1e-9)
 		costs.magicMaterials += stats.upkeepMagic
+	var gear_need := M.gear_need(s.legions.filter(func(l): return l.ownerId == "player"), str(s.race))
 	for sc_var in s.get("scouts", []):
 		if sc_var is Dictionary:
 			army_up += int((sc_var as Dictionary).get("upkeepGold", C.SCOUT_UPKEEP_GOLD))
@@ -1266,6 +1273,12 @@ static func ledger(s,bonuses):
 	income["gold"] = terr_g + bldg_g + ind_g + trade_g + trib_g + war_tax_g + div_g + comp_g
 	var interest_g := margin_interest(s)
 	costs["gold"] = bldg_up + off_up + army_up + admin_up + interest_g
+	# 装备在其他用途之后支取，供应率为实付比例
+	var gear_paid := {}
+	for k in gear_need:
+		var left: int = maxi(0, int(s.resources[k]) + int(income[k]) - ceili(float(costs[k])))
+		gear_paid[k] = mini(100, left * 100 / int(gear_need[k]))
+		costs[k] += gear_need[k]
 	var net = {}
 	for k in C.RESOURCE_KEYS:
 		net[k] = income[k]-costs[k]
@@ -1299,7 +1312,10 @@ static func ledger(s,bonuses):
 	if shortage: alerts.append("缺粮，人口流失")
 	if deficit: alerts.append("国库亏空，军心动摇")
 	if s.resources.magicMaterials+net.magicMaterials < 0: alerts.append("魔材短缺，魔法部队士气受损")
-	var raw_growth := float(bonuses.populationGrowth) * float(tax_def.growthMult) * (0.85 if war_tax_active else 1.0)
+	var gear_short: Array = gear_paid.keys().filter(func(k): return gear_paid[k] < 100)
+	if not gear_short.is_empty():
+		alerts.append("军队装备不足（%s），相关兵种战力将下降" % "、".join(gear_short.map(func(k): return "%s %d%%" % [C.GEAR_LABELS.get(k, k), gear_paid[k]])))
+	var raw_growth := float(bonuses.populationGrowth) * float(tax_def.growthMult) * (0.85 if war_tax_active else 1.0) * Tech.pct(s, "popGrowthPct")
 	var growth = mini(roundi(raw_growth),maxi(0,bonuses.populationCap-start))
 	if shortage: growth = int(start*0.97)-start
 	var gold_breakdown := {
@@ -1321,6 +1337,7 @@ static func ledger(s,bonuses):
 		"populationCap":bonuses.populationCap,"foodShortage":shortage,
 		"orderDelta":bonuses.orderDelta+int(tax_def.orderDelta)-(4 if war_tax_active else 0)-(6 if shortage else 0)-(3 if deficit else 0)-int(fl.orderPenalty)-floori(float(low_control)/2.0),
 		"influence":TR.influence_breakdown(s),
+		"gear":{"need":gear_need,"paidPct":gear_paid},
 		"capacity":cap_info,
 		"lowControlHexes":low_control,
 		"vassalResources":vassal_res,

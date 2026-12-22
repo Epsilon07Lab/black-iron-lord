@@ -179,8 +179,8 @@ func _rebuild() -> void:
 		return
 
 	var motto_box := PanelContainer.new()
-	motto_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE_BORDER, 4, 1, 10, 6))
-	motto_box.add_child(IronTheme.make_label("「老实赚钱，很枯燥吧。」 —— 黑铁交易所大厅铜牌铭文", 12, IronTheme.BRONZE_BRIGHT, false, true))
+	motto_box.add_theme_stylebox_override("panel", IronTheme.make_box(Color.TRANSPARENT, Color.TRANSPARENT, 4, 0, 0, 0))
+	motto_box.add_child(IronTheme.make_label("「老实赚钱，很枯燥吧。」 —— 黑铁交易所大厅铜牌铭文", 12, IronTheme.INK_SECONDARY, false, true))
 	_content.add_child(motto_box)
 
 	_content.add_child(_build_clerk_card())
@@ -246,8 +246,8 @@ func _build_clerk_card() -> PanelContainer:
 		line = "领主大人该不会是传说中的双陆反向明灯吧？下次买卖前能先悄悄告诉我一声吗……"
 
 	var card := PanelContainer.new()
-	var bd := IronTheme.RUST_BORDER if mood == "despair" else IronTheme.BORDER_STRONG
-	card.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_ELEVATED, bd, 4, 1, 10, 8))
+	var bd := IronTheme.RUST_BORDER if mood == "despair" else IronTheme.BORDER_SUBTLE
+	card.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, bd, 4, 1, 10, 8))
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	card.add_child(v)
@@ -256,7 +256,7 @@ func _build_clerk_card() -> PanelContainer:
 	top.add_theme_constant_override("separation", 12)
 	v.add_child(top)
 	var portrait_px := 220 if _clerk_portrait_expanded else 96
-	var frame_bd := IronTheme.RUST_BRIGHT if mood == "despair" else (Color("#5ad2e6") if mood == "happy" else IronTheme.STEEL_BORDER)
+	var frame_bd := IronTheme.RUST_BRIGHT if mood == "despair" else IronTheme.BRONZE_BORDER
 	var frame := PanelContainer.new()
 	frame.custom_minimum_size = Vector2(portrait_px, portrait_px)
 	frame.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -348,7 +348,7 @@ func _stock_series(sid: String) -> Array:
 
 func _build_stock_section(ex_lv: int, gold: int) -> PanelContainer:
 	var fee_pct := roundi(EconomyEngine.get_stock_fee_rate(_state) * 100.0)
-	var status := IronTheme.make_badge(("Lv.%d 营业中 · 卖出印花税 %d%%" % [ex_lv, fee_pct]) if ex_lv > 0 else "未建成", "moss" if ex_lv > 0 else "rust")
+	var status := IronTheme.make_badge(("%d 级，营业中 · 卖出印花税 %d%%" % [ex_lv, fee_pct]) if ex_lv > 0 else "未建成", "moss" if ex_lv > 0 else "rust")
 	var sec := IronTheme.make_section("股市行情", status)
 	var body: VBoxContainer = sec["body"]
 
@@ -947,49 +947,44 @@ func _build_market_section(gold: int) -> PanelContainer:
 
 	var orders_var: Variant = _state.get("autoTrades", {})
 	var orders: Dictionary = orders_var if orders_var is Dictionary else {}
+	# 每种物资一个下拉框，代替原先每行七个按钮
 	var auto_grid := GridContainer.new()
-	auto_grid.columns = 9
-	auto_grid.add_theme_constant_override("h_separation", 4)
-	auto_grid.add_theme_constant_override("v_separation", 4)
+	auto_grid.name = "AutoTrades"
+	auto_grid.columns = 2 if _is_narrow else 4
+	auto_grid.add_theme_constant_override("h_separation", 10)
+	auto_grid.add_theme_constant_override("v_separation", 6)
 	body.add_child(auto_grid)
-	for ah in ["物资", "当前委托", "", "", "", "", "", "", ""]:
-		auto_grid.add_child(IronTheme.make_label(ah, 10, IronTheme.INK_MUTED))
-
 	for res_key in TRADABLE_RESOURCES:
 		var ov: Variant = orders.get(res_key, null)
 		var cur_mode := str((ov as Dictionary).get("mode", "")) if ov is Dictionary else ""
 		var cur_amt := int((ov as Dictionary).get("amount", 0)) if ov is Dictionary else 0
-		var anl := IronTheme.make_label(IronTheme.res_name(res_key), 11, IronTheme.INK_PRIMARY, true)
-		anl.custom_minimum_size = Vector2(54 if _is_narrow else 66, 0)
+		var active := cur_amt > 0
+		var anl := IronTheme.make_label(IronTheme.res_name(res_key), 12, IronTheme.INK_PRIMARY if active else IronTheme.INK_SECONDARY, active)
+		anl.custom_minimum_size = Vector2(66, 0)
 		auto_grid.add_child(anl)
-		var order_txt := "无"
-		if cur_mode == "buy" and cur_amt > 0:
-			order_txt = "买 %d/月" % cur_amt
-		elif cur_mode == "sell" and cur_amt > 0:
-			order_txt = "卖 %d/月" % cur_amt
-		var aol := IronTheme.make_label(order_txt, 11, IronTheme.MOSS_BRIGHT if cur_mode == "buy" else (IronTheme.STEEL_BRIGHT if cur_mode == "sell" else IronTheme.INK_MUTED))
-		aol.custom_minimum_size = Vector2(54 if _is_narrow else 64, 0)
-		auto_grid.add_child(aol)
-
-		var b_stop := Button.new()
-		b_stop.text = "停"
-		b_stop.disabled = cur_amt <= 0
-		IronTheme.style_button(b_stop, "ghost", true)
-		b_stop.pressed.connect(func() -> void: action_requested.emit({"type": "SET_AUTO_TRADE", "resource": res_key, "mode": "none", "amount": 0}))
-		auto_grid.add_child(b_stop)
-
-		for spec in [["buy", 10], ["buy", 25], ["buy", 50], ["sell", 10], ["sell", 25], ["sell", 50]]:
-			var amode := str(spec[0])
-			var aamt := int(spec[1])
-			var access := EconomyEngine.get_market_trade_access(_state, res_key, amode)
-			var ab := Button.new()
-			ab.text = ("买%d" if amode == "buy" else "卖%d") % aamt
-			ab.disabled = not bool(access.get("ok", false))
-			ab.tooltip_text = str(access.get("reason", "")) if ab.disabled else ("设定每月自动%s %d 单位" % ["购入" if amode == "buy" else "售出", aamt])
-			var is_active := cur_mode == amode and cur_amt == aamt
-			IronTheme.style_button(ab, ("moss" if amode == "buy" else "steel") if is_active else "ghost", true)
-			ab.pressed.connect(func() -> void: action_requested.emit({"type": "SET_AUTO_TRADE", "resource": res_key, "mode": amode, "amount": aamt}))
-			auto_grid.add_child(ab)
+		var pick := OptionButton.new()
+		pick.name = "Auto_" + res_key
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		IronTheme.style_button(pick, "selected" if active else "default", true)
+		pick.add_item("不自动交易")
+		var choices: Array = [["none", 0]]
+		var specs: Array = [["buy", 10], ["buy", 25], ["buy", 50], ["sell", 10], ["sell", 25], ["sell", 50]]
+		if active and not specs.any(func(x: Array) -> bool: return x[0] == cur_mode and x[1] == cur_amt): specs.append([cur_mode, cur_amt])
+		var reasons: Array[String] = []
+		for spec: Array in specs:
+			var access := EconomyEngine.get_market_trade_access(_state, res_key, spec[0])
+			pick.add_item("每月%s %d" % ["买入" if spec[0] == "buy" else "卖出", spec[1]])
+			choices.append(spec)
+			var at := pick.item_count - 1
+			if spec[0] == cur_mode and spec[1] == cur_amt: pick.select(at)
+			elif not bool(access.get("ok", false)):
+				pick.set_item_disabled(at, true)
+				var why := str(access.get("reason", ""))
+				if not reasons.has(why): reasons.append(why)
+		pick.disabled = not active and range(1, pick.item_count).all(func(at: int) -> bool: return pick.is_item_disabled(at))
+		pick.tooltip_text = "\n".join(reasons) if not reasons.is_empty() else "设定每月自动买卖的数量"
+		pick.item_selected.connect(func(at: int) -> void: action_requested.emit({"type": "SET_AUTO_TRADE", "resource": res_key, "mode": choices[at][0], "amount": choices[at][1]}))
+		auto_grid.add_child(pick)
 	return sec["panel"]
 
 func open_market(partner: String) -> void:

@@ -1,7 +1,7 @@
 # 《黑铁领主》Godot 4.7.2-stable 标准版（GDScript）跨模块接口契约（Single Source of Truth）
 
 所有并行 Worker（引擎 / 内容 / UI 与服务）必须严格遵守本文档的 `class_name`、方法签名与 Dictionary 键名。
-本契约中 `GameState`（`version: 4`）的 JSON 键名与 0.2.x（TypeScript 版）存档保持兼容；`version: 2` 旧档读入时补建交战记录（交战状态补建为「索要赔款」战争），`version: 2 / 3` 旧档读入时为 `resources` 补齐 `ironOre` / `manaCrystal`（为 0），统一迁移为 4。
+本契约中 `GameState` 的当前版本为 `version: 6`。只读取当前版本的存档，其他版本不迁移，存档列表标为「版本过旧，无法读取」并保留原文件。
 
 ---
 
@@ -13,7 +13,7 @@
    - 所有引擎与内容类均继承 `RefCounted`，使用 `static func` 提供纯函数/常量接口。
 3. **JSON 键名严格保持 camelCase**（与 0.2.x 存档格式一致）：
    - 资源键：`gold`, `food`, `wood`, `stone`, `ironOre`, `metal`, `gems`, `manaCrystal`, `magicMaterials`, `herbs`, `tools`, `weapons`, `relics`, `coal`, `horses`, `steel`, `parts`, `mithril`, `cores`（一产原料 `ironOre` / `manaCrystal` 须经冶炼厂、魔能精炼坊加工为 `metal` / `magicMaterials`）
-   - `GameState` 顶层键：`version` (int = 4), `seed`, `rngState`, `worldSize` (`"small"` | `"medium"` | `"large"` | `"huge"`，旧档缺失补 `"medium"`), `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `influence`（影响力整数，`0 ~ 50 + 25×爵位序号`，建立哨站等消耗，旧档缺失补 `15`）, `empire`, `resources`, `commerce`（见地区市场接口）, `market`（11 项可交易物资动态行情指数 `40~200`，旧档缺失自动补 `100`）, `autoTrades`（每月固定自动买卖委托 `{ "<res>": { "mode": "buy"|"sell", "amount": int } }`，旧档缺失补 `{}`）, `stocks`（5 只行业股票行情与持仓，每只含 `history` 近 24 个月月末收盘价整数数组、由旧到新；旧档缺失自动补初始值，缺 `history` 时以 `prevPrice` 补齐）, `exchange`（交易所全局状态：`sentiment` 市场情绪 −100~100、`crashCooldown`、`creditBanUntil` 破产后禁止创办公司至该回合、`marginDebt` 融资负债、`orders` 各股月末条件委托 `{ "<stockId>": { "takeProfit", "stopLoss", "dca" } }`、`monthTrades` / `lastMonthTrades` 本月与上月手动净成交股数；旧档缺失补默认值）, `companies`（玩家公司数组，每行业至多一家，元素含 `id`=`co-<sector>`、`sector`、`name`、`foundedTurn`、`listed`、`publicPct`（0~49）、`capital`（净资产：实缴出资与增资之和减累计亏损，≤0 即破产；旧档缺失补 `150`）、`fundedLevels`（已注资并入公司的本行业建筑等级，旧档缺失按当前等级补）、`price`（公司估值，金；出售或回购 p% 股份按 `price × p / 100` 计价）、`prevPrice`、`changePct`、`history`、`profit`（上月税前利润，可为负）、`payoutPct`（分红比例 0/50/100，旧档补 `100`）、`quarterProfit`（本季累计税后利润）、可选 `reportedProfit`（上季月均税后利润，首份季报后出现）、`foreignHolders`（外国势力持股 `{ "<factionId>": pct }`，合计不超过 `publicPct`）；旧档缺失视为空数组）, `taxPolicy`（`level` + `warTax`，旧档缺失自动补常规税率）, `reputation`, `heir`, `population`, `hexes`（我方地块可含 `control` 控制力 `0~100`，缺失视为 `100`；可含 `hasRoad` 官道标记，缺失视为 `false`；无主地块可含 `outpost` = `{ "ownerId", "monthsLeft" }` 筹建中的哨站，缺失或 `null` 视为无；战时可含 `occupierId` 占领方 id，归属待和谈兑现、被占地块停止产出，缺失视为未被占领；我方非区块地块可含 `unrest` 民怨 `0~100`，缺失视为 `0`）, `districts`, `legions`（可含 `domesticMovesLeft` / `roadMovesLeft` 境内/官道内线机动，缺失视为 `0`）, `factions`（含 `discovered`, `contacted`, `hasScoutTransit`, `nonAggressionMonths`；旧档缺失分别补 `true`/`true`/`false`/`0`；NPC 扩张另写入 `influence` 与 `expandTargetHexId`，缺失分别视为 `10` / `null`；叛乱生成的势力 id 为 `rebel-<回合>-<序号>`，另含 `isRebel`、`rebelOf`，独立成功后 `isRebel` 置 `false`；`atWarWithPlayer` 由 `wars` 派生同步；附庸另有 `vassalContract` 契约对象，旧档缺失补默认契约）, `wars`（战争与外交博弈数组，元素含 `id`, `attackerId`, `defenderId`（`"player"` 或势力 id）, `goal` = `{ "kind": "conquest" | "vassalize" | "independence" | "reparations", "hexIds": Array }`, `phase` (`"play"` 外交博弈 | `"war"` 交战), `monthsLeft`（博弈剩余月数）, `months`（已战月数）, `battleScore`（会战累积，进攻方视角 ±30）, `score`（进攻方视角战争分数 −100~100）, `startTurn`；旧档缺失视为空数组）, `claims`（玩家筹备中的宣称，元素含 `id`, `factionId`, `kind` (`"conquest"` | `"vassalize"`), `hexIds`, `monthsLeft`；`0` 即就绪；旧档缺失视为空数组）, `roster`, `tavernCandidates`, `scouts`（酒馆招募的斥候队数组，旧档缺失视为空数组）, `pendingEnvoys`（在途特使队列，下月回奏，旧档缺失视为空数组）, `magicPurchasedThisMonth`（本月已在物资商栈购入的魔材数，月结清零，旧档缺失或非法补 `0`）, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`（旧档缺失视为空历史）, `raidWarnings`（旧档缺失视为空历史）
+   - `GameState` 顶层键：`version` (int = 6), `seed`, `rngState`, `worldSize` (`"small"` | `"medium"` | `"large"` | `"huge"`), `turn`, `year`, `month`, `season`, `race`, `manorName`, `lordName`, `stage`, `influence`（影响力整数，`0 ~ 50 + 25×爵位序号`，建立哨站等消耗）, `empire`, `resources`, `commerce`（见地区市场接口）, `market`（11 项可交易物资动态行情指数 `40~200`）, `autoTrades`（每月固定自动买卖委托 `{ "<res>": { "mode": "buy"|"sell", "amount": int } }`）, `stocks`（5 只行业股票行情与持仓，每只含 `history` 近 24 个月月末收盘价整数数组、由旧到新）, `exchange`（交易所全局状态：`sentiment` 市场情绪 −100~100、`crashCooldown`、`creditBanUntil` 破产后禁止创办公司至该回合、`marginDebt` 融资负债、`orders` 各股月末条件委托 `{ "<stockId>": { "takeProfit", "stopLoss", "dca" } }`、`monthTrades` / `lastMonthTrades` 本月与上月手动净成交股数）, `companies`（玩家公司数组，每行业至多一家，元素含 `id`=`co-<sector>`、`sector`、`name`、`foundedTurn`、`listed`、`publicPct`（0~49）、`capital`（净资产：实缴出资与增资之和减累计亏损，≤0 即破产）、`fundedLevels`（已注资并入公司的本行业建筑等级）、`price`（公司估值，金；出售或回购 p% 股份按 `price × p / 100` 计价）、`prevPrice`、`changePct`、`history`、`profit`（上月税前利润，可为负）、`payoutPct`（分红比例 0/50/100）、`quarterProfit`（本季累计税后利润）、可选 `reportedProfit`（上季月均税后利润，首份季报后出现）、`foreignHolders`（外国势力持股 `{ "<factionId>": pct }`，合计不超过 `publicPct`））, `taxPolicy`（`level` + `warTax`）, `reputation`, `heir`, `population`, `hexes`（我方地块可含 `control` 控制力 `0~100`，缺失视为 `100`；可含 `hasRoad` 官道标记，缺失视为 `false`；无主地块可含 `outpost` = `{ "ownerId", "monthsLeft" }` 筹建中的哨站，缺失或 `null` 视为无；战时可含 `occupierId` 占领方 id，归属待和谈兑现、被占地块停止产出，缺失视为未被占领；我方非区块地块可含 `unrest` 民怨 `0~100`，缺失视为 `0`）, `districts`, `legions`（可含 `domesticMovesLeft` / `roadMovesLeft` 境内/官道内线机动，缺失视为 `0`）, `factions`（含 `discovered`, `contacted`, `hasScoutTransit`, `nonAggressionMonths`；NPC 扩张另写入 `influence` 与 `expandTargetHexId`，缺失分别视为 `10` / `null`；叛乱生成的势力 id 为 `rebel-<回合>-<序号>`，另含 `isRebel`、`rebelOf`，独立成功后 `isRebel` 置 `false`；`atWarWithPlayer` 由 `wars` 派生同步；附庸另有 `vassalContract` 契约对象）, `wars`（战争与外交博弈数组，元素含 `id`, `attackerId`, `defenderId`（`"player"` 或势力 id）, `goal` = `{ "kind": "conquest" | "vassalize" | "independence" | "reparations", "hexIds": Array }`, `phase` (`"play"` 外交博弈 | `"war"` 交战), `monthsLeft`（博弈剩余月数）, `months`（已战月数）, `battleScore`（会战累积，进攻方视角 ±30）, `score`（进攻方视角战争分数 −100~100）, `startTurn`）, `claims`（玩家筹备中的宣称，元素含 `id`, `factionId`, `kind` (`"conquest"` | `"vassalize"`), `hexIds`, `monthsLeft`；`0` 即就绪）, `roster`, `tavernCandidates`, `scouts`（酒馆招募的斥候队数组）, `pendingEnvoys`（在途特使队列，下月回奏）, `magicPurchasedThisMonth`（本月已在物资商栈购入的魔材数，月结清零）, `pendingEvent`, `turnActions`, `lastWorldMoves`, `seenEventIds`, `chronicles`, `previewLedger`, `ending`, `battleReports`, `raidWarnings`
 4. **不可变性**：`TurnEngine.dispatch_action(state, action)` 在校验失败（`ok == false`）时不得修改调用方传入的 `state`；成功时应先 `state.duplicate(true)` 再变更并返回新状态。
 5. **浮点数与整数**：JSON 反序列化后 Godot 会将数字解析为 `float`，比较/索引前注意 `int(...)` 转换；避免 GDScript 隐式整数除法警告（需要小数除法时用 `float(a) / float(b)`）。
 6. **契约变更须先确认**：修改本文档中的 `class_name`、方法签名或 JSON 键名前，须先与协作者确认，并将契约变更与对应实现放在同一 PR；各模块只改自己负责的目录。
@@ -33,7 +33,7 @@
 - `const CONTINENT_LABELS: Dictionary` — 5 大陆区域中文名
 - `const TERRAIN_LABELS: Dictionary` — 8 地形中文名
 - `const NODE_LORE: Dictionary` — 15 类资源点，每项含：`name`, `flavor`
-- `const UNIT_LORE: Dictionary` — 8 兵种，每项含：`name`, `role`, `desc`
+- `const UNIT_LORE: Dictionary` — 22 兵种，每项含：`name`（通用名）、`role`, `desc`；`static func unit_name(unit_type: String, race: String = "") -> String` 按种族取显示名，Mod 改过的文案优先
 - `const RACE_AIR_UNIT_LORE: Dictionary` — 四族专属空军的 `role` 与 `trait` 说明（名称与数值见 `GameConstants.RACE_UNIT_VARIANTS`）
 - `const RELATION_LABELS: Dictionary` — 6 外交关系中文名
 - `const FACTION_LORE: Dictionary` — 8 大初始势力暗史密注（键为势力 ID）
@@ -46,7 +46,7 @@
 - `static func get_hidden_event_library() -> Array` — 返回全部隐藏剧情链事件定义字典
 - `static func get_easter_egg_event_library() -> Array` — 返回开发组彩蛋事件定义字典
 - `static func pick_month_event(state: Dictionary, roll_fn: Callable) -> Variant` — 确定性月度事件抽取（`turn <= 1` 固定返回 `null`；从第 2 月起约 45% 概率触发；按「起名暗号彩蛋 → 主线隐藏剧情链 → 低概率自然邂逅彩蛋 → 常规 30 事件池」四层确定性优先抽取；返回 `GameEvent` Dictionary 或 `null`）
-- 注：`TurnEngine._resolve` 支持 `outcome.storyFlag`（以 `"flag:..."` 写入 `seenEventIds`，保持 `GameState` `version: 2` 存档 100% 兼容）与可选 `outcome.removeCharacterId`（清理在册人物及军团/总督任职）
+- 注：`TurnEngine._resolve` 支持 `outcome.storyFlag`（以 `"flag:..."` 写入 `seenEventIds`）与可选 `outcome.removeCharacterId`（清理在册人物及军团/总督任职）
 
 ### 2.3 `res://scripts/content/chronicle_templates.gd` -> `class_name ChronicleTemplates extends RefCounted`
 - `static func build_deterministic_chronicle(state: Dictionary, ledger: Dictionary) -> Dictionary` — 返回 `{ "headline": String, "body": String }`
@@ -65,7 +65,8 @@
 ### 3.1 `res://scripts/engine/constants.gd` -> `class_name GameConstants extends RefCounted`
 - `const RESOURCE_KEYS: Array` — 13 资源键顺序数组
 - `const INDUSTRY_WORKERS_PER_LEVEL: int = 10`、`const INDUSTRY_TOOL_UPKEEP: int = 1` — 工业类加工建筑（含 `consumes`）每级占用领民数与每月工具维护（工坊自身免工具维护；市场等商业建筑不受此限）
-- `const UNIT_TYPES: Array` — 10 兵种键顺序数组（8 陆军 + `griffin_rider` / `steam_airship` 2 空军）
+- `const UNIT_TYPES: Array` — 22 兵种键顺序数组。分组见 `FOOT_UNITS`（步兵）、`LINE_UNITS`（步兵线）、`HORSE_UNITS`（骑兵）、`GUN_UNITS`（火炮）、`SCREEN_UNITS`（掩护兵）和 `AIR_UNIT_TYPES`
+- `RACE_LACKING_UNITS` / `RACE_LACKING_BUILDINGS` 列出各族不能招募的兵种与用不上的建筑，用 `race_lacks_unit(race, unit)` / `race_lacks_building(race, kind)` 查询；`REEQUIP_PATHS` 为换装路线
 - `const AIR_UNIT_TYPES: Array`、`const AIR_SUPERIORITY_BONUS: float`、`const AIRSHIP_SIEGE_BREAK_MAX: float`
 - `const STAGE_ORDER: Array` — `["manor_lord", "regional_lord", "duke", "king", "emperor"]`
 - `const WORLD_SIZE_ORDER: Array`、`const WORLD_SIZE_DEFS: Dictionary`（`small` / `medium` / `large` / `huge` 四档规模与势力数）、`const EXTRA_SEATS: Array`（超大世界额外 2 势力）
@@ -79,8 +80,8 @@
 - `const FORCED_MARCH_BONUS_MOVES: int = 2`、`const FORCED_MARCH_DEFAULT_ORG_COST: int = 35`、`const FORCED_MARCH_MIN_ORG: int = 20`、`const FORCED_MARCH_AMBUSH_PENALTY: float = 0.30`、`const FORCED_MARCH_DEFENSE_PENALTY: float = 0.20`、`const JOINT_ATTACK_MAX_LEGIONS: int = 3`、`const JOINT_FLANK_BONUS_PER_DIR: float = 0.10`、`const JOINT_FLANK_BONUS_MAX: float = 0.20`、`const UPKEEP_SUPPLY_DOMESTIC_MULT: float = 0.80`、`const UPKEEP_SUPPLY_FRONTIER_MULT: float = 1.00`、`const UPKEEP_SUPPLY_FOREIGN_MULT: float = 1.40`、`const ROAD_BUILD_COST: Dictionary`、`const ROAD_CONTROL_BONUS: int = 12`、`const DOMESTIC_MOVE_BONUS: int = 1`、`const ROAD_MOVE_BONUS: int = 2`
 - `const BUILDING_DEFS: Dictionary` — 23 种建筑完整定义（含 `stock_exchange` 黑铁交易所、`trade_port` 贸易港、`griffin_aerie` 魔兽苑、`smelter` 冶炼厂、`mana_refinery` 魔能精炼坊）
 - `const STOCK_ORDER: Array`、`const STOCK_MAX_SHARES: int = 200`、`const STOCK_HISTORY_MONTHS: int = 24`、`const STOCK_DEFS: Dictionary`（含 `cycleMonths` / `cycleOffset` / `cycleAmp` 行业景气周期参数）、`const COMPANY_SECTOR_ORDER: Array`、`const COMPANY_SECTORS: Dictionary`（行业 → 绑定建筑与同行业股票）、`const COMPANY_FOUND_COST: int = 150`、`const COMPANY_FOUND_COST_PER_LEVEL: int = 60`（创办出资 = 150 + 60 × 本行业建筑投产等级；增资每级同价）、`const COMPANY_PREMIUM_BASE: int = 10`、`const COMPANY_PREMIUM_PER_LEVEL: int = 7`、`const COMPANY_OVERHEAD_BASE: int = 10`、`const COMPANY_OVERHEAD_PER_LEVEL: int = 3`、`const COMPANY_RAMP_MONTHS: int = 4`、`const COMPANY_LOSS_VALUE_MONTHS: int = 6`、`const COMPANY_TAX_PCT: int = 20`（× 税率档 `taxMult`）、`const COMPANY_PAYOUT_OPTIONS: Array = [0, 50, 100]`、`const COMPANY_REPORT_SURPRISE_PCT: int = 15`、`const COMPANY_BANKRUPT_REPUTATION: int = 8`、`const COMPANY_BANKRUPT_ORDER: int = 5`、`const COMPANY_BANKRUPT_BAN_MONTHS: int = 12`、`const FOREIGN_STAKE_STEP: int = 5`、`const FOREIGN_STAKE_MAX: int = 20`、`const FOREIGN_MIN_OPINION: int = 10`、`const STOCK_SENTIMENT_PCT: float = 0.08`、`const STOCK_BULL_LINE: int = 30`、`const STOCK_BUBBLE_LINE: int = 50`、`const STOCK_CRASH_COOLDOWN: int = 12`、`const MARGIN_LTV_PCT: int = 50`、`const MARGIN_CALL_PCT: int = 70`、`const MARGIN_INTEREST_PCT_BY_LEVEL: Dictionary`、`const INSIDER_PUSH_MIN: float = 5.0`、`const INSIDER_BASE_RISK: float = 0.2`、`const INSIDER_REPUTATION: int = 6`、`const INSIDER_FINE_PCT: int = 30`、`static func default_exchange() -> Dictionary`、`const COMPANY_CAPS_BY_STAGE: Dictionary`（各爵位公司上限 1/1/2/2/3）、`const COMPANY_IPO_PCTS: Array = [25, 49]`、`const COMPANY_MAX_PUBLIC_PCT: int = 49`、`const COMPANY_TRADE_STEP_PCT: int = 5`、`const COMPANY_FEE_PCT: int = 5`、`const COMPANY_PE_RAMP_PER_MONTH: int = 3`、`const COMPANY_PE_MAX_MONTHS: int = 36`、`const COMPANY_IPO_MIN_MONTHS: int = 6`（经营满 6 个月方可 `IPO_COMPANY`）、- `const TAX_LEVEL_ORDER: Array`、`const TAX_LEVELS: Dictionary`、`const SCOUT_RECRUIT_GOLD: int`、`const SCOUT_UPKEEP_GOLD: int`、`const SCOUT_BASE_MOBILITY: int`、`const SCOUT_VISION_RADIUS: int`、`const SCOUT_CAPS_BY_STAGE: Dictionary`、`const ENVOY_CAPS_BY_STAGE: Dictionary`、`const RACE_DIPLOMACY_MATRIX: Dictionary`、`const ENVOY_RACE_META: Dictionary`、`static func get_preferred_gift(faction: Dictionary) -> Dictionary`
-- `const UNIT_DEFS: Dictionary` — 8 大兵种完整定义（含克制与成本）
-- `const RACE_UNIT_VARIANTS: Dictionary` — 种族 → 兵种键 → 覆盖字段（`name`、攻防、维护、`recruitCost`、`counters`、`archeryScaled`），目前为四族专属空军（`griffin_rider` 槽位）；`static func unit_def(unit_type: String, race: String = "") -> Dictionary` 返回按种族合并后的兵种定义（无变体时为 `UNIT_DEFS` 原条目，只读），征募、军团属性、交战克制与预览均经此取值
+- `const UNIT_DEFS: Dictionary` — 22 兵种完整定义（含克制、成本、`requiredTech` 与 `requiredBuilding`）
+- `const RACE_UNIT_VARIANTS: Dictionary` — 种族 → 兵种键 → 覆盖字段（`name`、攻防、维护、`recruitCost`、`counters`、`archeryScaled`）。通用兵种只覆盖 `name`（巨人的 `horse_gun` 另改花费），强弱差异写在 `RACE_MODIFIERS`；专属空军（`griffin_rider`）覆盖数值；`static func unit_def(unit_type: String, race: String = "") -> Dictionary` 返回按种族合并后的兵种定义（无变体时为 `UNIT_DEFS` 原条目，只读），征募、军团属性、交战克制与预览均经此取值
 - `const NODE_YIELDS: Dictionary` — 资源点产出定义
 - `const STAGE_DEFS: Dictionary` — 5 阶段定义（`maxLegions`, `maxDistricts`, `nextRequirements` 等）
 - `const IMPERIAL_DECREES: Dictionary` — 5 项帝国法令
@@ -100,7 +101,7 @@
 - `static func get_step_move_cost(hex: Dictionary, legion: Dictionary = {}) -> int`、`static func can_legion_enter_step(legion: Dictionary, hex: Dictionary) -> bool` — 11 种地形（新增 `farmland` / `basin` / `urban`）的步进移动消耗（`plains`/`farmland`/`urban`/舰队 `ocean`=1，`forest`/`hills`/`basin`/`swamp`/`desert`/`tundra`=2，`mountain`=3；己方无路领土 -1 最低 1、己方官道恒为 1），满机动时允许迈入任意相邻 1 格；境内/官道内线机动仅限进入己方领土/官道使用
 - `static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array`、`static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Dictionary` — 基于地形移耗的 Dijkstra 寻路与可达范围计算
 - `static func generate_world_hexes(race: String, manor_name: String, world_size: String = "medium") -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary, "worldSize": String, "radius": int, "cols": int, "rows": int }`（按 `world_size` 生成纯确定性真随机双大陆与海岛蜂窝六边形地图，保证玩家周边分散的一产与沿海渔村，旧档沿用原地图）
-- 新档的 `worldRadius` 等于棋盘轴坐标半径，合法地块满足 `max(|q|, |r|, |q+r|) ≤ worldRadius`。旧档无此字段时保留原棋盘；生成结果的 `cols` / `rows` 表示包围盒，不等于实际格数。
+- 新档的 `worldRadius` 等于棋盘轴坐标半径，合法地块满足 `max(|q|, |r|, |q+r|) ≤ worldRadius`。生成结果的 `cols` / `rows` 表示包围盒，不等于实际格数。
 - `static func compute_player_vision(state: Dictionary) -> Dictionary`、`static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String`、`static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool`、`static func can_scout_enter_hex(state: Dictionary, hex: Dictionary) -> bool`、`static func compute_scout_reachable(state: Dictionary, scout: Dictionary) -> Dictionary`、`static func find_scout_path(state: Dictionary, scout: Dictionary, target_hex_id: String) -> Array` — 三态战争迷雾、斥候通行与寻路计算
 
 ### 3.3 `res://scripts/engine/economy.gd` -> `class_name EconomyEngine extends RefCounted`
@@ -123,6 +124,9 @@
 - `static func terrain_unit_summary(units: Dictionary, terrain: String) -> Dictionary`、`static func get_unit_terrain_profile(unit_type: String) -> Dictionary`、`static func combined_arms_summary(units: Dictionary) -> Dictionary`
 - `static func org_combat_mult(org: int) -> float`、`static func race_terrain_mult(race: String, terrain: String) -> float`、`static func get_forced_march_org_cost(race: String) -> int`
 - `static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: String, defender_bonus: float, roll_fn: Callable) -> Dictionary` — 按 `attacker.race` / `defender.race` 取种族兵种变体，结果含 `attackerRace` / `defenderRace`；`static func counter_summary(attacker_units: Dictionary, defender_units: Dictionary, attacker_race: String = "", defender_race: String = "") -> Dictionary`
+- `static func gun_screen_summary(units: Dictionary, race: String = "") -> Dictionary` — 火炮掩护：每门火炮需两名 `SCREEN_UNITS` 掩护，不足时折损火炮自身的攻防贡献，返回 `screen`（0~1）、`attackMult`、`defenseMult`
+- `static func combat_losses(units: Dictionary, rate: float) -> Dictionary` — 会战伤亡按兵种权重分配，总数恒为 `roundi(人数 × rate)`；海难等非会战减员仍用平摊的 `_losses`
+- `static func battle_org_loss(units: Dictionary, losses: Dictionary) -> int` — 会战组织度损失；`resolve_combat` 结果含 `attackerOrgLoss` / `defenderOrgLoss` 与 `attackerScreenPct` / `defenderScreenPct`，由调用方经 `apply_losses(army, losses, delta, org_loss)` 落账
 - `static func build_joint_attacker(legions: Array, state: Dictionary, alchemy: bool, target_hex: Dictionary = {}) -> Dictionary`、`static func distribute_joint_losses(legions: Array, total_losses: Dictionary) -> Array`
 
 ### 3.5 `res://scripts/engine/factions.gd` -> `class_name FactionsEngine extends RefCounted`
@@ -135,7 +139,7 @@
 
 #### 地区市场接口 `res://scripts/engine/commerce.gd`
 
-- `HexMapEngine.strategic_resource(hex)` 返回产地资源键或空串。可选 `deposit` 为 `coal`、`horses` 或 `mithril`。沿用 v4，旧档为新增库存补零，缺少新产地或 `commerce` 时按地图补建。
+- `HexMapEngine.strategic_resource(hex)` 返回产地资源键或空串。可选 `deposit` 为 `coal`、`horses` 或 `mithril`。
 - `commerce` 保存 `posts`（国别或行商 ID 对应的货栈）、`orders`、`used`（本月运力与商栈采购）、`primary`（主站地格 ID）、`leader`、`members`（玩家以外的联盟成员）及最近月报 `reports`。中立商站的 `ownerId` 以 `caravan-` 开头，不写入常规势力数组，不影响霸权与胜利。探索后可交易。
 - `TurnEngine.Commerce.network(state)` 返回临时路网，`route(state, network, partner)` 取得有效路径或错误，`quote(state, partner, resource, mode, route)` 返回 `price`、`fees`、`unit` 和 `max`。操作均走 `dispatch_action`，调用端不指定成交价。
 - `REGIONAL_TRADE` 传 `partner`、`resource`、`mode`（buy / sell）、正整数 `amount`。月末 `REGIONAL_ORDER` 另传整数 `low`、`high`、`maxPrice`、`minPrice`、`budget`。每品种一单，`mode=cancel` 只需指定品种。采购时可设 `contract=true`，签约后保留 `fixed` 货价及 `term` 剩余月数。先结算本地自动贸易，再结算地区合同、普通订单与电脑采购，随后清空当月运力。
@@ -143,13 +147,29 @@
 - `res://tests/verify_industry_campaigns.gd` 在四族、两种子下对照不出口与固定卖粮，逐月核对单格中立站，并在第 60 月读档。固定策略不扩张，不评估胜利路线。
 
 ### 3.6 `res://scripts/engine/turn_engine.gd` -> `class_name TurnEngine extends RefCounted`
-- `district_work(state, district)` 返回工程说明，空串可开工。每区同月限一次，新建、升级与 `EXPAND_BUILDING_SLOTS`（`districtId`）共用施工名额。区块持久化 `maxBuildings`（6–8）、可选 `startedTurn` 与 `expansionMonths`。旧档并行工程保留，全部结束前不能新开工。
+- `district_work(state, district)` 返回工程说明，空串可开工。每区同月限一次，新建、升级与 `EXPAND_BUILDING_SLOTS`（`districtId`）共用施工名额。区块持久化 `maxBuildings`（6–8）、可选 `startedTurn` 与 `expansionMonths`。
 - `expansion_lock(state, district)` 返回扩建限制，空串表示可用。`expansion_quota(state)` 返回全国 `used`、`pending` 与 `limit`。开工预占额度，暂时被占领时工程暂停，永久失地时归还额度，不退款。
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`, 可选 `worldSize`
 - `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，支持 `PlayerAction`（含 `RECRUIT_COLONISTS`、`MOVE_COLONISTS`、`FOUND_COLONY`、`DISBAND_COLONISTS`、 `EXPAND_BUILDING_SLOTS`、`SET_PRODUCTION`、`REGIONAL_TRADE`、`REGIONAL_ORDER`、`MARKET_HUB`、`MARKET_UNION`、 `SET_AUTO_TRADE`、`BUILD_ROAD`、`FABRICATE_CLAIM`、`PRESS_CLAIM`、`PEACE_DEAL`、`PACIFY_UNREST`、`BUILD_OUTPOST`、`CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`PLAN_MARCH`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`、`EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`、`SET_STOCK_ORDER`、`MARGIN_LOAN`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
-- `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（必须 `version` 为 `2`、`3` 或 `4` 且关键字段齐全，读入后统一为 `4`；旧档军团缺失 `organization` / `forcedMarch` / `isEmbarked` / `marchTargetHexId` 时自动补默认值 `100` / `false` / `false` / `null`），非法返回 `null`
+- `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（`version` 必须为 `6` 且关键字段齐全），非法返回 `null`；`static func is_outdated_save(raw_json: String) -> bool` 判断是否为其他版本的存档
+
+### 3.10 `res://scripts/engine/tech.gd` -> `class_name TechEngine extends RefCounted`
+- `GameState.tech` 为 `{ "known": [科技 id], "current": id 或 "", "progress": { id: 已投入点数 }, "carry": 结余点数 }`；`districts[].literacy` 为 0～100 的整数。电脑国家的 `factions[].tech` 结构相同。未知科技 id 在读档时忽略
+- 科技定义在 `GameConstants.TECH_DEFS`：`name`、`page`（`social` / `production` / `military`）、`tier`（0～3，即所需研究院等级）、`cost`、`requires`、`effects`、`tag`（种族研究系数）、`desc`。建筑与兵种以 `requiredTech` 指向所需科技
+- `SET_RESEARCH` 传 `tech`。可随时改研，原进度保留；完成后 `current` 清空，多出的点数记入 `carry`
+- `TechEngine.applies(id, race)` 判断科技对该族是否有用，`requires_for(id, race)` 返回跳过无用科技后的实际前置，`cost(state, id)` 返回扣除学术交流折扣后的费用
+- `REEQUIP_UNITS` 传 `legionId`、`unitType`、`toType`、`count`。须在本国补给区内，补交招募花费差价，当月机动清零，组织度 -30（同月只扣一次，记于军团可选字段 `reequipTurn`）
+- `UNIT_DEFS[...].upkeepGoods` 为每人每月的装备消耗。`MilitaryEngine.gear_need(armies, race)` 合计取整，`E.ledger().gear` 返回 `{need, paidPct}`，月结由 `M.step_gear(owner, paid_pct)` 更新可选字段 `gear`（物资 → 供应率 0～99，缺省为足额；玩家存于顶层，电脑国家存于各自势力）。`gear_mult_of` 给出 0.7～1.0 的攻防系数。
+- `SET_DEFAULT_UNIT` 传 `category`（`UNIT_CATEGORIES` 的键）和 `unitType`，存于可选顶层字段 `defaultUnits`；读取用 `TurnEngine.default_unit(s, category)`。
+- `SET_REPLENISH_TARGET` 传 `legionId`、`unitType`、`count`。须已开启自动补员，不低于现有人数，合计不超过军团编制。
+- 可选顶层字段 `muster`（`军团id|兵种` → `{net, fresh, line}`）记录当月征募，月结清除。`DISBAND_UNITS` 对其中的新兵全额退款；`TurnEngine.refundable`、`max_recruit` 供界面查询。
+- `static func bonus(s, key) -> int`、`pct(s, key) -> float` — 国家加成的唯一读取入口，键名见 `EFFECT_TEXT`
+- `static func missing_path(s, id) -> Array` — 研究该科技前还缺的全部前置，科技树用它高亮路线
+- `static func missing_tech(s, def) -> String`、`research_lock(s, id) -> String` — 空串表示已解锁 / 可以研究
+- `static func institute_level(s) -> int`、`capital_district(s) -> Dictionary`、`points(s, id) -> Dictionary`、`months_left(s, id) -> int`、`literacy_target(s, district) -> int`
+- `static func step_month(s) -> Array[String]` — 月结时推进识字率与研究，返回完成通知；研究院被占领或失去时高阶研究暂停
 
 ### 3.8 `res://scripts/engine/territory.gd` -> `class_name TerritoryEngine extends RefCounted`
 - 疆域治理的纯确定性规则（不消耗随机数）：
@@ -163,13 +183,14 @@
 
 - `TurnEngine.preview_march(s, kind, id, target)` 返回 `path`（不含起点）、`months`（含当月）、`people`（殖民队预计余员）和 `uncertain`（途经视野外），失败返回 `error`。预览不改变状态。
 - `PLAN_MARCH` 使用 `unitKind`（`legion`、`scout` 或 `colonists`）、`unitId`（殖民队固定 `colonists`）和 `targetHexId`。`CANCEL_MARCH` 使用前两个参数。军团仍可使用旧的 `legionIds` 批量指令。
-- v4 队伍可选字段 `march` 保存未走完的相邻格 ID 数组。旧军团只有 `marchTargetHexId` 时在下月重新规划。下令当月即开始，之后每月恢复机动后沿原路线逐格前进。遇敌、受阻、被调离时清除计划，抵达后不自动战斗或建点。月初通知记录在上月 `ledger.marchNotices` 与 `actionsTaken`。
+- 队伍可选字段 `march` 保存未走完的相邻格 ID 数组。只有 `marchTargetHexId` 时在下月重新规划。下令当月即开始，之后每月恢复机动后沿原路线逐格前进。遇敌、受阻、被调离时清除计划，抵达后不自动战斗或建点。月初通知记录在上月 `ledger.marchNotices` 与 `actionsTaken`。
 - `GameModals.end_month_jump_requested(reminder)` 传递整条提醒。左栏与弹窗共用定位逻辑，待命军团按 `ActionPreview.is_ready_legion` 筛选，空闲区块使用 `districtIds` 顺序。
+- 领地页和军团页点击锁定提示时发出 `tech_requested(tech_id)`，主场景切到科技页并调用 `TechPanel.focus_tech(id)`。
 - 玩家商路失败且断点可见时，`Commerce.route` 可返回 `blockedHexId` 和 `error`。交易所发出 `trade_block_requested(hex_id, reason)`，主场景切换地图并调用 `focus_trade_block`。
 
 #### 殖民队与飞地
 
-- `RECRUIT_COLONISTS` 传本土地块 `hexId`。同时最多一支在途队伍，扣 30 平民、40 金、30 粮和 20 木。v4 旧档缺少可选的 `colonists` 表示没有队伍。该对象含 `hexId`、`people`、`movesLeft` 和 `landed`。
+- `RECRUIT_COLONISTS` 传本土地块 `hexId`。同时最多一支在途队伍，扣 30 平民、40 金、30 粮和 20 木。缺少可选的 `colonists` 表示没有队伍。该对象含 `hexId`、`people`、`movesLeft` 和 `landed`。
 - `MOVE_COLONISTS` 传 `targetHexId`。每月移动一次，只能走相邻格，进入海格损失 3 人，进入陆格损失 2 人。不可经过他国、占领区或有敌军的格子。`DISBAND_COLONISTS` 仅在己方实控领土返还幸存人口，物资不退。
 - `FOUND_COLONY` 在当前无主陆格消耗队伍，沿用哨站的守军检查、并发上限和月结失败条件。22 人起需 3 月，14 至 21 人需 5 月，8 至 13 人需 7 月，少于 8 人无法建点。筹建期间 `outpost` 加记 `people` 和 `colony`。落成才转移归属并将幸存者计入平民。地块保留 `colony`（`land` 或登陆后就地建港的 `sea`）。荒野转村庄或港口，已有特产保留。
 - `TerritoryEngine.enclaves(s)` 按实控陆地连通分组，返回飞地格编号到 `land` / `sea` 的映射。有殖民港的飞地整片按海上飞地计算。陆上与海上飞地的产出运回损耗分别为 25% 和 35%，控制力目标分别减 10 和 15，从当地贸易中心发起的地区交易每件加收 1 和 2 金（`lane.enclaveFee`）。接通本土自动解除。

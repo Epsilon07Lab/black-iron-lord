@@ -71,8 +71,12 @@ static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool:
 		if not officer.is_empty() and int(officer.get("injuredMonthsLeft", 0)) == 0:
 			return true
 	var total := maxi(1, int(legion.get("size", 0)))
-	var cav := int(legion.get("units", {}).get("cavalry", 0))
-	return int(legion.get("size", 0)) > 0 and cav * 10 >= total * 3
+	var units: Dictionary = legion.get("units", {})
+	# 没有骑兵的种族由空骑担任斥候
+	var owner_id := str(legion.get("ownerId", "player"))
+	var race := str(state.get("race", "")) if owner_id == "player" else str(C.lookup(state.get("factions", []), owner_id).get("race", ""))
+	var eyes := int(units.get("griffin_rider" if C.race_lacks_unit(race, "cavalry") else "cavalry", 0))
+	return int(legion.get("size", 0)) > 0 and eyes * 10 >= total * 3
 
 static func compute_player_vision(state: Dictionary) -> Dictionary:
 	var hexes: Array = state.get("hexes", [])

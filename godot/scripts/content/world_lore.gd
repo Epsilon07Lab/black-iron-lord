@@ -35,7 +35,7 @@ const _BASE_RACE_LORE: Dictionary = {
     "strengths": [
       "农林、草药与魔导岗位劳效 1.35，其余岗位 1.15",
       "寿命约 450 年，单兵战力 1.35，森林地形额外 +25%",
-      "战争古树与月影秘术可构筑低损森林防线"
+      "巡岭古木与月影秘术可构筑低损森林防线"
     ],
     "weaknesses": [
       "人口增长缓慢，经不起消耗战",
@@ -45,7 +45,7 @@ const _BASE_RACE_LORE: Dictionary = {
     "defaultManor": "晨露庄园",
     "defaultLord": "瑟兰妮尔·月语",
     "defaultHeir": "艾拉瑞尔·月语",
-    "specialUnitName": "战争古树",
+    "specialUnitName": "巡岭古木",
     "specialUnitDesc": "由树精与古木共生唤醒的活体战争堡垒，根须缠足、枝干为盾，可在森林与丘陵中缓缓推进，承受炮火并碾碎步阵。"
   },
   "giant": {
@@ -394,60 +394,28 @@ const _BASE_NODE_LORE: Dictionary = {
 }
 
 const _BASE_UNIT_LORE: Dictionary = {
-  "light_infantry": {
-    "name": "轻步兵",
-    "role": "基础作战",
-    "desc": "装备轻便、训练成军迅速的基础步卒，攻守均衡且维护低廉，是军团规模与战线的骨架。"
-  },
-  "heavy_infantry": {
-    "name": "重步兵",
-    "role": "强化战力",
-    "desc": "披挂重甲与鸢盾的正面步卒，结阵推进时压制轻步兵与弓弩兵，但机动迟缓、维护不菲。"
-  },
-  "spearman": {
-    "name": "枪兵",
-    "role": "防御反骑",
-    "desc": "长枪如林、专破骑阵的防御兵种，据守隘口或依托城防时可令骑兵折戟，却惧远程齐射。"
-  },
-  "cavalry": {
-    "name": "骑兵",
-    "role": "机动突击",
-    "desc": "高机动突击与追击兵种，可越过漫长距离咬住敌军侧翼与溃兵，但对枪阵与坚城束手。"
-  },
-  "archer": {
-    "name": "弓弩兵",
-    "role": "远程输出",
-    "desc": "以强弩与长弓倾泻箭雨，对无盾步兵效果显著；近身脆弱，需要步阵与城防遮蔽。"
-  },
-  "heavy_armor": {
-    "name": "重装兵",
-    "role": "正面突破",
-    "desc": "厚甲重械、耗资甚巨的破阵主力，正面冲垮步骑防线；内衬嵌有抑魔黑铁片以抗咒法，久披者却常称耳畔有铁砧低语。"
-  },
-  "mage": {
-    "name": "魔法兵",
-    "role": "特殊作战",
-    "desc": "掌控防护、咒法与塑能的远程魔法军团，可压制重装并辅助友军；黑铁时代每每举杖，都须先在法师塔下校准被炉火扰乱的位面杂音。"
-  },
-  "special": {
-    "name": "特殊兵种",
-    "role": "种族特色",
-    "desc": "随种族血脉、法师塔/种族秘殿与爵位阶段解锁的王牌兵种，数量有限却足以左右战局；其编制与战吼仍保留着圣加兰旧约前的古制。"
-  },
-  "griffin_rider": {
-    "name": "狮鹫骑兵",
-    "role": "空中突击",
-    "desc": "须在魔兽苑完成魔能驯化后方可征募、耗费魔材可观的高空奇袭兵种，四族各驯化专属坐骑，数值与克制各异：纯空编队可无视山脉与海洋障碍直飞越境，战斗中免疫所有地形战力惩罚，但畏惧弓弩齐射与魔法对空。"
-  },
-  "knight": {"name":"重装骑士","role":"冲锋","desc":"机动重骑，善于冲破弓弩阵地，怕枪阵。"},
-  "artillery": {"name":"蒸汽重炮","role":"攻坚","desc":"炮管能破重甲，转移阵地缓慢，需提防骑兵突袭。"},
-  "golem": {"name":"符文魔像","role":"防守","desc":"魔导核心驱动的石像，依赖魔材补给，防御高但移动缓慢。"},
-  "arcane_airship": {"name":"魔导飞艇","role":"空中炮舰","desc":"空中炮台，补充损失需要钢材、机械零件和魔导核心。"},
-  "steam_airship": {
-    "name": "黑铁蒸汽飞艇",
-    "role": "空中炮舰",
-    "desc": "弗利茨工坊与黑铁高炉催生的重型蒸汽浮空炮舰：高空轰炸可削减守军城防与地形掩体（最多 35%），重创重装方阵，但机动偏慢且怕空骑缠斗。"
-  }
+  "light_infantry": {"name": "征召民兵", "role": "填线", "desc": "农闲时操练、战时上阵的民兵，便宜易补，是早期各国军队的主体。学会排枪齐射后可换装为排枪步兵。"},
+  "heavy_infantry": {"name": "重步兵", "role": "早期中坚", "desc": "披挂重甲、持大盾的正面步卒，结阵推进时压制民兵与弓弩兵，但行动迟缓。"},
+  "spearman": {"name": "枪兵", "role": "反骑兵", "desc": "长枪如林、专破骑阵的防御兵种，据守隘口时可令骑兵折戟，却惧远程齐射。"},
+  "volley_infantry": {"name": "排枪步兵", "role": "主力扛线", "desc": "三列轮放的火枪步兵，承受伤亡、稳住组织度，掩护火炮输出。惧怕炮火。"},
+  "jager": {"name": "猎兵", "role": "山林散兵", "desc": "散开作战的神射手，专打弓弩兵与炮手，在林地和山地最为致命，怕重骑冲锋。"},
+  "trench_grenadier": {"name": "堑壕掷弹兵", "role": "坚守", "desc": "掘壕据守的精锐步兵，投弹击退任何骑兵，只有重炮与魔法能把他们赶出战壕。"},
+  "heavy_armor": {"name": "重装兵", "role": "正面突破", "desc": "厚甲重械、耗资甚巨的破阵主力，正面冲垮步骑防线；内衬嵌有抑魔黑铁片以抗咒法，久披者却常称耳畔有铁砧低语。"},
+  "cavalry": {"name": "骠骑兵", "role": "侦察追击", "desc": "轻装快马，擅长侦察、追歼溃兵，突袭弓弩兵、法师和炮位，对枪阵与坚城束手。占军团三成时可提前探明迷雾。"},
+  "dragoon": {"name": "龙骑兵", "role": "骑马火枪", "desc": "骑马行军、下马射击的火枪兵，并非骑龙的人。不怕枪阵，能压制骠骑兵。"},
+  "knight": {"name": "胸甲骑兵", "role": "正面冲阵", "desc": "胸甲护身的重骑兵，冲垮弓弩兵、民兵与猎兵，撞上枪阵则损失惨重。"},
+  "lancer": {"name": "枪骑兵", "role": "后期突击", "desc": "持长矛的精锐骑兵，专打其他骑兵，追击能力与骠骑兵相当。"},
+  "archer": {"name": "弓弩兵", "role": "远程输出", "desc": "以强弩与长弓倾泻箭雨，对无盾步兵效果显著；近身脆弱，需要步阵与城防遮蔽。"},
+  "mage": {"name": "魔法兵", "role": "对付重甲", "desc": "掌控防护、咒法与塑能的远程魔法军团，可压制重装并辅助友军；黑铁时代每每举杖，都须先在法师塔下校准被炉火扰乱的位面杂音。"},
+  "field_gun": {"name": "野战炮", "role": "早期火力", "desc": "青铜铸成的前装炮，轰击密集步阵。每门炮配两名步兵掩护才能发挥全部战力。"},
+  "horse_gun": {"name": "驮载骑炮", "role": "机动火力", "desc": "减重炮架配快马牵引，能跟上机动部队，但自身几乎没有防护。"},
+  "canister_gun": {"name": "霰雨炮", "role": "杀伤步兵", "desc": "近距离泼洒弹丸，任何步兵横队都难以承受；对工事无能为力。"},
+  "artillery": {"name": "破城重炮", "role": "攻坚", "desc": "以延时弹轰开城墙，削弱守方工事，也能击穿重装兵。转移阵地缓慢，须防骑兵突袭。"},
+  "special": {"name": "种族近卫", "role": "种族精锐", "desc": "各族独有的王牌兵种，数量有限却足以左右战局；其编制与战吼仍保留着圣加兰旧约前的古制。"},
+  "griffin_rider": {"name": "狮鹫骑兵", "role": "空中突击", "desc": "须在魔兽苑完成魔能驯化后方可征募、耗费魔材可观的高空奇袭兵种，四族各驯化专属坐骑，数值与克制各异：纯空编队可无视山脉与海洋障碍直飞越境，战斗中免疫所有地形战力惩罚，但畏惧弓弩齐射与魔法对空。"},
+  "golem": {"name": "符文魔像", "role": "防守", "desc": "魔导核心驱动的石像，依赖魔材补给，防御高但移动缓慢。"},
+  "steam_airship": {"name": "黑铁蒸汽飞艇", "role": "空中炮舰", "desc": "弗利茨工坊与黑铁高炉催生的重型蒸汽浮空炮舰：高空轰炸可削减守军城防与地形掩体（最多 35%），重创重装方阵，但机动偏慢且怕空骑缠斗。"},
+  "arcane_airship": {"name": "魔导飞艇", "role": "空中炮舰", "desc": "空中炮台，补充损失需要钢材、机械零件和魔导核心。"}
 }
 
 # 四族专属空军（狮鹫槽位）的定位与特性说明；名称与数值见 GameConstants.RACE_UNIT_VARIANTS
@@ -494,6 +462,7 @@ const _BASE_BUILDING_LORE: Dictionary = {
   "housing": "炊烟与瓦檐延展着领地的生机，流民们很少追问这座庄园从前属于哪位旧主。",
   "tavern": "麦酒泡沫下流动着七种族的暗语：裂戒、船票、旧贵族名帖与悬赏都在此易手。",
   "market": "金秤两端称量着香料、宝石与银锭，偶尔也会悄悄称量不记入官账的遗物。",
+  "institute": "长廊尽头的灯彻夜不熄，争论声盖过了钟楼，墙上钉满了被推翻的旧结论。",
   "trade_port": "石砌防波堤与起重木吊矗立在五海浪涛之间，既吞吐远洋商船与关税银箱，也能随时征调民船编组舰队跨海远征。",
   "stock_exchange": "老实赚钱，很枯燥吧。——黑铁交易所大厅铜牌铭文；红木报价板随战报、商船与禁令翻动，多少领主与商贾在一纸涨跌间倾家荡产，又在一夜之间富可敌国。",
   "barracks": "从长枪方阵到黑铁线列，操练号子仍沿用所罗门旧帝国传下的鼓点。",
@@ -525,6 +494,13 @@ static var BUILDING_CATEGORY_LABELS: Dictionary = _BASE_BUILDING_CATEGORY_LABELS
 static var CONTINENT_LABELS: Dictionary = _BASE_CONTINENT_LABELS.duplicate(true)
 static var TERRAIN_LABELS: Dictionary = _BASE_TERRAIN_LABELS.duplicate(true)
 static var NODE_LORE: Dictionary = _BASE_NODE_LORE.duplicate(true)
+# 兵种显示名：Mod 改过的文案优先，其次按种族取名；种族不明时用通用名
+static func unit_name(unit_type: String, race: String = "") -> String:
+	var written := str((UNIT_LORE.get(unit_type, {}) as Dictionary).get("name", ""))
+	if not written.is_empty() and written != str((_BASE_UNIT_LORE.get(unit_type, {}) as Dictionary).get("name", "")): return written
+	if unit_type == "special" and RACE_LORE.has(race): return str(RACE_LORE[race].get("specialUnitName", "种族近卫"))
+	return str(GameConstants.unit_def(unit_type, race).get("name", unit_type))
+
 static var UNIT_LORE: Dictionary = _BASE_UNIT_LORE.duplicate(true)
 static var RELATION_LABELS: Dictionary = _BASE_RELATION_LABELS.duplicate(true)
 static var FACTION_LORE: Dictionary = _BASE_FACTION_LORE.duplicate(true)

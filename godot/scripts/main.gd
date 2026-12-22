@@ -193,6 +193,7 @@ func _build_root_layout() -> void:
 	_hex_map_view.hex_selected.connect(_on_map_hex_selected)
 	_hex_map_view.country_inspect_requested.connect(_on_country_inspect_requested)
 	_hex_map_view.action_requested.connect(_dispatch_player_action)
+	_hex_map_view.notice_requested.connect(func(message: String) -> void: _push_toast("info", message))
 	_hex_map_view.jump_to_district.connect(func(did: String) -> void:
 		_selected_district_id = did
 		_set_active_tab("territory")

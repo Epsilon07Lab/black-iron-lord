@@ -1593,7 +1593,7 @@ func _apply_responsive_layout() -> void:
 
 	var right_mode := str(_sidebar_prefs.get("rightMode", "auto"))
 	var show_left := bool(_sidebar_prefs.get("leftVisible", true))
-	# 只在自动模式下给科技树让出五列的空间，离开页面后恢复战役侧栏。
+	# 只在自动模式下为科技画布留出浏览空间，离开页面后恢复战役侧栏。
 	var threshold := 1120.0
 	if _active_tab == "research":
 		threshold = TechPanel.preferred_width() + 20.0 + _right_stack.custom_minimum_size.x

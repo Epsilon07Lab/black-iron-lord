@@ -8,9 +8,11 @@ signal action_requested(action: Dictionary)
 const PAGE_LABELS := TechEngine.PAGE_LABELS
 const TIER_NUMERALS: Array[String] = ["", "一", "二", "三"]
 const GUTTER := 88.0
-const GAP_X := 20.0
-const GAP_Y := 48.0
-const CARD_MIN := 192.0
+const GAP_X := 40.0
+const GAP_Y := 72.0
+const CARD_MIN := 256.0
+const DRAG_THRESHOLD := 6.0
+const WHEEL_STEP := 64.0
 const CARD_MAX := 300.0
 const END_MARGIN := 20.0
 
@@ -27,14 +29,20 @@ var _search_note: Label
 var _scroll: ScrollContainer
 var _canvas: TreeCanvas
 var _detail: PanelContainer
+var _pan_source: Control
+var _pan_start := Vector2.ZERO
+var _pan_last := Vector2.ZERO
+var _panning := false
+var _scroll_revision := 0
 
 
 static func _min_card_width() -> float:
-	return maxf(CARD_MIN, 16.0 * IronTheme.scaled_font_size(12))
+	return maxf(CARD_MIN, 20.0 * IronTheme.scaled_font_size(12))
 
 
 static func preferred_width() -> float:
-	return GUTTER + 5 * _min_card_width() + 4 * GAP_X + END_MARGIN
+	# 自动侧栏至少给画布留出四列，其他列可以拖入视野。
+	return GUTTER + 4 * _min_card_width() + 3 * GAP_X + END_MARGIN
 
 
 func _init() -> void:
@@ -78,18 +86,102 @@ func _ready() -> void:
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_scroll.follow_focus = true
 	_scroll.resized.connect(_on_tree_resized)
 	add_child(_scroll)
 	_canvas = TreeCanvas.new()
 	_canvas.name = "Tree"
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_canvas.mouse_default_cursor_shape = Control.CURSOR_DRAG
 	_scroll.add_child(_canvas)
+	_bind_canvas_input(_canvas)
+	for bar_node in [_scroll.get_h_scroll_bar(), _scroll.get_v_scroll_bar()]:
+		bar_node.gui_input.connect(_on_tree_wheel)
+	visibility_changed.connect(_end_pan)
+	get_window().focus_exited.connect(_end_pan)
 
 	_detail = PanelContainer.new()
 	_detail.name = "Detail"
 	_detail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 6, 1, 16, 11))
 	add_child(_detail)
 	_rebuild()
+
+
+# 画布、科技卡片及卡片内的按钮共用同一套手势判定。顶部和详情区仍使用原生按钮。
+func _bind_canvas_input(control: Control) -> void:
+	if control is Button:
+		# 鼠标按下时还不知道是点击还是拖动。键盘激活仍由 Button 处理。
+		control.button_mask = 0
+		control.focus_entered.connect(_on_canvas_focus.bind(control))
+		control.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	control.gui_input.connect(_on_canvas_input.bind(control))
+
+
+func _on_canvas_focus(control: Control) -> void:
+	# 按下鼠标也会取得焦点。等本次输入分发完，仅让键盘导航自动滚动。
+	var revision := _scroll_revision
+	await get_tree().process_frame
+	if revision == _scroll_revision and _pan_source == null and is_instance_valid(control) and control.has_focus():
+		_scroll.ensure_control_visible(control)
+
+
+func _on_tree_wheel(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.is_pressed(): return
+	var wheel := event as InputEventMouseButton
+	if wheel.button_index not in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]: return
+	# 吞掉横向滚轮，并阻止 ScrollContainer 把 Shift + 滚轮转换为横滚。
+	accept_event()
+	if wheel.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		_scroll_revision += 1
+		var direction := -1 if wheel.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+		var step := roundi(WHEEL_STEP * (wheel.factor if wheel.factor > 0.0 else 1.0))
+		_scroll.scroll_vertical += direction * maxi(1, step)
+
+
+func _on_canvas_input(event: InputEvent, source: Control) -> void:
+	if event is InputEventMouseMotion and source == _pan_source:
+		if not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+			_end_pan()
+			return
+		_pan_to(event.global_position)
+		accept_event()
+	elif event is InputEventMouseButton:
+		if event.button_index != MOUSE_BUTTON_LEFT:
+			_on_tree_wheel(event)
+			return
+		accept_event()
+		if event.pressed:
+			_end_pan()
+			_scroll_revision += 1
+			_pan_source = source
+			_pan_start = event.global_position
+			_pan_last = _pan_start
+		elif source == _pan_source:
+			_pan_to(event.global_position)
+			var clicked: bool = not _panning and not event.canceled and source.get_global_rect().has_point(event.global_position)
+			clicked = clicked and _scroll.get_global_rect().has_point(event.global_position)
+			_end_pan()
+			if clicked and source is Button and not source.disabled:
+				source.pressed.emit()
+
+
+func _pan_to(pointer: Vector2) -> void:
+	if not _panning:
+		if pointer.distance_to(_pan_start) < DRAG_THRESHOLD: return
+		_panning = true
+		_pan_source.mouse_default_cursor_shape = Control.CURSOR_MOVE
+	# 按相邻位置的差量移动，碰到边界时反向拖动也能立即响应。
+	var movement := Vector2i(pointer.round() - _pan_last.round())
+	_scroll.scroll_horizontal -= movement.x
+	_scroll.scroll_vertical -= movement.y
+	_pan_last = pointer
+
+
+func _end_pan() -> void:
+	if is_instance_valid(_pan_source):
+		_pan_source.mouse_default_cursor_shape = Control.CURSOR_DRAG if _pan_source == _canvas else Control.CURSOR_POINTING_HAND
+	_pan_source = null
+	_panning = false
 
 
 func update_view(state: Dictionary) -> void:
@@ -114,11 +206,12 @@ func _on_tree_resized() -> void:
 
 
 func _reveal_selection(center: bool) -> void:
-	# 滚动范围要等容器完成排版后才更新
+	# 等待布局期间如果玩家已自行平移，就不再抢回焦点。
+	var revision := _scroll_revision
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var card: Control = _canvas.cards.get(_selected)
-	if card == null or not is_visible_in_tree(): return
+	if card == null or not is_visible_in_tree() or revision != _scroll_revision or _pan_source != null: return
 	if not center:
 		_scroll.ensure_control_visible(card)
 		return
@@ -319,7 +412,7 @@ func _rebuild_summary() -> void:
 	if level == 0: hint = "尚无研究院，" + ("可在首都区块兴建" if TechEngine.has_tech(_state, "academia") else "先研究「学术圈」")
 	elif level < 3: hint += "，升到 %d 级开放下一层" % (level + 1)
 	var rate := "每月 %d 点" % speed.total if active.size() <= 1 else "各项独立计点"
-	var info := IronTheme.make_label("并行 %d/3 · %s · 识字率 %d%% · %s" % [active.size(), rate, roundi(speed.literacy), hint], 11, IronTheme.INK_SECONDARY, false, true)
+	var info := IronTheme.make_label("并行 %d/3 · %s · 识字率 %d%% · %s　　左键拖动画布 · 滚轮上下滚动" % [active.size(), rate, roundi(speed.literacy), hint], 11, IronTheme.INK_SECONDARY, false, true)
 	info.mouse_filter = Control.MOUSE_FILTER_STOP
 	info.tooltip_text = "每月 %d 点 = （基础 %d + 研究院 %d）×（1 + 识字率加成 %.1f%%）%s\n识字率上限 %d%%" % [speed.total, speed.base, speed.institute, speed.literacyPct,
 		"" if is_equal_approx(speed.raceMult, 1.0) else " × 种族 %d%%" % roundi(speed.raceMult * 100.0), GameConstants.LITERACY_CAP_BASE + TechEngine.bonus(_state, "literacyCap")]
@@ -383,6 +476,7 @@ func _rebuild_tree() -> void:
 	var owner_focus := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 	var refocus := owner_focus != null and _canvas.is_ancestor_of(owner_focus)
 	var plan := _page_layout()
+	_end_pan()
 	IronTheme.clear_children(_canvas)
 	_canvas.cards = {}
 	_canvas.plan = plan
@@ -399,19 +493,19 @@ func _rebuild_tree() -> void:
 
 func _arrange_cards() -> void:
 	var plan := _canvas.plan
-	var width: float = (_scroll.size.x - GUTTER - END_MARGIN - GAP_X * (plan.columns - 1)) / float(plan.columns)
+	# 让常用宽屏下的五列也能横向拖动，边缘留半张卡片提示后续内容。
+	var columns: int = plan.columns
+	var visible_columns := 4.5 if columns >= 5 else float(columns)
+	var width := (_scroll.size.x - GUTTER - END_MARGIN + GAP_X) / visible_columns - GAP_X
 	var font := IronTheme.get_font()
 	var height := ceilf(font.get_height(IronTheme.scaled_font_size(16)) + font.get_height(IronTheme.scaled_font_size(13)) * 3.0 + 58.0)
 	var card_size := Vector2(clampf(floorf(width), _min_card_width(), CARD_MAX), height)
 	_canvas.card_size = card_size
-	# 空间只差少量时收窄连线区，避免最后一层只露出半行。更矮的窗口保持间距并滚动。
-	var available_gap := floorf(_scroll.size.y / plan.rows.size() - height)
-	_canvas.gap_y = minf(GAP_Y, available_gap) if available_gap >= 34.0 else GAP_Y
 	for id in _canvas.cards:
 		var card: Control = _canvas.cards[id]
 		card.position = _canvas.cell_position(plan.cells[id])
 		card.size = card_size
-	_canvas.custom_minimum_size = _canvas.cell_position(Vector2i(plan.columns - 1, plan.rows.size() - 1)) + card_size + Vector2(10, _canvas.gap_y / 2.0)
+	_canvas.custom_minimum_size = _canvas.cell_position(Vector2i(plan.columns - 1, plan.rows.size() - 1)) + card_size + Vector2(24, GAP_Y / 2.0)
 	_canvas.queue_redraw()
 
 
@@ -486,9 +580,13 @@ func _make_card(id: String) -> Button:
 		var tag := _tech_link(abroad[0], caption)
 		tag.tooltip_text = caption
 		tag.name = "Abroad"
+		_bind_canvas_input(tag)
 		foot.add_child(tag)
 	elif ready and not active:
-		foot.add_child(_research_button(id))
+		var research := _research_button(id)
+		_bind_canvas_input(research)
+		foot.add_child(research)
+	_bind_canvas_input(card)
 	return card
 
 
@@ -674,13 +772,12 @@ class TreeCanvas extends Control:
 	var plan: Dictionary = {}
 	var cards: Dictionary = {}
 	var card_size := Vector2(200, 100)
-	var gap_y := GAP_Y
 	var institute := 0
 	var known: Array = []
 	var route: Array = []
 
 	func cell_position(cell: Vector2i) -> Vector2:
-		return Vector2(GUTTER + cell.x * (card_size.x + GAP_X), gap_y / 2.0 + cell.y * (card_size.y + gap_y))
+		return Vector2(GUTTER + cell.x * (card_size.x + GAP_X), GAP_Y / 2.0 + cell.y * (card_size.y + GAP_Y))
 
 	# 折线：能沿前置所在列直下就在子科技上方拐弯，否则在前置下方先拐弯
 	func edge_points(from: String, to: String) -> PackedVector2Array:
@@ -690,8 +787,8 @@ class TreeCanvas extends Control:
 		var end := cell_position(b) + Vector2(card_size.x / 2.0, 0)
 		if a.x == b.x: return [start, end]
 		# 同一间隙里不同前置的横线错开，免得看成一条
-		var shift := float(a.x % 4) * minf(6.0, (gap_y - 20.0) / 3.0)
-		var bend := end.y - 10.0 - shift if TechPanel._lane_free(plan.cells, a.x, a.y, b.y) else start.y + 10.0 + shift
+		var shift := float(a.x % 5) * 8.0
+		var bend := end.y - 20.0 - shift if TechPanel._lane_free(plan.cells, a.x, a.y, b.y) else start.y + 20.0 + shift
 		return [start, Vector2(start.x, bend), Vector2(end.x, bend), end]
 
 	func _draw() -> void:
@@ -704,8 +801,8 @@ class TreeCanvas extends Control:
 			var tier: int = plan.rows[r]
 			var last := r
 			while last + 1 < plan.rows.size() and plan.rows[last + 1] == tier: last += 1
-			var top := cell_position(Vector2i(0, r)).y - gap_y / 2.0
-			var bottom := cell_position(Vector2i(0, last)).y + card_size.y + gap_y / 2.0
+			var top := cell_position(Vector2i(0, r)).y - GAP_Y / 2.0
+			var bottom := cell_position(Vector2i(0, last)).y + card_size.y + GAP_Y / 2.0
 			var open := institute >= tier
 			if not open: draw_rect(Rect2(0, top, full, bottom - top), Color(IronTheme.BG_VOID, 0.55))
 			if r > 0: draw_line(Vector2(0, top), Vector2(full, top), IronTheme.BRONZE_DIM if open else IronTheme.BORDER_STRONG, 1.0)

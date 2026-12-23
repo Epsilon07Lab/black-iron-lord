@@ -353,16 +353,76 @@ static func conquest_candidates(s: Dictionary, attacker_id: String, fid: String,
 	return out.map(func(e): return e.id)
 
 
+# 该地块距我方领土的格数（1 为接壤），超出可宣称范围为 0
+static func _claim_distance(h: Dictionary, index: Dictionary) -> int:
+	var best := 0
+	var reach := C.CLAIM_REMOTE_RANGE
+	for dq in range(-reach, reach + 1):
+		for dr in range(maxi(-reach, -dq - reach), mini(reach, -dq + reach) + 1):
+			var near: Dictionary = index.get(H.hex_id(int(h.q) + dq, int(h.r) + dr), {})
+			if near.is_empty() or str(near.get("ownerId", "")) != "player":
+				continue
+			var dist := H.hex_distance(h, near)
+			if best == 0 or dist < best:
+				best = dist
+	return best
+
+
+# 玩家可宣称的对方地块：先接壤（按产出），再由近及远。电脑国家索地只用 conquest_candidates
+static func claimable_hexes(s: Dictionary, fid: String) -> Array:
+	var index := TR.hex_index(s)
+	var out := conquest_candidates(s, "player", fid, index)
+	var cap := capital_of(s, fid)
+	var remote: Array = []
+	for h in s.hexes:
+		if str(h.get("ownerId", "")) != fid or str(h.id) == cap or str(h.get("terrain", "")) == "ocean":
+			continue
+		var dist := _claim_distance(h, index)
+		if dist > 1:
+			remote.append([dist, str(h.id)])
+	remote.sort()
+	return out + remote.map(func(e): return e[1])
+
+
+# 逐块校验领土宣称目标。weight 为计价块数，非接壤地块按倍数计；held 为宣称中已有的地块
+static func _check_claim_hexes(s: Dictionary, fid: String, ids: Array, held: Array = []) -> Dictionary:
+	if held.size() + ids.size() > C.CLAIM_CONQUEST_MAX_HEXES:
+		return {"reason": "一份宣称最多 %d 块地" % C.CLAIM_CONQUEST_MAX_HEXES}
+	var index := TR.hex_index(s)
+	var cap := capital_of(s, fid)
+	var weight := 0
+	for hid in ids:
+		var h: Dictionary = index.get(hid, {})
+		if h.is_empty() or str(h.get("ownerId", "")) != fid or str(h.get("terrain", "")) == "ocean":
+			return {"reason": "宣称地块须为该国陆上领土"}
+		if hid == cap:
+			return {"reason": "首府不可宣称"}
+		if held.has(hid) or ids.count(hid) > 1:
+			return {"reason": "该地块已在宣称之内"}
+		var dist := _claim_distance(h, index)
+		if dist == 0:
+			return {"reason": "须在我方边境 %d 格以内" % C.CLAIM_REMOTE_RANGE}
+		weight += 1 if dist == 1 else C.CLAIM_REMOTE_MULT
+	return {"reason": "", "weight": weight}
+
+
+static func _claim_barrier(s: Dictionary, f: Dictionary) -> String:
+	if f.is_empty() or not bool(f.get("alive", false)):
+		return "势力已不存在"
+	if not bool(f.get("discovered", true)):
+		return "尚未探明该国方位"
+	if bool(f.isVassalOfPlayer) or bool(f.hasAlliance):
+		return "不能对盟友或臣属制造宣称"
+	if not player_war_with(s, str(f.id)).is_empty():
+		return "双方已处于外交博弈或交战中"
+	return ""
+
+
 static func check_claim(s: Dictionary, fid: String, kind: String, hex_ids: Array) -> Dictionary:
 	var f := C.lookup(s.factions, fid)
-	if f.is_empty() or not bool(f.get("alive", false)):
-		return {"ok": false, "reason": "势力已不存在"}
-	if not bool(f.get("discovered", true)):
-		return {"ok": false, "reason": "尚未探明该国方位"}
-	if bool(f.isVassalOfPlayer) or bool(f.hasAlliance):
-		return {"ok": false, "reason": "不能对盟友或臣属制造宣称"}
-	if not player_war_with(s, fid).is_empty():
-		return {"ok": false, "reason": "双方已处于外交博弈或交战中"}
+	var barrier := _claim_barrier(s, f)
+	if not barrier.is_empty():
+		return {"ok": false, "reason": barrier}
 	var replaces_stale := false
 	for c in claims(s):
 		if str(c.get("factionId", "")) != fid:
@@ -372,25 +432,75 @@ static func check_claim(s: Dictionary, fid: String, kind: String, hex_ids: Array
 		# 全部失效的旧领土宣称仅在成功造出新宣称时被替换。
 		replaces_stale = true
 	var ids: Array = []
+	var weight := 0
 	if kind == "conquest":
-		var cands := conquest_candidates(s, "player", fid)
-		if cands.is_empty():
-			return {"ok": false, "reason": "须与该国接壤（首府不可宣称）"}
-		ids = hex_ids.map(func(x): return str(x)) if not hex_ids.is_empty() else [cands[0]]
-		if ids.size() > C.CLAIM_CONQUEST_MAX_HEXES:
-			return {"ok": false, "reason": "一次最多宣称 %d 块地" % C.CLAIM_CONQUEST_MAX_HEXES}
-		for hid in ids:
-			if not cands.has(hid) or ids.count(hid) > 1:
-				return {"ok": false, "reason": "宣称地块须为该国与我方接壤的非首府地块"}
+		ids = hex_ids.map(func(x): return str(x))
+		if ids.is_empty():
+			ids = claimable_hexes(s, fid).slice(0, 1)
+			if ids.is_empty():
+				return {"ok": false, "reason": "该国没有距我方边境 %d 格以内的可宣称地块" % C.CLAIM_REMOTE_RANGE}
+		var targets := _check_claim_hexes(s, fid, ids)
+		if not str(targets.reason).is_empty():
+			return {"ok": false, "reason": str(targets.reason)}
+		weight = int(targets.weight)
 	elif kind == "vassalize":
 		if player_rank(s) <= tier_rank(f):
 			return {"ok": false, "reason": "爵位须高于对方阶位方可发动附庸战"}
 	else:
 		return {"ok": false, "reason": "无效战争目标"}
-	var cost := claim_cost(f, kind, ids.size())
+	var cost := claim_cost(f, kind, weight)
 	if int(s.get("influence", 0)) < cost:
 		return {"ok": false, "reason": "影响力不足（需 %d）" % cost, "cost": cost}
 	return {"ok": true, "reason": "", "cost": cost, "hexIds": ids, "replacesStaleClaim": replaces_stale}
+
+
+# 筹备中且仍有有效目标的领土宣称，可继续追加地块；没有则为空
+static func preparing_claim(s: Dictionary, fid: String) -> Dictionary:
+	for c in claims(s):
+		if str(c.get("factionId", "")) == fid and str(c.get("kind", "")) == "conquest" and int(c.get("monthsLeft", 0)) > 0 \
+				and not (_claim_target_ownership(s, fid, c).hexIds as Array).is_empty():
+			return c
+	return {}
+
+
+static func check_extend_claim(s: Dictionary, fid: String, hex_ids: Array) -> Dictionary:
+	var barrier := _claim_barrier(s, C.lookup(s.factions, fid))
+	if not barrier.is_empty():
+		return {"ok": false, "reason": barrier}
+	var claim := preparing_claim(s, fid)
+	if claim.is_empty():
+		return {"ok": false, "reason": "没有筹备中的领土宣称可追加"}
+	var ids: Array = hex_ids.map(func(x): return str(x))
+	if ids.is_empty():
+		return {"ok": false, "reason": "未指定追加的地块"}
+	var targets := _check_claim_hexes(s, fid, ids, claim.hexIds)
+	if not str(targets.reason).is_empty():
+		return {"ok": false, "reason": str(targets.reason)}
+	var cost := C.CLAIM_CONQUEST_PER_HEX * int(targets.weight)
+	if int(s.get("influence", 0)) < cost:
+		return {"ok": false, "reason": "影响力不足（需 %d）" % cost, "cost": cost}
+	return {"ok": true, "reason": "", "cost": cost, "hexIds": ids, "months": int(claim.monthsLeft) + C.CLAIM_EXTEND_MONTHS}
+
+
+static func extend_claim(s: Dictionary, fid: String, chk: Dictionary) -> String:
+	var claim := preparing_claim(s, fid)
+	s.influence = int(s.influence) - int(chk.cost)
+	claim.hexIds.append_array(chk.hexIds)
+	claim.monthsLeft = int(chk.months)
+	return "已将 %d 块地加入对%s的宣称（耗 %d 影响力，%d 个月后就绪）" % [chk.hexIds.size(), name_of(s, fid), int(chk.cost), int(chk.months)]
+
+
+# 撤回领土宣称中的一块地，影响力不退；全部撤回后宣称作废。目标已失效也可撤回。失败返回空串
+static func withdraw_claim_hex(s: Dictionary, fid: String, hid: String) -> String:
+	for c in claims(s):
+		if str(c.get("factionId", "")) != fid or str(c.get("kind", "")) != "conquest" or not (c.hexIds as Array).has(hid):
+			continue
+		c.hexIds.erase(hid)
+		if (c.hexIds as Array).is_empty():
+			s.claims.erase(c)
+			return "对%s的宣称已全部撤回" % name_of(s, fid)
+		return "已从对%s的宣称中撤回 1 块地，尚余 %d 块" % [name_of(s, fid), c.hexIds.size()]
+	return ""
 
 
 static func fabricate_claim(s: Dictionary, fid: String, kind: String, chk: Dictionary) -> String:

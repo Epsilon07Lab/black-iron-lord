@@ -158,14 +158,31 @@ func _test() -> void:
 		_fail("The real game did not create and charge for exactly the clicked plot.")
 		return
 
-	# Reopening the right-click menu must keep the old duplicate-claim restriction,
-	# and its remaining inspect action must expose the new claim and its location.
+	# While preparing, right-clicking another plot extends the same claim; a plot
+	# already inside it stays disabled, and inspect exposes the claim's locations.
+	if (_canvas.get("claim_marks") as Dictionary).get(target) != "preparing":
+		_fail("A preparing claim must use the dashed map mark.")
+		return
 	await _click_hex(other, MOUSE_BUTTON_RIGHT)
 	claim_idx = menu.get_item_index(0)
-	if not menu.visible or claim_idx < 0 or not menu.is_item_disabled(claim_idx):
-		_fail("A second claim against the same country must be disabled.")
+	if not menu.visible or menu.is_item_disabled(claim_idx) or menu.get_item_text(claim_idx) != "加入对%s的宣称（+%d 影响力）" % [green.name, GameConstants.CLAIM_CONQUEST_PER_HEX]:
+		_fail("Another plot of the same country must be offered as an extension.")
+		return
+	_shot("menu_extend")
+	await _choose_menu(menu, claim_idx)
+	if _map_actions.back() != {"type": "EXTEND_CLAIM", "factionId": GREEN, "hexIds": [other]} or _state().claims[0].hexIds != [target, other] or int(_state().claims[0].monthsLeft) != 3:
+		_fail("The extension did not join the preparing claim: " + str(_map_actions.back()))
+		return
+	await _click_hex(target, MOUSE_BUTTON_RIGHT)
+	if not menu.visible or not menu.is_item_disabled(menu.get_item_index(0)):
+		_fail("A plot already inside the claim must be disabled.")
 		return
 	await _choose_menu(menu, menu.get_item_index(1))
+	_shot("country_detail")
+	if not await _click_control(_withdraw_button(1)) or _state().claims[0].hexIds != [target]:
+		_fail("The second plot could not be withdrawn from the country's claim list.")
+		return
+	_diplomacy_actions.clear()
 	var locate := _find_button(_empire, "定位", "在地图定位：" + target_name)
 	if not await _click_control(locate):
 		_fail("The clicked plot is missing from the country's claim location list.")
@@ -174,28 +191,31 @@ func _test() -> void:
 		_fail("Claim location did not return to the map and center the precise clicked plot.")
 		return
 
-	# The original diplomacy entry and conquest button must still work without
-	# using the new right-click shortcut.
+	# The diplomacy page leads to the map, where the player picks the plot.
 	if not await _click_control(_nav_button("empire")):
 		_fail("The original diplomacy navigation button is unavailable.")
 		return
 	var return_button := _find_button(_empire, "返回国家列表")
 	if return_button != null:
 		await _click_control(return_button)
+	if not _visible_text_contains(_empire, "宣称筹备 3 月"):
+		_fail("The country list must show the preparing claim.")
+		return
+	_shot("country_list")
 	if not await _click_control(_find_button(_empire, str(legacy_faction.name) + "　查看详情")):
 		_fail("The original diplomacy page cannot reach the second country.")
 		return
-	var legacy_text := "宣称 1 地（%d 影响力）" % WarEngine.claim_cost(legacy_faction, "conquest", 1)
 	var legacy_targets := WarEngine.conquest_candidates(_state(), "player", legacy_fid)
 	if legacy_targets.is_empty():
-		_fail("The other country must have a valid legacy claim target.")
+		_fail("The other country must have a valid claim target.")
 		return
-	var legacy := _find_button(_empire, legacy_text)
-	if not await _click_control(legacy):
-		_fail("The old diplomacy claim button is missing or disabled.")
+	if not await _click_control(_find_button(_empire, "在地图选地宣称")) or _game.get("_active_tab") != "map" or _game.get("_selected_hex_id") != legacy_targets[0]:
+		_fail("The diplomacy claim button must center its best plot on the map.")
 		return
-	if _diplomacy_actions != [{"type": "FABRICATE_CLAIM", "factionId": legacy_fid, "kind": "conquest", "hexIds": [legacy_targets[0]]}] or _state().claims.size() != 2:
-		_fail("The old diplomacy claim button did not submit its existing action: " + str(_diplomacy_actions))
+	await _click_hex(legacy_targets[0], MOUSE_BUTTON_RIGHT)
+	await _choose_menu(menu, menu.get_item_index(0))
+	if not _diplomacy_actions.is_empty() or _state().claims.size() != 2 or _state().claims[1].hexIds != [legacy_targets[0]]:
+		_fail("The picked plot was not claimed from the map: " + str(_state().claims))
 		return
 	if not await _claim_visibility_and_session_regressions(menu, target, other, legacy_fid):
 		return
@@ -322,6 +342,12 @@ func _claim_visibility_and_session_regressions(menu: PopupMenu, target: String, 
 	var war := WarEngine.player_war_with(_state(), GREEN)
 	if war.get("phase") != "play" or (war.get("goal", {}) as Dictionary).get("hexIds") != [target]:
 		return _check_extra(false, "Press button did not leave the transferred plot out of the war goal.")
+	if not await _click_control(_find_button(_empire, "返回国家列表")):
+		return _check_extra(false, "Cannot return to the country list during diplomatic play.")
+	var rows := _empire.find_children("*", "Button", true, false).filter(func(node: Node) -> bool: return (node as Button).text.ends_with("　查看详情"))
+	if (rows[0] as Button).text != caption or not _visible_text_contains(_empire, "外交博弈 2 月"):
+		return _check_extra(false, "A country in diplomatic play must lead the list with its status.")
+	_shot("country_list_play")
 
 	# The title entry is also tested with the same seed, so checking only seed
 	# changes cannot accidentally pass the fresh-campaign reset.
@@ -335,6 +361,20 @@ func _claim_visibility_and_session_regressions(menu: PopupMenu, target: String, 
 	if not await _click_control(_nav_button("empire")) or _find_button(_empire, "返回国家列表") != null or _find_button(_empire, caption) == null:
 		return _check_extra(false, "Reopening the same-seed campaign must clear old country detail, even for a newly discovered country.")
 	return true
+
+
+func _withdraw_button(index: int) -> Button:
+	var found := _empire.find_children("*", "Button", true, false).filter(func(node: Node) -> bool: return (node as Button).text == "撤回")
+	return found[index] if index < found.size() else null
+
+
+# 设置 CLAIM_UI_SHOTS 目录时保存截图，供人工检查；无头模式没有画面。
+func _shot(label: String) -> void:
+	var folder := OS.get_environment("CLAIM_UI_SHOTS")
+	if folder.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	RenderingServer.force_draw()
+	root.get_texture().get_image().save_png(folder.path_join(label + ".png"))
 
 
 func _visible_text_contains(parent: Node, fragment: String) -> bool:

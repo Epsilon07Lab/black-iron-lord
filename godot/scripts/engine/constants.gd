@@ -540,7 +540,11 @@ const INDUSTRY_TOOL_UPKEEP: int = 1
 const WAR_TIER_RANK: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
 const CLAIM_CONQUEST_BASE: int = 10
 const CLAIM_CONQUEST_PER_HEX: int = 6
-const CLAIM_CONQUEST_MAX_HEXES: int = 3
+const CLAIM_CONQUEST_MAX_HEXES: int = 5
+# 距我方边境 2~3 格的地块也可宣称，单块费用翻倍；每次追加地块使筹备顺延
+const CLAIM_REMOTE_RANGE: int = 3
+const CLAIM_REMOTE_MULT: int = 2
+const CLAIM_EXTEND_MONTHS: int = 1
 const CLAIM_VASSAL_BASE: int = 15
 const CLAIM_VASSAL_PER_RANK: int = 8
 const CLAIM_MONTHS: Dictionary = {"conquest": 2, "vassalize": 3}

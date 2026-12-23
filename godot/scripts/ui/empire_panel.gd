@@ -492,8 +492,7 @@ func _rebuild() -> void:
 	if discovered_factions.is_empty():
 		dip_body.add_child(IronTheme.make_label("尚未探明任何域外势力。请在酒馆招募斥候出境探图，以发现周边列强并派遣特使建交。", 12, IronTheme.AMBER, false, true))
 	else:
-		for f_var in discovered_factions:
-			var f: Dictionary = f_var
+		for f: Dictionary in _sorted_countries(discovered_factions, hex_cnt_by_fac):
 			dip_body.add_child(_make_country_list_row(f, int(hex_cnt_by_fac.get(str(f.get("id", "")), 0))))
 		if discovered_factions.size() < alive_factions.size():
 			dip_body.add_child(IronTheme.make_label("另有 %d 个势力尚隐于战争迷雾中，可派斥候探图或与已建交国家「交换舆图」探明。" % (alive_factions.size() - discovered_factions.size()), 11, IronTheme.INK_MUTED, false, true))
@@ -516,6 +515,49 @@ func _hex_counts_by_owner() -> Dictionary:
 	return counts
 
 
+# 交战、博弈中的国家置顶，其次是可能索地的国家，同组按疆域从大到小。
+func _sorted_countries(countries: Array, hex_counts: Dictionary) -> Array:
+	var keyed: Array = []
+	for i in countries.size():
+		var fac: Dictionary = countries[i]
+		var fid := str(fac.get("id", ""))
+		var rank := 3
+		if _in_war(fac):
+			rank = 0
+		elif not WarEngine.player_war_with(_state, fid).is_empty():
+			rank = 1
+		elif str((_border_threats.get(fid, {}) as Dictionary).get("level", "")) == "danger":
+			rank = 2
+		keyed.append([rank, -int(hex_counts.get(fid, 0)), i])
+	keyed.sort()
+	return keyed.map(func(entry: Array) -> Dictionary: return countries[entry[2]])
+
+
+func _in_war(fac: Dictionary) -> bool:
+	return bool(fac.get("atWarWithPlayer", false))
+
+
+# 与我方的战事或宣称进展，只占一枚徽记；战事优先。
+func _add_status_badge(row: Container, fac: Dictionary, with_claims: bool) -> void:
+	var fid := str(fac.get("id", ""))
+	var war := WarEngine.player_war_with(_state, fid)
+	if _in_war(fac):
+		row.add_child(IronTheme.make_badge("交战中", "rust"))
+	elif not war.is_empty():
+		row.add_child(IronTheme.make_badge("外交博弈 %d 月" % int(war.get("monthsLeft", 0)), "amber"))
+	elif with_claims:
+		var claims := _country_claims(fid)
+		if claims.is_empty():
+			return
+		var months := int(claims[0].get("monthsLeft", 0))
+		if str(claims[0].get("kind", "")) == "conquest" and (WarEngine.check_press_claim(_state, fid).hexIds as Array).is_empty():
+			row.add_child(IronTheme.make_badge("宣称失效"))
+		elif months > 0:
+			row.add_child(IronTheme.make_badge("宣称筹备 %d 月" % months, "bronze"))
+		else:
+			row.add_child(IronTheme.make_badge("宣称就绪", "moss"))
+
+
 func _make_country_list_row(fac: Dictionary, hex_count: int) -> HFlowContainer:
 	var row := HFlowContainer.new()
 	row.add_theme_constant_override("h_separation", 8)
@@ -523,12 +565,14 @@ func _make_country_list_row(fac: Dictionary, hex_count: int) -> HFlowContainer:
 	var fid := str(fac.get("id", ""))
 	var open_button := Button.new()
 	open_button.text = "%s　查看详情" % str(fac.get("name", fid))
-	open_button.tooltip_text = "\n".join([open_button.text] + _border_notes(fid))
+	var standing := "%s · 实力 %d（我方 %d）" % [str(TIER_LABELS.get(str(fac.get("tier", "")), "领主")), WarEngine.power_of(_state, fid), WarEngine.power_of(_state, "player")]
+	open_button.tooltip_text = "\n".join([str(fac.get("name", fid)), standing] + _border_notes(fid))
 	IronTheme.style_button(open_button, "steel", true)
 	open_button.pressed.connect(open_country.bind(fid))
 	row.add_child(open_button)
 	var relation := str(fac.get("relation", "neutral"))
 	row.add_child(IronTheme.make_badge(str(WorldLore.RELATION_LABELS.get(relation, relation))))
+	_add_status_badge(row, fac, true)
 	_add_danger_badge(row, fac)
 	row.add_child(IronTheme.make_label("%d 格" % hex_count, 11, IronTheme.INK_SECONDARY))
 	return row
@@ -636,7 +680,8 @@ func _build_claim_progress(claims: Array[Dictionary], press_check: Dictionary, v
 		var all_invalid := not is_vassal_claim and valid.is_empty()
 		var status := "已失效" if all_invalid else ("筹备中（%d 月）" % months_left if months_left > 0 else "已就绪")
 		var status_color := IronTheme.RUST_BRIGHT if all_invalid else (IronTheme.AMBER if months_left > 0 else IronTheme.MOSS_BRIGHT)
-		progress.add_child(IronTheme.make_label("%s宣称 · %s" % [kind, status], 11, status_color, true))
+		var count := "" if is_vassal_claim else " · %d/%d 块" % [(claim.get("hexIds", []) as Array).size(), GameConstants.CLAIM_CONQUEST_MAX_HEXES]
+		progress.add_child(IronTheme.make_label("%s宣称 · %s%s" % [kind, status, count], 11, status_color, true))
 		if not is_vassal_claim and not invalid.is_empty() and not all_invalid:
 			var warning := "%d 块目标已不可用；发难只包含其余 %d 块有效地块。" % [invalid.size(), valid.size()]
 			progress.add_child(IronTheme.make_label(warning, 11, IronTheme.AMBER, false, true))
@@ -669,6 +714,12 @@ func _build_claim_progress(claims: Array[Dictionary], press_check: Dictionary, v
 				IronTheme.style_button(locate, "steel", true)
 				locate.pressed.connect(_request_claim_location.bind(hid, str(claim.get("factionId", ""))))
 				row.add_child(locate)
+			var withdraw := Button.new()
+			withdraw.text = "撤回"
+			withdraw.tooltip_text = "撤回这块地，影响力不退" + ("；这是最后一块，宣称将作废" if (targets as Array).size() == 1 else "")
+			IronTheme.style_button(withdraw, "ghost", true)
+			withdraw.pressed.connect(func() -> void: action_requested.emit({"type": "WITHDRAW_CLAIM", "factionId": str(claim.get("factionId", "")), "hexId": hid}))
+			row.add_child(withdraw)
 			progress.add_child(row)
 	return progress
 
@@ -686,7 +737,30 @@ func _allies_warning(press_check: Dictionary) -> String:
 	return "" if known.is_empty() else "。\n%s与其有防御同盟，将一同参战" % "、".join(known)
 
 
-# 保留原有的制造宣称与发难入口，不改变宣称规则。
+# 领土宣称由玩家在地图上右键选地，此处只负责把镜头带到最合适的地块。
+func _add_claim_pick_button(acts: HFlowContainer, fid: String, vision: Dictionary, extending: bool) -> bool:
+	var target := ""
+	var check := {"reason": "距我方边境 %d 格内没有已探明的可宣称地块" % GameConstants.CLAIM_REMOTE_RANGE}
+	var held: Array = WarEngine.preparing_claim(_state, fid).get("hexIds", [])
+	for hid: String in WarEngine.claimable_hexes(_state, fid):
+		if held.has(hid) or HexMapEngine.get_hex_visibility(GameConstants.lookup(_state.get("hexes", []), hid), vision) == "unexplored":
+			continue
+		target = hid
+		check = WarEngine.check_extend_claim(_state, fid, [hid]) if extending else WarEngine.check_claim(_state, fid, "conquest", [hid])
+		break
+	var button := Button.new()
+	button.name = "ClaimPickButton"
+	button.text = "在地图追加地块" if extending else "在地图选地宣称"
+	button.disabled = not bool(check.get("ok", false))
+	button.tooltip_text = str(check.reason) if button.disabled else "未选中部队时，右键该国地块即可%s（此处 %d 影响力）。\n距边境 %d 格内均可，非接壤地块费用翻倍；一份最多 %d 块，每次追加顺延 %d 个月。" % [
+		"追加" if extending else "宣称", int(check.cost), GameConstants.CLAIM_REMOTE_RANGE, GameConstants.CLAIM_CONQUEST_MAX_HEXES, GameConstants.CLAIM_EXTEND_MONTHS]
+	IronTheme.style_button(button, "steel" if extending else "danger", true)
+	button.pressed.connect(_request_claim_location.bind(target, fid))
+	acts.add_child(button)
+	return bool(check.get("replacesStaleClaim", false))
+
+
+# 制造宣称与发难入口。
 func _add_claim_controls(acts: HFlowContainer, fac: Dictionary, claims: Array[Dictionary], press_check: Dictionary, vision: Dictionary) -> void:
 	var fid := str(fac.get("id", ""))
 	if not claims.is_empty():
@@ -708,23 +782,10 @@ func _add_claim_controls(acts: HFlowContainer, fac: Dictionary, claims: Array[Di
 			b_press.pressed.connect(func() -> void: action_requested.emit({ "type": "PRESS_CLAIM", "factionId": fid }))
 			acts.add_child(b_press)
 		if not all_invalid:
+			if is_conquest and int(claim.get("monthsLeft", 0)) > 0:
+				_add_claim_pick_button(acts, fid, vision, true)
 			return
-	var can_replace := false
-	var cands := WarEngine.conquest_candidates(_state, "player", fid)
-	for n in range(1, mini(GameConstants.CLAIM_CONQUEST_MAX_HEXES, cands.size()) + 1):
-		var ids: Array = cands.slice(0, n)
-		var chk := WarEngine.check_claim(_state, fid, "conquest", ids)
-		var names := _claim_target_names(ids, vision)
-		can_replace = can_replace or bool(chk.get("replacesStaleClaim", false))
-		var b_claim := Button.new()
-		b_claim.text = "宣称 %d 地（%d 影响力）" % [n, WarEngine.claim_cost(fac, "conquest", n)]
-		b_claim.disabled = not bool(chk.get("ok", false))
-		b_claim.tooltip_text = "制造领土宣称：%s。%d 个月后就绪，可发难开战；和谈时凭战争分数割取。%s" % ["、".join(names), int(GameConstants.CLAIM_MONTHS.conquest), "" if b_claim.disabled == false else str(chk.get("reason", ""))]
-		IronTheme.style_button(b_claim, "danger", true)
-		b_claim.pressed.connect(func() -> void: action_requested.emit({ "type": "FABRICATE_CLAIM", "factionId": fid, "kind": "conquest", "hexIds": ids }))
-		acts.add_child(b_claim)
-	if cands.is_empty():
-		acts.add_child(IronTheme.make_label("与该国接壤后方可宣称领土", 11, IronTheme.INK_MUTED))
+	var can_replace := _add_claim_pick_button(acts, fid, vision, false)
 	var vchk := WarEngine.check_claim(_state, fid, "vassalize", [])
 	can_replace = can_replace or bool(vchk.get("replacesStaleClaim", false))
 	if can_replace:
@@ -1114,10 +1175,7 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	if not contacted and not at_war:
 		top.add_child(IronTheme.make_badge("尚未建交", "amber"))
 	var war := WarEngine.player_war_with(_state, fid)
-	if at_war:
-		top.add_child(IronTheme.make_badge("交战中", "rust"))
-	elif not war.is_empty():
-		top.add_child(IronTheme.make_badge("外交博弈 %d月" % int(war.get("monthsLeft", 0)), "amber"))
+	_add_status_badge(top, fac, false)
 	if bool(fac.get("isRebel", false)):
 		top.add_child(IronTheme.make_badge("叛军", "rust"))
 	if has_transit:

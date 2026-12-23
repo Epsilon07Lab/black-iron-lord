@@ -1721,6 +1721,15 @@ static func _act(s,a):
 			var c_chk := W.check_claim(s, c_fid, c_kind, c_ids if c_ids is Array else [])
 			if not bool(c_chk.ok): return _error(str(c_chk.reason))
 			return W.fabricate_claim(s, c_fid, c_kind, c_chk)
+		"EXTEND_CLAIM":
+			var x_fid := str(a.get("factionId", ""))
+			var x_ids = a.get("hexIds", [])
+			var x_chk := W.check_extend_claim(s, x_fid, x_ids if x_ids is Array else [])
+			if not bool(x_chk.ok): return _error(str(x_chk.reason))
+			return W.extend_claim(s, x_fid, x_chk)
+		"WITHDRAW_CLAIM":
+			var withdrawn := W.withdraw_claim_hex(s, str(a.get("factionId", "")), str(a.get("hexId", "")))
+			return withdrawn if not withdrawn.is_empty() else _error("该地块不在我方宣称之内")
 		"PRESS_CLAIM":
 			return _press_claim(s, str(a.get("factionId", "")))
 		"PEACE_DEAL":

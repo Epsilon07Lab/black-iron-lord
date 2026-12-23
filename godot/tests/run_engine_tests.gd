@@ -2360,27 +2360,18 @@ func _targeted_territorial_claims():
 		"targeted claim survives the existing save format without a version change")
 	_reject_territorial_claim(single, FID, [ids[2]], "持有宣称")
 
-	# Keep the legacy multi-plot action and its exact three-plot limit.
+	# A multi-plot action stays valid up to the per-claim limit.
 	var triple = _run(s, {"type":"FABRICATE_CLAIM","factionId":FID,"kind":"conquest","hexIds":ids.slice(0, 3)})
 	_check(triple.claims.size() == 1 and triple.claims[0].hexIds == ids.slice(0, 3)
-		and int(triple.influence) == 100 - W.claim_cost(fac, "conquest", 3), "old three-plot claim remains valid")
-	_reject_territorial_claim(s, FID, ids, "最多宣称 3 块")
-	_reject_territorial_claim(s, FID, [clicked, clicked], "接壤的非首府")
+		and int(triple.influence) == 100 - W.claim_cost(fac, "conquest", 3), "three-plot claim remains valid")
+	_reject_territorial_claim(s, FID, ids + ids.slice(0, 2), "最多 5 块")
+	_reject_territorial_claim(s, FID, [clicked, clicked], "已在宣称之内")
 
 	# Force a capital on the border, so the rejection cannot be due to distance.
 	var capital_case: Dictionary = s.duplicate(true)
 	C.lookup(capital_case.factions, FID).capitalHexId = clicked
-	_reject_territorial_claim(capital_case, FID, [clicked], "接壤的非首府")
-
-	# Keep other valid border targets, but remove player adjacency from the clicked one.
-	var remote_case: Dictionary = s.duplicate(true)
-	var target: Dictionary = H.find_hex(remote_case.hexes, clicked)
-	for nb in _adj_lands(remote_case, clicked):
-		if nb.ownerId == "player":
-			nb.ownerId = null
-	_check(target.ownerId == FID and not W.conquest_candidates(remote_case, "player", FID).has(clicked),
-		"distance fixture still has a foreign clicked tile but no player adjacency")
-	_reject_territorial_claim(remote_case, FID, [clicked], "接壤")
+	_reject_territorial_claim(capital_case, FID, [clicked], "首府不可宣称")
+	_extend_and_withdraw_claims(s, FID, ids)
 
 	for flag in ["hasAlliance", "isVassalOfPlayer"]:
 		var protected_case: Dictionary = s.duplicate(true)
@@ -2397,6 +2388,58 @@ func _targeted_territorial_claims():
 	var exact = _run(poor, claim)
 	_check(exact.influence == 0, "exact cost must suffice")
 	return true
+
+
+# 追加、撤回与非接壤地块：计价、顺延、上限，失败时状态不变
+func _extend_and_withdraw_claims(base: Dictionary, fid: String, ids: Array) -> void:
+	var s: Dictionary = base.duplicate(true)
+	var by_range := {}
+	var homes: Array = s.hexes.filter(func(h): return h.ownerId == "player")
+	for h in s.hexes:
+		if h.ownerId == null and h.terrain != "ocean":
+			var gap: int = homes.map(func(home): return H.hex_distance(h, home)).min()
+			if gap in [2, 3, 4] and not by_range.has(gap):
+				by_range[gap] = str(h.id)
+				h.ownerId = fid
+	if by_range.size() < 3:
+		_check(false, "remote claim fixture needs neutral land 2, 3 and 4 tiles away")
+		return
+	var far := str(by_range[3])
+	_check(not W.conquest_candidates(s, "player", fid).has(far) and W.claimable_hexes(s, fid).has(far)
+		and not W.claimable_hexes(s, fid).has(by_range[4]), "remote plots are claimable by the player without widening NPC candidates")
+	_reject_territorial_claim(s, fid, [by_range[4]], "3 格以内")
+	var remote = _run(s, {"type":"FABRICATE_CLAIM","factionId":fid,"kind":"conquest","hexIds":[far]})
+	_check(100 - int(remote.influence) == C.CLAIM_CONQUEST_BASE + C.CLAIM_CONQUEST_PER_HEX * 2, "a remote plot costs double")
+
+	var extend := func(hid) -> Dictionary: return {"type":"EXTEND_CLAIM","factionId":fid,"hexIds":[hid]}
+	_fail(s, extend.call(ids[0]))
+	var one = _run(s, {"type":"FABRICATE_CLAIM","factionId":fid,"kind":"conquest","hexIds":[ids[0]]})
+	var opinion := int(C.lookup(one.factions, fid).opinion)
+	var two = _run(one, extend.call(ids[1]))
+	_check(two.claims[0].hexIds == ids.slice(0, 2) and one.claims[0].hexIds == [ids[0]]
+		and int(one.influence) - int(two.influence) == C.CLAIM_CONQUEST_PER_HEX
+		and int(two.claims[0].monthsLeft) == C.CLAIM_MONTHS.conquest + 1 and int(C.lookup(two.factions, fid).opinion) == opinion,
+		"extending charges the plot only and delays readiness by one month")
+	var three = _run(two, extend.call(far))
+	_check(int(two.influence) - int(three.influence) == C.CLAIM_CONQUEST_PER_HEX * 2, "extending with a remote plot costs double")
+	_fail(three, extend.call(ids[1]))
+	_fail(three, extend.call(by_range[4]))
+	_fail(three, extend.call(C.lookup(three.factions, fid).capitalHexId))
+	three.influence = C.CLAIM_CONQUEST_PER_HEX - 1
+	_fail(three, extend.call(ids[2]))
+	three.influence = 100
+	var full = _run(_run(three, extend.call(ids[2])), extend.call(ids[3]))
+	_check(full.claims[0].hexIds.size() == C.CLAIM_CONQUEST_MAX_HEXES and T.deserialize_game_state(T.serialize_game_state(full)) == full, "a full claim survives saving")
+	_fail(full, extend.call(by_range[2]))
+	var ready: Dictionary = two.duplicate(true)
+	ready.claims[0].monthsLeft = 0
+	_fail(ready, extend.call(ids[2]))
+
+	var withdraw := func(hid) -> Dictionary: return {"type":"WITHDRAW_CLAIM","factionId":fid,"hexId":hid}
+	_fail(two, withdraw.call(ids[2]))
+	var left = _run(two, withdraw.call(ids[0]))
+	_check(left.claims[0].hexIds == [ids[1]] and left.influence == two.influence and left.claims[0].monthsLeft == two.claims[0].monthsLeft, "withdrawal refunds nothing")
+	_check(_run(left, withdraw.call(ids[1])).claims.is_empty(), "withdrawing every plot voids the claim")
 
 
 func _reject_territorial_claim(s: Dictionary, fid: String, ids: Array, reason: String) -> void:
@@ -3616,7 +3659,7 @@ func _saves():
 	hist_old.stocks.iron_arms.erase("history")
 	var hist_loaded = T.deserialize_game_state(JSON.stringify(hist_old))
 	_check(hist_loaded is Dictionary and hist_loaded.stocks.iron_arms.history == [int(hist_old.stocks.iron_arms.prevPrice)],"legacy stock missing history backfills prevPrice")
-	return actions.size()==64 and actions.has_all(["RESPOND_OFFER", "PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
+	return actions.size()==66 and actions.has_all(["EXTEND_CLAIM", "WITHDRAW_CLAIM", "RESPOND_OFFER", "PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
 
 func _regional_trade():
 	var trade = T.Commerce

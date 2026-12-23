@@ -56,7 +56,7 @@ const MAP_LAYERS: Array = [
 	["control", "控制力", "我方各地控制力：越低产出越少、越易生乱"],
 	["race", "种族", "各地统治者的种族分布"],
 	["resource", "资源", "按产出类别标出资源节点"],
-	["diplomacy", "外交", "各国对我方的关系；金纹为我方宣称，红纹为敌方索要的我方领土"],
+	["diplomacy", "外交", "各国对我方的关系；金纹为我方宣称，虚线为筹备中，红纹为敌方索要的我方领土"],
 	["supply", "补给", "当前可见地块的驻军维护费变化，迷雾内不显示实时补给。基准花 10 时，本土花 8，前沿花 10，境外和海上花 14；不表示可通行。"],
 ]
 const RACE_LAYER_COLORS: Dictionary = {
@@ -1292,23 +1292,28 @@ class HexCanvas extends Control:
 		RoadArt.paint(roads, current_season, detailed, cache["roads"], cache["stroke_roads"])
 		return cache
 
-	# 我方宣称画金色斜纹，被敌方索要画红色斜纹，放大后附「宣」「索」字样。
+	# 我方宣称画金色斜纹（筹备中只画虚线边），被敌方索要画红色斜纹，放大后附「宣」「索」字样。
 	func _draw_claim_mark(kind: String, sc: Vector2, r_tint: float, font: Font) -> void:
-		var col := Color("#e8c45a") if kind == "claim" else Color("#e0604c")
+		var col := Color("#e0604c") if kind == "threat" else Color("#e8c45a")
 		var inner := build_hex_polygon(sc, r_tint * 0.92)
-		var loop := inner.duplicate()
-		loop.append(inner[0])
-		draw_polyline(loop, col, clampf(2.0 * zoom_level, 1.2, 3.0), true)
-		var stripe := Color(col, 0.42)
-		for k in range(-2, 3):
-			var off := float(k) * r_tint * 0.34
-			draw_line(sc + Vector2(-r_tint * 0.45, off + r_tint * 0.20), sc + Vector2(r_tint * 0.45, off - r_tint * 0.20), stripe, maxf(1.0, 1.4 * zoom_level), true)
+		var width := clampf(2.0 * zoom_level, 1.2, 3.0)
+		if kind == "preparing":
+			for i in inner.size():
+				draw_dashed_line(inner[i], inner[(i + 1) % inner.size()], col, width, maxf(3.0, r_tint * 0.2), true, true)
+		else:
+			var loop := inner.duplicate()
+			loop.append(inner[0])
+			draw_polyline(loop, col, width, true)
+			var stripe := Color(col, 0.42)
+			for k in range(-2, 3):
+				var off := float(k) * r_tint * 0.34
+				draw_line(sc + Vector2(-r_tint * 0.45, off + r_tint * 0.20), sc + Vector2(r_tint * 0.45, off - r_tint * 0.20), stripe, maxf(1.0, 1.4 * zoom_level), true)
 		if zoom_level >= 0.7:
 			var bc := sc + Vector2(r_tint * 0.55, -r_tint * 0.48)
 			var br := clampf(7.0 * zoom_level, 6.0, 11.0)
 			draw_circle(bc, br, Color(0.06, 0.08, 0.10, 0.92))
 			draw_arc(bc, br, 0.0, TAU, 24, col, 1.3, true)
-			_draw_centered_text(font, bc + Vector2(0, br * 0.42), "宣" if kind == "claim" else "索", clampi(int(round(br * 1.15)), 8, 13), col, false)
+			_draw_centered_text(font, bc + Vector2(0, br * 0.42), "索" if kind == "threat" else "宣", clampi(int(round(br * 1.15)), 8, 13), col, false)
 
 	func _draw_centered_text(font: Font, center_baseline: Vector2, text: String, font_size: int, color: Color, with_shadow: bool = true) -> void:
 		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
@@ -2519,7 +2524,7 @@ func _build_claim_marks() -> Dictionary:
 				var hid := str(target)
 				var hex: Dictionary = _canvas.hex_by_id.get(hid, {})
 				if not hex.is_empty() and str(hex.get("ownerId", "")) == fid:
-					marks[hid] = "claim"
+					marks[hid] = "preparing" if int(claim.get("monthsLeft", 0)) > 0 else "claim"
 	for w_var in WarEngine.wars(_state):
 		if not w_var is Dictionary:
 			continue
@@ -2888,18 +2893,31 @@ func _inspectable_hex_faction(hex: Dictionary) -> String:
 	return fid
 
 
+# 已有筹备中的领土宣称时追加地块，否则新造宣称。
+func _claim_option(fid: String, hid: String) -> Dictionary:
+	var extending := not WarEngine.preparing_claim(_state, fid).is_empty()
+	var check := WarEngine.check_extend_claim(_state, fid, [hid]) if extending else WarEngine.check_claim(_state, fid, "conquest", [hid])
+	var label := "加入对%s的宣称" % WarEngine.name_of(_state, fid) if extending else "制造宣称"
+	if not bool(check.ok):
+		return {"ok": false, "text": "%s · %s" % [label, str(check.reason)], "tip": str(check.reason)}
+	var cost := int(check.cost)
+	if extending:
+		return {"ok": true, "text": "%s（+%d 影响力）" % [label, cost], "tip": "筹备顺延 %d 个月，%d 个月后就绪" % [GameConstants.CLAIM_EXTEND_MONTHS, int(check.months)],
+			"action": {"type": "EXTEND_CLAIM", "factionId": fid, "hexIds": [hid]}}
+	return {"ok": true, "text": "%s（%d 影响力）" % [label, cost], "tip": "%d 个月后就绪，筹备期间可继续追加地块" % int(GameConstants.CLAIM_MONTHS.conquest),
+		"action": {"type": "FABRICATE_CLAIM", "factionId": fid, "kind": "conquest", "hexIds": [hid]}}
+
+
 func _open_foreign_hex_menu(hex: Dictionary, viewport_position: Vector2) -> void:
 	var fid := _inspectable_hex_faction(hex)
 	if fid.is_empty():
 		return
 	var hid := str(hex.id)
-	var check := WarEngine.check_claim(_state, fid, "conquest", [hid])
-	var can_claim := bool(check.get("ok", false))
-	var reason := str(check.get("reason", ""))
+	var option := _claim_option(fid, hid)
 	var claim_index := _foreign_hex_menu.get_item_index(ContextAction.FABRICATE_CLAIM)
-	_foreign_hex_menu.set_item_text(claim_index, ("制造宣称（%d 影响力）" % int(check.cost)) if can_claim else "制造宣称 · " + reason)
-	_foreign_hex_menu.set_item_disabled(claim_index, not can_claim)
-	_foreign_hex_menu.set_item_tooltip(claim_index, ("耗 %d 影响力，%d 个月后就绪" % [int(check.cost), int(GameConstants.CLAIM_MONTHS.conquest)]) if can_claim else reason)
+	_foreign_hex_menu.set_item_text(claim_index, str(option.text))
+	_foreign_hex_menu.set_item_disabled(claim_index, not bool(option.ok))
+	_foreign_hex_menu.set_item_tooltip(claim_index, str(option.tip))
 	_context_hex_id = hid
 	_context_faction_id = fid
 	_foreign_hex_menu.popup_on_parent(Rect2i(Vector2i(viewport_position), Vector2i.ONE))
@@ -2915,9 +2933,9 @@ func _on_foreign_hex_menu_item(id: int) -> void:
 		return
 	match id:
 		ContextAction.FABRICATE_CLAIM:
-			var check := WarEngine.check_claim(_state, fid, "conquest", [hid])
-			if bool(check.get("ok", false)):
-				action_requested.emit({"type": "FABRICATE_CLAIM", "factionId": fid, "kind": "conquest", "hexIds": [hid]})
+			var option := _claim_option(fid, hid)
+			if bool(option.ok):
+				action_requested.emit(option.action)
 		ContextAction.INSPECT_COUNTRY:
 			country_inspect_requested.emit(fid)
 

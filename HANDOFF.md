@@ -163,7 +163,20 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.11.1）
+## 7. 本版技术记录（0.12.0）
+
+- **行军途经点**　`PLAN_MARCH` 接受 `viaHexIds`，`MarchEngine._route` 把各段拼成一条不重复经过任何格子的 `march`，不新增存档字段。月末位置与预计抵达时间同源，只供显示。
+- **返回视角**　从面板跳到地图用 `HexMapView.locate_hex`，它会记下原视角。地图内部移动镜头仍用 `focus_hex`。目标移出画面、复位、读档或新开局时清除返回点。
+- **宣称**　新增 `EXTEND_CLAIM` 与 `WITHDRAW_CLAIM`，指令共 66 种。追加只收单块费用并顺延 1 个月，撤回不退影响力。非接壤宣称只对玩家开放，电脑国家的索地范围不变。
+- **原生缩放**　`content_scale_factor` 固定为 1，`UiScaler` 按 `IronTheme.ui_scale` 放大字号、边距和最小尺寸。界面代码只写 100% 时的数值，自绘与位置用 `IronTheme.px()`，改已显示控件的最小尺寸用 `UiScaler.set_minimum()`。
+- **地图标记**　画布内有像素上下限的标记和文字用 `_mark_px`、`_text_px`，新增标记时沿用，否则在 2K、4K 下偏小。描边线宽与地块悬停卡宽度尚未随倍率放大。
+- **本月建议**　`MonthBrief` 汇总并排序待办，左栏与推进确认共用。
+- **存档**　沿用 v6。
+- **验证**　主场景加载时会把窗口居中，模拟点击的界面测试须在其后移出屏幕，否则真实鼠标会打断点击。
+
+## 8. 历史技术记录
+
+### 0.11.1
 
 - **地图合批**　`HexCanvas._build_batches` 把静态地图按世界坐标合成三角形与描边批次，平移时复用。外观输入汇总为 `_refresh_all` 里的 `batch_sig`，新增影响地图外观的字段时要一并加入，否则画面不更新。
 - **缩放分档**　`_batch_tiers` 按 `ATLAS_DETAIL_ZOOM` 分远景、近景各存一套，首次用到才建立。合批里不要写入当时的 `zoom_level`：线宽由 `_stroke_width` 在绘制时换算，国界内缩由 `_sync_borders` 随缩放重算。
@@ -173,8 +186,6 @@ node tools/check-release-notes.mjs
 - **官道绘制**　`RoadArt.paint` 把路段写入 `roads` 与 `stroke_roads` 两个批次，紧接 `stroke_common` 绘制，在迷雾、国界、地名和棋子之下。普通断头路在格心前淡出，孤立一格画一小段。有官道的山地格由 `_landmark_road_shift` 让开山体，迷雾改铺满整格。三角形批次不做可见范围裁剪，增加路面细节会拖慢所有缩放档位，150 格官道时重建约多 15 至 30 毫秒。
 - **看海月结**　`_observer_month` 末尾改用 `_refresh_observer`，只刷新各国推演要用的字段。
 - **验证**　`tests/verify_map_zoom_batches.gd` 对比缩放、平移后的画面与强制重建的画面，须在有窗口的环境运行。`tests/run_road_network_tests.gd` 覆盖官道走向规则，可无窗口运行。
-
-## 8. 历史技术记录
 
 ### 0.11.0
 

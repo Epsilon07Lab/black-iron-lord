@@ -82,6 +82,10 @@ static func compute_player_vision(state: Dictionary) -> Dictionary:
 	var hexes: Array = state.get("hexes", [])
 	var visible := {}
 	var pierced := {}
+	if state.get("observer", false):
+		for h: Dictionary in hexes:
+			visible[h.id] = true
+		return {"visible": visible, "pierced": visible}
 	var hex_by_id := {}
 	for h_var in hexes:
 		var h: Dictionary = h_var

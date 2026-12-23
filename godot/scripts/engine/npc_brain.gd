@@ -35,7 +35,8 @@ static func step_month(s: Dictionary, roll_fn: Callable) -> Array:
 			if not pact.is_empty():
 				news.append(pact)
 		_spend(s, f, ctx)
-	_step_offers(s, ctx, roll_fn)
+	if not s.get("observer", false):
+		_step_offers(s, ctx, roll_fn)
 	return news
 
 
@@ -77,7 +78,9 @@ static func hegemon(s: Dictionary) -> String:
 	var total := 0.0
 	var best := 0.0
 	var top := ""
-	var ids: Array = s.factions.filter(func(f): return _acts(f)).map(func(f): return str(f.id)) + ["player"]
+	var ids: Array = s.factions.filter(func(f): return _acts(f)).map(func(f): return str(f.id))
+	if not s.get("observer", false):
+		ids.append("player")
 	for id in ids:
 		var weight := float(W.power_of(s, id) + int(lands.get(id, 0)) * C.NPC_HEGEMON_LAND_WEIGHT)
 		total += weight

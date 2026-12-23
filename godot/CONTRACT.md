@@ -151,7 +151,7 @@
 - `construction_cost(kind, level = 1)` 按目标等级计算。新建耗 2/3/4/6/8 点，二级和三级分别取基础值的 75% 和 125% 向上取整。第七和第八槽消耗 8 和 12 点。开工一次性扣除，拆除和催工不退。
 - `district_work(state, district)` 只列出工程。同区可并行。用 `construction_lock(state, district, cost)` 检查占领与余额，用 `building_lock(state, district, kind)` 检查新建全部条件。`EXPAND_BUILDING_SLOTS` 传 `districtId`，持久化 `maxBuildings`（6–8）和可选 `expansionMonths`。读档移除旧 `startedTurn`。
 - `expansion_lock(state, district)` 返回扩建限制，空串表示可用。`expansion_quota(state)` 返回全国 `used`、`pending` 与 `limit`。开工预占额度，暂时被占领时工程暂停，永久失地时归还额度，不退款。
-- `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`, 可选 `worldSize`
+- `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`, 可选 `worldSize`, 可选 `observer`（`true` 时生成没有玩家的看海世界）
 - `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，支持 `PlayerAction`（含 `RECRUIT_COLONISTS`、`MOVE_COLONISTS`、`FOUND_COLONY`、`DISBAND_COLONISTS`、 `EXPAND_BUILDING_SLOTS`、`SET_PRODUCTION`、`REGIONAL_TRADE`、`REGIONAL_ORDER`、`MARKET_HUB`、`MARKET_UNION`、 `SET_AUTO_TRADE`、`BUILD_ROAD`、`FABRICATE_CLAIM`、`PRESS_CLAIM`、`PEACE_DEAL`、`PACIFY_UNREST`、`BUILD_OUTPOST`、`CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`PLAN_MARCH`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`、`EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`、`SET_STOCK_ORDER`、`MARGIN_LOAN`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
@@ -213,6 +213,11 @@
   - 月结：`static func ensure_war_records(s) -> void`、`static func step_wars_month(s, roll_fn) -> Dictionary`（`urgent`, `news`）、`static func step_vassals_month(s) -> Array`、`static func step_unrest_month(s, roll_fn) -> Array`、`static func spawn_rebels(s, overlord, hex_ids) -> Dictionary`、`static func start_independence(s, f, overlord) -> Dictionary`、`static func pacify_unrest(s, hex_id) -> Dictionary`、`static func unrest_delta(s, h, over_capacity) -> int`
 - 规则要点：`FABRICATE_CLAIM`（`factionId`, `kind`, 可选 `hexIds` 1~3 块接壤的非首府地块）花影响力，领土 2 月、附庸战 3 月就绪（附庸战须爵位序号高于对方阶位）；`PRESS_CLAIM`（`factionId`）消耗就绪宣称进入 2 个月外交博弈，期间不可越境，期满 NPC 可能让步（兑现目标），否则开战；交战中攻下敌方地块只写入 `occupierId`；`PEACE_DEAL`（`factionId`, `mode` = `enforce` | `white_peace` | `concede`）按战争分数兑现、白和或认输，博弈期只能 `concede`（进攻方退让扣信誉，防守方让步即接受目标）；NPC 只与交战方作战，按性格对接壤弱邻发难；附庸忠诚随宗主实力与好感月度涨落，归零发动独立战争；`PACIFY_UNREST`（`hexId`）花金币与影响力压低本格及相邻民怨，民怨满值的连片地块起事为新势力并发动独立战争；`DIPLOMACY_ACTION` 不再接受 `declare_war` / `make_peace`，`demand_vassal` 须爵位高于对方阶位、好感 ≥ 50 且兵力达 1.5 倍；`VASSAL_ACTION` 不再要求称帝，`integrate` 须国王起并受契约自治权限与门槛约束；`VASSAL_ACTION` 支持 `mode: "set_contract"`（及兼容别名 `"set_tribute"`）调整金币贡赋、物资征贡、进贡偏向、军事义务与自治权限，越宽松月度忠诚与好感越容易上升，收紧契约将立刻扣除忠诚与好感并压低月度增长
 
+### 3.11 `res://scripts/engine/observer.gd` -> `class_name ObserverEngine extends RefCounted`
+- 顶层可选键 `observer: true` 表示看海世界：无玩家领地与军团，`compute_player_vision` 返回全图，`dispatch_action` 只接受 `END_MONTH`
+- 只读查询：`static func active(s) -> bool`、`ranking(s) -> Array`（存续国家按疆域排序，元素含 `id`, `name`, `color`, `land`, `power`）、`country(s, fid) -> Dictionary`（`faction`, `tier`, `land`, `intent`, `wars`, `allies`）
+- 引擎内部：`release_player(s)`、`snapshot(s)`、`headlines(...)`、`record(s, news)`，要闻写入 `chronicles[].ledger.worldChanges`
+
 ### 3.7 `res://scripts/engine/action_preview.gd` -> `class_name ActionPreview extends RefCounted`
 - 纯确定性操作前预估与月结提醒（零 SceneTree/Node/随机源依赖，不修改传入 `state`）：
   - `static func preview_building(state: Dictionary, district_id: String, building_type: String, mode: String = "build", building_id: String = "") -> Dictionary`
@@ -265,7 +270,7 @@
 - 公开方法：`apply_settings(settings: Dictionary) -> void`、`set_music_context(context: String) -> void`（`"title"` | `"campaign"` | `""`）、`set_season(season: String) -> void`（`"spring"` | `"summer"` | `"autumn"` | `"winter"` | `""`）、`play_sfx(sfx_id: String) -> void`
 
 ### 4.6 `res://scripts/main.gd`
-- 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 设置 / 模组** 三大核心选项；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
+- 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 看海 / 设置 / 模组** 等选项；点击「看海」只选世界与势力规则，开局或读取看海存档后进入 `ObserverDesk`（`open(state)`、`close()`、`watch(fid)`、`watch_random()`、`set_speed(index)`），此时不写自动档案；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
   - 顶部 `TopBar`（年月季节、18 项资源与月净值、Esc 系统菜单、「推进下月」按钮）
   - 左侧 5 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」

@@ -719,7 +719,9 @@ func _build_exit_confirm_modal() -> void:
 	var is_quit := _exit_confirm_mode == "quit"
 	var target := "退出" if is_quit else "返回"
 	root.add_child(IronTheme.make_label("退出游戏" if is_quit else "返回主菜单", 17, IronTheme.BRONZE_BRIGHT, true))
+	var observing: bool = _settings_game is Dictionary and _settings_game.get("observer", false)
 	root.add_child(IronTheme.make_label(
+		"看海不会写入自动档案，以免覆盖你的战役。\n想留下这个世界，请先取消，再到系统菜单里保存到手动槽位。" if observing else
 		"当前月份尚未推进回合，未结算的调整仅保存在内存中。\n可先写入自动档案再%s，或直接%s。" % [target, target],
 		12,
 		IronTheme.INK_BODY,
@@ -734,6 +736,7 @@ func _build_exit_confirm_modal() -> void:
 	var btn_save := Button.new()
 	btn_save.name = "ExitConfirmSave"
 	btn_save.text = "保存至自动档案并%s" % target
+	btn_save.visible = not observing
 	IronTheme.style_button(btn_save, "primary", false)
 	btn_save.pressed.connect(func() -> void:
 		var save_first := true
@@ -1069,7 +1072,8 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 		if has_summary:
 			tline.add_child(IronTheme.make_badge(str(summary.get("manorName", "")), "bronze"))
 			var st_k := str(summary.get("stage", "manor_lord"))
-			tline.add_child(IronTheme.make_badge(str((WorldLore.STAGE_LORE.get(st_k, {}) as Dictionary).get("title", st_k)), "steel"))
+			if not summary.get("observer", false):
+				tline.add_child(IronTheme.make_badge(str((WorldLore.STAGE_LORE.get(st_k, {}) as Dictionary).get("title", st_k)), "steel"))
 			if summary.has("outdated"): tline.add_child(IronTheme.make_badge("版本过旧，无法读取", "rust"))
 		else:
 			tline.add_child(IronTheme.make_badge("空槽位"))
@@ -1148,7 +1152,7 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 
 	if in_game:
 		body.add_child(HSeparator.new())
-		body.add_child(IronTheme.make_label("每月结算、事件决断与爵位晋升均会自动更新至「自动档案」；返回主菜单或退出游戏前会再次确认。", 11, IronTheme.INK_MUTED, false, true))
+		body.add_child(IronTheme.make_label("看海不写入「自动档案」，以免覆盖你的战役。想留下这个世界，请保存到手动槽位。" if _settings_game.get("observer", false) else "每月结算、事件决断与爵位晋升均会自动更新至「自动档案」；返回主菜单或退出游戏前会再次确认。", 11, IronTheme.INK_MUTED, false, true))
 
 
 func _build_ai_tab(body: VBoxContainer) -> void:

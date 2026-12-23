@@ -23,6 +23,7 @@ var _selected_district_id: String = ""
 var _polishing_ids: Dictionary = {}
 
 var _title_screen: TitleScreen
+var _observer_desk: ObserverDesk
 var _desk_root: VBoxContainer
 var _desk_body: HBoxContainer
 var _desk_center: MarginContainer
@@ -317,6 +318,13 @@ func _build_root_layout() -> void:
 	_right_stack.resized.connect(_queue_map_hud_insets)
 	_right_stack.visibility_changed.connect(_queue_map_hud_insets)
 
+	_observer_desk = ObserverDesk.new()
+	_observer_desk.state_changed.connect(_on_observer_month)
+	_observer_desk.menu_requested.connect(_open_system_menu)
+	_observer_desk.notice_requested.connect(func(message: String) -> void: _push_toast("info", message))
+	add_child(_observer_desk)
+	_observer_desk.set_map_shortcuts(_settings_data.get("mapShortcuts", {}))
+
 	# 3. 新手教程引导浮层（位于指挥台之上、弹窗之下）
 	_tutorial_guide = TutorialGuide.new()
 	_tutorial_guide.set_target_provider(_resolve_tutorial_target)
@@ -368,6 +376,8 @@ func _build_root_layout() -> void:
 		_title_screen.focus_behavior_recursive = behavior
 		_desk_root.focus_behavior_recursive = behavior
 		_hex_map_view.focus_behavior_recursive = behavior
+		_observer_desk.focus_behavior_recursive = behavior
+		_observer_desk.suspended = _modals.visible
 		if _tutorial_guide != null:
 			_tutorial_guide.set_suppressed(_modals.visible)
 	)
@@ -461,6 +471,9 @@ func _refresh_saves() -> void:
 
 
 func _autosave() -> bool:
+	# 自动档案只属于战役，看海不得覆盖
+	if _is_observing():
+		return true
 	var result := _save_manager.save_game("autosave", _game_state)
 	if not result.ok:
 		_push_toast("error", "自动存档写入失败：%s" % result.error)
@@ -468,7 +481,29 @@ func _autosave() -> bool:
 	return true
 
 
+func _is_observing() -> bool:
+	return _game_state is Dictionary and ObserverEngine.active(_game_state)
+
+
+func _enter_observer() -> void:
+	_title_screen.hide()
+	_desk_root.hide()
+	_set_map_hud_visible(false)
+	_audio_manager.set_music_context("campaign")
+	_audio_manager.set_season(str(_game_state.season))
+	_observer_desk.open(_game_state)
+
+
+func _on_observer_month(state: Dictionary) -> void:
+	_game_state = state
+	_audio_manager.set_season(str(state.season))
+
+
 func _sync_screen_visibility() -> void:
+	if _is_observing():
+		_enter_observer()
+		return
+	_observer_desk.close()
 	var in_game := _game_state != null
 	_title_screen.visible = not in_game
 	_desk_root.visible = in_game
@@ -497,7 +532,7 @@ func _open_tech(tech_id: String) -> void:
 
 
 func _refresh_desk(force_map_fit: bool) -> void:
-	if _game_state == null:
+	if _game_state == null or _is_observing():
 		return
 	var st: Dictionary = _game_state
 	var ai_enabled := bool(_ai_chronicler.config.get("enabled", false))
@@ -951,6 +986,10 @@ func _on_start_game(config: Dictionary) -> void:
 
 	_autosave()
 	_sync_screen_visibility()
+	if _is_observing():
+		_tutorial_guide.close_without_saving()
+		_push_toast("info", "空格暂停，R 随机看一国，数字键 1–5 调速。")
+		return
 	if _tutorial_guide != null:
 		if enable_tutorial:
 			_tutorial_guide.start_guide(_game_state as Dictionary, _active_tab, true)
@@ -1188,6 +1227,7 @@ func _on_user_settings_saved(next_cfg: Dictionary) -> void:
 	var font_changed: bool = saved.get("fontSize") != _settings_data.get("fontSize")
 	_settings_data = saved
 	_hex_map_view.call("set_map_shortcuts", _settings_data.get("mapShortcuts", {}))
+	_observer_desk.set_map_shortcuts(_settings_data.get("mapShortcuts", {}))
 	if font_changed:
 		IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
 		theme = IronTheme.build_theme()

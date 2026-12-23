@@ -269,6 +269,27 @@ class HexCanvas extends Control:
 		pan_offset = Vector2.ZERO
 		zoom_level = _world_zoom
 
+	func show_world() -> void:
+		_user_moved = true
+		_center_world()
+		queue_redraw()
+
+	# 取景框住一片疆域，四周留两格多余地；不会比开局近景更近。
+	func frame_hexes(targets: Array) -> void:
+		if targets.is_empty():
+			return
+		var bounds := Rect2(hex_to_world(int(targets[0].q), int(targets[0].r)), Vector2.ZERO)
+		for h: Dictionary in targets:
+			bounds = bounds.expand(hex_to_world(int(h.q), int(h.r)))
+		bounds = bounds.grow(HEX_SIZE * 4.0)
+		var usable := focus_rect().size
+		var fit := usable / bounds.size
+		camera_center = bounds.get_center()
+		pan_offset = Vector2.ZERO
+		zoom_level = clampf(minf(fit.x, fit.y), _world_zoom, maxf(_world_zoom, _close_zoom(usable)))
+		_user_moved = true
+		queue_redraw()
+
 	func _close_zoom(usable: Vector2) -> float:
 		var edge_radius := HEX_SIZE - 1.0
 		var width_zoom := usable.x / (SQRT3 * edge_radius * CLOSE_WIDTH_HEXES)
@@ -1480,7 +1501,7 @@ func _layout_map_overlays() -> void:
 	_map_overlays.offset_top = top + 7.0
 	_map_overlays.offset_right = -right - 8.0
 	_map_overlays.offset_bottom = -bottom - 7.0
-	_canvas.set_focus_insets(Vector4(left + 8.0, top + _map_toolbar.size.y + 16.0, right + (0.0 if _drawer_external else _map_drawer.size.x) + 14.0, bottom + 14.0))
+	_canvas.set_focus_insets(Vector4(left + 8.0, top + _map_toolbar.size.y + 16.0, right + (0.0 if _drawer_external or not _map_drawer.visible else _map_drawer.size.x) + 14.0, bottom + 14.0))
 	if is_instance_valid(_world_moves_button):
 		var button_size := _world_moves_button.get_combined_minimum_size()
 		_world_moves_button.size = button_size
@@ -1547,7 +1568,7 @@ func _build_ui() -> void:
 		var layer_def: Array = MAP_LAYERS[i]
 		_layer_select.add_item(str(layer_def[1]), i)
 		_layer_select.set_item_tooltip(i, str(layer_def[2]))
-	_layer_select.item_selected.connect(func(index: int) -> void: _set_map_layer(str((MAP_LAYERS[index] as Array)[0])))
+	_layer_select.item_selected.connect(func(index: int) -> void: _set_map_layer(str((MAP_LAYERS[_layer_select.get_item_id(index)] as Array)[0])))
 	IronTheme.style_button(_layer_select, "default", true)
 	toolbar_panel.add_child(_layer_select)
 
@@ -1818,7 +1839,7 @@ func _set_map_layer(layer: String) -> void:
 	if _map_layer == layer:
 		return
 	_map_layer = layer
-	_layer_select.select(MAP_LAYERS.map(func(d: Array) -> String: return d[0]).find(layer))
+	_layer_select.select(_layer_select.get_item_index(MAP_LAYERS.map(func(d: Array) -> String: return d[0]).find(layer)))
 	IronTheme.style_button(_layer_select, "default" if _map_layer == "political" else "selected", true)
 	_rebuild_layer_legend()
 	_refresh_all(false)
@@ -1827,6 +1848,30 @@ func _set_map_layer(layer: String) -> void:
 
 func get_layer_selector() -> Control:
 	return _layer_select
+
+
+# 看海时没有我方，撤掉只对玩家有意义的图层和地块详情栏（悬停提示够用）；世界要闻由观战台显示。
+func use_observer_layout() -> void:
+	for i in range(MAP_LAYERS.size()):
+		if str((MAP_LAYERS[i] as Array)[0]) in ["control", "diplomacy", "supply"]:
+			_layer_select.remove_item(_layer_select.get_item_index(i))
+	_world_moves_button.hide()
+	_map_drawer.hide()
+
+
+func show_world() -> void:
+	_canvas.clear_hover()
+	_canvas.show_world()
+
+
+func frame_country(faction_id: String) -> void:
+	var land: Array = _state.get("hexes", []).filter(func(h: Dictionary) -> bool: return h.ownerId == faction_id)
+	if land.is_empty():
+		return
+	_selected_hex_id = str(GameConstants.lookup(_state.factions, faction_id).get("capitalHexId", land[0].id))
+	_canvas.selected_hex_id = _selected_hex_id
+	_canvas.clear_hover()
+	_canvas.frame_hexes(land)
 
 
 func _rebuild_layer_legend() -> void:
@@ -2001,6 +2046,9 @@ func _refresh_colonies(tiles: Dictionary) -> void:
 
 
 func _on_reset_view() -> void:
+	if _state.get("observer", false):
+		show_world()
+		return
 	_colonists_active = false
 	var focus := _get_default_focus_hex()
 	if not focus.is_empty():
@@ -2200,7 +2248,7 @@ func _needs_route(unit: Dictionary, tile: Dictionary) -> bool:
 
 
 func _on_right_clicked(hid: String, viewport_position: Vector2) -> void:
-	if _state.is_empty():
+	if _state.is_empty() or _state.get("observer", false):
 		return
 	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
 	if target_h.is_empty():
@@ -2390,7 +2438,7 @@ func _show_tile_hover_phase(phase: int) -> void:
 		"move": _canvas.reachable_move_ids.has(_tile_hover_id),
 		"attack": _canvas.reachable_attack_ids.has(_tile_hover_id),
 		"scout": _canvas.scout_reachable_ids.has(_tile_hover_id),
-	}, phase >= 3)
+	}, phase >= 3 and not _state.get("observer", false))
 	if str(info.get("title", "")).is_empty():
 		_clear_tile_hover()
 		return
@@ -2732,7 +2780,7 @@ func _refresh_all(fit_camera: bool) -> void:
 		active_ids_dict[sid] = true
 	var planned_routes: Array = []
 	_canvas.hub_ids = {}
-	if _state.has("commerce"):
+	if _state.has("commerce") and not _state.get("observer", false):
 		for site in TurnEngine.Commerce.centers(_state): _canvas.hub_ids[site.id] = true
 		var partner := str(selected_hex.get("ownerId",""))
 		if selected_hex.get("explored",false) and _state.commerce.posts.get(partner,{}).get("hexId") == _selected_hex_id:
@@ -2790,7 +2838,8 @@ func _refresh_all(fit_camera: bool) -> void:
 	_rebuild_legion_chips(player_legions, active_legion)
 	if _tile_hover_phase > 0:
 		_show_tile_hover_phase(_tile_hover_phase)
-	_rebuild_drawer(selected_hex, active_legion, hex_by_id, faction_by_id, legions_by_hex, attack_ids, vision)
+	if not _state.get("observer", false):
+		_rebuild_drawer(selected_hex, active_legion, hex_by_id, faction_by_id, legions_by_hex, attack_ids, vision)
 	_rebuild_world_moves()
 
 

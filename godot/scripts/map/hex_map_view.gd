@@ -84,6 +84,8 @@ const CONTROL_MID := Color("#d0a040")
 const CONTROL_HIGH := Color("#5fae7a")
 
 const ATLAS_DETAIL_ZOOM := 0.62
+# 描边按世界坐标分块存放，绘制时只取镜头内的块。
+const STROKE_CHUNK := HEX_SIZE * 8.0
 const ALL_NODE_LABELS_ZOOM := 0.73
 const LANDMARK_TYPES := ["manor_seat", "fortress", "city", "port"]
 const HEX_CORNERS := [
@@ -206,13 +208,22 @@ class StrokeBucket2D:
 
 
 class StrokeBatch2D:
-	var buckets: Dictionary = {}
+	# 样式按首次出现的顺序绘制，保证分块后叠放次序不变。
+	var styles: Dictionary = {}
+	var chunks: Dictionary = {}
+	var _buckets: Dictionary = {}
+
+	func begin_chunk(chunk: Vector2i) -> void:
+		if not chunks.has(chunk):
+			chunks[chunk] = {}
+		_buckets = chunks[chunk]
 
 	func add(style: String, a: Vector2, b: Vector2, col: Color) -> void:
-		var bkt: Variant = buckets.get(style, null)
+		var bkt: Variant = _buckets.get(style, null)
 		if bkt == null:
 			bkt = StrokeBucket2D.new()
-			buckets[style] = bkt
+			_buckets[style] = bkt
+			styles[style] = true
 		var bucket: StrokeBucket2D = bkt
 		bucket.points.append(a)
 		bucket.points.append(b)
@@ -242,8 +253,8 @@ class HexCanvas extends Control:
 	signal hex_right_clicked(hex_id: String, viewport_position: Vector2)
 	signal hex_hover_changed(hex_id: String)
 
-	var _batches_dirty := true
-	var _batch_cache: Dictionary = {}
+	# 远景与近景各存一套合批，缩放跨档时切换，首次用到才建立。
+	var _batch_tiers: Dictionary = {}
 	var _batch_signature: int = 0
 	var _batch_signature_valid := false
 
@@ -560,34 +571,41 @@ class HexCanvas extends Control:
 
 		var highlight_queue: Array = []
 		var player_flag_queue: Array = []
+		# 袭警标记画在迷雾之上
+		var raid_marks: Array = []
 		# 专题图层自带着色，只保留国界线，不再叠加势力色块。
 		var owner_tint := layer_mode == "political" or layer_mode == "supply"
 
 		var frame_center := focus_rect().get_center() + pan_offset - camera_center * z
 
-		_ensure_batches()
-		var cache := _batch_cache
-		draw_set_transform(frame_center, 0.0, Vector2(z, z))
-		_draw_tri(cache["fill"])
+		var cache := _ensure_batches()
+		var xform := Transform2D(0.0, Vector2(z, z), 0.0, frame_center)
+		_draw_tri(cache["fill"], xform)
 		if detailed:
 			if _tex_ocean != null:
-				_draw_tri(cache["tex_ocean"], _tex_ocean)
+				_draw_tri(cache["tex_ocean"], xform, _tex_ocean)
 			if _tex_terrain != null:
-				_draw_tri(cache["tex_terrain"], _tex_terrain)
+				_draw_tri(cache["tex_terrain"], xform, _tex_terrain)
 			if _tex_parchment != null:
-				_draw_tri(cache["tex_parchment"], _tex_parchment)
+				_draw_tri(cache["tex_parchment"], xform, _tex_parchment)
 			if _tex_fog != null:
-				_draw_tri(cache["tex_fog_early"], _tex_fog)
-			_draw_tri(cache["detail"])
-			_draw_strokes(cache["stroke_detail"])
+				_draw_tri(cache["tex_fog_early"], xform, _tex_fog)
+			_draw_tri(cache["detail"], xform)
+			_draw_strokes(cache["stroke_detail"], xform)
 		else:
-			_draw_tri(cache["atlas"])
-			_draw_strokes(cache["stroke_atlas"])
-		_draw_tri(cache["tint"])
-		_draw_strokes(cache["stroke_tint"])
-		_draw_strokes(cache["stroke_hex_det"] if detailed else cache["stroke_hex_atlas"])
-		_draw_strokes(cache["stroke_common"])
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			_draw_tri(cache["atlas"], xform)
+			_draw_strokes(cache["stroke_atlas"], xform)
+		_draw_tri(cache["snowcaps"], xform)
+		_draw_strokes(cache["stroke_crease"], xform)
+		_draw_tri(cache["tint"], xform)
+		_draw_strokes(cache["stroke_tint"], xform)
+		_draw_strokes(cache["stroke_hex_det"] if detailed else cache["stroke_hex_atlas"], xform)
+		if detailed:
+			_draw_strokes(cache["stroke_bevel"], xform)
+		_draw_strokes(cache["stroke_common"], xform)
+		# 官道贴着地形，画在迷雾、国界、地名和军队之下
+		_draw_tri(cache["roads"], xform)
+		_draw_strokes(cache["stroke_roads"], xform)
 
 		for h_var in world_hexes:
 			var hex: Dictionary = h_var
@@ -712,7 +730,8 @@ class HexCanvas extends Control:
 				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * z if not node_tag.is_empty() else 3.0 * z)
-				var sub_col := IronTheme.AMBER if garrison > 0 else IronTheme.INK_SECONDARY
+				# 石路底色偏亮，路上的地名用主文字色才看得清
+				var sub_col := IronTheme.AMBER if garrison > 0 else (IronTheme.INK_PRIMARY if cache["road_links"].has(str(hex.get("id", ""))) else IronTheme.INK_SECONDARY)
 				_draw_centered_text(font_reg, Vector2(sc.x, sy), sub_text, sub_sz, sub_col)
 
 			# 军团棋子（我方始终高亮显示，敌方仅实时视野内绘制）
@@ -774,17 +793,15 @@ class HexCanvas extends Control:
 					Vector2(sc.x, wy + ws),
 					Vector2(sc.x - ws, wy),
 				])
-				draw_colored_polygon(diamond, warn_col)
+				raid_marks.append([diamond, warn_col])
 
-		draw_set_transform(frame_center, 0.0, Vector2(z, z))
-		_draw_tri(cache["fog_fill"])
+		_draw_tri(cache["fog_fill"], xform)
 		if detailed and _tex_fog != null:
-			_draw_tri(cache["tex_fog_late"], _tex_fog)
-		_draw_strokes(cache["stroke_fog_hatch"])
-		_draw_strokes(cache["stroke_borders"])
-		_draw_strokes(cache["stroke_roads"])
-		_draw_tri(cache["road_dots"])
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			_draw_tri(cache["tex_fog_late"], xform, _tex_fog)
+		_draw_strokes(cache["stroke_fog_hatch"], xform)
+		for mark: Array in raid_marks:
+			draw_colored_polygon(mark[0], mark[1])
+		_draw_strokes(cache["stroke_borders"], xform)
 		if z >= 0.6:
 			for flag_sc in player_flag_queue:
 				_draw_owner_flag(flag_sc, r_outer)
@@ -842,43 +859,76 @@ class HexCanvas extends Control:
 			draw_rect(brect, hover_badge_color, false, 1.4)
 			_draw_centered_text(font_bold, Vector2(hsc.x, brect.position.y + 14.0), hover_badge_text, 11, hover_badge_color, false)
 
-	func _ensure_batches() -> void:
-		if _batches_dirty or _batch_cache.is_empty():
-			_build_batches()
+	func _ensure_batches() -> Dictionary:
+		var detailed := zoom_level >= ATLAS_DETAIL_ZOOM
+		if not _batch_tiers.has(detailed):
+			_batch_tiers[detailed] = _build_batches(detailed)
+		var cache: Dictionary = _batch_tiers[detailed]
+		_sync_borders(cache)
+		return cache
 
+	# 国界内缩量有屏幕像素上下限，换算到世界坐标后随缩放变化，只重算国界。
+	func _sync_borders(cache: Dictionary) -> void:
+		var border_w := clampf(3.2 * zoom_level, 1.4, 5.0) / zoom_level
+		if cache.get("border_width") == border_w:
+			return
+		cache["border_width"] = border_w
+		var borders := StrokeBatch2D.new()
+		for edge: Array in cache["border_edges"]:
+			var world_c: Vector2 = edge[0]
+			var i: int = edge[1]
+			var is_me: bool = edge[3]
+			var radius := (HEX_SIZE - 1.0) - border_w * (1.6 if is_me else 1.0) * 0.5
+			var p1: Vector2 = world_c + HEX_CORNERS[i] * radius
+			var p2: Vector2 = world_c + HEX_CORNERS[(i + 1) % 6] * radius
+			borders.begin_chunk(_stroke_chunk(world_c))
+			if is_me:
+				borders.add("clamp:3.2:1.4:5.0:1.6:2.0", p1, p2, Color(0.05, 0.04, 0.02, 0.85))
+			borders.add("clamp:3.2:1.4:5.0:1.6:0.0" if is_me else "clamp:3.2:1.4:5.0:1.0:0.0", p1, p2, edge[2])
+		cache["stroke_borders"] = borders
+
+	static func _stroke_chunk(world_pt: Vector2) -> Vector2i:
+		return Vector2i((world_pt / STROKE_CHUNK).floor())
+
+	# 线宽一律为屏幕像素
 	func _stroke_width(style: String) -> float:
 		var p := style.split(":")
-		var z := maxf(0.01, zoom_level)
-		match str(p[0]):
-			"px":
-				return float(p[1]) / z
-			"lin":
-				return float(p[1])
+		match p[0]:
 			"clamp":
-				var screen_w := clampf(float(p[1]) * z, float(p[2]), float(p[3])) * float(p[4]) + float(p[5])
-				return maxf(0.01, screen_w / z)
+				return clampf(float(p[1]) * zoom_level, float(p[2]), float(p[3])) * float(p[4]) + float(p[5])
 			"max":
-				var screen_w := maxf(float(p[1]), float(p[2]) * z) * float(p[3]) + float(p[4])
-				return maxf(0.01, screen_w / z)
-		return 1.0 / z
+				return maxf(float(p[1]), float(p[2]) * zoom_level) * float(p[3]) + float(p[4])
+		return float(p[1])
 
-	func _draw_tri(batch: TriBatch2D, tex: Texture2D = null) -> void:
-		if batch == null or batch.idx.is_empty():
+	func _draw_tri(batch: TriBatch2D, xform: Transform2D, tex: Texture2D = null) -> void:
+		if batch.idx.is_empty():
 			return
 		var tex_rid := RID()
 		if tex != null:
 			tex_rid = tex.get_rid()
 		var uv_arr := batch.uvs if batch.has_uv else PackedVector2Array()
+		draw_set_transform_matrix(xform)
 		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), batch.idx, batch.pts, batch.cols, uv_arr, PackedInt32Array(), PackedFloat32Array(), tex_rid)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
 
-	func _draw_strokes(batch: StrokeBatch2D) -> void:
-		if batch == null:
-			return
-		for style in batch.buckets:
-			var bucket: StrokeBucket2D = batch.buckets[style]
-			if bucket.points.is_empty():
-				continue
-			draw_multiline_colors(bucket.points, bucket.colors, _stroke_width(str(style)), true)
+	# 抗锯齿线段的顶点开销很大，镜头外的块不提交；可见块按样式合并，不增加 Draw Calls。
+	# 先换算到屏幕坐标再画：抗锯齿羽化宽度按本地单位计算，套用缩放变换会让近景线条发糊。
+	func _draw_strokes(batch: StrokeBatch2D, xform: Transform2D) -> void:
+		var view := (xform.affine_inverse() * Rect2(Vector2.ZERO, size)).grow(HEX_SIZE * 2.0)
+		var visible_chunks: Array = []
+		for chunk: Vector2i in batch.chunks:
+			if view.intersects(Rect2(Vector2(chunk) * STROKE_CHUNK, Vector2.ONE * STROKE_CHUNK)):
+				visible_chunks.append(batch.chunks[chunk])
+		for style: String in batch.styles:
+			var points := PackedVector2Array()
+			var colors := PackedColorArray()
+			for buckets: Dictionary in visible_chunks:
+				var bucket: StrokeBucket2D = buckets.get(style)
+				if bucket != null:
+					points.append_array(bucket.points)
+					colors.append_array(bucket.colors)
+			if not points.is_empty():
+				draw_multiline_colors(xform * points, colors, _stroke_width(style), true)
 
 	func _batch_textured_hex(tri: TriBatch2D, world_c: Vector2, world_r: float, tint: Color, tile_px: float) -> void:
 		var ring := build_hex_polygon(world_c, world_r)
@@ -900,73 +950,41 @@ class HexCanvas extends Control:
 					return true
 		return false
 
-	func _batch_border_edges(strokes: StrokeBatch2D, q: int, r: int, world_c: Vector2, owner: String, color: Color, is_me: bool) -> void:
-		var base_w_local := clampf(3.2 * zoom_level, 1.4, 5.0) / maxf(0.01, zoom_level)
-		var w_local := base_w_local * (1.6 if is_me else 1.0)
-		var pts := build_hex_polygon(world_c, (HEX_SIZE - 1.0) - w_local * 0.5)
-		var main_style := "clamp:3.2:1.4:5.0:1.6:0.0" if is_me else "clamp:3.2:1.4:5.0:1.0:0.0"
+	func _collect_border_edges(edges: Array, q: int, r: int, world_c: Vector2, owner: String, color: Color, is_me: bool) -> void:
 		for n in range(HexMapEngine.OFFSETS.size()):
 			var off: Array = HexMapEngine.OFFSETS[n]
 			var nb: Variant = hex_by_id.get(HexMapEngine.hex_id(q + int(off[0]), r + int(off[1])), null)
 			var nb_owner := ""
 			if nb is Dictionary and (nb as Dictionary).get("ownerId", null) != null:
 				nb_owner = str((nb as Dictionary).ownerId)
-			if nb_owner == owner:
-				continue
-			var i: int = NEIGHBOR_EDGE[n]
-			var p1 := pts[i]
-			var p2 := pts[(i + 1) % 6]
-			if is_me:
-				strokes.add("clamp:3.2:1.4:5.0:1.6:2.0", p1, p2, Color(0.05, 0.04, 0.02, 0.85))
-			strokes.add(main_style, p1, p2, color)
+			if nb_owner != owner:
+				edges.append([world_c, NEIGHBOR_EDGE[n], color, is_me])
 
-	func _batch_roads(strokes: StrokeBatch2D, dots: TriBatch2D) -> void:
-		var road_col := Color("#c8ad78", 0.85)
-		var road_rim := Color("#2a2216", 0.75)
-		var z := maxf(0.01, zoom_level)
-		var w_rim := clampf(4.6 * z, 2.8, 7.0)
-		var w_in := clampf(2.2 * z, 1.3, 3.6)
-		for h_var in world_hexes:
-			var h: Dictionary = h_var
-			if str(h.get("terrain", "")) == "ocean" or not bool(h.get("hasRoad", false)):
-				continue
-			if not bool(h.get("explored", false)):
-				continue
-			var q := int(h.get("q", 0))
-			var r := int(h.get("r", 0))
-			var p1 := hex_to_world(q, r)
-			var linked := false
-			for nb_id_v in HexMapEngine.get_neighbor_ids(q, r):
-				var nb: Variant = hex_by_id.get(str(nb_id_v), null)
-				if not (nb is Dictionary):
-					continue
-				var nbh: Dictionary = nb
-				if str(nbh.get("terrain", "")) == "ocean":
-					continue
-				if bool(nbh.get("hasRoad", false)) or (str(nbh.get("ownerId", "")) == "player" and nbh.get("districtId", null) != null):
-					var p2 := hex_to_world(int(nbh.get("q", 0)), int(nbh.get("r", 0)))
-					var mid := (p1 + p2) * 0.5
-					strokes.add("clamp:4.6:2.8:7.0:1.0:0.0", p1, mid, road_rim)
-					strokes.add("clamp:2.2:1.3:3.6:1.0:0.0", p1, mid, road_col)
-					linked = true
-			dots.add_circle(p1, (w_rim * (0.62 if linked else 0.75)) / z, road_rim, 12)
-			dots.add_circle(p1, (w_in * (0.65 if linked else 0.85)) / z, road_col, 12)
+	# 山体默认退到路后；东北来路会从山顶穿过，改为让到没有路的一侧。
+	static func _landmark_road_shift(q: int, r: int, linked: Array) -> Vector2:
+		if not linked.has(HexMapEngine.hex_id(q + 1, r - 1)):
+			return Vector2(0.0, -8.0)
+		return Vector2(-13.0 if linked.has(HexMapEngine.hex_id(q + 1, r)) else 13.0, 0.0)
 
-	func _batch_landmark(terrain: String, world_c: Vector2, is_visible_now: bool, detailed: bool, tri: TriBatch2D, strokes: StrokeBatch2D) -> void:
+	func _batch_landmark(terrain: String, world_c: Vector2, is_visible_now: bool, detailed: bool, road_shift: Vector2, tri: TriBatch2D, strokes: StrokeBatch2D, snowcaps: TriBatch2D, creases: StrokeBatch2D) -> void:
 		var p := world_c + Vector2(0.0, -6.0)
 		var opacity := 0.90 if is_visible_now else 0.57
 		if terrain == "mountain":
-			var peak := p + Vector2(-3, -11)
-			var left := p + Vector2(-16, 9)
-			var right := p + Vector2(16, 9)
-			var ridge := p + Vector2(6, 1)
-			var shape := PackedVector2Array([left, peak, ridge, p + Vector2(9, -4), right])
+			# 通官道时山体缩小、退到路后，盘山路从山脚绕过
+			var s := 1.0 if road_shift == Vector2.ZERO else 0.8
+			p += road_shift
+			var peak := p + Vector2(-3, -11) * s
+			var left := p + Vector2(-16, 9) * s
+			var right := p + Vector2(16, 9) * s
+			var ridge := p + Vector2(6, 1) * s
+			var shape := PackedVector2Array([left, peak, ridge, p + Vector2(9, -4) * s, right])
 			tri.add_poly(shape, Color("#364052", opacity))
 			strokes.add_polyline("max:1.0:1.4:1.0:0.0", shape, Color("#a6b4cc", opacity))
-			tri.add_poly(PackedVector2Array([peak, peak.lerp(ridge, 0.60), p + Vector2(-4, -4), peak.lerp(left, 0.42)]), Color("#eef6ff", opacity))
+			# 雪顶与山脊折线压在轮廓线之上，单独成批
+			snowcaps.add_poly(PackedVector2Array([peak, peak.lerp(ridge, 0.60), p + Vector2(-4, -4) * s, peak.lerp(left, 0.42)]), Color("#eef6ff", opacity))
 			if detailed:
-				strokes.add("max:1.0:1.0:1.0:0.0", peak + Vector2(0, 2), p + Vector2(3, 8), Color("#17242f", opacity))
-		else:
+				creases.add("max:1.0:1.0:1.0:0.0", peak + Vector2(0, 2), p + Vector2(3, 8) * s, Color("#17242f", opacity))
+		elif road_shift == Vector2.ZERO:
 			var grass := Color("#aecb8e" if current_season != "winter" else "#b2c7c0", opacity * 0.83)
 			# Low, widely spaced strokes read as open country rather than a ridge.
 			strokes.add("max:0.9:1.05:1.0:0.0", p + Vector2(-13, 5), p + Vector2(13, 5), grass)
@@ -1100,22 +1118,27 @@ class HexCanvas extends Control:
 					tri.add_rect(rr, roof_col)
 					strokes.add_polyline("px:1.0", PackedVector2Array([rr.position, Vector2(rr.end.x, rr.position.y), rr.end, Vector2(rr.position.x, rr.end.y), rr.position]), wall_col)
 
-	func _build_batches() -> void:
+	func _build_batches(detailed: bool) -> Dictionary:
 		var cache := {}
-		for n in ["fill", "tint", "detail", "atlas", "fog_fill", "road_dots"]:
+		for n in ["fill", "tint", "detail", "atlas", "snowcaps", "roads", "fog_fill"]:
 			cache[n] = TriBatch2D.new()
 		for n in ["tex_ocean", "tex_terrain", "tex_parchment", "tex_fog_early", "tex_fog_late"]:
 			var tb := TriBatch2D.new()
 			tb.has_uv = true
 			cache[n] = tb
-		for n in ["stroke_detail", "stroke_atlas", "stroke_tint", "stroke_common", "stroke_hex_det", "stroke_hex_atlas", "stroke_fog_hatch", "stroke_borders", "stroke_roads"]:
-			cache[n] = StrokeBatch2D.new()
+		var stroke_batches: Array[StrokeBatch2D] = []
+		for n in ["stroke_detail", "stroke_atlas", "stroke_crease", "stroke_tint", "stroke_bevel", "stroke_common", "stroke_hex_det", "stroke_hex_atlas", "stroke_fog_hatch", "stroke_roads"]:
+			var sb := StrokeBatch2D.new()
+			stroke_batches.append(sb)
+			cache[n] = sb
+		var border_edges: Array = []
+		cache["border_edges"] = border_edges
 		var fill: TriBatch2D = cache["fill"]
 		var tint: TriBatch2D = cache["tint"]
 		var detail: TriBatch2D = cache["detail"]
 		var atlas: TriBatch2D = cache["atlas"]
+		var snowcaps: TriBatch2D = cache["snowcaps"]
 		var fog_fill: TriBatch2D = cache["fog_fill"]
-		var road_dots: TriBatch2D = cache["road_dots"]
 		var tex_ocean: TriBatch2D = cache["tex_ocean"]
 		var tex_terrain: TriBatch2D = cache["tex_terrain"]
 		var tex_parchment: TriBatch2D = cache["tex_parchment"]
@@ -1123,16 +1146,14 @@ class HexCanvas extends Control:
 		var tex_fog_late: TriBatch2D = cache["tex_fog_late"]
 		var stroke_detail: StrokeBatch2D = cache["stroke_detail"]
 		var stroke_atlas: StrokeBatch2D = cache["stroke_atlas"]
+		var stroke_crease: StrokeBatch2D = cache["stroke_crease"]
 		var stroke_tint: StrokeBatch2D = cache["stroke_tint"]
+		var stroke_bevel: StrokeBatch2D = cache["stroke_bevel"]
 		var stroke_common: StrokeBatch2D = cache["stroke_common"]
 		var stroke_hex_det: StrokeBatch2D = cache["stroke_hex_det"]
 		var stroke_hex_atlas: StrokeBatch2D = cache["stroke_hex_atlas"]
 		var stroke_fog_hatch: StrokeBatch2D = cache["stroke_fog_hatch"]
-		var stroke_borders: StrokeBatch2D = cache["stroke_borders"]
-		var stroke_roads: StrokeBatch2D = cache["stroke_roads"]
 
-		var z := zoom_level
-		var detailed := z >= ATLAS_DETAIL_ZOOM
 		var w_r_outer := HEX_SIZE - 1.0
 		var w_r_tint := HEX_SIZE - 3.6
 		var owner_tint := layer_mode == "political" or layer_mode == "supply"
@@ -1140,11 +1161,18 @@ class HexCanvas extends Control:
 		var terrain_tri := detail if detailed else atlas
 		var terrain_strokes := stroke_detail if detailed else stroke_atlas
 
+		var roads := RoadNetwork.build(world_hexes, hex_by_id)
+		cache["road_links"] = roads.links
+		var chunk := Vector2i.MAX
 		for h_var in world_hexes:
 			var hex: Dictionary = h_var
 			var q := int(hex.get("q", 0))
 			var r := int(hex.get("r", 0))
 			var world_c := hex_to_world(q, r)
+			if _stroke_chunk(world_c) != chunk:
+				chunk = _stroke_chunk(world_c)
+				for sb in stroke_batches:
+					sb.begin_chunk(chunk)
 			var hid := str(hex.get("id", ""))
 			var terrain := str(hex.get("terrain", "ocean"))
 			var is_ocean := terrain == "ocean"
@@ -1184,7 +1212,10 @@ class HexCanvas extends Control:
 						_batch_textured_hex(tex_parchment, world_c, w_r_outer, Color(0.64, 0.70, 0.75, 0.07), 175.0)
 				_batch_terrain_detail(hex, q, r, terrain, world_c, is_visible_now, detail, stroke_detail)
 			if terrain == "mountain" or terrain == "plains":
-				_batch_landmark(terrain, world_c, is_visible_now, detailed, terrain_tri, terrain_strokes)
+				var road_shift := Vector2.ZERO
+				if detailed and roads.links.has(hid):
+					road_shift = _landmark_road_shift(q, r, roads.links[hid])
+				_batch_landmark(terrain, world_c, is_visible_now, detailed, road_shift, terrain_tri, terrain_strokes, snowcaps, stroke_crease)
 			elif not detailed and not is_ocean:
 				_batch_atlas_glyph(terrain, world_c, is_visible_now, atlas, stroke_atlas)
 
@@ -1198,7 +1229,7 @@ class HexCanvas extends Control:
 			if not is_ocean and is_player:
 				if owner_tint:
 					tint.add_poly(build_hex_polygon(world_c, w_r_tint), Color(0.76, 0.64, 0.37, 0.14))
-				_batch_border_edges(stroke_borders, q, r, world_c, "player", IronTheme.BRONZE_BRIGHT, true)
+				_collect_border_edges(border_edges, q, r, world_c, "player", IronTheme.BRONZE_BRIGHT, true)
 			elif not is_ocean and is_raider_camp and is_visible_now:
 				if owner_tint:
 					tint.add_poly(build_hex_polygon(world_c, w_r_tint), Color(0.722, 0.290, 0.224, 0.28))
@@ -1210,7 +1241,7 @@ class HexCanvas extends Control:
 				var bcol := Color(str(owner_fac.get("color", "#b84a39"))).lightened(0.15)
 				if not is_visible_now:
 					bcol.a = 0.85
-				_batch_border_edges(stroke_borders, q, r, world_c, str(owner_id), bcol, false)
+				_collect_border_edges(border_edges, q, r, world_c, str(owner_id), bcol, false)
 
 			# 战时占领：内嵌占领方色块
 			var occ_v: Variant = hex.get("occupierId", null)
@@ -1230,8 +1261,8 @@ class HexCanvas extends Control:
 				hex_strokes.add_closed(stroke_style, poly, stroke_col)
 			if not is_ocean:
 				if detailed:
-					stroke_detail.add_polyline("px:1.05", PackedVector2Array([poly[4], poly[5], poly[0]]), Color(0.78, 0.88, 0.94, 0.19))
-					stroke_detail.add_polyline("px:1.4", PackedVector2Array([poly[1], poly[2], poly[3]]), Color(0.04, 0.08, 0.11, 0.47))
+					stroke_bevel.add_polyline("px:1.05", PackedVector2Array([poly[4], poly[5], poly[0]]), Color(0.78, 0.88, 0.94, 0.19))
+					stroke_bevel.add_polyline("px:1.4", PackedVector2Array([poly[1], poly[2], poly[3]]), Color(0.04, 0.08, 0.11, 0.47))
 				for edge in _coast_edges_for(hid, q, r):
 					var cp1 := poly[edge]
 					var cp2 := poly[(edge + 1) % 6]
@@ -1245,20 +1276,21 @@ class HexCanvas extends Control:
 						_batch_textured_hex(tex_fog_late, world_c, w_r_outer, Color(0.24, 0.30, 0.38, 0.24), 148.0)
 				continue
 
-			# 已探索但无实时视野的战争迷雾蒙层
-			if vis_state == "fog":
-				fog_fill.add_poly(poly, Color(0.04, 0.07, 0.12, 0.31))
+			# 已探索但无实时视野的战争迷雾蒙层；行商据点始终清晰
+			if vis_state == "fog" and not str(owner_id).begins_with("caravan-"):
+				# 有路时迷雾铺满整格，否则格边会漏出一截亮路
+				var fog_r := HEX_SIZE if roads.links.has(hid) else w_r_outer
+				fog_fill.add_poly(build_hex_polygon(world_c, fog_r), Color(0.04, 0.07, 0.12, 0.31))
 				if detailed:
 					if _tex_fog != null:
-						_batch_textured_hex(tex_fog_late, world_c, w_r_outer, Color(0.26, 0.32, 0.40, 0.28), 148.0)
+						_batch_textured_hex(tex_fog_late, world_c, fog_r, Color(0.26, 0.32, 0.40, 0.28), 148.0)
 					var hatch_col := Color(0.10, 0.13, 0.18, 0.26)
 					for k in range(-2, 3):
 						var off := float(k) * w_r_outer * 0.34
 						stroke_fog_hatch.add("px:1.0", world_c + Vector2(-w_r_outer * 0.45, off + w_r_outer * 0.20), world_c + Vector2(w_r_outer * 0.45, off - w_r_outer * 0.20), hatch_col)
 
-		_batch_roads(stroke_roads, road_dots)
-		_batch_cache = cache
-		_batches_dirty = false
+		RoadArt.paint(roads, current_season, detailed, cache["roads"], cache["stroke_roads"])
+		return cache
 
 	# 我方宣称画金色斜纹，被敌方索要画红色斜纹，放大后附「宣」「索」字样。
 	func _draw_claim_mark(kind: String, sc: Vector2, r_tint: float, font: Font) -> void:
@@ -1298,12 +1330,11 @@ class HexCanvas extends Control:
 		invalidate_batches()
 
 	func invalidate_batches() -> void:
-		_batches_dirty = true
-		_batch_cache.clear()
+		_batch_tiers.clear()
 
-	# 仅当静态地图外观输入变化时才重建合批网格；平移、缩放、悬停不触发重建。
+	# 仅当静态地图外观输入变化时才重建合批网格；平移、同档缩放、悬停不触发重建。
 	func sync_batches(signature: int) -> void:
-		if _batches_dirty or not _batch_signature_valid or signature != _batch_signature:
+		if not _batch_signature_valid or signature != _batch_signature:
 			invalidate_batches()
 		_batch_signature_valid = true
 		_batch_signature = signature
@@ -1824,40 +1855,6 @@ class HexCanvas extends Control:
 			_:
 				var shield := PackedVector2Array([pos + Vector2(-s * 0.65, -s * 0.75), pos + Vector2(s * 0.65, -s * 0.75), pos + Vector2(s * 0.55, s * 0.2), pos + Vector2(0, s * 0.85), pos + Vector2(-s * 0.55, s * 0.2)])
 				draw_colored_polygon(shield, col)
-
-	func _draw_roads() -> void:
-		var road_col := Color("#c8ad78", 0.85)
-		var road_rim := Color("#2a2216", 0.75)
-		var w_rim := clampf(4.6 * zoom_level, 2.8, 7.0)
-		var w_in := clampf(2.2 * zoom_level, 1.3, 3.6)
-		var road_bounds := Rect2(Vector2.ZERO, size).grow(HEX_SIZE * zoom_level * 2.0)
-		for h_var in world_hexes:
-			var h: Dictionary = h_var
-			if str(h.get("terrain", "")) == "ocean" or not bool(h.get("hasRoad", false)):
-				continue
-			if not bool(h.get("explored", false)):
-				continue
-			var q := int(h.get("q", 0))
-			var r := int(h.get("r", 0))
-			var p1 := world_to_screen(hex_to_world(q, r))
-			if not road_bounds.has_point(p1):
-				continue
-			var linked := false
-			for nb_id_v in HexMapEngine.get_neighbor_ids(q, r):
-				var nb: Variant = hex_by_id.get(str(nb_id_v), null)
-				if not (nb is Dictionary):
-					continue
-				var nbh: Dictionary = nb
-				if str(nbh.get("terrain", "")) == "ocean":
-					continue
-				if bool(nbh.get("hasRoad", false)) or (str(nbh.get("ownerId", "")) == "player" and nbh.get("districtId", null) != null):
-					var p2 := world_to_screen(hex_to_world(int(nbh.get("q", 0)), int(nbh.get("r", 0))))
-					var mid := (p1 + p2) * 0.5
-					draw_line(p1, mid, road_rim, w_rim, true)
-					draw_line(p1, mid, road_col, w_in, true)
-					linked = true
-			draw_circle(p1, w_rim * 0.62 if linked else w_rim * 0.75, road_rim)
-			draw_circle(p1, w_in * 0.65 if linked else w_in * 0.85, road_col)
 
 	func _draw_routes(routes: Array, is_hover: bool) -> void:
 		for r_var in routes:
@@ -3408,7 +3405,7 @@ func _refresh_all(fit_camera: bool) -> void:
 	for h_var in hexes:
 		var hd: Dictionary = h_var
 		var hid := str(hd.get("id", ""))
-		var state_key := "%s|%s|%s|%s|%s" % [str(hd.get("ownerId", "")), str(hd.get("occupierId", "")), str(hd.get("hasRoad", false)), str(hd.get("explored", false)), "1" if visible_hexes.has(hid) else "0"]
+		var state_key := "%s|%s|%s|%s|%s|%s|%s" % [str(hd.get("ownerId", "")), str(hd.get("occupierId", "")), str(hd.get("districtId", "")), str(hd.get("nodeType", "")), str(hd.get("hasRoad", false)), str(hd.get("explored", false)), "1" if visible_hexes.has(hid) else "0"]
 		batch_sig = ((batch_sig ^ (hash(state_key) & 0x7fffffff)) * 16777619) & 0x7fffffff
 	var surface_key := "%s|%s|%s|%s" % [str(_state.get("season", "spring")), _map_layer, str(next_supply_zones), str(next_layer_colors)]
 	batch_sig = ((batch_sig ^ (hash(surface_key) & 0x7fffffff)) * 16777619) & 0x7fffffff

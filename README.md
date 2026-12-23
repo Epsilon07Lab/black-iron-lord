@@ -6,7 +6,7 @@
 ![GDScript](https://img.shields.io/badge/GDScript-478cbf)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 
-> 当前版本：`0.11.0` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
+> 当前版本：`0.11.1` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
 
 ## 核心特性
 

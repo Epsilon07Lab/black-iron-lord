@@ -163,15 +163,26 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.11.0）
+## 7. 本版技术记录（0.11.1）
+
+- **地图合批**　`HexCanvas._build_batches` 把静态地图按世界坐标合成三角形与描边批次，平移时复用。外观输入汇总为 `_refresh_all` 里的 `batch_sig`，新增影响地图外观的字段时要一并加入，否则画面不更新。
+- **缩放分档**　`_batch_tiers` 按 `ATLAS_DETAIL_ZOOM` 分远景、近景各存一套，首次用到才建立。合批里不要写入当时的 `zoom_level`：线宽由 `_stroke_width` 在绘制时换算，国界内缩由 `_sync_borders` 随缩放重算。
+- **可见范围**　描边按 `STROKE_CHUNK` 分块，`_draw_strokes` 只提交镜头内的块，再按样式合并。抗锯齿线段的顶点开销远高于填充，新增线条时沿用 `StrokeBatch2D`。
+- **描边与叠放**　描边先换算到屏幕坐标再画，不要套用缩放变换，否则羽化边缘随缩放变宽，近景线条发糊。同类图形合批后按批次叠放，雪顶、地块高光、袭警标记因此各自单独成批或排队，画在轮廓线或迷雾之上。
+- **官道走向**　`RoadNetwork.build` 只供显示，不影响行军与运力。相邻官道格之间若有不超过 4 段的更优绕行，就省去直连，成片修路才不会画成三角网。权重只由地块坐标和类型决定，新修一格时旧路不会乱跳。
+- **官道绘制**　`RoadArt.paint` 把路段写入 `roads` 与 `stroke_roads` 两个批次，紧接 `stroke_common` 绘制，在迷雾、国界、地名和棋子之下。普通断头路在格心前淡出，孤立一格画一小段。有官道的山地格由 `_landmark_road_shift` 让开山体，迷雾改铺满整格。三角形批次不做可见范围裁剪，增加路面细节会拖慢所有缩放档位，150 格官道时重建约多 15 至 30 毫秒。
+- **看海月结**　`_observer_month` 末尾改用 `_refresh_observer`，只刷新各国推演要用的字段。
+- **验证**　`tests/verify_map_zoom_batches.gd` 对比缩放、平移后的画面与强制重建的画面，须在有窗口的环境运行。`tests/run_road_network_tests.gd` 覆盖官道走向规则，可无窗口运行。
+
+## 8. 历史技术记录
+
+### 0.11.0
 
 - **看海月结**　`create_new_game` 收到 `config.observer` 后，由 `ObserverEngine.release_player` 清掉玩家领地、军团和关系，写入 `observer: true`。`END_MONTH` 改走 `TurnEngine._observer_month`，只推演各国，次序与 `_month` 一致。改动玩家月结的次序时要同步两处。其他指令一律拒绝。
 - **观战台**　`ObserverDesk` 自带一份 `HexMapView`，与指挥台互斥显示。月结在 `WorkerThreadPool` 计算，同时最多一个任务，换档和退出时先等它结束。
 - **重绘**　超大地图整张重画约需 140 毫秒，所以极速推演时地图最多每 `MAP_SECONDS` 画一次，日期和榜单仍逐月更新。
 - **存档**　沿用 v6，`observer` 可缺省，不是 `true` 时读档丢弃。看海不写自动档案，以免覆盖战役。编年史最多留 `ObserverEngine.HISTORY_MONTHS` 条。
 - **验证**　`tests/run_observer_tests.gd` 覆盖规则，`tests/verify_observer_mode.gd` 覆盖界面流程，后者须用目录名含 `black-iron-observer-` 的全新 `APPDATA`。普通战役 40 个月的状态与 0.10.4 逐字节一致。
-
-## 8. 历史技术记录
 
 ### 0.10.4
 

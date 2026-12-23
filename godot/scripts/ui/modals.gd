@@ -105,7 +105,8 @@ func _ready() -> void:
 	add_child(_center)
 
 	_host_box = PanelContainer.new()
-	_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+	UiScaler.keep_minimum(_host_box)
+	_use_iron_frame()
 	_center.add_child(_host_box)
 
 
@@ -304,14 +305,29 @@ func _apply_host_size(target_w: float, target_h: float) -> void:
 	_target_modal_size = Vector2(target_w, target_h)
 	if _host_box == null:
 		return
+	# 弹窗尺寸按 100% 书写，在这里换算成实际像素并限制在窗口内。
+	var wanted := Vector2(IronTheme.px(target_w), IronTheme.px(target_h))
 	var vp := get_viewport_rect().size
 	if vp.x > 0.0 and vp.y > 0.0:
-		_host_box.custom_minimum_size = Vector2(
-			minf(target_w, maxf(360.0, vp.x - 36.0)),
-			minf(target_h, maxf(280.0, vp.y - 36.0))
-		)
-	else:
-		_host_box.custom_minimum_size = _target_modal_size
+		var margin := IronTheme.px(36.0)
+		wanted.x = minf(wanted.x, maxf(360.0, vp.x - margin))
+		wanted.y = minf(wanted.y, maxf(280.0, vp.y - margin))
+	_host_box.custom_minimum_size = wanted
+
+
+# 界面倍率变化后由主场景调用，已打开的弹窗按新倍率重新定尺寸。
+func refresh_scale() -> void:
+	if visible:
+		_apply_host_size(_target_modal_size.x, _target_modal_size.y)
+
+
+func _use_iron_frame() -> void:
+	_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 6, 1, 18, 15))
+
+
+# 战报、事件和结局是阅读内容，用浅色纸面。
+func _use_paper_frame() -> void:
+	_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.PAPER, IronTheme.PAPER_EDGE, 3, 1, 22, 18))
 
 
 func _render_active() -> void:
@@ -322,12 +338,12 @@ func _render_active() -> void:
 	if _mods_open:
 		visible = true
 		_apply_host_size(800, 580)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_use_iron_frame()
 		_build_mods()
 	elif not _exit_confirm_mode.is_empty():
 		visible = true
 		_apply_host_size(460, 200)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_use_iron_frame()
 		_build_exit_confirm_modal()
 	elif _system_menu_open:
 		visible = true
@@ -337,38 +353,41 @@ func _render_active() -> void:
 	elif _save_slots_open:
 		visible = true
 		_apply_host_size(720, 520)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_use_iron_frame()
 		_build_save_slots_modal()
 	elif _settings_open:
 		visible = true
 		_apply_host_size(720, 520)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_use_iron_frame()
 		_build_settings_modal()
 	elif _end_month_open:
 		visible = true
 		_apply_host_size(640, 420)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_use_iron_frame()
 		_build_end_month_modal()
 	elif not _char_modal_id.is_empty():
 		visible = true
 		_apply_host_size(680, 540)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_use_iron_frame()
 		_build_character_modal()
 	elif _battle_report != null:
 		visible = true
-		_apply_host_size(680, 480)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_apply_host_size(680, 560 if _battle_expanded else 400)
+		_use_paper_frame()
 		_build_battle_report_modal(_battle_report as Dictionary)
+		IronTheme.to_paper(_host_box)
 	elif _ending_state != null:
 		visible = true
 		_apply_host_size(720, 480)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_use_paper_frame()
 		_build_ending_modal(_ending_state as Dictionary)
+		IronTheme.to_paper(_host_box)
 	elif _active_event != null:
 		visible = true
-		_apply_host_size(640, 380)
-		_host_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 8, 2, 16, 14))
+		_apply_host_size(640, 460)
+		_use_paper_frame()
 		_build_event_modal(_active_event as Dictionary, _event_state)
+		IronTheme.to_paper(_host_box)
 	else:
 		visible = false
 
@@ -647,7 +666,8 @@ func _build_system_menu_modal() -> void:
 	btn_resume.text = "返回游戏"
 	btn_resume.custom_minimum_size = Vector2(0, 54)
 	btn_resume.add_theme_font_override("font", IronTheme.get_font(true))
-	btn_resume.add_theme_font_size_override("font_size", IronTheme.scaled_font_size(18))
+	btn_resume.set_meta("_iron_base_font_size", IronTheme.TYPE_TITLE)
+	btn_resume.add_theme_font_size_override("font_size", IronTheme.scaled_font_size(IronTheme.TYPE_TITLE))
 	btn_resume.add_theme_stylebox_override("normal", IronTheme.make_box(IronTheme.BG_ELEVATED, IronTheme.BRONZE_BRIGHT, 5, 2, 16, 10))
 	btn_resume.add_theme_stylebox_override("hover", IronTheme.make_box(IronTheme.BRONZE_SUBTLE, IronTheme.BRONZE_BRIGHT, 5, 2, 16, 10))
 	btn_resume.add_theme_stylebox_override("pressed", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BRONZE, 5, 2, 16, 10))
@@ -1056,8 +1076,7 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 		var can_read := has_summary and not summary.has("outdated")
 
 		var row := PanelContainer.new()
-		var row_border := IronTheme.BRONZE_BORDER if (_save_mode == "load" and can_read) else IronTheme.BORDER_STRONG
-		row.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, row_border, 5, 1, 10, 8))
+		row.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, Color.TRANSPARENT, 5, 0, 12, 9))
 		var rh := HBoxContainer.new()
 		rh.add_theme_constant_override("separation", 8)
 		row.add_child(rh)
@@ -1070,13 +1089,13 @@ func _build_saves_tab(body: VBoxContainer) -> void:
 		tline.add_theme_constant_override("h_separation", 5)
 		tline.add_child(IronTheme.make_label(IronTheme.slot_display_name(slot_id, true), 12, IronTheme.INK_PRIMARY, true))
 		if has_summary:
-			tline.add_child(IronTheme.make_badge(str(summary.get("manorName", "")), "bronze"))
+			tline.add_child(IronTheme.make_label(str(summary.get("manorName", "")), 12, IronTheme.BRONZE_BRIGHT, true))
 			var st_k := str(summary.get("stage", "manor_lord"))
 			if not summary.get("observer", false):
-				tline.add_child(IronTheme.make_badge(str((WorldLore.STAGE_LORE.get(st_k, {}) as Dictionary).get("title", st_k)), "steel"))
+				tline.add_child(IronTheme.make_label(str((WorldLore.STAGE_LORE.get(st_k, {}) as Dictionary).get("title", st_k)), 12, IronTheme.INK_SECONDARY))
 			if summary.has("outdated"): tline.add_child(IronTheme.make_badge("版本过旧，无法读取", "rust"))
 		else:
-			tline.add_child(IronTheme.make_badge("空槽位"))
+			tline.add_child(IronTheme.make_label("空槽位", 12, IronTheme.INK_MUTED))
 		meta.add_child(tline)
 
 		if has_summary:
@@ -1508,7 +1527,7 @@ func _refresh_display_status(caption: Label) -> void:
 	if not is_instance_valid(caption) or not is_inside_tree():
 		return
 	var window := get_window()
-	caption.text = "当前画面：%d × %d  ·  实际界面缩放：%d%%" % [window.size.x, window.size.y, roundi(window.content_scale_factor * 100.0)]
+	caption.text = "当前画面：%d × %d  ·  实际界面缩放：%d%%" % [window.size.x, window.size.y, roundi(IronTheme.ui_scale * 100.0)]
 
 
 func _build_ending_modal(state: Dictionary) -> void:
@@ -1621,7 +1640,7 @@ func _build_ending_modal(state: Dictionary) -> void:
 func _make_end_stat(title: String, val: String) -> PanelContainer:
 	var pc := PanelContainer.new()
 	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pc.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+	pc.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, Color.TRANSPARENT, 4, 0, 12, 7))
 	var vb := VBoxContainer.new()
 	vb.add_child(IronTheme.make_label(title, 10, IronTheme.INK_MUTED))
 	vb.add_child(IronTheme.make_label(val, 14, IronTheme.INK_PRIMARY, true))
@@ -1821,7 +1840,7 @@ func _build_end_month_modal() -> void:
 	_host_box.add_child(root)
 
 	var head := HBoxContainer.new()
-	var title := IronTheme.make_label("推进下月前 · 未处理事项与风险提示", 17, IronTheme.BRONZE_BRIGHT, true)
+	var title := IronTheme.make_label("推进下月前，还有这些事", 17, IronTheme.BRONZE_BRIGHT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	var btn_x := Button.new()
@@ -1831,7 +1850,6 @@ func _build_end_month_modal() -> void:
 	head.add_child(btn_x)
 	root.add_child(head)
 
-	root.add_child(IronTheme.make_label("以下事项尚未处理或存在下月结算风险，您可先行前往调整，或直接确认推进下月。", 12, IronTheme.INK_SECONDARY, false, true))
 	root.add_child(HSeparator.new())
 
 	var scroll := ScrollContainer.new()
@@ -1851,34 +1869,32 @@ func _build_end_month_modal() -> void:
 		"territory": "前往领地",
 		"exchange": "前往交易所",
 		"military": "前往军团",
+		"research": "前往科技",
 		"empire": "前往帝国",
 	}
 
 	for item_var in _end_month_reminders:
 		var item: Dictionary = item_var
 		var sev := str(item.get("severity", "info"))
-		var bg := IronTheme.RUST_SUBTLE if sev == "danger" else (IronTheme.AMBER_SUBTLE if sev == "warning" else IronTheme.BG_INSET)
-		var bd := IronTheme.RUST_BORDER if sev == "danger" else (IronTheme.AMBER_BORDER if sev == "warning" else IronTheme.BORDER_STRONG)
-		var b_var := "rust" if sev == "danger" else ("amber" if sev == "warning" else "steel")
-		var b_lbl := "高危风险" if sev == "danger" else ("重要提醒" if sev == "warning" else "待办事项")
-
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", IronTheme.make_box(bg, bd, 5, 1, 10, 8))
+		if list.get_child_count() > 0:
+			list.add_child(HSeparator.new())
 		var ch := HBoxContainer.new()
-		ch.add_theme_constant_override("separation", 8)
-		card.add_child(ch)
+		ch.add_theme_constant_override("separation", 10)
 
 		var cv := VBoxContainer.new()
 		cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cv.add_theme_constant_override("separation", 3)
 		var top_r := HBoxContainer.new()
-		top_r.add_theme_constant_override("separation", 6)
-		top_r.add_child(IronTheme.make_badge(b_lbl, b_var))
-		var title_lbl := IronTheme.make_label(str(item.get("title", "")), 13, IronTheme.INK_PRIMARY, true, true)
+		top_r.add_theme_constant_override("separation", 7)
+		var glyph := IronTheme.SeverityGlyph.new()
+		glyph.severity = sev
+		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		top_r.add_child(glyph)
+		var title_lbl := IronTheme.make_label(str(item.get("title", "")), IronTheme.TYPE_HEADING, IronTheme.INK_PRIMARY if sev == "info" else IronTheme.severity_color(sev), true, true)
 		title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top_r.add_child(title_lbl)
 		cv.add_child(top_r)
-		cv.add_child(IronTheme.make_label(str(item.get("detail", "")), 11, IronTheme.INK_BODY, false, true))
+		cv.add_child(IronTheme.make_label(str(item.get("detail", "")), IronTheme.TYPE_SECONDARY, IronTheme.INK_SECONDARY, false, true))
 		ch.add_child(cv)
 
 		var tab_id := str(item.get("tab", ""))
@@ -1889,14 +1905,14 @@ func _build_end_month_modal() -> void:
 				"unused_mobility": btn_go.text = "定位军团"
 				"idle_build_slot": btn_go.text = "打开建筑蓝图"
 			btn_go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			IronTheme.style_button(btn_go, "steel" if sev == "info" else "default", true)
+			IronTheme.style_button(btn_go, "default", true)
 			btn_go.pressed.connect(func() -> void:
 				hide_end_month_confirm()
 				end_month_jump_requested.emit(item)
 			)
 			ch.add_child(btn_go)
 
-		list.add_child(card)
+		list.add_child(ch)
 
 	root.add_child(HSeparator.new())
 	var skip_chk := CheckBox.new()
@@ -1974,13 +1990,11 @@ func _build_character_modal() -> void:
 
 	# 属性与信赖摘要行
 	var stat_flow := HFlowContainer.new()
-	stat_flow.add_theme_constant_override("h_separation", 6)
+	stat_flow.add_theme_constant_override("h_separation", 14)
 	stat_flow.add_theme_constant_override("v_separation", 4)
-	stat_flow.add_child(IronTheme.make_badge("统率 %d" % int(ch.get("command", 0)), "rust"))
-	stat_flow.add_child(IronTheme.make_badge("内政 %d" % int(ch.get("stewardship", 0)), "moss"))
-	stat_flow.add_child(IronTheme.make_badge("外交 %d" % int(ch.get("diplomacy", 0)), "bronze"))
-	stat_flow.add_child(IronTheme.make_badge("俸 %d金/月" % int(ch.get("upkeepGold", 0))))
-	stat_flow.add_child(IronTheme.make_badge("职务：%s" % duty))
+	for fact in ["统率 %d" % int(ch.get("command", 0)), "内政 %d" % int(ch.get("stewardship", 0)), "外交 %d" % int(ch.get("diplomacy", 0))]:
+		stat_flow.add_child(IronTheme.make_label(fact, 13, IronTheme.INK_PRIMARY, true))
+	stat_flow.add_child(IronTheme.make_label("俸 %d 金/月 · %s" % [int(ch.get("upkeepGold", 0)), duty], 12, IronTheme.INK_SECONDARY))
 	var aff_badge := IronTheme.make_badge("信赖 %d/100 · %s" % [aff, str(bond["label"])], str(bond["variant"]))
 	aff_badge.tooltip_text = "信赖达到 70 晋升心腹重臣：任军团主将额外 +5% 战力，任行省总督额外提升政绩"
 	stat_flow.add_child(aff_badge)
@@ -2003,7 +2017,7 @@ func _build_character_modal() -> void:
 
 	# 档案与特质（纯文字）
 	var bio_box := PanelContainer.new()
-	bio_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 10, 8))
+	bio_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, Color.TRANSPARENT, 5, 0, 12, 9))
 	var bv := VBoxContainer.new()
 	bv.add_theme_constant_override("separation", 4)
 	var bio := str(ch.get("bio", ""))
@@ -2023,7 +2037,7 @@ func _build_character_modal() -> void:
 
 	# 内庭对白框
 	var quote_box := PanelContainer.new()
-	quote_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PARCHMENT, IronTheme.BRONZE_BORDER, 5, 1, 10, 8))
+	quote_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PARCHMENT, Color.TRANSPARENT, 5, 0, 12, 9))
 	var qv := VBoxContainer.new()
 	qv.add_theme_constant_override("separation", 3)
 	qv.add_child(IronTheme.make_label("内庭对白", 11, IronTheme.BRONZE_BRIGHT, true))
@@ -2109,7 +2123,7 @@ func _build_character_modal() -> void:
 			locked_reason = "资源不足"
 
 		var mcard := PanelContainer.new()
-		mcard.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+		mcard.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, Color.TRANSPARENT, 4, 0, 12, 7))
 		var mh := HBoxContainer.new()
 		mh.add_theme_constant_override("separation", 8)
 		mcard.add_child(mh)

@@ -263,6 +263,13 @@
 - 持久化路径：`user://user_settings.json`（`.tmp` + `DirAccess.rename_absolute` 原子写入）
 - 字段：`windowMode` (`"windowed"` | `"borderless"` | `"fullscreen"`), `resolution` (`"1280x720"` | `"1360x860"` | `"1600x900"` | `"1920x1080"`), `uiScale` (`0.9` | `1.0` | `1.1` | `1.25`), `fontSize` (`"small"` | `"normal"` | `"large"`), `masterVolume`, `bgmVolume`, `ambientVolume`, `sfxVolume` (`0.0..1.0`), `muted` (bool)
 - 方法：`static func default_settings() -> Dictionary`、`static func sanitize_settings(raw: Variant) -> Dictionary`、`load_settings() -> Dictionary`、`save_settings(raw: Dictionary) -> Dictionary`、`static func apply_display_settings(window: Window, settings: Dictionary) -> void`
+- `static func apply_display_scale(window, settings) -> float`：窗口固定 1:1 输出（`content_scale_factor` 恒为 1.0），返回当前窗口的界面倍率。
+
+### 4.4.1 界面缩放与主题（`ui_scaler.gd`、`theme_builder.gd`、`month_brief.gd`）
+- `IronTheme.ui_scale` 为当前界面倍率。搭建控件时一律写 100% 基准值，`UiScaler` 在绘制前按倍率放大字号、边距、样式和最小尺寸，重复调用不会叠加。
+- 自绘、`position` / `offset` 和宽度阈值用 `IronTheme.px(value)`；自绘文字用 `IronTheme.native_font_size(base)`。控件进树后再改最小尺寸用 `UiScaler.set_minimum(control, base)`；已按实际像素计算的用 `UiScaler.keep_minimum(control)`。
+- 阅读区用 `IronTheme.make_paper()` 搭好内容，再调用 `IronTheme.to_paper(node)` 换成纸面配色。警告用 `IronTheme.make_alert(text, severity)`，对齐的数字用 `IronTheme.make_number()`。
+- `MonthBrief.advice(state)` 返回按紧急程度排序并合并同类的月度待办，左栏与推进确认共用；`MonthBrief.shortages(state)` 返回顶栏的紧缺物资。两者只读。
 
 ### 4.5 `res://scripts/services/audio_manager.gd` -> `class_name AudioManager extends Node`
 - 总线结构：`Master` 下动态挂载 `BGM`、`Ambient`、`SFX` 三条总线
@@ -272,7 +279,7 @@
 ### 4.6 `res://scripts/main.gd`
 - 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 看海 / 设置 / 模组** 等选项；点击「看海」只选世界与势力规则，开局或读取看海存档后进入 `ObserverDesk`（`open(state)`、`close()`、`watch(fid)`、`watch_random()`、`set_speed(index)`），此时不写自动档案；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
-  - 顶部 `TopBar`（年月季节、18 项资源与月净值、Esc 系统菜单、「推进下月」按钮）
+  - 顶部 `TopBar`（首行为年月季节、国库、粮食、人口与紧缺物资，第二行为其余物资，明细见悬停提示；另有 Esc 系统菜单与「推进下月」按钮）
   - 左侧 5 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
   - 中央工作区：`HexMapView`（默认聚焦本国，支持拖拽平移、滚轮连续缩放至整张世界地图、古海图地形/海岸/资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）

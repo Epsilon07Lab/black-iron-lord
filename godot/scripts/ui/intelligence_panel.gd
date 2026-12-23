@@ -27,7 +27,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 0, 1, 10, 8))
+	add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, Color.TRANSPARENT, 0, 0, 10, 8))
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 6)
 	add_child(root)
@@ -40,7 +40,7 @@ func _ready() -> void:
 	_prev_btn = Button.new()
 	_prev_btn.text = "◀"
 	_prev_btn.tooltip_text = "上一月"
-	IronTheme.style_button(_prev_btn, "default", true)
+	IronTheme.style_button(_prev_btn, "ghost", true)
 	_prev_btn.pressed.connect(func() -> void: _step_month(-1))
 	nav.add_child(_prev_btn)
 
@@ -52,12 +52,10 @@ func _ready() -> void:
 	_next_btn = Button.new()
 	_next_btn.text = "▶"
 	_next_btn.tooltip_text = "下一月"
-	IronTheme.style_button(_next_btn, "default", true)
+	IronTheme.style_button(_next_btn, "ghost", true)
 	_next_btn.pressed.connect(func() -> void: _step_month(1))
 	nav.add_child(_next_btn)
 	root.add_child(nav)
-
-	root.add_child(HSeparator.new())
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -210,20 +208,14 @@ func _render() -> void:
 
 
 func _set_compact(compact: bool) -> void:
-	custom_minimum_size = Vector2(0, 0 if compact else 250)
-	_scroll.custom_minimum_size = Vector2(0, 20 if compact else 152)
+	UiScaler.set_minimum(self, Vector2(0, 0 if compact else 250))
+	UiScaler.set_minimum(_scroll, Vector2(0, 20 if compact else 152))
 
 
 func _build_report_card(report: Dictionary) -> PanelContainer:
 	var card := PanelContainer.new()
-	var is_occupation := str(report.get("kind", "battle")) == "occupation"
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
-		IronTheme.BG_INSET,
-		IronTheme.STEEL_BORDER if is_occupation else IronTheme.BORDER_STRONG,
-		5,
-		1,
-		8,
-		7
+		IronTheme.BG_INSET, Color.TRANSPARENT, 4, 0, 9, 8
 	))
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 5)
@@ -245,7 +237,7 @@ func _build_report_card(report: Dictionary) -> PanelContainer:
 	var btn_locate := Button.new()
 	btn_locate.text = "定位"
 	btn_locate.tooltip_text = "在地图上定位到交战地块"
-	IronTheme.style_button(btn_locate, "steel", true)
+	IronTheme.style_button(btn_locate, "ghost", true)
 	var hex_id := str(report.get("hexId", ""))
 	btn_locate.pressed.connect(func() -> void: locate_requested.emit(hex_id))
 	acts.add_child(btn_locate)
@@ -262,18 +254,12 @@ func _build_report_card(report: Dictionary) -> PanelContainer:
 
 func _build_warning_card(warning: Dictionary) -> PanelContainer:
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.RUST_SUBTLE, IronTheme.RUST_BORDER, 5, 1, 8, 7))
+	card.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.RUST_SUBTLE, Color.TRANSPARENT, 4, 0, 9, 8))
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 5)
 	card.add_child(cv)
 
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 6)
-	top.add_child(IronTheme.make_badge("袭警", "rust"))
-	var name_lbl := IronTheme.make_label(str(warning.get("name", "荒野游匪")), 12, IronTheme.RUST_BRIGHT, true)
-	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(name_lbl)
-	cv.add_child(top)
+	cv.add_child(IronTheme.make_alert("袭警 · " + str(warning.get("name", "荒野游匪")), "danger"))
 
 	var reason := str(warning.get("reason", "边境无人驻守"))
 	cv.add_child(IronTheme.make_label("迷雾中发现游匪集结（%s），预计兵力约 %d 人，下月可能立寨来袭。" % [reason, int(warning.get("strength", 35))], 11, IronTheme.INK_BODY, false, true))

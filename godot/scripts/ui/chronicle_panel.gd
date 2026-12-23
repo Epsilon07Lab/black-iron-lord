@@ -23,19 +23,16 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 0, 1, 10, 8))
+	add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, Color.TRANSPARENT, 0, 0, 10, 8))
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 8)
 	add_child(root)
 
 	# 顶部本月预计流水容器
-	var preview_panel := PanelContainer.new()
-	preview_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 8, 7))
-	root.add_child(preview_panel)
-
 	_preview_box = VBoxContainer.new()
 	_preview_box.add_theme_constant_override("separation", 5)
-	preview_panel.add_child(_preview_box)
+	root.add_child(_preview_box)
+	root.add_child(HSeparator.new())
 
 	# 编年史标题栏
 	var feed_head := HBoxContainer.new()
@@ -45,8 +42,6 @@ func _ready() -> void:
 	_feed_count_lbl = IronTheme.make_label("共 0 卷", 11, IronTheme.INK_MUTED)
 	feed_head.add_child(_feed_count_lbl)
 	root.add_child(feed_head)
-
-	root.add_child(HSeparator.new())
 
 	# 可滚动编年史列表
 	var scroll := ScrollContainer.new()
@@ -73,10 +68,10 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 	# 1. 重建本月动态
 	IronTheme.clear_children(_preview_box)
 	var ph := HBoxContainer.new()
-	var plbl := IronTheme.make_label("本月动态", 12, IronTheme.INK_PRIMARY, true)
+	var plbl := IronTheme.make_label("本月动态", 14, IronTheme.BRONZE_BRIGHT, true)
 	plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ph.add_child(plbl)
-	ph.add_child(IronTheme.make_badge("%d年%d月 · 第%d月" % [int(state.get("year", 1952)), int(state.get("month", 3)), int(state.get("turn", 1))]))
+	ph.add_child(IronTheme.make_label("第 %d 月" % int(state.get("turn", 1)), 11, IronTheme.INK_MUTED))
 	_preview_box.add_child(ph)
 	# 资源净额已在顶栏显示，这里只补顶栏没有的治安变动
 	var od := float(ledger.get("orderDelta", 0))
@@ -86,9 +81,8 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 	var alerts: Array = ledger.get("alerts", [])
 	if alerts.size() > 0:
 		for al in alerts:
-			_preview_box.add_child(IronTheme.make_label("▲ %s" % str(al), 11, IronTheme.RUST_BRIGHT, true, true))
+			_preview_box.add_child(IronTheme.make_alert(str(al), "danger"))
 
-	_preview_box.add_child(HSeparator.new())
 	if turn_actions.is_empty():
 		_preview_box.add_child(IronTheme.make_label("本月尚未颁布政令，可在地图与各署自由调度。", 11, IronTheme.INK_MUTED, false, true))
 	else:
@@ -97,8 +91,7 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 			_preview_box.add_child(IronTheme.make_label("› %s" % str(turn_actions[i]), 11, IronTheme.INK_SECONDARY, false, true))
 
 	if last_world_moves.size() > 0:
-		_preview_box.add_child(HSeparator.new())
-		_preview_box.add_child(IronTheme.make_label("上月列强动向", 11, IronTheme.BRONZE_BRIGHT, true))
+		_preview_box.add_child(IronTheme.make_label("上月列强动向", 12, IronTheme.INK_PRIMARY, true))
 		for i in range(mini(last_world_moves.size(), 3)):
 			_preview_box.add_child(IronTheme.make_label("· %s" % str(last_world_moves[i]), 11, IronTheme.INK_SECONDARY, false, true))
 
@@ -108,9 +101,9 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 
 	if chronicles.is_empty():
 		_expanded_settlement_id = ""
-		var empty := PanelContainer.new()
-		empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 10, 12))
+		var empty := IronTheme.make_paper(12, 12)
 		empty.add_child(IronTheme.make_label("初登领地，史卷待启。点击「推进下月」后，皇家史官将在此录下第一卷月度纪事。", 12, IronTheme.INK_SECONDARY, false, true))
+		IronTheme.to_paper(empty)
 		_feed_list.add_child(empty)
 		return
 
@@ -123,15 +116,7 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 		var e_season := str(entry.get("season", "spring"))
 		var season_lbl := str(WorldLore.SEASON_LABELS.get(e_season, e_season))
 
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", IronTheme.make_box(
-			IronTheme.BG_PARCHMENT if is_ai else IronTheme.BG_INSET,
-			IronTheme.BRONZE_BORDER if is_ai else IronTheme.BORDER_SUBTLE,
-			5,
-			1,
-			10,
-			8
-		))
+		var card := IronTheme.make_paper(12, 9)
 		var cv := VBoxContainer.new()
 		cv.add_theme_constant_override("separation", 5)
 		card.add_child(cv)
@@ -145,7 +130,7 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 		], 10, IronTheme.INK_MUTED)
 		mlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		meta.add_child(mlbl)
-		if is_ai: meta.add_child(IronTheme.make_badge("AI 润色", "bronze"))
+		if is_ai: meta.add_child(IronTheme.make_label("AI 润色", 10, IronTheme.BRONZE_BRIGHT))
 		# 默认只展开最新一卷，旧卷点开再读
 		var open: bool = _open_entries.get(eid, entry_var == chronicles[0])
 		var fold := Button.new()
@@ -192,6 +177,7 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 		var trade_var: Variant = e_ledger.get("autoTradeSettlement")
 		if trade_var is Dictionary:
 			_add_settlement(cv, flbl, eid, trade_var)
+		IronTheme.to_paper(card)
 		_feed_list.add_child(card)
 
 

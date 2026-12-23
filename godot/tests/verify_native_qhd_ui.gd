@@ -26,7 +26,7 @@ func _run() -> void:
 	# Test the native client buffer without changing the monitor or OS desktop mode.
 	root.size = qhd
 	await _settle(0.32)
-	if not _check(root.size == qhd and is_equal_approx(root.content_scale_factor, 1.25), "Actual 2K viewport does not use 125%% density: %s at %.2f" % [root.size, root.content_scale_factor]): return
+	if not _check(root.size == qhd and _density_is(1.25), "Actual 2K viewport does not use native 125%% density: %s at %.2f, output scale %.2f" % [root.size, IronTheme.ui_scale, root.content_scale_factor]): return
 	RenderingServer.force_draw()
 	var initial_pixels := root.get_texture().get_image()
 	if not _check(initial_pixels != null, "No pixels from the game renderer."): return
@@ -89,17 +89,51 @@ func _run() -> void:
 	if not _check(resolution != null and scale != null and "2560" in resolution.get_item_text(resolution.selected) and "1440" in resolution.get_item_text(resolution.selected) and "自动" in scale.get_item_text(scale.selected), "QHD or automatic sizing is missing from the real display panel."): return
 	if not _capture("黑铁领主_2K显示设置.png"): return
 	modal.call("hide_settings")
+	# 反复刷新、切页和改窗口大小后，同一控件的字号、最小尺寸和边距都不能叠加放大。
+	if not _check(_wrong_fonts(game).is_empty(), "Text is not at its native 125%% size: %s" % [_wrong_fonts(game)]): return
+	var first := _measure(game)
+	for page in ["territory", "exchange", "military", "map"]:
+		game.call("_set_active_tab", page)
+		await _settle()
+	for again in 3:
+		game.call("_refresh_desk", false)
+		await _settle()
+	if not _check(_wrong_fonts(game).is_empty() and _measure(game) == first, "Rebuilt controls were magnified again: %s -> %s, %s" % [first, _measure(game), _wrong_fonts(game)]): return
 	root.size = Vector2i(1920, 1080)
 	await _settle(0.25)
-	if not _check(is_equal_approx(root.content_scale_factor, 1.0), "Density did not follow a viewport resize to 1080p."): return
+	if not _check(_density_is(1.0) and _wrong_fonts(game).is_empty(), "Density did not follow a viewport resize to 1080p."): return
 	root.size = qhd
 	await _settle(0.20)
-	if not _check(is_equal_approx(root.content_scale_factor, 1.25), "Density did not return when resized back to 2K."): return
+	if not _check(_density_is(1.25) and _wrong_fonts(game).is_empty() and _measure(game) == first, "Density did not return when resized back to 2K: %s -> %s" % [first, _measure(game)]): return
 	# 等音频线程释放战役音乐与季节环境音后再退出。
 	game.queue_free()
 	await _settle(0.35)
 	print("Native 2560×1440 buffer, automatic/live QHD sizing, old manual prefs, rendered game and display options all passed.")
 	quit(0)
+
+
+# 窗口始终 1:1 输出，倍率只体现在控件的字号与尺寸上。
+func _density_is(expected: float) -> bool:
+	return is_equal_approx(root.content_scale_factor, 1.0) and is_equal_approx(IronTheme.ui_scale, expected)
+
+
+func _wrong_fonts(game: Control) -> Array[String]:
+	var wrong: Array[String] = []
+	for node in game.find_children("*", "Control", true, false):
+		var item := node as Control
+		if not item.is_visible_in_tree() or not item.has_meta("_iron_base_font_size"): continue
+		var expected := IronTheme.native_font_size(int(item.get_meta("_iron_base_font_size")))
+		if item.get_theme_font_size("font_size") != expected:
+			wrong.append("%s %d≠%d" % [item.get_path(), item.get_theme_font_size("font_size"), expected])
+	return wrong
+
+
+func _measure(game: Control) -> Array:
+	var sizes: Array = []
+	for key in ["_top_bar", "_nav_rail", "_right_stack"]:
+		var panel := game.get(key) as Control
+		sizes.append([panel.size, panel.get_combined_minimum_size()])
+	return sizes
 
 
 func _capture(filename: String) -> bool:

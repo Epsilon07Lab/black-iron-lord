@@ -12,6 +12,7 @@ var _active_mod_summary: Dictionary = {}
 var _save_manager: SaveManager
 var _ai_chronicler: AiChronicler
 var _user_settings: UserSettings
+var _ui_scaler: UiScaler
 var _settings_data: Dictionary = {}
 var _audio_manager: AudioManager
 
@@ -75,8 +76,9 @@ func _ready() -> void:
 	_sidebar_prefs = UserSettings.sanitize_sidebars(_settings_data.get("sidebars"))
 	IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
 	UserSettings.apply_display_settings(get_window(), _settings_data)
-	IronTheme.set_font_oversampling(get_window().content_scale_factor)
-	theme = IronTheme.build_theme()
+	IronTheme.ui_scale = UserSettings.apply_display_scale(get_window(), _settings_data)
+	_ui_scaler = UiScaler.new()
+	_ui_scaler.attach(self)
 	get_window().size_changed.connect(_queue_display_density)
 
 	_audio_manager = AudioManager.new()
@@ -91,6 +93,8 @@ func _ready() -> void:
 
 	_apply_active_mod_overrides()
 	_build_root_layout()
+	_ui_scaler.excluded = _title_screen.native_subtrees()
+	_ui_scaler.refresh()
 	_apply_sidebar_content()
 	_apply_responsive_layout()
 	_modals.set_mod_apply_summary(_active_mod_summary)
@@ -146,7 +150,7 @@ func _build_root_layout() -> void:
 	_nav_rail = PanelContainer.new()
 	_nav_rail.custom_minimum_size = Vector2(182, 0)
 	_nav_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_nav_rail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 0, 1, 8, 10))
+	_nav_rail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 0, 0, 8, 10))
 	_left_slide_slot = _sidebar_slot(_nav_rail, true)
 	desk_body.add_child(_left_slide_slot)
 
@@ -269,16 +273,16 @@ func _build_root_layout() -> void:
 	_left_edge_button = _make_edge_button(true)
 	_right_edge_button = _make_edge_button(false)
 	_right_header = PanelContainer.new()
-	_right_header.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 7, 5))
+	_right_header.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 0, 7, 5))
 	_right_header.add_child(_make_sidebar_controls(false))
 	_right_stack.add_child(_right_header)
 	_right_rail = TabContainer.new()
 	_right_rail.mouse_filter = Control.MOUSE_FILTER_STOP
 	_right_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_right_rail.add_theme_stylebox_override("panel", IronTheme.make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 4, 0, 0, 0))
-	_right_rail.add_theme_stylebox_override("tabbar_background", IronTheme.make_box(Color(0.045, 0.08, 0.11, 0.76), Color(0.32, 0.47, 0.52, 0.65), 5, 1, 4, 3))
-	_right_rail.add_theme_stylebox_override("tab_selected", IronTheme.make_box(Color(0.16, 0.20, 0.21, 0.91), IronTheme.BRONZE_BORDER, 4, 1, 6, 6))
-	_right_rail.add_theme_stylebox_override("tab_unselected", IronTheme.make_box(Color(0.065, 0.10, 0.13, 0.64), IronTheme.BORDER, 4, 1, 6, 6))
+	_right_rail.add_theme_stylebox_override("tabbar_background", IronTheme.make_box(Color(IronTheme.BG_PANEL, 0.86), Color.TRANSPARENT, 5, 0, 4, 3))
+	_right_rail.add_theme_stylebox_override("tab_selected", _tab_box(IronTheme.BRONZE_SUBTLE, IronTheme.BRONZE_BRIGHT))
+	_right_rail.add_theme_stylebox_override("tab_unselected", _tab_box(Color.TRANSPARENT, Color.TRANSPARENT))
 	_right_stack.add_child(_right_rail)
 	_right_details = VBoxContainer.new()
 	_right_details.name = "地块详情"
@@ -391,9 +395,6 @@ func _build_root_layout() -> void:
 	_toast_stack.anchor_right = 0.5
 	_toast_stack.anchor_top = 1.0
 	_toast_stack.anchor_bottom = 1.0
-	_toast_stack.offset_left = -TOAST_WIDTH * 0.5
-	_toast_stack.offset_right = TOAST_WIDTH * 0.5
-	_toast_stack.offset_bottom = -16.0
 	_toast_stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_toast_stack.alignment = BoxContainer.ALIGNMENT_END
 	add_child(_toast_stack)
@@ -402,17 +403,28 @@ func _build_root_layout() -> void:
 	resized.connect(_position_toasts)
 
 
+# 选中的页签只在下沿留一道铜线。
+func _tab_box(fill: Color, line: Color) -> StyleBoxFlat:
+	var box := IronTheme.make_box(fill, line, 0, 0, 7, 6)
+	box.border_width_bottom = 2
+	return box
+
+
 func _position_toasts() -> void:
 	# 教程卡片可拖动，通知在遮住按钮时才移到顶部工具条下方。
 	var height := _toast_stack.get_combined_minimum_size().y
-	var bottom := Rect2((size.x - TOAST_WIDTH) * 0.5, size.y - height - 16.0, TOAST_WIDTH, height)
+	var width := IronTheme.px(TOAST_WIDTH)
+	var margin := IronTheme.px(16.0)
+	_toast_stack.offset_left = -width * 0.5
+	_toast_stack.offset_right = width * 0.5
+	var bottom := Rect2((size.x - width) * 0.5, size.y - height - margin, width, height)
 	var above := bottom.intersects(_tutorial_guide.overlay_rect())
 	# 科技详情与操作固定在底部，短暂通知放在顶部资源栏区域。
 	var in_research := _active_tab == "research" and _game_state != null
 	above = above or in_research
 	var anchor := 0.0 if above else 1.0
-	var edge := _top_bar.get_global_rect().end.y + 10.0 if above else -16.0
-	if in_research: edge = 8.0
+	var edge := _top_bar.get_global_rect().end.y + IronTheme.px(10.0) if above else -margin
+	if in_research: edge = IronTheme.px(8.0)
 	_toast_stack.anchor_top = anchor
 	_toast_stack.anchor_bottom = anchor
 	_toast_stack.grow_vertical = Control.GROW_DIRECTION_END if above else Control.GROW_DIRECTION_BEGIN
@@ -595,11 +607,8 @@ func _set_map_hud_visible(show_map: bool) -> void:
 	var floating := show_map and _hex_map_view.get_parent() == self
 	if _map_hud_active != floating:
 		_map_hud_active = floating
+		_layout_desk_edges()
 		var gap := 7 if floating else 0
-		_desk_root.offset_left = gap
-		_desk_root.offset_top = gap
-		_desk_root.offset_right = -gap
-		_desk_root.offset_bottom = -gap
 		_desk_root.add_theme_constant_override("separation", gap)
 		_desk_body.add_theme_constant_override("separation", gap)
 		_style_map_hud_panel(_top_bar, 0.76)
@@ -610,6 +619,14 @@ func _set_map_hud_visible(show_map: bool) -> void:
 	_position_sidebar_edges()
 	if floating:
 		_queue_map_hud_insets()
+
+
+func _layout_desk_edges() -> void:
+	var gap := IronTheme.px(7.0) if _map_hud_active else 0.0
+	_desk_root.offset_left = gap
+	_desk_root.offset_top = gap
+	_desk_root.offset_right = -gap
+	_desk_root.offset_bottom = -gap
 
 
 func _on_map_hex_selected(hid: String) -> void:
@@ -662,15 +679,13 @@ func _sync_right_tabs(show_map: bool) -> void:
 
 func _style_map_hud_panel(panel: PanelContainer, opacity: float) -> void:
 	if not _hud_original_panels.has(panel):
-		var original := panel.get_theme_stylebox("panel") as StyleBoxFlat
+		var original := UiScaler.base_stylebox(panel, &"panel") as StyleBoxFlat
 		if original == null:
 			return
 		_hud_original_panels[panel] = original
 		var glass := original.duplicate() as StyleBoxFlat
-		var tint := original.bg_color.lerp(Color("#111e28"), 0.60)
-		tint.a = opacity
-		glass.bg_color = tint
-		glass.border_color = Color(0.39, 0.53, 0.58, 0.62)
+		glass.bg_color = Color(original.bg_color, opacity)
+		glass.border_color = Color(IronTheme.BORDER_STRONG, 0.70)
 		glass.set_corner_radius_all(5)
 		glass.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
 		glass.shadow_size = 5
@@ -694,7 +709,7 @@ func _sync_map_hud_insets() -> void:
 	var map_rect := _hex_map_view.get_global_rect()
 	if map_rect.size.x <= 0.0 or map_rect.size.y <= 0.0:
 		return
-	var gutter := 7.0
+	var gutter := IronTheme.px(7.0)
 	var left := gutter
 	if _left_slide_slot.is_visible_in_tree():
 		left = maxf(gutter, _left_slide_slot.get_global_rect().end.x - map_rect.position.x + gutter)
@@ -750,13 +765,15 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 		btn.tooltip_text = "%s：%s" % [item["label"], item["tail"]]
 		var tail := IronTheme.make_label(str(item["tail"]), 11, IronTheme.BRONZE_BRIGHT if _active_tab == nid else IronTheme.INK_MUTED)
 		tail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		tail.offset_right = -10
+		tail.offset_right = -IronTheme.px(10)
 		tail.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		tail.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		tail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(tail)
 		# 导航栏太窄时省去尾标，免得压住名称
-		btn.resized.connect(func() -> void: tail.visible = btn.size.x >= btn.get_theme_font("font").get_string_size(btn.text, HORIZONTAL_ALIGNMENT_LEFT, -1, btn.get_theme_font_size("font_size")).x + tail.get_combined_minimum_size().x + 28)
+		var fit_tail := func() -> void: tail.visible = btn.size.x >= btn.get_theme_font("font").get_string_size(btn.text, HORIZONTAL_ALIGNMENT_LEFT, -1, btn.get_theme_font_size("font_size")).x + tail.get_combined_minimum_size().x + IronTheme.px(28)
+		btn.resized.connect(fit_tail)
+		tail.minimum_size_changed.connect(fit_tail)
 		IronTheme.style_button(btn, "nav_active" if _active_tab == nid else "nav", false)
 		btn.pressed.connect(func() -> void: _set_active_tab(nid))
 		_nav_buttons_box.add_child(btn)
@@ -810,26 +827,37 @@ func _jump_to_reminder(reminder: Dictionary) -> void:
 
 func _rebuild_nav_advice(st: Dictionary) -> void:
 	IronTheme.clear_children(_nav_advice_box)
-	_nav_advice_box.add_child(IronTheme.make_label("本月建议", 12, IronTheme.BRONZE_BRIGHT, true))
-	var reminders := ActionPreview.collect_end_month_reminders(st)
-	if reminders.is_empty():
-		_nav_advice_box.add_child(IronTheme.make_label("诸事妥当，可以点右上角「推进下月」。", 11, IronTheme.MOSS_BRIGHT, false, true))
+	_nav_advice_box.add_child(IronTheme.make_label("本月建议", IronTheme.TYPE_HEADING, IronTheme.BRONZE_BRIGHT, true))
+	var items := MonthBrief.advice(st)
+	if items.is_empty():
+		_nav_advice_box.add_child(IronTheme.make_label("诸事妥当，可以推进下月。", IronTheme.TYPE_SECONDARY, IronTheme.MOSS_BRIGHT, false, true))
 		return
-	for i in range(mini(3, reminders.size())):
-		var r: Dictionary = reminders[i]
-		var sev := str(r.get("severity", "info"))
-		var col := IronTheme.RUST_BRIGHT if sev == "danger" else (IronTheme.AMBER if sev == "warning" else IronTheme.INK_SECONDARY)
+	# 矮窗口只列三条，免得挤掉下方简报。
+	var shown := 5 if size.y / IronTheme.ui_scale >= 800.0 else 3
+	for r: Dictionary in items.slice(0, shown):
+		var severity := str(r.get("severity", "info"))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 2)
+		var glyph := IronTheme.SeverityGlyph.new()
+		glyph.severity = severity
+		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(glyph)
 		var btn := Button.new()
 		btn.text = "%s ›" % str(r.get("title", ""))
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.tooltip_text = str(r.get("detail", ""))
 		IronTheme.style_button(btn, "ghost", true)
-		btn.add_theme_color_override("font_color", col)
+		btn.add_theme_color_override("font_color", IronTheme.severity_color(severity) if severity != "info" else IronTheme.INK_BODY)
 		btn.pressed.connect(_jump_to_reminder.bind(r))
-		_nav_advice_box.add_child(btn)
-	if reminders.size() > 3:
-		_nav_advice_box.add_child(IronTheme.make_label("另有 %d 项，推进下月时一并列出" % (reminders.size() - 3), 10, IronTheme.INK_MUTED, false, true))
+		row.add_child(btn)
+		_nav_advice_box.add_child(row)
+	if items.size() > shown:
+		var more := IronTheme.make_label("另有 %d 项" % (items.size() - shown), IronTheme.TYPE_NOTE, IronTheme.INK_MUTED)
+		more.mouse_filter = Control.MOUSE_FILTER_PASS
+		more.tooltip_text = "\n".join(items.slice(shown).map(func(r: Dictionary) -> String: return str(r.title)))
+		_nav_advice_box.add_child(more)
 
 
 func _notify_stock_month(prev: Dictionary, next: Dictionary) -> void:
@@ -1208,8 +1236,24 @@ func _queue_display_density() -> void:
 func _update_display_density() -> void:
 	_display_density_pending = false
 	if is_inside_tree():
-		UserSettings.apply_display_scale(get_window(), _settings_data)
-		IronTheme.set_font_oversampling(get_window().content_scale_factor)
+		_sync_ui_scale(false)
+
+
+# 倍率只有几档，拖动窗口时通常不变。变化时从基准值重算整棵界面，再让各页按新尺寸排版。
+func _sync_ui_scale(force: bool) -> void:
+	var next := UserSettings.apply_display_scale(get_window(), _settings_data)
+	if not force and is_equal_approx(next, IronTheme.ui_scale):
+		return
+	IronTheme.ui_scale = next
+	_ui_scaler.refresh()
+	_title_screen.refresh_opening_fonts()
+	_layout_desk_edges()
+	_modals.refresh_scale()
+	_observer_desk.refresh_scale()
+	_apply_responsive_layout()
+	_position_toasts()
+	if _game_state != null:
+		_refresh_desk(false)
 
 
 func _on_user_settings_saved(next_cfg: Dictionary) -> void:
@@ -1230,16 +1274,10 @@ func _on_user_settings_saved(next_cfg: Dictionary) -> void:
 	_observer_desk.set_map_shortcuts(_settings_data.get("mapShortcuts", {}))
 	if font_changed:
 		IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
-		theme = IronTheme.build_theme()
-		IronTheme.apply_font_size_recursive(self)
-		_title_screen.refresh_opening_fonts()
 	if window_changed:
 		UserSettings.apply_display_settings(get_window(), _settings_data)
-	elif density_changed:
-		UserSettings.apply_display_scale(get_window(), _settings_data)
-	IronTheme.set_font_oversampling(get_window().content_scale_factor)
 	if window_changed or density_changed or font_changed:
-		_apply_responsive_layout()
+		_sync_ui_scale(true)
 	if _audio_manager != null:
 		_audio_manager.apply_settings(_settings_data)
 	if _game_state != null:
@@ -1411,7 +1449,7 @@ func _on_end_month_requested() -> void:
 	if st.get("pendingEvent", null) != null:
 		_dispatch_player_action({ "type": "END_MONTH" })
 		return
-	var reminders := ActionPreview.collect_end_month_reminders(st)
+	var reminders := MonthBrief.advice(st)
 	if _skip_end_month_info_reminders:
 		reminders = reminders.filter(func(r): return str((r as Dictionary).get("severity", "info")) != "info")
 	if not reminders.is_empty():
@@ -1436,6 +1474,7 @@ func _sidebar_slot(rail: Control, left: bool) -> Control:
 	var slot := Control.new()
 	slot.clip_contents = true
 	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiScaler.keep_minimum(slot)
 	slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	slot.add_child(rail)
 	rail.anchor_bottom = 1.0
@@ -1456,6 +1495,7 @@ func _make_edge_button(left: bool) -> Button:
 	IronTheme.style_button(button, "steel", true)
 	add_child(button)
 	button.hide()
+	button.resized.connect(_position_sidebar_edges)
 	button.pressed.connect(_on_toggle_left_rail if left else _on_toggle_right_rail)
 	return button
 
@@ -1500,9 +1540,9 @@ func _slide_sidebar(slot: Control, rail: Control, opened: bool, left: bool) -> v
 func _position_sidebar_edges() -> void:
 	if _left_edge_button == null or _right_edge_button == null:
 		return
-	var y := _top_bar.position.y + _top_bar.size.y + 102.0
-	_left_edge_button.position = Vector2(3.0, y)
-	_right_edge_button.position = Vector2(size.x - _right_edge_button.size.x - 3.0, y)
+	var y := _top_bar.position.y + _top_bar.size.y + IronTheme.px(102.0)
+	_left_edge_button.position = Vector2(IronTheme.px(3.0), y)
+	_right_edge_button.position = Vector2(size.x - _right_edge_button.size.x - IronTheme.px(3.0), y)
 	_left_edge_button.visible = _map_hud_active and not _left_slide_slot.visible
 	_right_edge_button.visible = _map_hud_active and not _right_slide_slot.visible
 
@@ -1626,18 +1666,23 @@ func _apply_responsive_layout() -> void:
 		w = get_viewport_rect().size.x
 	if w <= 0.0:
 		return
+	# 断点和栏宽都按 100% 时的尺寸书写，窗口宽度先换算到同一尺度。
+	w /= IronTheme.ui_scale
+	_ui_scaler.flush()
 	var standard_left := 182.0 if w >= 1340.0 else (158.0 if w >= 1120.0 else 144.0)
 	var standard_right := 308.0 if w >= 1340.0 else (252.0 if w >= 1120.0 else 236.0)
-	_nav_rail.custom_minimum_size = Vector2(132.0 if bool(_sidebar_prefs.get("leftCompact", false)) else standard_left, 0)
-	_right_stack.custom_minimum_size = Vector2(224.0 if bool(_sidebar_prefs.get("rightCompact", false)) else standard_right, 0)
+	var left_width := 132.0 if bool(_sidebar_prefs.get("leftCompact", false)) else standard_left
+	UiScaler.set_minimum(_nav_rail, Vector2(left_width, 0))
+	var right_width := 224.0 if bool(_sidebar_prefs.get("rightCompact", false)) else standard_right
+	UiScaler.set_minimum(_right_stack, Vector2(right_width, 0))
 
 	var right_mode := str(_sidebar_prefs.get("rightMode", "auto"))
 	var show_left := bool(_sidebar_prefs.get("leftVisible", true))
 	# 只在自动模式下为科技画布留出浏览空间，离开页面后恢复战役侧栏。
 	var threshold := 1120.0
 	if _active_tab == "research":
-		threshold = TechPanel.preferred_width() + 20.0 + _right_stack.custom_minimum_size.x
-		if show_left: threshold += _nav_rail.custom_minimum_size.x
+		threshold = TechPanel.preferred_width() + 20.0 + right_width
+		if show_left: threshold += left_width
 	var show_right := right_mode == "show" or (right_mode == "auto" and w >= threshold)
 	_slide_sidebar(_left_slide_slot, _nav_rail, show_left, true)
 	_slide_sidebar(_right_slide_slot, _right_stack, show_right, false)

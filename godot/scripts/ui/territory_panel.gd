@@ -64,7 +64,7 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED and is_node_ready():
-		var next_cols := 2 if (size.x > 0.0 and size.x < 700.0) else 3
+		var next_cols := 2 if (size.x > 0.0 and size.x < IronTheme.px(700.0)) else 3
 		if next_cols != _grid_cols:
 			_grid_cols = next_cols
 			if not _state.is_empty():
@@ -167,7 +167,7 @@ func _rebuild() -> void:
 		return
 
 	if bool(ledger.get("foodShortage", false)) and str(_state.get("race", "")) != "undead":
-		_content.add_child(IronTheme.make_label("口粮告急：请建农场，或到「黑铁交易所」购粮。", 12, IronTheme.RUST_BRIGHT, true, true))
+		_content.add_child(IronTheme.make_alert("口粮告急：请建农场，或到「黑铁交易所」购粮。"))
 
 	# 2. 国库与税政（收支明细悬停查看）
 	var order_now := int(round(float(pop.get("order", 75))))
@@ -260,8 +260,8 @@ func _rebuild() -> void:
 		var right_tools := HBoxContainer.new()
 		right_tools.add_theme_constant_override("separation", 6)
 		if typeof(linked_hex) == TYPE_DICTIONARY and HexMapEngine.is_coastal_hex(linked_hex as Dictionary, hexes):
-			right_tools.add_child(IronTheme.make_badge("沿海省份", "bronze"))
-		right_tools.add_child(IronTheme.make_badge("总督：%s" % gov_name, "steel"))
+			right_tools.add_child(IronTheme.make_label("沿海省份", 12, IronTheme.STEEL_BRIGHT))
+		right_tools.add_child(IronTheme.make_label("总督 · %s" % gov_name, 12, IronTheme.INK_SECONDARY))
 		var btn_gov := Button.new()
 		btn_gov.text = "委任总督"
 		IronTheme.style_button(btn_gov, "default", true)
@@ -398,16 +398,19 @@ func _show_production() -> void:
 		_content.add_child(IronTheme.make_label("越冬粮食余缺    " + "   →   ".join(path) + warning, 13, IronTheme.RUST_BRIGHT if warning else IronTheme.MOSS_BRIGHT, true, true))
 	var section := IronTheme.make_section("全国收支 · 选择物资查看去向")
 	var body: VBoxContainer = section.body
+	var sheet: PanelContainer = section.panel
+	sheet.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.PAPER, IronTheme.PAPER_EDGE, 2, 1, 18, 14))
 	_content.add_child(section.panel)
 	body.add_child(IronTheme.make_label("本月起推演 12 个月，含换季、人口增减和在建工程。按现有部队与政策估算，不含贸易订单、事件和战损。满需按未暂停的生产计划计算。", 11, IronTheme.INK_SECONDARY, false, true))
 	var grid := GridContainer.new()
 	grid.columns = 7
-	grid.add_theme_constant_override("h_separation", 15)
+	grid.add_theme_constant_override("h_separation", 24)
 	grid.add_theme_constant_override("v_separation", 2)
 	body.add_child(grid)
 	for caption in ["物资","库存","产出","消耗","满需","月净","首次缺料停工"]:
 		var label := IronTheme.make_label(caption, 12, IronTheme.INK_SECONDARY, true)
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if caption not in ["物资", "首次缺料停工"]: label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		grid.add_child(label)
 	var book: Dictionary = view.ledger
 	for key in GameConstants.RESOURCE_KEYS:
@@ -421,14 +424,16 @@ func _show_production() -> void:
 		)
 		grid.add_child(focus)
 		for n in [_state.resources[key], book.income[key], book.consumption[key], view.fullDemand[key]]:
-			grid.add_child(IronTheme.make_label(str(n), 13))
-		grid.add_child(IronTheme.make_label(IronTheme.fmt_signed(book.net[key]), 13, IronTheme.delta_color(book.net[key]), true))
+			grid.add_child(IronTheme.make_number(str(n), 13, IronTheme.INK_MUTED if n == 0 else IronTheme.INK_BODY))
+		grid.add_child(IronTheme.make_number(IronTheme.fmt_signed(book.net[key]), 13, IronTheme.delta_color(book.net[key]), book.net[key] != 0))
 		var stop: Dictionary = view.firstStop.get(key, {})
 		var when := "—" if stop.is_empty() else ("本月" if stop.offset == 0 else "%d月" % stop.month)
-		var notice := IronTheme.make_label(when, 12, IronTheme.INK_MUTED if stop.is_empty() else IronTheme.RUST_BRIGHT)
+		var notice: Control = IronTheme.make_label(when, 12, IronTheme.INK_MUTED) if stop.is_empty() else IronTheme.make_alert(when, "danger", 12, false)
+		notice.mouse_filter = Control.MOUSE_FILTER_PASS
 		notice.tooltip_text = stop.get("factory", "")
 		grid.add_child(notice)
 	_resource_details(body, view)
+	IronTheme.to_paper(section.panel)
 	var planning := IronTheme.make_section("调度生产 · 按分料次序排列")
 	_content.add_child(planning.panel)
 	var plans: VBoxContainer = planning.body
@@ -472,7 +477,7 @@ func _plan_row(body: VBoxContainer, line: Dictionary) -> void:
 	var reason := str(line.reason)
 	for k in line.missing: reason += " " + IronTheme.res_short(k)
 	var title := "%s  ·  %d/%d级  %s    每级投入 %s" % [line.name, line.running, line.level, reason, IronTheme.format_cost(line.needs)]
-	body.add_child(IronTheme.make_label(title, 13, IronTheme.INK_PRIMARY if reason.is_empty() else IronTheme.RUST_BRIGHT, true, true))
+	body.add_child(IronTheme.make_label(title, 13, IronTheme.INK_PRIMARY, true, true) if reason.is_empty() else IronTheme.make_alert(title, "danger", 13))
 	var row := HFlowContainer.new()
 	body.add_child(row)
 	var modes := ["normal", "limited", "paused"]
@@ -556,7 +561,7 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 		card.tooltip_text = str(WorldLore.BUILDING_LORE[btype])
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
 		IronTheme.BG_PARCHMENT if is_working else IronTheme.BG_INSET,
-		IronTheme.AMBER_BORDER if is_working else IronTheme.BORDER_SUBTLE,
+		IronTheme.AMBER_BORDER if is_working else Color.TRANSPARENT,
 		5,
 		1,
 		9,
@@ -648,7 +653,7 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 			var up_eff := _format_preview_effects(up_prev)
 			var up_risks: Array = up_prev.get("risks", [])
 			if not up_risks.is_empty():
-				vb.add_child(IronTheme.make_label("⚠ 升级风险：%s" % str(up_risks[0]), 10, IronTheme.RUST_BRIGHT, false, true))
+				vb.add_child(IronTheme.make_alert("升级风险：%s" % str(up_risks[0]), "warning", 11))
 			var btn_up := Button.new()
 			btn_up.name = "Upgrade_" + slot_id
 			btn_up.text = "升至 %d 级 · 建造力 %d" % [next_lv, power_cost]
@@ -739,9 +744,9 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 		card.tooltip_text = str(WorldLore.BUILDING_LORE[btype])
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
 		IronTheme.BG_VOID if is_locked else IronTheme.BG_INSET,
-		IronTheme.BORDER_SUBTLE,
+		Color.TRANSPARENT,
 		5,
-		1,
+		0,
 		9,
 		7
 	))
@@ -756,7 +761,7 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 	tlbl.clip_text = true
 	tlbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(tlbl)
-	head.add_child(IronTheme.make_badge(str(WorldLore.BUILDING_CATEGORY_LABELS.get(str(bdef.get("category", "")), ""))))
+	head.add_child(IronTheme.make_label(str(WorldLore.BUILDING_CATEGORY_LABELS.get(str(bdef.get("category", "")), "")), 11, IronTheme.INK_MUTED))
 	vb.add_child(head)
 
 	var effect := str(bdef.get("shortEffect", ""))
@@ -781,7 +786,7 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 		vb.add_child(IronTheme.make_label("投产预计：%s" % eff_txt, 10, IronTheme.MOSS_BRIGHT, false, true))
 	var b_risks: Array = b_prev.get("risks", [])
 	if not b_risks.is_empty():
-		vb.add_child(IronTheme.make_label("⚠ %s" % "；".join(b_risks), 10, IronTheme.RUST_BRIGHT, false, true))
+		vb.add_child(IronTheme.make_alert("；".join(b_risks), "warning", 11))
 
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 6)
@@ -795,8 +800,8 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 		btn_tech.add_theme_color_override("font_color", IronTheme.STEEL_BRIGHT)
 		btn_tech.pressed.connect(func() -> void: tech_requested.emit(need_tech))
 		foot.add_child(btn_tech)
-	else:
-		foot.add_child(IronTheme.make_badge(lock_reason if is_locked else ("可兴建" if affordable and power_ok else "待筹备"), "rust" if is_locked or not (affordable and power_ok) else "moss"))
+	elif is_locked:
+		foot.add_child(IronTheme.make_label(lock_reason, 11, IronTheme.AMBER_BRIGHT))
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(sp)

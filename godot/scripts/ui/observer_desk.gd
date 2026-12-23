@@ -42,10 +42,17 @@ var _elapsed := 0.0
 var _toured := 0.0
 var _map_age := 0.0
 var _map_stale := false
+var _panel_age := 0.0
+var _panel_stale := false
 var _task := -1
 var _result: Dictionary = {}
 var _bag: Array = []
 var _rng := RandomNumberGenerator.new()
+var _country_pool: Array[Label] = []
+var _news_pool: Array[Label] = []
+var _news_lines: Array = []
+var _hex_owner: Dictionary = {}
+var _hex_owner_state: Dictionary = {}
 
 
 func _ready() -> void:
@@ -188,6 +195,7 @@ func open(next: Dictionary) -> void:
 		row.button.queue_free()
 	_rows.clear()
 	followed = str(ObserverEngine.ranking(state)[0].id)
+	_rebuild_hex_owner()
 	show()
 	_sync_insets()
 	_map.update_view(state, str(GameConstants.lookup(state.factions, followed).capitalHexId), true)
@@ -203,10 +211,13 @@ func close() -> void:
 		_task = -1
 	_result = {}
 	_map_stale = false
+	_panel_stale = false
+	_panel_age = 0.0
 	set_playing(false)
 	_elapsed = 0.0
 	_toured = 0.0
 	state = {}
+	_invalidate_hex_owner()
 	hide()
 
 
@@ -220,6 +231,8 @@ func set_speed(index: int) -> void:
 	speed = clampi(index, 0, SPEEDS.size() - 1)
 	_slider.set_value_no_signal(speed)
 	_speed_label.text = "极速" if is_zero_approx(SPEEDS[speed]) else "每月 %s 秒" % str(SPEEDS[speed]).trim_suffix(".0")
+	if not state.is_empty() and not is_zero_approx(SPEEDS[speed]):
+		_refresh_panels()
 
 
 func toggle_play() -> void:
@@ -229,6 +242,8 @@ func toggle_play() -> void:
 func set_playing(on: bool) -> void:
 	playing = on
 	_sync_play()
+	if _panel_stale and not state.is_empty():
+		_refresh_panels()
 
 
 func _sync_play() -> void:
@@ -244,10 +259,13 @@ func _process(delta: float) -> void:
 		_task = -1
 		_finish_month()
 	_map_age += delta
+	_panel_age += delta
 	if _map_stale and (_map_age >= MAP_SECONDS or not playing):
 		_map_stale = false
 		_map_age = 0.0
 		_map.update_view(state, "")
+	if _panel_stale and (_panel_age >= MAP_SECONDS or not playing or suspended):
+		_refresh_panels()
 	if not playing or suspended:
 		return
 	_elapsed += delta
@@ -277,12 +295,21 @@ func _finish_month() -> void:
 		return
 	state = _result.state
 	_result = {}
+	_invalidate_hex_owner()
 	if GameConstants.lookup(state.factions, followed).get("alive", false) != true:
 		followed = str(ObserverEngine.ranking(state)[0].id)
 	_map_stale = true
-	_refresh_panels()
+	var alive_count := 0
+	for f: Dictionary in state.factions:
+		if bool(f.get("alive", false)):
+			alive_count += 1
+	# 极速推演按月结每帧刷新右侧面板太重，攒到 MAP_SECONDS 或暂停/结束再刷
+	if is_zero_approx(SPEEDS[speed]) and playing and not suspended:
+		_panel_stale = true
+	else:
+		_refresh_panels()
 	state_changed.emit(state)
-	if playing and _rows.size() == 1:
+	if playing and alive_count == 1:
 		set_playing(false)
 		notice_requested.emit("天下归一，只剩%s。可以继续推演，或另开一个世界。" % ObserverEngine.ranking(state)[0].name)
 
@@ -314,13 +341,28 @@ func _set_tour(on: bool) -> void:
 
 
 func _on_hex_selected(hex_id: String) -> void:
-	# 点到某国疆域就看该国，不移动镜头
-	var owner_id := str(GameConstants.lookup(state.get("hexes", []), hex_id).get("ownerId", ""))
+	# 点到某国疆域就看该国，不移动镜头；归属表随 state 换月失效，点到时才重建
+	if not is_same(_hex_owner_state, state):
+		_rebuild_hex_owner()
+	var owner_id := str(_hex_owner.get(hex_id, ""))
 	if owner_id != followed and GameConstants.lookup(state.get("factions", []), owner_id).get("alive", false):
 		followed = owner_id
 		_bag.erase(owner_id)
 		_toured = 0.0
 		_refresh_panels()
+
+
+func _rebuild_hex_owner() -> void:
+	_hex_owner.clear()
+	for hex: Dictionary in state.get("hexes", []):
+		var owner: Variant = hex.get("ownerId", null)
+		_hex_owner[hex.get("id")] = "" if owner == null else str(owner)
+	_hex_owner_state = state
+
+
+func _invalidate_hex_owner() -> void:
+	_hex_owner.clear()
+	_hex_owner_state = {}
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -336,6 +378,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _refresh_panels() -> void:
+	_panel_age = 0.0
+	_panel_stale = false
 	_date.text = "看海 · 第四纪元 %d年%d月 · %s" % [int(state.year), int(state.month), str(WorldLore.SEASON_LABELS.get(state.season, ""))]
 	_date.tooltip_text = "已推演 %d 个月，世界种子 %d" % [int(state.turn) - 1, int(state.seed)]
 	_refresh_ranking()
@@ -398,40 +442,101 @@ func _make_row(entry: Dictionary) -> Dictionary:
 	return {"button": button, "land": land, "watched": false}
 
 
+# 右侧两个面板也按索引复用 Label，避免极速推演每月重建几十条自动换行节点
+func _pool_label(pool: Array[Label], parent: Container, index: int) -> Label:
+	if index < pool.size():
+		return pool[index]
+	var lbl := Label.new()
+	parent.add_child(lbl)
+	pool.append(lbl)
+	return lbl
+
+
+# 仅在实际变化时改 text / 主题覆盖，减少无谓的布局与字形缓存失效
+func _prep_label(lbl: Label, text: String, base_size: int, color: Color, bold: bool, wrap: bool) -> void:
+	if lbl.text != text:
+		lbl.text = text
+	if not lbl.has_meta("_iron_base_font_size") or int(lbl.get_meta("_iron_base_font_size")) != base_size:
+		lbl.set_meta("_iron_base_font_size", base_size)
+		lbl.add_theme_font_size_override("font_size", IronTheme.scaled_font_size(base_size))
+	if not lbl.has_meta("_obs_color") or lbl.get_meta("_obs_color") != color:
+		lbl.set_meta("_obs_color", color)
+		lbl.add_theme_color_override("font_color", color)
+	if not lbl.has_meta("_obs_bold") or bool(lbl.get_meta("_obs_bold")) != bold:
+		lbl.set_meta("_obs_bold", bold)
+		if bold:
+			lbl.add_theme_font_override("font", IronTheme.get_font(true))
+		else:
+			lbl.remove_theme_font_override("font")
+	if not lbl.has_meta("_obs_wrap") or bool(lbl.get_meta("_obs_wrap")) != wrap:
+		lbl.set_meta("_obs_wrap", wrap)
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
+
+
+func _set_pool_label(pool: Array[Label], parent: Container, index: int, text: String, base_size: int, color: Color, bold: bool, wrap: bool) -> Label:
+	var lbl := _pool_label(pool, parent, index)
+	if not lbl.visible:
+		lbl.visible = true
+	_prep_label(lbl, text, base_size, color, bold, wrap)
+	return lbl
+
+
+func _hide_pool_from(pool: Array[Label], start: int) -> void:
+	for i in range(start, pool.size()):
+		if pool[i].visible:
+			pool[i].visible = false
+
+
 func _refresh_country() -> void:
-	IronTheme.clear_children(_country_box)
 	var info := ObserverEngine.country(state, followed)
-	if info.is_empty():
-		return
-	var f: Dictionary = info.faction
-	var title := IronTheme.make_label(str(f.name), 17, Color(str(f.color)).lightened(0.25), true)
-	title.name = "WatchedCountry"
-	title.tooltip_text = str(WorldLore.FACTION_LORE.get(followed, ""))
-	title.mouse_filter = Control.MOUSE_FILTER_PASS
-	_country_box.add_child(title)
-	_country_box.add_child(IronTheme.make_label("%s · %s · 统治者 %s" % [info.tier, HexMapView._race_label(str(f.race)), str(f.get("leaderName", "不详"))], 12, IronTheme.INK_SECONDARY, false, true))
-	_country_box.add_child(IronTheme.make_label("疆域 %d　兵力 %d　国库 %d" % [info.land, int(f.powerRating), int(f.treasury)], 13, IronTheme.INK_PRIMARY, true, true))
-	if not info.intent.is_empty():
-		_country_box.add_child(IronTheme.make_label("当前方略：%s" % info.intent, 12, IronTheme.INK_BODY, false, true))
-	for war in info.wars:
-		_country_box.add_child(IronTheme.make_label(war, 12, IronTheme.RUST_BRIGHT, false, true))
-	if not info.allies.is_empty():
-		_country_box.add_child(IronTheme.make_label("盟友：%s" % "、".join(info.allies), 12, IronTheme.MOSS_BRIGHT, false, true))
+	var n := 0
+	if not info.is_empty():
+		var f: Dictionary = info.faction
+		var title := _set_pool_label(_country_pool, _country_box, n, str(f.name), 17, Color(str(f.color)).lightened(0.25), true, false)
+		n += 1
+		if title.name != "WatchedCountry":
+			title.name = "WatchedCountry"
+		title.mouse_filter = Control.MOUSE_FILTER_PASS
+		var lore := str(WorldLore.FACTION_LORE.get(followed, ""))
+		if title.tooltip_text != lore:
+			title.tooltip_text = lore
+		_set_pool_label(_country_pool, _country_box, n, "%s · %s · 统治者 %s" % [info.tier, HexMapView._race_label(str(f.race)), str(f.get("leaderName", "不详"))], 12, IronTheme.INK_SECONDARY, false, true)
+		n += 1
+		_set_pool_label(_country_pool, _country_box, n, "疆域 %d　兵力 %d　国库 %d" % [info.land, int(f.powerRating), int(f.treasury)], 13, IronTheme.INK_PRIMARY, true, true)
+		n += 1
+		if not info.intent.is_empty():
+			_set_pool_label(_country_pool, _country_box, n, "当前方略：%s" % info.intent, 12, IronTheme.INK_BODY, false, true)
+			n += 1
+		for war in info.wars:
+			_set_pool_label(_country_pool, _country_box, n, str(war), 12, IronTheme.RUST_BRIGHT, false, true)
+			n += 1
+		if not info.allies.is_empty():
+			_set_pool_label(_country_pool, _country_box, n, "盟友：%s" % "、".join(info.allies), 12, IronTheme.MOSS_BRIGHT, false, true)
+			n += 1
+	_hide_pool_from(_country_pool, n)
 
 
 func _refresh_news() -> void:
-	IronTheme.clear_children(_news_box)
+	var lines: Array = []
 	var left := NEWS_LINES
 	for entry: Dictionary in state.chronicles:
 		var news: Array = entry.ledger.get("worldChanges", [])
 		if news.is_empty():
 			continue
 		var fresh := int(entry.turn) == int(state.turn) - 1
-		_news_box.add_child(IronTheme.make_label("%d年%d月" % [int(entry.year), int(entry.month)], 11, IronTheme.INK_MUTED))
+		lines.append(["%d年%d月" % [int(entry.year), int(entry.month)], 11, IronTheme.INK_MUTED, false, false])
 		for text in news:
-			_news_box.add_child(IronTheme.make_label(str(text), 12, IronTheme.INK_PRIMARY if fresh else IronTheme.INK_SECONDARY, false, true))
+			lines.append([str(text), 12, IronTheme.INK_PRIMARY if fresh else IronTheme.INK_SECONDARY, false, true])
 			left -= 1
 		if left <= 0:
-			return
-	if _news_box.get_child_count() == 0:
-		_news_box.add_child(IronTheme.make_label("各国正在整军开拓，尚无大事。", 12, IronTheme.INK_SECONDARY, false, true))
+			break
+	if lines.is_empty():
+		lines.append(["各国正在整军开拓，尚无大事。", 12, IronTheme.INK_SECONDARY, false, true])
+	# 摘要、顺序与颜色状态全一致时跳过节点更新
+	if lines == _news_lines:
+		return
+	_news_lines = lines
+	for i in lines.size():
+		var line: Array = lines[i]
+		_set_pool_label(_news_pool, _news_box, i, str(line[0]), int(line[1]), line[2], bool(line[3]), bool(line[4]))
+	_hide_pool_from(_news_pool, lines.size())

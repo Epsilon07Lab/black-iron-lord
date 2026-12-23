@@ -2503,6 +2503,21 @@ static func _advance_calendar(s: Dictionary) -> void:
 	s.season = C.get_season_by_month(s.month)
 	E.step_market_month(s)
 
+# 看海月结后的精简刷新：只维护 AI 下月推演与确定性会用到的字段
+static func _refresh_observer(s: Dictionary) -> void:
+	if not (s.get("scouts") is Array):
+		s["scouts"] = []
+	for l in s.legions:
+		l["forcedMarch"] = false
+	s.legions = s.legions.map(func(l): return M.stats(l, s, false))
+	for l in s.legions:
+		l.movesLeft = l.mobility
+		var domestic: bool = str(l.get("ownerId", "")) == "player" and int(l.get("size", 0)) > 0 and not bool(l.get("isEmbarked", false)) and not M.is_pure_air_legion(l) and H.is_domestic_hex(C.lookup(s.hexes, str(l.get("hexId", ""))), "player")
+		l["domesticMovesLeft"] = C.DOMESTIC_MOVE_BONUS if domestic else 0
+		l["roadMovesLeft"] = C.ROAD_MOVE_BONUS if domestic else 0
+	for f in s.factions:
+		F.update_relation(f)
+
 # 看海月结：只推演各国，次序与 _month 一致
 static func _observer_month(s: Dictionary) -> void:
 	var before := Observer.snapshot(s)
@@ -2516,7 +2531,7 @@ static func _observer_month(s: Dictionary) -> void:
 	_recover_organization(s)
 	Observer.record(s, news)
 	_advance_calendar(s)
-	_refresh(s,true)
+	_refresh_observer(s)
 
 static func _month(s):
 	var marches := _march_orders(s)

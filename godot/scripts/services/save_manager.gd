@@ -140,6 +140,7 @@ func list_save_slots() -> Array:
 			"turn": st.turn,
 			"year": st.year,
 			"month": st.month,
+			"observer": st.has("observer"),
 			"updatedAt": saved_at,
 		})
 

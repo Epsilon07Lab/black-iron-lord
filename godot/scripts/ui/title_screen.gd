@@ -59,6 +59,11 @@ var _tutorial_check: CheckBox
 var _tutorial_default: bool = true
 var _saves_count_lbl: Label
 var _saves_list_box: VBoxContainer
+# 看海与建领共用开局页；这里登记只在建领时出现的控件
+var _observing := false
+var _lord_only: Array[Control] = []
+var _setup_title: Label
+var _preview_title: Label
 
 
 
@@ -271,10 +276,21 @@ class Seal extends Control:
 			_facet([0,27,24,54,0,64],Color("#ffdc81") if side<0 else Color("#ffae44"))
 
 
+func _open_setup(observing: bool) -> void:
+	_observing = observing
+	for control in _lord_only:
+		control.visible = not observing
+	_setup_title.text = "看海 · 旁观列国兴衰" if observing else "择族启封 · 奠定领主基业"
+	_preview_title.text = "世界与势力规则" if observing else "开局预览与势力规则"
+	_start_button.text = "开始看海 ▶" if observing else "颁布建领敕令 · 1952年3月启程 ▶"
+	_setup_scroll.scroll_vertical = 0
+	_switch_page(true)
+
+
 func _switch_page(hall: bool, archives := false) -> void:
 	_setup_panel.visible = not archives
 	_archives.visible = archives
-	_heading.text = "继续游戏  /  历史档案" if archives else "择族启封"
+	_heading.text = "继续游戏  /  历史档案" if archives else ("看海" if _observing else "择族启封")
 	_layout_hall_width()
 	if _transition:
 		_transition.kill()
@@ -402,7 +418,7 @@ func _build_ui() -> void:
 			rule.add_child(IronTheme.make_badge("  V%s  " % app_ver, "bronze"))
 	col.add_child(rule)
 	col.add_child(Control.new())
-	col.add_child(IronTheme.ForgedButton.new("开始游戏",_switch_page.bind(true),true))
+	col.add_child(IronTheme.ForgedButton.new("开始游戏",_open_setup.bind(false),true))
 	var resume := VBoxContainer.new()
 	resume.add_theme_constant_override("separation",7)
 	col.add_child(resume)
@@ -410,6 +426,10 @@ func _build_ui() -> void:
 	_recent.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_recent.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	resume.add_child(_recent)
+	var observe := IronTheme.ForgedButton.new("看海",_open_setup.bind(true))
+	observe.name = "ObserveButton"
+	observe.tooltip_text = "不建领地，以全图视角旁观各国自行发展，可随机切换国家并调整每月速度。"
+	col.add_child(observe)
 	col.add_child(IronTheme.ForgedButton.new("设置",open_ai_settings_requested.emit))
 	col.add_child(IronTheme.ForgedButton.new("模组 / Mod",open_mods_requested.emit))
 	var footer := HBoxContainer.new()
@@ -488,9 +508,11 @@ func _build_ui() -> void:
 
 	var sh := HBoxContainer.new()
 	var sh_title := IronTheme.make_label("择族启封 · 奠定领主基业", 16, IronTheme.INK_PRIMARY, true)
+	_setup_title = sh_title
 	sh_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sh.add_child(sh_title)
-	sh.add_child(IronTheme.make_label("1 回合 = 1 个月 · 庄园与附庸村庄双区块起步", 11, IronTheme.INK_MUTED))
+	var sh_note := IronTheme.make_label("1 回合 = 1 个月 · 庄园与附庸村庄双区块起步", 11, IronTheme.INK_MUTED)
+	sh.add_child(sh_note)
 	setup_v.add_child(sh)
 
 	# 四大种族卡片网格
@@ -510,7 +532,8 @@ func _build_ui() -> void:
 	history_panel.add_theme_stylebox_override("panel",IronTheme.make_box(IronTheme.BG_PARCHMENT,IronTheme.BORDER_STRONG,2,1,12,8))
 	_history.add_theme_constant_override("line_spacing",5)
 	history_panel.add_child(_history)
-	setup_v.add_child(IronTheme.make_label("领主敕书",16,IronTheme.BRONZE_BRIGHT,true))
+	var edict := IronTheme.make_label("领主敕书",16,IronTheme.BRONZE_BRIGHT,true)
+	setup_v.add_child(edict)
 
 	# 表单输入网格
 	var form_grid := GridContainer.new()
@@ -612,6 +635,7 @@ func _build_ui() -> void:
 	_tutorial_check.text = "开启新手教程（无存档时默认勾选，局内可重开或跳过）"
 	_tutorial_check.button_pressed = _tutorial_default
 	setup_v.add_child(_tutorial_check)
+	_lord_only.append_array([sh_note, race_grid, edict, f1, f2, history_panel, heir_row, _tutorial_check])
 
 	# 启程栏固定在滚动表单下方，仅在新游戏页显示。
 	setup_layout.add_child(HSeparator.new())
@@ -755,7 +779,8 @@ func _build_opening_card(parent: VBoxContainer) -> void:
 	body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	body.add_theme_constant_override("separation", 8)
 	columns.add_child(body)
-	body.add_child(IronTheme.make_label("开局预览与势力规则", 15, IronTheme.BRONZE_BRIGHT, true))
+	_preview_title = IronTheme.make_label("开局预览与势力规则", 15, IronTheme.BRONZE_BRIGHT, true)
+	body.add_child(_preview_title)
 	_opening_preview = IronTheme.make_label("打开启封大厅以预览出生地。", 13, IronTheme.INK_PRIMARY, true, true)
 	body.add_child(_opening_preview)
 	var fields := HFlowContainer.new()
@@ -792,6 +817,7 @@ func _build_opening_card(parent: VBoxContainer) -> void:
 	_add_opening_field(fields, "难度渐进", _difficulty_scaling)
 	_npc_tolerance = _make_level_option(["苛刻", "标准", "宽容"], "各国对你的容忍度。\n苛刻：边境关系恶化更快，更早向你索地，停战期减半。\n标准：好战邻国会逐渐与你交恶。\n宽容：只有你主动得罪对方才会被索地，各国也不会结盟针对你。")
 	_add_opening_field(fields, "对玩家容忍度", _npc_tolerance)
+	_lord_only.append_array([map_col, _npc_tolerance.get_parent()])
 	_npc_expansion = _make_level_option(["克制", "标准", "进取"], "各国扩张的意愿，影响疆域上限、占地速度与开战频率。")
 	_add_opening_field(fields, "列强扩张意愿", _npc_expansion)
 	_difficulty_note = IronTheme.make_label("", 11, IronTheme.INK_MUTED, false, true)
@@ -850,7 +876,7 @@ func _schedule_opening_preview() -> void:
 	if _preview_timer == null or not _hall.visible or not _setup_panel.visible:
 		return
 	_opening_map.show_preview({})
-	_set_opening_preview_text("正在准备出生预览…")
+	_set_opening_preview_text("正在生成世界…" if _observing else "正在准备出生预览…")
 	if _start_button != null:
 		_start_button.disabled = true
 	_preview_timer.start()
@@ -871,6 +897,11 @@ func _refresh_opening_preview() -> void:
 		_start_button.disabled = true
 		return
 	_opening_map.show_preview(preview)
+	if _observing:
+		_set_opening_preview_text("种子 %d  |  %d 个国家" % [int(config.seed), int(preview.get("factionCount", config.aiFactionCap))])
+		_opening_preview.tooltip_text = ""
+		_start_button.disabled = false
+		return
 	var place := "岛屿" if bool(preview.get("island", false)) else ("大陆沿海" if bool(preview.get("coastal", false)) else "大陆内陆")
 	var terrain_id := str(preview.get("terrain", ""))
 	var terrain := str(WorldLore.TERRAIN_LABELS.get(terrain_id, terrain_id))
@@ -891,6 +922,13 @@ func _on_start_pressed() -> void:
 
 
 func _opening_config() -> Dictionary:
+	var config := _lord_config()
+	if _observing:
+		config.merge({"observer": true, "manorName": "看海", "lordName": "旁观者", "registerHeir": false, "heirName": "", "npcTolerance": "standard", "enableTutorial": false}, true)
+	return config
+
+
+func _lord_config() -> Dictionary:
 	var lore: Dictionary = WorldLore.RACE_LORE.get(_selected_race, {})
 	var manor := _manor_input.text.strip_edges()
 	if manor.is_empty():
@@ -1031,7 +1069,7 @@ func _rebuild_saves_list() -> void:
 		manor_label.mouse_filter = MOUSE_FILTER_PASS
 		title_line.add_child(manor_label)
 		title_line.add_child(IronTheme.make_badge(IronTheme.slot_display_name(slot_id, false), "bronze"))
-		title_line.add_child(IronTheme.make_badge(stage_title, "steel"))
+		if not slot.get("observer", false): title_line.add_child(IronTheme.make_badge(stage_title, "steel"))
 		if slot.has("outdated"): title_line.add_child(IronTheme.make_badge("版本过旧，无法读取", "rust"))
 		meta.add_child(title_line)
 

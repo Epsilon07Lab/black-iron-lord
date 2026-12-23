@@ -18,6 +18,7 @@ const TR = preload("territory.gd")
 const Tech = preload("tech.gd")
 const W = preload("war.gd")
 const Brain = preload("npc_brain.gd")
+const Observer = preload("observer.gd")
 const Events = preload("../content/events_data.gd")
 const History = preload("../content/chronicle_templates.gd")
 const Interactions = preload("../content/character_interactions.gd")
@@ -311,6 +312,9 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 	_refresh(s,true)
 	for f in s.factions:
 		f.powerRating = M.get_total_army_size(s, str(f.id))
+	if config.get("observer") == true:
+		Observer.release_player(s)
+		_refresh(s,true)
 	return s
 
 static func _check(checks,label,current,required):
@@ -2473,6 +2477,47 @@ static func _step_auto_trades(s: Dictionary) -> Dictionary:
 	return {"orders": orders_settled, "net": net, "notes": notes}
 
 
+static func _recover_organization(s: Dictionary) -> void:
+	var org_tech := Tech.bonus(s, "orgRecovery")
+	for l in s.legions:
+		if bool(l.get("forcedMarch", false)):
+			continue
+		var owner_id := str(l.get("ownerId", ""))
+		var l_race := str(s.race) if owner_id == "player" else str(C.lookup(s.factions, owner_id).get("race", "human"))
+		var rec := int((C.RACE_MODIFIERS.get(l_race, C.RACE_MODIFIERS.human) as Dictionary).get("orgRecovery", 25))
+		if s.season == "winter" and l_race != "giant":
+			rec = roundi(float(rec) * 0.6)
+		if owner_id == "player":
+			var lh := C.lookup(s.hexes, str(l.get("hexId", "")))
+			if not lh.is_empty() and str(lh.get("ownerId", "")) == "player" and lh.get("districtId", null) != null:
+				rec += 5
+		if owner_id == "player": rec += org_tech
+		l["organization"] = clampi(int(l.get("organization", 100)) + rec, 0, 100)
+
+static func _advance_calendar(s: Dictionary) -> void:
+	s.turn += 1
+	s.month += 1
+	if s.month>12:
+		s.month = 1
+		s.year += 1
+	s.season = C.get_season_by_month(s.month)
+	E.step_market_month(s)
+
+# 看海月结：只推演各国，次序与 _month 一致
+static func _observer_month(s: Dictionary) -> void:
+	var before := Observer.snapshot(s)
+	Commerce.step(s)
+	var pact_news := Brain.step_month(s,C.roll.bind(s))
+	var moves := F.step_factions_month(s,C.roll.bind(s))
+	TR.step_outposts_month(s)
+	var war_notes := W.step_wars_month(s,C.roll.bind(s))
+	var news := Observer.headlines(s, before, pact_news, war_notes)
+	s.lastWorldMoves = (news + moves).slice(0, 6)
+	_recover_organization(s)
+	Observer.record(s, news)
+	_advance_calendar(s)
+	_refresh(s,true)
+
 static func _month(s):
 	var marches := _march_orders(s)
 	E.settle_limits(s)
@@ -2531,21 +2576,7 @@ static func _month(s):
 		var still_at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
 		if not still_at_war:
 			s.taxPolicy["warTax"] = false
-	var org_tech := Tech.bonus(s, "orgRecovery")
-	for l in s.legions:
-		if bool(l.get("forcedMarch", false)):
-			continue
-		var owner_id := str(l.get("ownerId", ""))
-		var l_race := str(s.race) if owner_id == "player" else str(C.lookup(s.factions, owner_id).get("race", "human"))
-		var rec := int((C.RACE_MODIFIERS.get(l_race, C.RACE_MODIFIERS.human) as Dictionary).get("orgRecovery", 25))
-		if s.season == "winter" and l_race != "giant":
-			rec = roundi(float(rec) * 0.6)
-		if owner_id == "player":
-			var lh := C.lookup(s.hexes, str(l.get("hexId", "")))
-			if not lh.is_empty() and str(lh.get("ownerId", "")) == "player" and lh.get("districtId", null) != null:
-				rec += 5
-		if owner_id == "player": rec += org_tech
-		l["organization"] = clampi(int(l.get("organization", 100)) + rec, 0, 100)
+	_recover_organization(s)
 	ledger.worldChanges = s.lastWorldMoves.duplicate()
 	for note in Tech.step_month(s): ledger.actionsTaken.append(note)
 	var yusang_speed = 1 if _has_active_officer(s, "egg_char_yusang") else 0
@@ -2569,17 +2600,11 @@ static func _month(s):
 		"source":"deterministic","ledger":ledger,"headline":text.headline,"body":text.body})
 	_ending(s)
 	if s.ending: return
-	s.turn += 1
 	var power := construction_power(s)
 	s["constructionPower"] = mini(power.cap, power.current + power.monthly)
 	s.turnActions = []
 	s.erase("muster")
-	s.month += 1
-	if s.month>12:
-		s.month = 1
-		s.year += 1
-	s.season = C.get_season_by_month(s.month)
-	E.step_market_month(s)
+	_advance_calendar(s)
 	_tavern(s)
 	_refresh(s,true)
 	_step_auto_marches(s, marches, ledger)
@@ -2594,9 +2619,13 @@ static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary
 	if state.ending: return _reject(state,"本局已结束")
 	var end_month = action.get("type")=="END_MONTH"
 	if end_month and state.pendingEvent: return _reject(state,"请先决断月度事件")
+	if Observer.active(state) and not end_month: return _reject(state,"看海时不能下达政令")
 	var s = state.duplicate(true)
 	var notice
-	if end_month:
+	if end_month and Observer.active(s):
+		_observer_month(s)
+		notice = s.chronicles[0].headline
+	elif end_month:
 		_month(s)
 		notice = s.chronicles[0].headline
 	else:
@@ -2706,6 +2735,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 		else:
 			s["worldRadius"] = int(radius)
 	_store_start_options(s, s, str(s.worldSize))
+	if not Observer.active(s): s.erase("observer")
 	s["tech"] = Tech.sanitize(s.get("tech"), str(s.get("race", "")))
 	_clean_army_prefs(s)
 	Brain.clean_saved(s)

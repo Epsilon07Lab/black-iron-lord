@@ -66,6 +66,7 @@ black-iron-lord/
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
 │   │   │   ├── territory.gd           # TerritoryEngine：影响力、哨站占地、帝国容量、每格控制力与 NPC 打分扩张
 │   │   │   ├── npc_brain.gd           # NpcBrain：电脑国家的方略、防御同盟、国库与遣使
+│   │   │   ├── observer.gd            # ObserverEngine：看海的无玩家世界、要闻与列国榜
 │   │   │   ├── war.gd                 # WarEngine：宣称与外交博弈、占领与战争分数、和谈兑现、附庸忠诚、民怨与叛乱独立
 │   │   │   ├── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
 │   │   │   └── action_preview.gd      # ActionPreview：建造/征兵/出征前纯确定性收益风险预估与月结提醒
@@ -79,6 +80,7 @@ black-iron-lord/
 │   │   ├── ui/                        # 铸铁青铜与羊皮纸战略案台 UI 组件
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
+│   │   │   ├── observer_desk.gd       # ObserverDesk：看海观战台（调速、随机看国家、要闻）
 │   │   │   ├── tutorial_guide.gd      # TutorialGuide：非阻塞交互式新手教程引导浮层
 │   │   │   ├── top_bar.gd             # TopBar：年月季节、18 项资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、并行施工与槽位扩建
@@ -161,7 +163,17 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.10.4）
+## 7. 本版技术记录（0.11.0）
+
+- **看海月结**　`create_new_game` 收到 `config.observer` 后，由 `ObserverEngine.release_player` 清掉玩家领地、军团和关系，写入 `observer: true`。`END_MONTH` 改走 `TurnEngine._observer_month`，只推演各国，次序与 `_month` 一致。改动玩家月结的次序时要同步两处。其他指令一律拒绝。
+- **观战台**　`ObserverDesk` 自带一份 `HexMapView`，与指挥台互斥显示。月结在 `WorkerThreadPool` 计算，同时最多一个任务，换档和退出时先等它结束。
+- **重绘**　超大地图整张重画约需 140 毫秒，所以极速推演时地图最多每 `MAP_SECONDS` 画一次，日期和榜单仍逐月更新。
+- **存档**　沿用 v6，`observer` 可缺省，不是 `true` 时读档丢弃。看海不写自动档案，以免覆盖战役。编年史最多留 `ObserverEngine.HISTORY_MONTHS` 条。
+- **验证**　`tests/run_observer_tests.gd` 覆盖规则，`tests/verify_observer_mode.gd` 覆盖界面流程，后者须用目录名含 `black-iron-observer-` 的全新 `APPDATA`。普通战役 40 个月的状态与 0.10.4 逐字节一致。
+
+## 8. 历史技术记录
+
+### 0.10.4
 
 - **决策模块**　`NpcBrain.step_month`（`npc_brain.gd`）在 `step_factions_month` 之前运行，只决定意图，占地、宣战、行军仍由 territory、war、factions 执行。方略写入 `factions[].plan`，按 `NPC_GOAL_TASTE` 性格权重打分，每 `NPC_PLAN_EVERY` 个月或对手失效时重估，不用随机数。
 - **防御同盟**　`factions[].pacts` 双方各记一份。开战时 `start_war` 把盟友写入 `war.allies`，`side_ids` 据此让盟友加入守方，敌对关系、战争分数、停战和占领归还都随之生效。与敌方盟友的战争须向主导国议和。
@@ -175,8 +187,6 @@ node tools/check-release-notes.mjs
 ```powershell
 & $godot --headless --path godot --script res://tests/simulate_world.gd -- human 1 large 120 standard high
 ```
-
-## 8. 历史技术记录
 
 ### 0.10.3
 

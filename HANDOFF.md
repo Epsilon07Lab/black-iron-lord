@@ -65,6 +65,7 @@ black-iron-lord/
 │   │   │   ├── tech.gd                # TechEngine：研究推进、研究院、识字率、学术交流与 AI 选题
 │   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
 │   │   │   ├── territory.gd           # TerritoryEngine：影响力、哨站占地、帝国容量、每格控制力与 NPC 打分扩张
+│   │   │   ├── npc_brain.gd           # NpcBrain：电脑国家的方略、防御同盟、国库与遣使
 │   │   │   ├── war.gd                 # WarEngine：宣称与外交博弈、占领与战争分数、和谈兑现、附庸忠诚、民怨与叛乱独立
 │   │   │   ├── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
 │   │   │   └── action_preview.gd      # ActionPreview：建造/征兵/出征前纯确定性收益风险预估与月结提醒
@@ -160,12 +161,35 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.10.2）
+## 7. 本版技术记录（0.10.4）
+
+- **决策模块**　`NpcBrain.step_month`（`npc_brain.gd`）在 `step_factions_month` 之前运行，只决定意图，占地、宣战、行军仍由 territory、war、factions 执行。方略写入 `factions[].plan`，按 `NPC_GOAL_TASTE` 性格权重打分，每 `NPC_PLAN_EVERY` 个月或对手失效时重估，不用随机数。
+- **防御同盟**　`factions[].pacts` 双方各记一份。开战时 `start_war` 把盟友写入 `war.allies`，`side_ids` 据此让盟友加入守方，敌对关系、战争分数、停战和占领归还都随之生效。与敌方盟友的战争须向主导国议和。
+- **国库**　先留 `NPC_TREASURY_FLOOR` 和晋升费用，余款筑防（己方地块的 `garrisonPower`，易主时清零）或提升 `development`。
+- **遣使**　`npcOffers` 同时最多一份，`RESPOND_OFFER` 答复。指令共 64 种。
+- **开局选项**　`npcTolerance` 与 `npcExpansion`，标准档不写入存档，数值见 `GameDifficulty.TOLERANCE` 和 `EXPANSION`。
+- **行军**　`_seek` 用半径 2 格内友军合力判断能否进攻。集结地块由 `_border_posts` 一次算出，不要改回逐军团搜索边境，否则月结明显变慢。
+- **存档**　沿用 v6，新字段都可缺省，损坏时由 `NpcBrain.clean_saved` 丢弃。
+- **验证**　`tests/run_npc_brain_tests.gd` 覆盖以上规则。标准档 8 局各 120 个月，每局 2 至 10 场战争，无国家灭亡。`simulate_world.gd` 可在月数后加容忍度和扩张意愿两个参数。
+
+```powershell
+& $godot --headless --path godot --script res://tests/simulate_world.gd -- human 1 large 120 standard high
+```
+
+## 8. 历史技术记录
+
+### 0.10.3
+
+- **晋升与扩张**　`TerritoryEngine.step_npc_promotion` 按 `NPC_PROMOTION` 检查疆域、兵力、国库和年代，写入 `tierSince`。候选地加上 `NPC_FRONTIER_PULL` 边境引力，在建哨站计入疆域上限。好战国家按 `NPC_WAR_INFLUENCE_RESERVE` 留出索地用的影响力。
+- **宣战**　`WarEngine.claim_block` 是唯一的索地条件判断，`_npc_declare` 与界面用的 `border_threats` 共用。兵力门槛 `NPC_WAR_POWER_RATIO` 按性格区分，因为各国兵力常顶到同一上限。停战记在 `factions[].truces`，只约束电脑国家。
+- **月结**　`FactionsEngine` 按需计算邻格，地块按所有者分组，区块加成只算一次。纯重构阶段逐月比对 540 次，状态与旧版一致。
+- **存档**　沿用 v6，`truces` 与 `tierSince` 缺失时按没有处理。
+- **平衡工具**　`tests/simulate_world.gd` 每个进程模拟一局，可并行多个种子。调整后 8 局各 120 个月，每局 3 至 8 场战争，无国家灭亡。边境摩擦每月 1 点，不设防的玩家与好战国家接壤后约 4 至 5 年首次被索地。`tests/run_npc_dynamics_tests.gd` 覆盖上述规则。
+
+### 0.10.2
 
 - **科技树输入**　TechPanel 区分左键单击和拖动。拖动画布时可同时改变横纵位置，松手不触发卡片或按钮的点击操作。滚轮只改变纵向位置。
 - **布局**　拉大科技卡片间距，平移范围限于中央科技树。顶部研究队列、分类、搜索框与底部详情保持固定。
-
-## 8. 历史技术记录
 
 ### 0.10.1
 

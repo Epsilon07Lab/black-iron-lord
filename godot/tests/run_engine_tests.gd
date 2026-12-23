@@ -119,9 +119,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.10.1 construction power and expanded research, regional economy without gems and guaranteed nearby coal, race place-names weighted battle losses, v6 unit roster, nation research and equipment upkeep baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.10.1 construction power and expanded research, regional economy without gems and guaranteed nearby coal, race place-names weighted battle losses, v6 unit roster, nation research, equipment upkeep, and nation promotion, frontier expansion, truces, strategic plans and defensive pacts baseline).
 	# Keep the latest ledger and pending event text, omitting older chronicles (already hashed).
-	var expected = "50bd01daa30ffac6c0fd13dde5b3fb1bb34a30bba989d1dfc5c86b18a62fcafd"
+	var expected = "304b8af5118765db088745481f68253abefcd8bc81cf15ab186939aeb635f868"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -1468,6 +1468,11 @@ func _decree(s,kind):
 	return _run(s,{"type":"SET_IMPERIAL_DECREE","decree":kind})
 
 func _governance():
+	var asked = _game()
+	asked["npcOffers"] = [{"factionId":"green","kind":"trade","expires":9}]
+	for faction in asked.factions: faction.discovered = true
+	asked = _run(asked,{"type":"RESPOND_OFFER","factionId":"green","accept":true})
+	_check(C.lookup(asked.factions,"green").hasTradePact,"accepted offer signs the pact")
 	var s = _empire()
 	var c = s.tavernCandidates.pop_front()
 	s.roster.append(c)
@@ -1812,7 +1817,7 @@ func _intel():
 	for f in hs.factions:
 		if f.id!="green": f.alive = false
 	_at_war(hs,"green")
-	_place_legion(hs,"green",hs_nb,{"light_infantry":5})
+	_place_legion(hs,"green",hs_nb,{"light_infantry":100})
 	_place_legion(hs,"player",hs_sid,{"heavy_armor":200})
 	hs.pendingEvent = null
 	var hs2 = _month(hs)
@@ -2585,7 +2590,7 @@ func _war_goals():
 	_check(W.at_war(v,"fritz","player") == false and T.deserialize_game_state(T.serialize_game_state(v)) == v,"vassal war roundtrip")
 	# 5. NPC 对玩家提出领土要求，玩家可在博弈期让步
 	var n = _game()
-	n.turn = C.NPC_WAR_START_TURN
+	n.turn = C.NPC_WAR_ON_PLAYER_START_TURN
 	var fz = C.lookup(n.factions,"fritz")
 	fz.opinion = -60
 	fz.influence = 100
@@ -3611,7 +3616,7 @@ func _saves():
 	hist_old.stocks.iron_arms.erase("history")
 	var hist_loaded = T.deserialize_game_state(JSON.stringify(hist_old))
 	_check(hist_loaded is Dictionary and hist_loaded.stocks.iron_arms.history == [int(hist_old.stocks.iron_arms.prevPrice)],"legacy stock missing history backfills prevPrice")
-	return actions.size()==63 and actions.has_all(["PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
+	return actions.size()==64 and actions.has_all(["RESPOND_OFFER", "PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
 
 func _regional_trade():
 	var trade = T.Commerce

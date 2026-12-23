@@ -17,6 +17,7 @@ const F = preload("factions.gd")
 const TR = preload("territory.gd")
 const Tech = preload("tech.gd")
 const W = preload("war.gd")
+const Brain = preload("npc_brain.gd")
 const Events = preload("../content/events_data.gd")
 const History = preload("../content/chronicle_templates.gd")
 const Interactions = preload("../content/character_interactions.gd")
@@ -234,6 +235,12 @@ static func _store_start_options(state: Dictionary, config: Dictionary, world_si
 		state["difficultyScaling"] = scaling
 	else:
 		state.erase("difficultyScaling")
+	for key in ["npcTolerance", "npcExpansion"]:
+		var level := DIFFICULTY.sanitize_level(config.get(key))
+		if level != "standard":
+			state[key] = level
+		else:
+			state.erase(key)
 	if ai_cap != int(C.WORLD_SIZE_DEFS[world_size].factions):
 		state["aiFactionCap"] = ai_cap
 	else:
@@ -1244,6 +1251,8 @@ static func _press_claim(s: Dictionary, fid: String) -> Variant:
 	var notice := "向%s递交宣战书（目标：%s），外交博弈 %d 个月后开战%s" % [
 		str(f.name), W.goal_text(s, w), C.PLAY_MONTHS, "（撕毁互不侵犯条约，信誉大跌）" if had_nap else ""]
 	var invalid_count := (check.invalidHexIds as Array).size()
+	if w.has("allies"):
+		notice += "；%s将援助对方" % "、".join(w.allies.map(func(id): return W.name_of(s, id)))
 	return notice + "；%d 处已失效的宣称目标未列入" % invalid_count if invalid_count > 0 else notice
 
 static func _diplomacy(s,a):
@@ -1284,6 +1293,7 @@ static func _diplomacy(s,a):
 					if h.ownerId==f.id:
 						h.ownerId = "player"
 						h["control"] = C.CONTROL_START_INTEGRATED
+						h.garrisonPower = 0
 						H.reveal(s.hexes,h)
 				F.eliminate(s,f)
 				return "整合"+f.name
@@ -1335,6 +1345,7 @@ static func _diplomacy(s,a):
 		return _error("尚未探明该国方位，请先派斥候探图或通过盟友交换舆图")
 	if f.isVassalOfPlayer and kind not in ["improve","trade","scout_transit","exchange_maps"]: return _error("请使用臣属管理")
 	if not W.player_war_with(s, str(f.id)).is_empty(): return _error("双方处于外交博弈或交战中，须经和谈了结")
+	if not W.ally_war_with(s, str(f.id)).is_empty(): return _error("该国正随盟友与我方交战，须先与主导国议和")
 
 	if not (s.get("pendingEnvoys") is Array):
 		s["pendingEnvoys"] = []
@@ -1696,6 +1707,9 @@ static func _act(s,a):
 				int(q.endIndex),
 			]
 		"DIPLOMACY_ACTION","VASSAL_ACTION": return _diplomacy(s,a)
+		"RESPOND_OFFER":
+			var reply := Brain.respond(s, str(a.get("factionId", "")), a.get("accept") == true)
+			return str(reply.text) if bool(reply.ok) else _error(str(reply.text))
 		"FABRICATE_CLAIM":
 			var c_fid := str(a.get("factionId", ""))
 			var c_kind := str(a.get("kind", ""))
@@ -2497,6 +2511,7 @@ static func _month(s):
 			f["nonAggressionMonths"] = maxi(0, int(f.get("nonAggressionMonths", 0)) - 1)
 	for er in envoy_reports:
 		ledger.actionsTaken.append(str(er))
+	var pact_news := Brain.step_month(s,C.roll.bind(s))
 	var world_moves := F.step_factions_month(s,C.roll.bind(s))
 	for note in TR.step_outposts_month(s):
 		ledger.actionsTaken.append(str(note))
@@ -2507,7 +2522,7 @@ static func _month(s):
 	W.sync_flags(s)
 	for note in crisis:
 		ledger.actionsTaken.append(str(note))
-	s.lastWorldMoves = (crisis + envoy_reports + world_moves + war_notes.news).slice(0, 6)
+	s.lastWorldMoves = (crisis + envoy_reports + pact_news + world_moves + war_notes.news).slice(0, 6)
 	for note in E.step_stocks_month(s, ledger):
 		ledger.actionsTaken.append(str(note))
 	for note in E.step_companies_month(s, ledger):
@@ -2693,6 +2708,7 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 	_store_start_options(s, s, str(s.worldSize))
 	s["tech"] = Tech.sanitize(s.get("tech"), str(s.get("race", "")))
 	_clean_army_prefs(s)
+	Brain.clean_saved(s)
 	if s.get("districts") is Array:
 		for d in s.districts:
 			if d is Dictionary: d["literacy"] = clampi(int(d.literacy), 0, 100) if _count(d.get("literacy")) else C.LITERACY_BASE

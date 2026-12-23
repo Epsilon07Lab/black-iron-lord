@@ -6,6 +6,7 @@ extends RefCounted
 const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const Tech = preload("tech.gd")
+const D = preload("game_difficulty.gd")
 
 
 static func hex_index(s: Dictionary) -> Dictionary:
@@ -33,6 +34,16 @@ static func owned_land_count(s: Dictionary, owner_id: String) -> int:
 		if _owner_of(h) == owner_id and str(h.get("terrain", "")) != "ocean":
 			n += 1
 	return n
+
+
+# 各方陆地数一次扫完，供月结逐国复用
+static func owned_counts(s: Dictionary) -> Dictionary:
+	var out := {}
+	for h: Dictionary in s.get("hexes", []):
+		var o := _owner_of(h)
+		if not o.is_empty() and str(h.get("terrain", "")) != "ocean":
+			out[o] = int(out.get(o, 0)) + 1
+	return out
 
 
 static func _building_levels(s: Dictionary, table: Dictionary) -> int:
@@ -181,8 +192,8 @@ static func colony_site(s: Dictionary, index: Dictionary) -> Dictionary:
 
 # ---------------- 哨站 ----------------
 
-static func outpost_cost(s: Dictionary, owner_id: String) -> Dictionary:
-	var owned := owned_land_count(s, owner_id)
+static func outpost_cost(s: Dictionary, owner_id: String, owned := -1) -> Dictionary:
+	if owned < 0: owned = owned_land_count(s, owner_id)
 	return {
 		"gold": C.OUTPOST_BASE_GOLD + C.OUTPOST_GOLD_PER_HEX * owned,
 		"influence": C.OUTPOST_BASE_INFLUENCE + floori(float(owned) / float(C.OUTPOST_HEXES_PER_INFLUENCE)),
@@ -201,7 +212,8 @@ static func pending_outposts(s: Dictionary, owner_id: String) -> int:
 static func outpost_concurrent_cap(s: Dictionary, owner_id: String) -> int:
 	if owner_id == "player":
 		return int(C.OUTPOST_CONCURRENT.get(_stage(s), 1))
-	return 1
+	var f := C.lookup(s.get("factions", []), owner_id)
+	return 1 if bool(f.get("isRebel", false)) else int(C.NPC_OUTPOST_CONCURRENT.get(str(f.get("tier", "")), 1))
 
 
 static func _borders_owner(index: Dictionary, h: Dictionary, owner_id: String) -> bool:
@@ -447,12 +459,28 @@ static func score_expansion_hex(f: Dictionary, h: Dictionary, own_neighbors: int
 
 static func npc_expansion_candidates(s: Dictionary, f: Dictionary, index: Dictionary) -> Array:
 	var fid := str(f.id)
+	var own: Array = []
+	var foreign := PackedVector2Array()
+	var box := Rect2()
+	for h: Dictionary in s.get("hexes", []):
+		var o := _owner_of(h)
+		if o.is_empty():
+			continue
+		var at := Vector2(int(h.q), int(h.r))
+		if o == fid:
+			box = Rect2(at, Vector2.ZERO) if own.is_empty() else box.expand(at)
+			own.append(h)
+		elif o != "raiders" and not o.begins_with("caravan-") and str(h.get("terrain", "")) != "ocean":
+			foreign.append(at)
+	# 只留本国周边的他国领土，候选地逐一比距离即可
+	var reach := box.grow(C.NPC_FRONTIER_RANGE + 1.5)
+	var near := PackedVector2Array()
+	for at in foreign:
+		if reach.has_point(at): near.append(at)
+	var pull := float(C.NPC_FRONTIER_PULL.get(str(f.get("personality", "")), 0.0))
 	var seen := {}
 	var out: Array = []
-	for h_var in s.get("hexes", []):
-		var h: Dictionary = h_var
-		if _owner_of(h) != fid:
-			continue
+	for h: Dictionary in own:
 		for nid in H.get_neighbor_ids(int(h.q), int(h.r)):
 			if seen.has(nid):
 				continue
@@ -468,7 +496,8 @@ static func npc_expansion_candidates(s: Dictionary, f: Dictionary, index: Dictio
 				var x: Variant = index.get(nn, null)
 				if x is Dictionary and _owner_of(x) == fid:
 					own_nb += 1
-			out.append({"hex": nd, "score": score_expansion_hex(f, nd, own_nb)})
+			var score := score_expansion_hex(f, nd, own_nb) + pull * _frontier_closeness(nd, near)
+			out.append({"hex": nd, "score": score})
 	out.sort_custom(func(a, b):
 		if is_equal_approx(float(a.score), float(b.score)):
 			return str(a.hex.id) < str(b.hex.id)
@@ -477,17 +506,57 @@ static func npc_expansion_candidates(s: Dictionary, f: Dictionary, index: Dictio
 	return out
 
 
-# NPC 月度扩张：累积影响力，在疆域软上限内为最高分的已肃清无主地块筹建哨站；
-# 最高分若仍有守军，则记为 expandTargetHexId 交由军团前往肃清
-static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary) -> String:
+# 离最近的他国领土越近越大，范围外为 0
+static func _frontier_closeness(h: Dictionary, foreign: PackedVector2Array) -> int:
+	var at := Vector2(int(h.q), int(h.r))
+	var best := C.NPC_FRONTIER_RANGE
+	for p in foreign:
+		var d := p - at
+		best = mini(best, int(maxf(maxf(absf(d.x), absf(d.y)), absf(d.x + d.y))))
+		if best <= 1: break
+	return C.NPC_FRONTIER_RANGE - best
+
+
+# 电脑国家当前方略 {goal, target, since}，由 npc_brain 制定；没有或损坏时为空
+static func plan_of(f: Dictionary) -> Dictionary:
+	var plan: Variant = f.get("plan")
+	return plan if plan is Dictionary and plan.get("goal") in ["expand", "conquer", "defend", "develop"] and plan.get("target") is String else {}
+
+
+# 疆域上限随扩张意愿增减，但不低于晋升所需
+static func npc_capacity(s: Dictionary, f: Dictionary) -> int:
 	var tier := str(f.get("tier", "lord"))
-	f["influence"] = mini(C.NPC_INFLUENCE_CAP, int(f.get("influence", 10)) + int(C.NPC_INFLUENCE_INCOME.get(tier, 2)))
+	var base := roundi(int(C.NPC_CAPACITY_BY_TIER.get(tier, 10)) * float(D.expansion(s).capacity))
+	return maxi(base, int(C.NPC_PROMOTION.get(tier, {}).get("land", 0)))
+
+
+static func npc_influence_income(s: Dictionary, f: Dictionary) -> int:
+	return int(C.NPC_INFLUENCE_INCOME.get(str(f.get("tier", "lord")), 2)) + int(D.expansion(s).influence)
+
+
+# NPC 月度扩张：累积影响力，在疆域软上限与并发上限内为高分的已肃清无主地块筹建哨站；
+# 最高分若仍有守军，则记为 expandTargetHexId 交由军团前往肃清
+static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary, counts: Dictionary = {}) -> String:
+	f["influence"] = mini(C.NPC_INFLUENCE_CAP, int(f.get("influence", 10)) + npc_influence_income(s, f))
 	f["expandTargetHexId"] = null
 	var fid := str(f.id)
-	if owned_land_count(s, fid) >= int(C.NPC_CAPACITY_BY_TIER.get(tier, 10)):
+	var owned := owned_land_count(s, fid) if counts.is_empty() else int(counts.get(fid, 0))
+	var room := npc_capacity(s, f) - owned
+	if room <= 0:
 		return ""
-	if pending_outposts(s, fid) >= outpost_concurrent_cap(s, fid):
+	# 在建哨站也占疆域名额
+	var pending := pending_outposts(s, fid)
+	room = mini(room, outpost_concurrent_cap(s, fid)) - pending
+	if room <= 0:
 		return ""
+	var cost := outpost_cost(s, fid, owned)
+	var reserve := 0
+	if int(s.get("turn", 0)) >= C.NPC_WAR_START_TURN:
+		match str(plan_of(f).get("goal", "")):
+			"conquer": reserve = C.NPC_WAR_PLAN_RESERVE
+			"expand": reserve = 0
+			_: reserve = int(C.NPC_WAR_INFLUENCE_RESERVE.get(str(f.get("personality", "")), 0))
+	var places: Array = []
 	for c in npc_expansion_candidates(s, f, index):
 		var h: Dictionary = c.hex
 		if int(h.get("garrisonPower", 0)) > 0:
@@ -496,11 +565,35 @@ static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary) 
 			continue
 		if _has_foreign_legion(s, str(h.id), fid):
 			continue
-		var cost := outpost_cost(s, fid)
-		if int(f.get("treasury", 0)) < int(cost.gold) or int(f.influence) < int(cost.influence):
-			return ""
+		if int(f.get("treasury", 0)) < int(cost.gold) or int(f.influence) < int(cost.influence) + reserve:
+			break
 		f["treasury"] = int(f.treasury) - int(cost.gold)
 		f["influence"] = int(f.influence) - int(cost.influence)
 		place_outpost(s, h, fid)
-		return "在%s筹建哨站" % str(h.get("name", ""))
-	return ""
+		places.append(str(h.get("name", "")))
+		if places.size() >= room:
+			break
+	return "" if places.is_empty() else "在%s筹建哨站" % "、".join(places)
+
+
+# ---------------- NPC 晋升 ----------------
+
+const _TIER_LABEL := {"duchy": "公国", "kingdom": "王国", "empire": "帝国"}
+
+
+# 疆域、兵力、国库与年代都达标则升一级并支付花费；附庸与叛军不晋升，帝国数量有上限
+static func step_npc_promotion(s: Dictionary, f: Dictionary) -> String:
+	var rule: Dictionary = C.NPC_PROMOTION.get(str(f.get("tier", "")), {})
+	if rule.is_empty() or not bool(f.get("alive", false)) or bool(f.get("isVassalOfPlayer", false)) or bool(f.get("isRebel", false)):
+		return ""
+	var turn := int(s.get("turn", 0))
+	if turn < int(rule.turn) or turn - int(f.get("tierSince", -999)) < C.NPC_PROMOTION_COOLDOWN:
+		return ""
+	if int(f.get("powerRating", 0)) < int(rule.power) or int(f.get("treasury", 0)) < int(rule.cost) or owned_land_count(s, str(f.id)) < int(rule.land):
+		return ""
+	if rule.to == "empire" and s.factions.filter(func(x): return bool(x.get("alive", false)) and str(x.get("tier", "")) == "empire").size() >= C.NPC_MAX_EMPIRES:
+		return ""
+	f["treasury"] = int(f.treasury) - int(rule.cost)
+	f["tier"] = rule.to
+	f["tierSince"] = turn
+	return "%s疆域日广，晋为%s" % [str(f.name), _TIER_LABEL[rule.to]]

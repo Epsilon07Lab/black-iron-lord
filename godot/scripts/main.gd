@@ -1242,7 +1242,7 @@ func _play_action_sfx(
 			_audio_manager.play_sfx("fanfare")
 		"PRESS_CLAIM":
 			_audio_manager.play_sfx("battle")
-		"DIPLOMACY_ACTION", "FABRICATE_CLAIM", "PEACE_DEAL":
+		"DIPLOMACY_ACTION", "FABRICATE_CLAIM", "PEACE_DEAL", "RESPOND_OFFER":
 			_audio_manager.play_sfx("event")
 		"PACIFY_UNREST":
 			_audio_manager.play_sfx("coin")

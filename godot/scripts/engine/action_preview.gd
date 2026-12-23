@@ -750,6 +750,24 @@ static func collect_end_month_reminders(state: Dictionary) -> Array:
 		})
 
 	# 2. warning 级重要事项
+	# 多国同时觊觎边境也只提醒一条，一般的紧张关系不打扰。
+	var border_dangers := W.border_threats(state).filter(func(t): return str(t.level) == "danger")
+	if not border_dangers.is_empty():
+		out.append({
+			"id": "border_threat",
+			"severity": "warning",
+			"title": "%s可能索要边境领地" % "、".join(border_dangers.map(func(t): return str(t.name))),
+			"detail": "关系恶劣，且对方自认足以一战。可赠礼、通商、签互不侵犯、结盟或增兵化解。",
+			"tab": "empire",
+		})
+	for offer in state.get("npcOffers", []) if state.get("npcOffers") is Array else []:
+		out.append({
+			"id": "npc_offer",
+			"severity": "info",
+			"title": "%s的使节正等候答复" % W.name_of(state, str(offer.factionId)),
+			"detail": "可在外交页接受或婉拒，逾期作废。",
+			"tab": "empire",
+		})
 	var fl: Dictionary = M.get_force_limit(state)
 	if int(fl.get("overCount", 0)) > 0:
 		out.append({

@@ -55,7 +55,10 @@ static func _sync_nations(s: Dictionary, tiles: Dictionary) -> void:
 	var c: Dictionary = s.commerce
 	for f in s.factions:
 		if f.alive and tiles.has(f.capitalHexId):
-			if not c.posts.has(f.id): c.posts[f.id] = _post(tiles[f.capitalHexId],false)
+			if not c.posts.has(f.id):
+				c.posts[f.id] = _post(tiles[f.capitalHexId],false)
+				# 叛军等新国家先有空库存，当月贸易才能读到
+				for k in GOODS: c.posts[f.id].stock[k] = 0
 			c.posts[f.id].hexId = f.capitalHexId
 		else:
 			c.posts.erase(f.id)

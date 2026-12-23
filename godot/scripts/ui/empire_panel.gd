@@ -86,7 +86,7 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED and is_node_ready():
-		var next_narrow := size.x > 0.0 and size.x < 720.0
+		var next_narrow := size.x > 0.0 and size.x < IronTheme.px(720.0)
 		if next_narrow != _is_narrow:
 			_is_narrow = next_narrow
 			if not _state.is_empty():

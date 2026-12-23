@@ -24,9 +24,10 @@ func _test() -> void:
 		return
 	create_timer(30.0).timeout.connect(func() -> void: _fail("Foreign diplomacy UI test timed out."))
 	root.size = Vector2i(1360, 860)
-	root.position = Vector2i(-30000, -30000)
 	_game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(_game)
+	# 主场景加载时会把窗口居中，须在其后移出屏幕，避免真实鼠标打断模拟点击。
+	root.position = Vector2i(-30000, -30000)
 	await _settle(0.3)
 	var title: Control = _game.get("_title_screen")
 	title.call("_switch_page", true)

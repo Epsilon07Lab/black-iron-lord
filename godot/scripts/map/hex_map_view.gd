@@ -660,8 +660,8 @@ class HexCanvas extends Control:
 					var u_loop := poly.duplicate()
 					u_loop.append(poly[0])
 					highlight_queue.append({"loop": u_loop, "selected": is_sel_u, "hovered": is_hov_u, "move": is_mv_u, "attack": is_atk_u})
-				if z >= 0.7 and (is_sel_u or is_hov_u):
-					_draw_centered_text(font_reg, Vector2(sc.x, sc.y + 4.0 * z), "?", clampi(int(round(11.0 * z)), 8, 15), Color("#465263"), false)
+				if z >= 0.7 * IronTheme.ui_scale and (is_sel_u or is_hov_u):
+					_draw_centered_text(font_reg, Vector2(sc.x, sc.y + 4.0 * z), "?", _text_px(11.0 * z, 8, 15), Color("#465263"), false)
 				continue
 
 			var owner_id: Variant = hex.get("ownerId", null)
@@ -720,31 +720,31 @@ class HexCanvas extends Control:
 			var ntype := str(hex.get("nodeType", "none"))
 			var node_tag := str(NODE_SHORT_TAG.get(ntype, ""))
 			if str(hex.ownerId).begins_with("caravan-"):
-				draw_circle(sc, clampf(13.0 * z, 8, 23), Color("#24483f"))
-				draw_arc(sc, clampf(13.0 * z, 8, 23), 0, TAU, 24, Color("#f7d68e"), 1.6, true)
-				_draw_centered_text(font_bold, sc + Vector2(0, 5), "商", 15, Color("#fff1bd"))
+				draw_circle(sc, _mark_px(13.0 * z, 8, 23), Color("#24483f"))
+				draw_arc(sc, _mark_px(13.0 * z, 8, 23), 0, TAU, 24, Color("#f7d68e"), 1.6 * IronTheme.ui_scale, true)
+				_draw_centered_text(font_bold, sc + Vector2(0, 5) * IronTheme.ui_scale, "商", int(IronTheme.px(15)), Color("#fff1bd"))
 				continue
 			var deposit := HexMapEngine.strategic_resource(hex)
 			if deposit == "coal":
 				node_tag = "煤矿"
-			elif deposit != "" and z >= ALL_NODE_LABELS_ZOOM:
+			elif deposit != "" and z >= ALL_NODE_LABELS_ZOOM * IronTheme.ui_scale:
 				node_tag = IronTheme.res_name(deposit)
-			var close_labels := z > 2.3
-			var label_sz := clampi(int(round(10.5 * z)), 8, 22 if close_labels else 15)
-			var sub_sz := clampi(int(round(8.5 * z)), 7, 17 if close_labels else 12)
+			var close_labels := z > 2.3 * IronTheme.ui_scale
+			var label_sz := _text_px(10.5 * z, 8, 22 if close_labels else 15)
+			var sub_sz := _text_px(8.5 * z, 7, 17 if close_labels else 12)
 
 			# 远景仅保留庄园、城镇、港口和要塞；放大后再逐步显示资源标签。
 			var landmark := deposit == "coal" or ntype in LANDMARK_TYPES or hid == str(owner_fac.get("capitalHexId", ""))
-			if not node_tag.is_empty() and (z >= ALL_NODE_LABELS_ZOOM or (landmark and detailed)):
+			if not node_tag.is_empty() and (z >= ALL_NODE_LABELS_ZOOM * IronTheme.ui_scale or (landmark and detailed)):
 				# 驻军底座会遮住格子中心，文字和徽记依次排在底座上方。
 				var has_unit := not my_all.is_empty() or not enemy_unit.is_empty()
 				var ny := sc.y - (14.0 if has_unit else 1.0) * z
-				if z >= 0.68 and (not has_unit or close_labels):
+				if z >= 0.68 * IronTheme.ui_scale and (not has_unit or close_labels):
 					_draw_node_emblem(ntype, Vector2(sc.x, ny - (9.0 if has_unit else 11.5) * z), z, is_visible_now)
 				var f_use := font_bold if landmark else font_reg
 				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
 			elif landmark and not detailed and my_all.is_empty() and enemy_unit.is_empty():
-				var radius := clampf(9.0 * z, 2.0, 5.0)
+				var radius := _mark_px(9.0 * z, 2.0, 5.0)
 				var pin := PackedVector2Array([sc + Vector2(0, -radius), sc + Vector2(radius, 0), sc + Vector2(0, radius), sc + Vector2(-radius, 0)])
 				var pin_color := Color("#e5c88a") if is_visible_now else Color("#8da6ab")
 				draw_colored_polygon(pin, pin_color)
@@ -752,7 +752,7 @@ class HexCanvas extends Control:
 				draw_polyline(pin, Color("#281e17"), 1.0, true)
 
 			# 放大后显示地名和守军。
-			if my_all.is_empty() and enemy_unit.is_empty() and z >= PLACE_NAME_ZOOM:
+			if my_all.is_empty() and enemy_unit.is_empty() and z >= PLACE_NAME_ZOOM * IronTheme.ui_scale:
 				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * z if not node_tag.is_empty() else 3.0 * z)
@@ -764,8 +764,8 @@ class HexCanvas extends Control:
 			if not my_all.is_empty():
 				_draw_player_unit_token(font_bold, sc, r_outer, my_all, false, hex)
 			elif not enemy_unit.is_empty():
-				var pill_w := clampf(38.0 * maxf(0.72, z), 26.0, 52.0)
-				var pill_h := clampf(16.0 * maxf(0.72, z), 12.0, 22.0)
+				var pill_w := _mark_px(38.0 * maxf(0.72 * IronTheme.ui_scale, z), 26.0, 52.0)
+				var pill_h := _mark_px(16.0 * maxf(0.72 * IronTheme.ui_scale, z), 12.0, 22.0)
 				var pill_rect := Rect2(sc.x - pill_w * 0.5, sc.y + 1.5 * z, pill_w, pill_h)
 				var is_raider_unit := str(enemy_unit.get("ownerId", "")) == "raiders"
 				var f_owner := str(enemy_unit.get("ownerId", ""))
@@ -777,7 +777,7 @@ class HexCanvas extends Control:
 				_draw_piece_base(sc, r_outer, hex, enemy_unit, pill_bg, false, e_elite, true)
 				draw_rect(pill_rect, pill_bg, true)
 				draw_rect(pill_rect, IronTheme.BG_VOID, false, 1.2)
-				var cnt_sz := clampi(int(round(9.5 * maxf(0.75, z))), 9, 14)
+				var cnt_sz := _text_px(9.5 * maxf(0.75 * IronTheme.ui_scale, z), 9, 14)
 				var cnt_str := ("匪%d" % int(enemy_unit.get("size", 0))) if is_raider_unit else ("%d" % int(enemy_unit.get("size", 0)))
 				_draw_centered_text(font_bold, Vector2(sc.x, pill_rect.position.y + pill_h * 0.74), cnt_str, cnt_sz, IronTheme.INK_PRIMARY, false)
 
@@ -793,19 +793,19 @@ class HexCanvas extends Control:
 					var off_y := -13.0 * z if not my_all.is_empty() else 1.0 * z
 					var off_x := 14.0 * z if not my_all.is_empty() else 0.0
 					var ctr := sc + Vector2(off_x, off_y)
-					var rad := clampf(10.0 * maxf(0.75, z), 8.0, 15.0)
+					var rad := _mark_px(10.0 * maxf(0.75 * IronTheme.ui_scale, z), 8.0, 15.0)
 					var dia := PackedVector2Array([ctr + Vector2(0, -rad), ctr + Vector2(rad, 0), ctr + Vector2(0, rad), ctr + Vector2(-rad, 0)])
 					draw_colored_polygon(dia, Color("#1c4e63") if int(sc0.get("restMonthsLeft", 0)) > 0 else Color("#287d9c"))
 					var dloop := dia.duplicate()
 					dloop.append(dia[0])
 					draw_polyline(dloop, Color("#f5e6c8") if is_act_sc else Color("#7ce2f5"), 2.0 if is_act_sc else 1.3, true)
-					_draw_centered_text(font_bold, ctr + Vector2(0, 3.5 * maxf(0.75, z)), "斥", clampi(int(round(9.5 * maxf(0.75, z))), 8, 13), Color("#e6fbff"), false)
+					_draw_centered_text(font_bold, ctr + Vector2(0, 3.5 * maxf(0.75 * IronTheme.ui_scale, z)), "斥", _text_px(9.5 * maxf(0.75 * IronTheme.ui_scale, z), 8, 13), Color("#e6fbff"), false)
 
-			if hub_ids.has(hid) and z >= 0.60:
+			if hub_ids.has(hid) and z >= 0.60 * IronTheme.ui_scale:
 				var badge := sc + Vector2(-0.48, -0.38) * r_outer
-				draw_circle(badge, 10, Color("#24483f"))
-				_draw_centered_text(font_bold, badge + Vector2(0, 4), "市", 12, Color("#fff1bd"))
-			if trade_port_hex_ids.has(hid) and is_visible_now and z >= 0.60:
+				draw_circle(badge, IronTheme.px(10), Color("#24483f"))
+				_draw_centered_text(font_bold, badge + Vector2(0, 4) * IronTheme.ui_scale, "市", int(IronTheme.px(12)), Color("#fff1bd"))
+			if trade_port_hex_ids.has(hid) and is_visible_now and z >= 0.60 * IronTheme.ui_scale:
 				_draw_trade_port_anchor(sc, r_outer)
 
 			# 边境袭警标记
@@ -871,7 +871,7 @@ class HexCanvas extends Control:
 			_draw_month_marks([{"marks": draft_marks, "color": Color("#ffda86")}])
 		for i in draft_waypoints.size():
 			var stop: Dictionary = hex_by_id[draft_waypoints[i]]
-			var badge_r := clampf(7.0 * z, 6.0, 13.0)
+			var badge_r := _mark_px(7.0 * z, 6.0, 13.0)
 			# 标在格子上缘，让开地名和军团。
 			var badge_c := world_to_screen(hex_to_world(stop.q, stop.r)) - Vector2(0, r_outer * 0.74)
 			draw_circle(badge_c, badge_r, Color("#141d26"))
@@ -884,18 +884,18 @@ class HexCanvas extends Control:
 			outline.append(outline[0])
 			draw_polyline(outline, Color("#ff9169"), 3.5, true)
 			var pin := point - Vector2(0, r_outer * 0.78)
-			draw_circle(pin, 11, Color("#952f1a"))
-			_draw_centered_text(font_bold, pin + Vector2(0, 5), "!", 15, Color.WHITE, false)
+			draw_circle(pin, IronTheme.px(11), Color("#952f1a"))
+			_draw_centered_text(font_bold, pin + Vector2(0, 5) * IronTheme.ui_scale, "!", int(IronTheme.px(15)), Color.WHITE, false)
 		_draw_routes(hover_routes, true)
 		if not hover_badge_text.is_empty() and not hovered_hex_id.is_empty() and hex_by_id.has(hovered_hex_id):
 			var hh: Dictionary = hex_by_id[hovered_hex_id]
 			var hsc := world_to_screen(hex_to_world(int(hh.get("q", 0)), int(hh.get("r", 0))))
-			var bw := clampf(float(hover_badge_text.length()) * 9.5 + 16.0, 68.0, 210.0)
-			var bh := 20.0
-			var brect := Rect2(hsc.x - bw * 0.5, hsc.y - r_outer - 24.0, bw, bh)
+			var bw := IronTheme.px(clampf(float(hover_badge_text.length()) * 9.5 + 16.0, 68.0, 210.0))
+			var bh := IronTheme.px(20.0)
+			var brect := Rect2(hsc.x - bw * 0.5, hsc.y - r_outer - IronTheme.px(24.0), bw, bh)
 			draw_rect(brect, Color(0.08, 0.10, 0.13, 0.92), true)
 			draw_rect(brect, hover_badge_color, false, 1.4)
-			_draw_centered_text(font_bold, Vector2(hsc.x, brect.position.y + 14.0), hover_badge_text, 11, hover_badge_color, false)
+			_draw_centered_text(font_bold, Vector2(hsc.x, brect.position.y + IronTheme.px(14.0)), hover_badge_text, int(IronTheme.px(11)), hover_badge_color, false)
 
 	func _ensure_batches() -> Dictionary:
 		var detailed := zoom_level >= ATLAS_DETAIL_ZOOM
@@ -1334,7 +1334,7 @@ class HexCanvas extends Control:
 	func _draw_claim_mark(kind: String, sc: Vector2, r_tint: float, font: Font) -> void:
 		var col := Color("#e0604c") if kind == "threat" else Color("#e8c45a")
 		var inner := build_hex_polygon(sc, r_tint * 0.92)
-		var width := clampf(2.0 * zoom_level, 1.2, 3.0)
+		var width := _mark_px(2.0 * zoom_level, 1.2, 3.0)
 		if kind == "preparing":
 			for i in inner.size():
 				draw_dashed_line(inner[i], inner[(i + 1) % inner.size()], col, width, maxf(3.0, r_tint * 0.2), true, true)
@@ -1346,12 +1346,19 @@ class HexCanvas extends Control:
 			for k in range(-2, 3):
 				var off := float(k) * r_tint * 0.34
 				draw_line(sc + Vector2(-r_tint * 0.45, off + r_tint * 0.20), sc + Vector2(r_tint * 0.45, off - r_tint * 0.20), stripe, maxf(1.0, 1.4 * zoom_level), true)
-		if zoom_level >= 0.7:
+		if zoom_level >= 0.7 * IronTheme.ui_scale:
 			var bc := sc + Vector2(r_tint * 0.55, -r_tint * 0.48)
-			var br := clampf(7.0 * zoom_level, 6.0, 11.0)
+			var br := _mark_px(7.0 * zoom_level, 6.0, 11.0)
 			draw_circle(bc, br, Color(0.06, 0.08, 0.10, 0.92))
 			draw_arc(bc, br, 0.0, TAU, 24, col, 1.3, true)
-			_draw_centered_text(font, bc + Vector2(0, br * 0.42), "索" if kind == "threat" else "宣", clampi(int(round(br * 1.15)), 8, 13), col, false)
+			_draw_centered_text(font, bc + Vector2(0, br * 0.42), "索" if kind == "threat" else "宣", _text_px(br * 1.15, 8, 13), col, false)
+
+	# 缩放倍率已含窗口分辨率，只有上下限需要跟着界面倍率放大。
+	func _mark_px(value: float, low: float, high: float) -> float:
+		return clampf(value, low * IronTheme.ui_scale, high * IronTheme.ui_scale)
+
+	func _text_px(value: float, low: float, high: float) -> int:
+		return roundi(_mark_px(value, low, high))
 
 	func _draw_centered_text(font: Font, center_baseline: Vector2, text: String, font_size: int, color: Color, with_shadow: bool = true) -> void:
 		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
@@ -1541,7 +1548,7 @@ class HexCanvas extends Control:
 
 	# 我方领土角标：六边形左上角的小金旗
 	func _draw_owner_flag(sc: Vector2, r_outer: float) -> void:
-		var z := clampf(zoom_level, 0.6, 2.0)
+		var z := _mark_px(zoom_level, 0.6, 2.0)
 		var base := sc + Vector2(-r_outer * 0.50, -r_outer * 0.58)
 		var top := base + Vector2(0, -11.0 * z)
 		draw_line(base, top, Color("#2a2010"), 2.2 * z, true)
@@ -1783,7 +1790,7 @@ class HexCanvas extends Control:
 				draw_texture_rect(bronze_tex, dst, false, Color.WHITE)
 
 	func _draw_player_unit_token(font_bold: Font, sc: Vector2, r_outer: float, my_legions: Array, is_sea: bool, hex: Dictionary = {}) -> void:
-		var z := clampf(zoom_level, 0.72, 1.85)
+		var z := _mark_px(zoom_level, 0.72, 1.85)
 		var total_size := 0
 		var any_active := false
 		var any_ready := false
@@ -1824,8 +1831,8 @@ class HexCanvas extends Control:
 		var player_fac_col := Color(str((faction_by_id.get("player", {}) as Dictionary).get("color", "#c89b54")))
 		_draw_piece_base(sc, r_outer, hex, lead_legion, player_fac_col, is_sea, p_elite, p_regular)
 
-		var token_w := clampf(44.0 * z, 30.0, 62.0)
-		var token_h := clampf(18.0 * z, 14.0, 26.0)
+		var token_w := _mark_px(44.0 * z, 30.0, 62.0)
+		var token_h := _mark_px(18.0 * z, 14.0, 26.0)
 		var ty := (sc.y - token_h * 0.5) if is_sea else (sc.y + 1.5 * z)
 		var rect := Rect2(sc.x - token_w * 0.5, ty, token_w, token_h)
 		draw_rect(Rect2(rect.position + Vector2(1.5, 2.0), rect.size), Color(0.02, 0.02, 0.03, 0.65), true)
@@ -1843,7 +1850,7 @@ class HexCanvas extends Control:
 		_draw_unit_type_glyph(lead_legion, is_sea and not MilitaryEngine.is_pure_air_legion(lead_legion), icon_c, 3.6 * z, icon_col)
 
 		# 中间兵力数
-		var cnt_sz := clampi(int(round(10.0 * z)), 9, 14)
+		var cnt_sz := _text_px(10.0 * z, 9, 14)
 		var cnt_col := IronTheme.INK_PRIMARY if total_size > 0 else IronTheme.INK_MUTED
 		_draw_centered_text(font_bold, Vector2(rect.position.x + token_w * 0.54, rect.position.y + token_h * 0.75), str(total_size), cnt_sz, cnt_col, false)
 
@@ -1863,7 +1870,7 @@ class HexCanvas extends Control:
 			var badge_rect := Rect2(rect.position.x + token_w - 13.0 * z, rect.position.y - 8.0 * z, 15.0 * z, 10.5 * z)
 			draw_rect(badge_rect, Color("#15191f"), true)
 			draw_rect(badge_rect, IronTheme.BRONZE_BRIGHT, false, 1.0)
-			_draw_centered_text(font_bold, Vector2(badge_rect.position.x + badge_rect.size.x * 0.5, badge_rect.position.y + 8.5 * z), "×%d" % my_legions.size(), clampi(int(round(8.0 * z)), 8, 11), IronTheme.BRONZE_BRIGHT, false)
+			_draw_centered_text(font_bold, Vector2(badge_rect.position.x + badge_rect.size.x * 0.5, badge_rect.position.y + 8.5 * z), "×%d" % my_legions.size(), _text_px(8.0 * z, 8, 11), IronTheme.BRONZE_BRIGHT, false)
 
 	func _draw_unit_type_glyph(legion: Dictionary, is_sea: bool, pos: Vector2, s: float, col: Color) -> void:
 		if is_sea:
@@ -1900,6 +1907,7 @@ class HexCanvas extends Control:
 				draw_colored_polygon(shield, col)
 
 	func _draw_routes(routes: Array, is_hover: bool) -> void:
+		var ui := IronTheme.ui_scale
 		for r_var in routes:
 			if not (r_var is Dictionary):
 				continue
@@ -1916,24 +1924,24 @@ class HexCanvas extends Control:
 				var p1 := world_to_screen(hex_to_world(int(h1.get("q", 0)), int(h1.get("r", 0))))
 				var p2 := world_to_screen(hex_to_world(int(h2.get("q", 0)), int(h2.get("r", 0))))
 				if r.get("draft", false):
-					draw_line(p1, p2, Color("#141d26cb"), 6.0, true)
-					draw_line(p1, p2, col, 2.6, true)
+					draw_line(p1, p2, Color("#141d26cb"), 6.0 * ui, true)
+					draw_line(p1, p2, col, 2.6 * ui, true)
 					var d := (p2 - p1).normalized()
 					var mid := p1.lerp(p2, 0.55)
-					var tip := minf(6.0, p1.distance_to(p2) * 0.24)
-					draw_polyline(PackedVector2Array([mid + d.rotated(2.4) * tip, mid, mid + d.rotated(-2.4) * tip]), col, 2.6, true)
+					var tip := minf(6.0 * ui, p1.distance_to(p2) * 0.24)
+					draw_polyline(PackedVector2Array([mid + d.rotated(2.4) * tip, mid, mid + d.rotated(-2.4) * tip]), col, 2.6 * ui, true)
 				else:
-					draw_dashed_line(p1, p2, col, 2.4 if is_hover else 1.8, 6.0, true)
+					draw_dashed_line(p1, p2, col, (2.4 if is_hover else 1.8) * ui, 6.0 * ui, true)
 			var last_h: Dictionary = hex_by_id.get(str(pts_ids.back()), {})
 			if not last_h.is_empty():
 				var ep := world_to_screen(hex_to_world(int(last_h.get("q", 0)), int(last_h.get("r", 0))))
 				if r.get("draft", false):
-					draw_arc(ep, 10, 0, TAU, 28, col, 2.5, true)
-				draw_circle(ep, 4.0 if is_hover else 3.2, col)
+					draw_arc(ep, 10.0 * ui, 0, TAU, 28, col, 2.5 * ui, true)
+				draw_circle(ep, (4.0 if is_hover else 3.2) * ui, col)
 
 	# 月末位置写在格子下缘，与地名同一档缩放才显示。多条路线同格时合并。
 	func _draw_month_marks(routes: Array) -> void:
-		if zoom_level < PLACE_NAME_ZOOM:
+		if zoom_level < PLACE_NAME_ZOOM * IronTheme.ui_scale:
 			return
 		var marks := {}
 		for route: Dictionary in routes:
@@ -1943,7 +1951,7 @@ class HexCanvas extends Control:
 				elif not str(mark.text) in str(marks[mark.hexId].text):
 					marks[mark.hexId].text += " / " + str(mark.text)
 		var font := IronTheme.get_font(true)
-		var font_size := clampi(roundi(8.5 * zoom_level), 9, 17)
+		var font_size := _text_px(8.5 * zoom_level, 9, 17)
 		for hid: String in marks:
 			var tile: Dictionary = hex_by_id[hid]
 			var text_size := font.get_string_size(marks[hid].text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
@@ -1951,13 +1959,13 @@ class HexCanvas extends Control:
 			var occupied: bool = player_legions_by_hex.has(hid) or (vision_visible.has(hid) and legions_by_hex.has(hid))
 			# 有驻军时再下移一些，不压住兵棋。
 			var center := spot + Vector2(0, HEX_SIZE * (0.80 if occupied else 0.66) * zoom_level)
-			var rect := Rect2(center - Vector2(text_size.x * 0.5 + 4.0, font_size * 0.66), Vector2(text_size.x + 8.0, font_size * 1.32))
+			var rect := Rect2(center - Vector2(text_size.x * 0.5 + IronTheme.px(4.0), font_size * 0.66), Vector2(text_size.x + IronTheme.px(8.0), font_size * 1.32))
 			draw_rect(rect, Color(0.08, 0.11, 0.15, 0.88), true)
 			draw_rect(rect, Color(marks[hid].color, 0.8), false, 1.0)
 			_draw_centered_text(font, center + Vector2(0, font_size * 0.36), marks[hid].text, font_size, marks[hid].color, false)
 
 	func _draw_trade_port_anchor(sc: Vector2, r_outer: float) -> void:
-		var z := clampf(zoom_level, 0.6, 2.0)
+		var z := _mark_px(zoom_level, 0.6, 2.0)
 		var pos := sc + Vector2(r_outer * 0.44, -r_outer * 0.48)
 		draw_line(pos + Vector2(0, -5.0 * z), pos + Vector2(0, 4.5 * z), Color("#8fd0f5"), 1.6 * z, true)
 		draw_line(pos + Vector2(-3.5 * z, -2.5 * z), pos + Vector2(3.5 * z, -2.5 * z), Color("#8fd0f5"), 1.3 * z, true)
@@ -2110,7 +2118,8 @@ func _layout_map_overlays() -> void:
 	var right := minf(_hud_insets.z, size.x * 0.30)
 	var top := minf(_hud_insets.y, size.y * 0.25)
 	var bottom := minf(_hud_insets.w, size.y * 0.25)
-	_order_panel.custom_minimum_size.x = clampf(size.x - left - right - 16.0, 220.0, 590.0)
+	UiScaler.keep_minimum(_order_panel)
+	_order_panel.custom_minimum_size.x = clampf(size.x - left - right - IronTheme.px(16.0), IronTheme.px(220.0), IronTheme.px(590.0))
 	_map_overlays.offset_left = left + 8.0
 	_map_overlays.offset_top = top + 7.0
 	_map_overlays.offset_right = -right - 8.0
@@ -3081,7 +3090,7 @@ func _build_foreign_hex_menu() -> void:
 	_foreign_hex_menu = PopupMenu.new()
 	_foreign_hex_menu.name = "ForeignHexContextMenu"
 	_foreign_hex_menu.add_theme_font_override("font", IronTheme.get_font(false))
-	_foreign_hex_menu.add_theme_font_size_override("font_size", 14)
+	_foreign_hex_menu.add_theme_font_size_override("font_size", IronTheme.native_font_size(IronTheme.TYPE_BODY))
 	_foreign_hex_menu.add_theme_color_override("font_color", IronTheme.INK_PRIMARY)
 	_foreign_hex_menu.add_theme_color_override("font_disabled_color", IronTheme.INK_SECONDARY)
 	_foreign_hex_menu.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 1, 10, 7))

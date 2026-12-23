@@ -7,6 +7,7 @@ const W = preload("res://scripts/engine/war.gd")
 const D = preload("res://scripts/engine/game_difficulty.gd")
 const H = preload("res://scripts/engine/hex_map.gd")
 const P = preload("res://scripts/engine/action_preview.gd")
+const F = preload("res://scripts/engine/factions.gd")
 
 var checks := 0
 var failures := 0
@@ -24,6 +25,9 @@ func _initialize() -> void:
 	var base := _new_game()
 	_check_promotion(base)
 	_check_expansion(base)
+	_check_sea_expansion(base)
+	_check_sea_venture(base)
+	_check_saving(base)
 	_check_war_on_player(base)
 	_check_friction(base)
 	_check_saved_and_repeatable()
@@ -164,6 +168,115 @@ func _check_expansion(base: Dictionary) -> void:
 			TR.step_outposts_month(s)
 			_expand(s, f)
 		_check(TR.owned_land_count(s, fid) == int(C.NPC_CAPACITY_BY_TIER[tier]) and _pending(s, fid).is_empty(), "%s stops at capacity" % tier)
+
+
+# 海商占满本岛，别无陆地可扩
+func _islander(base: Dictionary) -> Dictionary:
+	var s := base.duplicate(true)
+	var f := C.lookup(s.factions, "isles")
+	f.tier = "duchy"
+	for h in s.hexes:
+		if str(h.zone) == "islands":
+			h.garrisonPower = 0
+			h.ownerId = "isles"
+	return s
+
+
+func _check_sea_expansion(base: Dictionary) -> void:
+	var s := _islander(base)
+	var f := C.lookup(s.factions, "isles")
+	var index := TR.hex_index(s)
+	_check(TR.npc_expansion_candidates(s, f, index).is_empty(), "the island is full")
+	f.treasury = 9999
+	f.influence = 0
+	TR.step_npc_expansion(s, f, index)
+	_check(_pending(s, "isles").is_empty(), "sailing needs influence")
+	var site := TR.overseas_site(s, f, index)
+	var cost := TR.outpost_cost(s, "isles")
+	_expand(s, f)
+	var made := _pending(s, "isles")
+	_check(made.size() == 1 and H.is_coastal_hex(made[0], index) and str(made[0].zone) != "islands", "a full island settles another shore")
+	if made.is_empty():
+		return
+	_check(int(f.treasury) == 9999 - int(cost.gold) - int(site.sea) * C.NPC_SEA_GOLD_PER_HEX and int(f.influence) == C.NPC_INFLUENCE_CAP - int(cost.influence) - int(site.sea) * C.NPC_SEA_INFLUENCE_PER_HEX, "longer routes cost more")
+	for i in int(made[0].outpost.monthsLeft):
+		TR.step_outposts_month(s)
+	_check(str(made[0].ownerId) == "isles", "the overseas outpost completes")
+	_check(not TR.npc_expansion_candidates(s, f, index).is_empty(), "expansion continues inland")
+
+	var graph := F._graph(index)
+	var land: Array = s.hexes.filter(func(h): return str(h.ownerId) == "isles")
+	var army: Dictionary = s.legions.filter(func(l): return str(l.ownerId) == "isles")[0]
+	army.hexId = f.capitalHexId
+	var goal := func(h, _ctrl): return h.id == made[0].id
+	_check(F._seek(graph, army, goal, {}, true) == null, "armies cannot walk across the sea")
+	graph["ferries"] = F._ferries(graph, land, "isles")
+	var at: String = army.hexId
+	for i in 20:
+		if at == made[0].id:
+			break
+		army.hexId = at
+		var step = F._seek(graph, army, goal, {}, true)
+		if step == null:
+			break
+		at = step.id
+	_check(at == str(made[0].id), "armies ferry between their own shores")
+	var whole := land.filter(func(h): return str(h.zone) == "islands")
+	made[0].ownerId = null
+	_check(F._ferries(F._graph(index), whole, "isles").is_empty(), "a connected realm needs no ferry")
+
+
+# 家门口有空地的王国只在远征期内攒钱渡海，去占无主外岛
+func _check_sea_venture(base: Dictionary) -> void:
+	var s := base.duplicate(true)
+	var f: Dictionary = s.factions.filter(func(x): return str(x.id) != "isles")[0]
+	var fid := str(f.id)
+	f.tier = "kingdom"
+	f["plan"] = {"goal": "expand", "target": "", "since": 0}
+	var isles := C.lookup(s.factions, "isles")
+	for h in s.hexes:
+		h.garrisonPower = 0
+		if str(h.ownerId) == "isles" and str(h.id) != str(isles.capitalHexId):
+			h.ownerId = null
+	var index := TR.hex_index(s)
+	var reach := TR.sea_reach(s, "isles", index)
+	for h in s.hexes:
+		if h.ownerId == null and str(h.zone) != "islands" and int(reach.get(h.id, 99)) <= 4:
+			h.ownerId = fid
+			break
+	s.turn = C.NPC_SEA_VENTURE_START_TURN
+	while not TR._sea_venture_due(s, f):
+		s.turn += 1
+	_expand(s, f)
+	_check(_pending(s, fid).size() == 1 and str(_pending(s, fid)[0].zone) == "islands", "a kingdom settles an empty island")
+	_check(TR.overseas_site(s, f, index, true).is_empty(), "one landing per island")
+	for h in _pending(s, fid):
+		h.erase("outpost")
+	f.influence = 0
+	f.treasury = 9999
+	TR.step_npc_expansion(s, f, index)
+	_check(_pending(s, fid).is_empty(), "the venture waits until influence suffices")
+	while TR._sea_venture_due(s, f):
+		s.turn += 1
+	_expand(s, f)
+	_check(not _pending(s, fid).is_empty() and _pending(s, fid).all(func(h): return str(h.zone) != "islands"), "otherwise it expands on land")
+
+
+# 收入仅够养兵的小国，也要先攒出建哨站的钱
+func _check_saving(base: Dictionary) -> void:
+	var s := base.duplicate(true)
+	var f: Dictionary = s.factions[0]
+	for h in s.hexes:
+		h.garrisonPower = 0
+	f.influence = C.NPC_INFLUENCE_CAP
+	f.treasury = 0
+	var budget := {}
+	TR.step_npc_expansion(s, f, TR.hex_index(s), {}, budget)
+	_check(int(budget.get("saving", 0)) == int(TR.outpost_cost(s, str(f.id)).gold), "a poor country saves for its next outpost")
+	f.influence = 0
+	budget = {}
+	TR.step_npc_expansion(s, f, TR.hex_index(s), {}, budget)
+	_check(not budget.has("saving"), "no saving while influence is short")
 
 
 # ---------------- 对玩家宣战 ----------------

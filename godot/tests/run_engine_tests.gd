@@ -119,9 +119,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.10.1 construction power and expanded research, regional economy without gems and guaranteed nearby coal, race place-names weighted battle losses, v6 unit roster, nation research, equipment upkeep, and nation promotion, frontier expansion, truces, strategic plans and defensive pacts baseline).
+	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.10.1 construction power and expanded research, regional economy without gems and guaranteed nearby coal, race place-names weighted battle losses, v6 unit roster, nation research, equipment upkeep, and nation promotion, frontier expansion, truces, strategic plans, defensive pacts and sea expansion baseline).
 	# Keep the latest ledger and pending event text, omitting older chronicles (already hashed).
-	var expected = "304b8af5118765db088745481f68253abefcd8bc81cf15ab186939aeb635f868"
+	var expected = "d9b4a94b057e283d77e7cb12f3bbad866fd379036571cdc3163356c11ca6e8ed"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)

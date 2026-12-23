@@ -266,8 +266,8 @@ static func check_outpost(s: Dictionary, hex_id: String, owner_id: String = "pla
 	return {"ok": true, "reason": "", "cost": cost}
 
 
-static func place_outpost(s: Dictionary, h: Dictionary, owner_id: String) -> void:
-	h["outpost"] = {"ownerId": owner_id, "monthsLeft": C.OUTPOST_MONTHS}
+static func place_outpost(s: Dictionary, h: Dictionary, owner_id: String, months := C.OUTPOST_MONTHS) -> void:
+	h["outpost"] = {"ownerId": owner_id, "monthsLeft": months}
 
 
 # 月结：哨站倒计时，期满且仍为无主、无敌军时并入版图；否则作废
@@ -506,6 +506,75 @@ static func npc_expansion_candidates(s: Dictionary, f: Dictionary, index: Dictio
 	return out
 
 
+# 从本国实控海岸出海，可抵达的他处海岸 {地块 id: 途经海格数}
+static func sea_reach(s: Dictionary, fid: String, index: Dictionary) -> Dictionary:
+	var sea := {}
+	var queue: Array = []
+	for h: Dictionary in s.get("hexes", []):
+		if _owner_of(h) != fid or h.get("occupierId") != null or str(h.get("terrain", "")) == "ocean":
+			continue
+		for nid in H.get_neighbor_ids(int(h.q), int(h.r)):
+			if not sea.has(nid) and str(index.get(nid, {}).get("terrain", "")) == "ocean":
+				sea[nid] = 1
+				queue.append(nid)
+	var out := {}
+	var i := 0
+	while i < queue.size():
+		var here: Dictionary = index[queue[i]]
+		var steps := int(sea[queue[i]])
+		i += 1
+		for nid in H.get_neighbor_ids(int(here.q), int(here.r)):
+			var nb: Dictionary = index.get(nid, {})
+			if nb.is_empty():
+				continue
+			if str(nb.get("terrain", "")) != "ocean":
+				if _owner_of(nb) != fid and not out.has(nid):
+					out[nid] = steps
+			elif not sea.has(nid):
+				sea[nid] = steps + 1
+				queue.append(nid)
+	return out
+
+
+# 最合适的海外落脚点 {hex, sea}，没有则为空。islands_only 时只看外岛，免得大陆国家沿岸零散占地
+static func overseas_site(s: Dictionary, f: Dictionary, index: Dictionary, islands_only := false) -> Dictionary:
+	var fid := str(f.id)
+	var reach := sea_reach(s, fid, index)
+	# 已经立足或正在筹建的外岛不再重复登陆
+	var settled: Array = []
+	if islands_only:
+		settled = s.hexes.filter(func(h): return str(h.get("zone", "")) == "islands" and (_owner_of(h) == fid or (h.get("outpost") is Dictionary and str(h.outpost.ownerId) == fid)))
+	var best := {}
+	var best_score := -INF
+	for hid in reach:
+		var h: Dictionary = index[hid]
+		if h.get("ownerId") != null or h.get("outpost") is Dictionary or int(h.get("garrisonPower", 0)) > 0:
+			continue
+		if islands_only and (str(h.get("zone", "")) != "islands" or int(reach[hid]) > C.NPC_SEA_VENTURE_RANGE):
+			continue
+		if settled.any(func(o): return H.hex_distance(o, h) <= C.NPC_SEA_VENTURE_RANGE):
+			continue
+		if _borders_owner(index, h, fid) or _has_foreign_legion(s, hid, fid):
+			continue
+		# 周围空地越多，登陆后越容易站稳
+		var room := 0
+		for nid in H.get_neighbor_ids(int(h.q), int(h.r)):
+			var nb: Dictionary = index.get(nid, {})
+			if not nb.is_empty() and nb.get("ownerId") == null and str(nb.get("terrain", "")) != "ocean":
+				room += 1
+		var score := score_expansion_hex(f, h, 0) + room * 2.0 - int(reach[hid]) * C.NPC_SEA_SCORE_PER_HEX
+		if score > best_score or (score == best_score and str(hid) < str(best.hex.id)):
+			best_score = score
+			best = {"hex": h, "sea": int(reach[hid])}
+	return best
+
+
+static func _sea_venture_due(s: Dictionary, f: Dictionary) -> bool:
+	var turn := int(s.get("turn", 0))
+	return turn >= C.NPC_SEA_VENTURE_START_TURN and str(f.get("tier", "")) in ["kingdom", "empire"] and plan_of(f).get("goal", "") == "expand" \
+			and (turn + str(f.id).hash()) % C.NPC_SEA_VENTURE_EVERY < C.NPC_SEA_VENTURE_WINDOW
+
+
 # 离最近的他国领土越近越大，范围外为 0
 static func _frontier_closeness(h: Dictionary, foreign: PackedVector2Array) -> int:
 	var at := Vector2(int(h.q), int(h.r))
@@ -535,8 +604,9 @@ static func npc_influence_income(s: Dictionary, f: Dictionary) -> int:
 
 
 # NPC 月度扩张：累积影响力，在疆域软上限与并发上限内为高分的已肃清无主地块筹建哨站；
-# 最高分若仍有守军，则记为 expandTargetHexId 交由军团前往肃清
-static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary, counts: Dictionary = {}) -> String:
+# 最高分若仍有守军，则记为 expandTargetHexId 交由军团前往肃清。陆上无地可扩时渡海另觅据点。
+# 只差金币时把所需数额记入 budget.saving，供调用方本月少征兵；渡海时记 budget.overseas
+static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary, counts: Dictionary = {}, budget: Dictionary = {}) -> String:
 	f["influence"] = mini(C.NPC_INFLUENCE_CAP, int(f.get("influence", 10)) + npc_influence_income(s, f))
 	f["expandTargetHexId"] = null
 	var fid := str(f.id)
@@ -556,8 +626,29 @@ static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary, 
 			"conquer": reserve = C.NPC_WAR_PLAN_RESERVE
 			"expand": reserve = 0
 			_: reserve = int(C.NPC_WAR_INFLUENCE_RESERVE.get(str(f.get("personality", "")), 0))
+	var candidates := npc_expansion_candidates(s, f, index)
+	var landlocked := candidates.is_empty()
+	if landlocked or _sea_venture_due(s, f):
+		var spare := int(f.influence) - int(cost.influence) - reserve
+		var site := {}
+		if not landlocked or spare >= C.NPC_SEA_INFLUENCE_PER_HEX:
+			site = overseas_site(s, f, index, not landlocked)
+		if not site.is_empty():
+			var gold := int(cost.gold) + int(site.sea) * C.NPC_SEA_GOLD_PER_HEX
+			var influence := int(site.sea) * C.NPC_SEA_INFLUENCE_PER_HEX
+			# 远征期内先攒够花费，暂不就近占地
+			if spare < influence:
+				return ""
+			if int(f.get("treasury", 0)) < gold:
+				budget["saving"] = gold
+				return ""
+			f["treasury"] = int(f.treasury) - gold
+			f["influence"] = int(f.influence) - int(cost.influence) - influence
+			place_outpost(s, site.hex, fid, C.OUTPOST_MONTHS + 1 + ceili(float(site.sea) / C.NPC_SEA_HEXES_PER_MONTH))
+			budget["overseas"] = true
+			return "渡海在%s筹建据点" % str(site.hex.get("name", ""))
 	var places: Array = []
-	for c in npc_expansion_candidates(s, f, index):
+	for c in candidates:
 		var h: Dictionary = c.hex
 		if int(h.get("garrisonPower", 0)) > 0:
 			if f.expandTargetHexId == null:
@@ -565,7 +656,10 @@ static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary, 
 			continue
 		if _has_foreign_legion(s, str(h.id), fid):
 			continue
-		if int(f.get("treasury", 0)) < int(cost.gold) or int(f.influence) < int(cost.influence) + reserve:
+		if int(f.influence) < int(cost.influence) + reserve:
+			break
+		if int(f.get("treasury", 0)) < int(cost.gold):
+			budget["saving"] = int(cost.gold)
 			break
 		f["treasury"] = int(f.treasury) - int(cost.gold)
 		f["influence"] = int(f.influence) - int(cost.influence)

@@ -521,6 +521,16 @@ const NPC_OUTPOST_CONCURRENT: Dictionary = {"tribe": 1, "lord": 1, "duchy": 1, "
 # 扩张时偏向最近的他国领土，每近一格加分；超出范围不加分
 const NPC_FRONTIER_PULL: Dictionary = {"expansionist": 2.5, "zealot": 2.0, "mercantile": 1.0, "diplomatic": 0.8, "defensive": 0.4}
 const NPC_FRONTIER_RANGE: int = 10
+# 跨海建据点：海路每多一格加收的金币与影响力，以及选址时的扣分。工期按舰队每月 4 格折算
+const NPC_SEA_GOLD_PER_HEX: int = 6
+const NPC_SEA_INFLUENCE_PER_HEX: int = 2
+const NPC_SEA_SCORE_PER_HEX: float = 2.0
+const NPC_SEA_HEXES_PER_MONTH: int = 4
+# 家门口仍有空地的王国与帝国，每隔这些月才考虑一次外岛，并在随后几个月专心攒影响力，太远的不去
+const NPC_SEA_VENTURE_EVERY: int = 24
+const NPC_SEA_VENTURE_WINDOW: int = 6
+const NPC_SEA_VENTURE_RANGE: int = 8
+const NPC_SEA_VENTURE_START_TURN: int = 24
 
 # NPC 晋升：疆域、兵力、国库与年代都达标后升一级并支付 cost，附庸与叛军不晋升
 const NPC_PROMOTION: Dictionary = {

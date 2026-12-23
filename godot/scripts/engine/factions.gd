@@ -540,6 +540,67 @@ static func _near(graph: Dictionary, id) -> Array:
 	near[id] = out
 	return out
 
+# 每片海域编号 {海格: 编号}，用来排除只通内湖的岸边。海陆不变，整月共用
+static func _seas(graph: Dictionary) -> Dictionary:
+	if graph.has("seas"): return graph.seas
+	var seas := {}
+	var label := 0
+	for start in graph.index:
+		if seas.has(start) or graph.index[start].terrain != "ocean": continue
+		label += 1
+		seas[start] = label
+		var queue := [start]
+		var i := 0
+		while i < queue.size():
+			var here: Dictionary = graph.index[queue[i]]
+			i += 1
+			for nid in H.get_neighbor_ids(here.q, here.r):
+				if not seas.has(nid) and graph.index.get(nid, {}).get("terrain", "") == "ocean":
+					seas[nid] = label
+					queue.append(nid)
+	graph["seas"] = seas
+	return seas
+
+# 领土被海水或他国隔开时，各片之间的渡海航线 {岸边地块: [对岸本国登陆点]}；领土连成一片则为空
+static func _ferries(graph: Dictionary, land: Array, fid: String) -> Dictionary:
+	var part := {}
+	var parts := 0
+	for h in land:
+		if part.has(h.id) or W.controller_of(h) != fid or h.terrain == "ocean": continue
+		parts += 1
+		part[h.id] = parts
+		var queue := [h.id]
+		var i := 0
+		while i < queue.size():
+			for n in _near(graph, queue[i]):
+				if not part.has(n.id) and W.controller_of(n) == fid:
+					part[n.id] = parts
+					queue.append(n.id)
+			i += 1
+	if parts < 2: return {}
+	var seas := _seas(graph)
+	var coasts := {}
+	var landings := {}
+	for id in part:
+		var h: Dictionary = graph.index[id]
+		for nid in H.get_neighbor_ids(h.q, h.r):
+			if not seas.has(nid): continue
+			var sea: int = seas[nid]
+			if not coasts.has(id): coasts[id] = {}
+			coasts[id][sea] = true
+			if not landings.has(sea): landings[sea] = {}
+			# 每片领土在每片海域取一处登陆点，优先港口
+			var at: Dictionary = landings[sea].get(part[id], {})
+			if at.is_empty() or (h.nodeType == "port" and at.nodeType != "port"): landings[sea][part[id]] = h
+	var out := {}
+	for id in coasts:
+		var over := []
+		for sea in coasts[id]:
+			for p in landings[sea]:
+				if p != part[id]: over.append(landings[sea][p])
+		if not over.is_empty(): out[id] = over
+	return out
+
 # 地块按所有者分组，保持地图次序。各国行动期间只有无主与游匪地块会易主，整月可共用
 static func _lands_by_owner(s: Dictionary) -> Dictionary:
 	var out := {}
@@ -562,11 +623,12 @@ static func _seek(graph: Dictionary, army: Dictionary, goal: Callable, foes: Dic
 	var limit := reach if reach >= 0 else int(army.size) * 2
 	var queue = [army.hexId]
 	var first = {army.hexId:null}
+	var ferries: Dictionary = graph.get("ferries", {})
 	var i = 0
 	while i < queue.size():
 		var id = queue[i]
 		i += 1
-		for h in _near(graph, id):
+		for h in _near(graph, id) + ferries[id] if ferries.has(id) else _near(graph, id):
 			if first.has(h.id): continue
 			var ctrl := W.controller_of(h)
 			if ctrl != army.ownerId and int(foes.get(h.id, 0)) > limit: continue
@@ -986,7 +1048,9 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 		update_relation(f)
 		var promoted := TR.step_npc_promotion(s, f)
 		if not promoted.is_empty(): promotions.append(promoted)
-		var expand_note := TR.step_npc_expansion(s, f, index, counts)
+		var budget := {}
+		var expand_note := TR.step_npc_expansion(s, f, index, counts, budget)
+		if budget.has("overseas"): promotions.append(str(f.name) + expand_note)
 		var f_legions = s.legions.filter(func(l): return l.ownerId == f.id)
 		if f_legions.is_empty():
 			var new_army = M.new_legion("army-"+f.id,f.shortName+"新军",f.id,f.capitalHexId,{"light_infantry":18})
@@ -1011,12 +1075,15 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 		var staging: Dictionary = {plan.target: true} if enemies.is_empty() and rivals.is_empty() and plan.get("goal", "") in ["conquer", "defend"] else {}
 		var goals := _war_goals(s, str(f.id), land) if not enemies.is_empty() else {}
 		var posts := _border_posts(graph, land, str(f.id), rivals if not rivals.is_empty() else staging)
+		# 平时先凑够建据点的钱，余款才征兵，免得小国的收入全被养兵耗尽
+		var saving := int(budget.get("saving", 0)) if enemies.is_empty() else 0
+		graph["ferries"] = _ferries(graph, land, str(f.id)) if int(f.treasury) >= C.PORT_TRANSFER_GOLD_COST else {}
 		for army in f_legions:
-			var recruits = maxi(0,min(4+floori(roll_fn.call()*6),floori(f.treasury/2.0),cap_per_legion-army.size))
+			var recruits = maxi(0,min(4+floori(roll_fn.call()*6),floori((f.treasury-saving)/2.0),cap_per_legion-army.size))
 			var unit_pick = _npc_pick_unit(f, army, int(s.turn), roll_fn)
 			army.units[unit_pick] += recruits
 			f.treasury -= recruits*2
-			_npc_reequip(f, army, W.controller_of(index.get(army.hexId, {})) == f.id)
+			if saving == 0: _npc_reequip(f, army, W.controller_of(index.get(army.hexId, {})) == f.id)
 			army.merge(M.recalculate_legion(army,s),true)
 			fresh[army.id] = fresh.get(army.id, true)
 			var dest = _step(graph,f,army,roll_fn,s,enemies,staging if rivals.is_empty() and not str(army.id).begins_with("army-") else rivals,goals,posts)
@@ -1027,8 +1094,10 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 				f.lastMoveNote = ("与"+rival.shortName+"交锋，" if rival else "")+result.summary
 			elif dest and dest.id == army.hexId: f.lastMoveNote = "在%s集结备战" % dest.name
 			elif dest:
+				var by_sea := H.hex_distance(index[army.hexId], dest) > 1
+				if by_sea: f.treasury -= mini(int(f.treasury), C.PORT_TRANSFER_GOLD_COST)
 				army.hexId = dest.id
-				f.lastMoveNote = "向"+dest.name+"调防"
+				f.lastMoveNote = ("渡海调防至" if by_sea else "向")+dest.name+("" if by_sea else "调防")
 			else: f.lastMoveNote = "在首府补充%d名士兵" % recruits
 		if not expand_note.is_empty(): f.lastMoveNote += "，" + expand_note
 		if not learned.is_empty(): f.lastMoveNote += "，学会" + Tech.tech_name(learned)

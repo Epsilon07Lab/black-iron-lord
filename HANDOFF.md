@@ -163,7 +163,7 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.10.5）
+## 7. 本版技术记录（0.11.0）
 
 - **看海月结**　`create_new_game` 收到 `config.observer` 后，由 `ObserverEngine.release_player` 清掉玩家领地、军团和关系，写入 `observer: true`。`END_MONTH` 改走 `TurnEngine._observer_month`，只推演各国，次序与 `_month` 一致。改动玩家月结的次序时要同步两处。其他指令一律拒绝。
 - **观战台**　`ObserverDesk` 自带一份 `HexMapView`，与指挥台互斥显示。月结在 `WorkerThreadPool` 计算，同时最多一个任务，换档和退出时先等它结束。

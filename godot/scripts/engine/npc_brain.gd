@@ -102,7 +102,7 @@ static func _assess(s: Dictionary, f: Dictionary, ctx: Dictionary) -> Dictionary
 	var taste: Dictionary = C.NPC_GOAL_TASTE.get(str(f.personality), C.NPC_GOAL_TASTE.diplomatic)
 	var drive := float(D.expansion(s).drive)
 	var last := TR.plan_of(f)
-	var open_land := _has_open_land(s, fid, ctx.index)
+	var open_land := _has_open_land(s, fid, ctx.index) or not TR.overseas_site(s, f, ctx.index).is_empty()
 	# 国力已到本阶位上限时，休养不再有意义
 	var growth := C.NPC_DEVELOP_BASE + clampf(int(f.treasury) / 30.0, 0.0, 15.0) if int(f.get("development", 0)) < development_cap(f) else 12.0
 	var options: Array = [["develop", "", growth * float(taste.develop)]]

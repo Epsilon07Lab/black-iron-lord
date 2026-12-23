@@ -49,9 +49,10 @@ func _notification(what: int) -> void:
 
 
 func _plot_rect() -> Rect2:
+	var u := IronTheme.ui_scale
 	if compact:
-		return Rect2(Vector2(1, 2), size - Vector2(2, 4))
-	return Rect2(Vector2(40, 10), size - Vector2(52, 32))
+		return Rect2(Vector2(1, 2) * u, size - Vector2(2, 4) * u)
+	return Rect2(Vector2(46, 10) * u, size - Vector2(58, 34) * u)
 
 
 func _index_at(x: float) -> int:
@@ -77,7 +78,8 @@ func _month_label(offset: int) -> String:
 func _draw() -> void:
 	var r := _plot_rect()
 	var font := IronTheme.get_font()
-	var fs := IronTheme.scaled_font_size(12)
+	var fs := IronTheme.native_font_size(IronTheme.TYPE_SECONDARY)
+	var u := IronTheme.ui_scale
 	if not compact:
 		draw_style_box(IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 5, 1, 0, 0), Rect2(Vector2.ZERO, size))
 	if _series.is_empty():
@@ -107,7 +109,7 @@ func _draw() -> void:
 			var gy := r.position.y + r.size.y * float(g) / 3.0
 			draw_line(Vector2(r.position.x, gy), Vector2(r.end.x, gy), IronTheme.BORDER_SUBTLE, 1.0)
 			var gv := hi - (hi - lo) * float(g) / 3.0
-			draw_string(font, Vector2(4, gy + fs * 0.35), str(roundi(gv)), HORIZONTAL_ALIGNMENT_LEFT, 34, fs, IronTheme.INK_MUTED)
+			draw_string(font, Vector2(2 * u, gy + fs * 0.35), str(roundi(gv)), HORIZONTAL_ALIGNMENT_RIGHT, 38 * u, fs, IronTheme.INK_MUTED)
 		_draw_ref_line(_base_price, lo, hi, r, IronTheme.BRONZE_DIM, "基准", font, fs)
 		_draw_ref_line(_avg_cost, lo, hi, r, IronTheme.STEEL_BRIGHT, "均价", font, fs)
 
@@ -119,31 +121,32 @@ func _draw() -> void:
 		poly.append(Vector2(r.end.x, r.end.y))
 		poly.append(Vector2(r.position.x, r.end.y))
 		draw_colored_polygon(poly, fill_col)
-		draw_polyline(pts, line_col, 1.5 if compact else 2.0, true)
+		draw_polyline(pts, line_col, (1.5 if compact else 2.0) * u, true)
 
 	var last := _point(_series.size() - 1, lo, hi, r)
-	draw_circle(last, 2.0 if compact else 3.5, line_col)
+	draw_circle(last, (2.0 if compact else 3.5) * u, line_col)
 	if compact:
 		return
 
-	draw_string(font, Vector2(r.position.x, size.y - 6), _month_label(_series.size() - 1), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, IronTheme.INK_MUTED)
-	draw_string(font, Vector2(r.end.x - 80, size.y - 6), "本月", HORIZONTAL_ALIGNMENT_RIGHT, 80, fs, IronTheme.INK_MUTED)
+	draw_string(font, Vector2(r.position.x, size.y - 6 * u), _month_label(_series.size() - 1), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, IronTheme.INK_MUTED)
+	draw_string(font, Vector2(r.end.x - 80 * u, size.y - 6 * u), "本月", HORIZONTAL_ALIGNMENT_RIGHT, 80 * u, fs, IronTheme.INK_MUTED)
 
 	if _hover_idx >= 0 and _hover_idx < _series.size():
 		var hp := _point(_hover_idx, lo, hi, r)
 		draw_line(Vector2(hp.x, r.position.y), Vector2(hp.x, r.end.y), IronTheme.BORDER_STRONG, 1.0)
-		draw_circle(hp, 4.0, IronTheme.BRONZE_BRIGHT)
+		draw_circle(hp, 4.0 * u, IronTheme.BRONZE_BRIGHT)
 		var txt := "%s  %d 金" % [_month_label(_series.size() - 1 - _hover_idx), _series[_hover_idx]]
-		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 12.0
+		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 12.0 * u
 		var bx := clampf(hp.x - tw / 2.0, r.position.x, r.end.x - tw)
-		var by := r.position.y + 2.0 if hp.y > r.position.y + 30.0 else r.end.y - 22.0
-		draw_style_box(IronTheme.make_box(IronTheme.BG_ELEVATED, IronTheme.BRONZE_BORDER, 4, 1, 0, 0), Rect2(bx, by, tw, 20))
-		draw_string(font, Vector2(bx + 6, by + 14), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, IronTheme.INK_PRIMARY)
+		var by := r.position.y + 2.0 * u if hp.y > r.position.y + 30.0 * u else r.end.y - (fs + 10.0 * u)
+		draw_style_box(IronTheme.make_box(IronTheme.BG_ELEVATED, IronTheme.BRONZE_BORDER, 4, 1, 0, 0), Rect2(bx, by, tw, fs + 8.0 * u))
+		draw_string(font, Vector2(bx + 6 * u, by + fs + 2.0 * u), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, IronTheme.INK_PRIMARY)
 
 
 func _draw_ref_line(value: int, lo: float, hi: float, r: Rect2, col: Color, label: String, font: Font, fs: int) -> void:
 	if value <= 0:
 		return
 	var y := r.position.y + r.size.y * (1.0 - (float(value) - lo) / maxf(1.0, hi - lo))
-	draw_dashed_line(Vector2(r.position.x, y), Vector2(r.end.x, y), col, 1.0, 5.0)
-	draw_string(font, Vector2(r.end.x - 60, y - 3), "%s %d" % [label, value], HORIZONTAL_ALIGNMENT_RIGHT, 60, fs, col)
+	draw_dashed_line(Vector2(r.position.x, y), Vector2(r.end.x, y), col, IronTheme.ui_scale, 5.0 * IronTheme.ui_scale)
+	var width := 90.0 * IronTheme.ui_scale
+	draw_string(font, Vector2(r.end.x - width, y - 3 * IronTheme.ui_scale), "%s %d" % [label, value], HORIZONTAL_ALIGNMENT_RIGHT, width, fs, col)

@@ -232,8 +232,7 @@ static func parse_resolution(res_str: String) -> Vector2i:
 
 
 static func preferred_auto_ui_scale(pixel_size: Vector2i) -> float:
-	# Rendering stays native. These steps change layout density only, and apply
-	# to the actual window rather than the screen behind it.
+	# 按实际窗口而不是背后的屏幕选档。画面始终 1:1 输出，倍率只决定字号、边距与面板尺寸。
 	var relative := minf(float(pixel_size.x) / 1920.0, float(pixel_size.y) / 1080.0)
 	if relative >= 1.80:
 		return 1.50
@@ -253,12 +252,13 @@ static func effective_ui_scale(settings: Dictionary, pixel_size: Vector2i) -> fl
 	return clampf(minf(wanted, limit), 0.9, 1.5)
 
 
-static func apply_display_scale(window: Window, settings: Dictionary) -> void:
+# 保持窗口 1:1 输出，返回界面应使用的倍率，由 UiScaler 真实放大控件。
+static func apply_display_scale(window: Window, settings: Dictionary) -> float:
 	if window == null or DisplayServer.get_name() == "headless":
-		return
-	var next := effective_ui_scale(settings, window.size)
-	if not is_equal_approx(window.content_scale_factor, next):
-		window.content_scale_factor = next
+		return 1.0
+	if not is_equal_approx(window.content_scale_factor, 1.0):
+		window.content_scale_factor = 1.0
+	return effective_ui_scale(settings, window.size)
 
 
 static func apply_display_settings(window: Window, settings: Dictionary) -> void:

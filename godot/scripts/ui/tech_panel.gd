@@ -41,7 +41,7 @@ static func _min_card_width() -> float:
 
 
 static func preferred_width() -> float:
-	# 自动侧栏至少给画布留出四列，其他列可以拖入视野。
+	# 自动侧栏至少给画布留出四列，其他列可以拖入视野。返回 100% 时的宽度。
 	return GUTTER + 4 * _min_card_width() + 3 * GAP_X + END_MARGIN
 
 
@@ -90,6 +90,7 @@ func _ready() -> void:
 	add_child(_scroll)
 	_canvas = TreeCanvas.new()
 	_canvas.name = "Tree"
+	UiScaler.keep_minimum(_canvas)
 	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_canvas.mouse_default_cursor_shape = Control.CURSOR_DRAG
@@ -134,7 +135,7 @@ func _on_tree_wheel(event: InputEvent) -> void:
 	if wheel.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		_scroll_revision += 1
 		var direction := -1 if wheel.button_index == MOUSE_BUTTON_WHEEL_UP else 1
-		var step := roundi(WHEEL_STEP * (wheel.factor if wheel.factor > 0.0 else 1.0))
+		var step := roundi(IronTheme.px(WHEEL_STEP) * (wheel.factor if wheel.factor > 0.0 else 1.0))
 		_scroll.scroll_vertical += direction * maxi(1, step)
 
 
@@ -213,7 +214,10 @@ func _reveal_selection(center: bool) -> void:
 	var card: Control = _canvas.cards.get(_selected)
 	if card == null or not is_visible_in_tree() or revision != _scroll_revision or _pan_source != null: return
 	if not center:
-		_scroll.ensure_control_visible(card)
+		# 按画布坐标计算。同一帧内刚滚动过时，卡片的全局坐标还没更新。
+		var span := Vector2(_scroll.get_h_scroll_bar().page, _scroll.get_v_scroll_bar().page)
+		_scroll.scroll_vertical = int(clampf(_scroll.scroll_vertical, minf(card.position.y, card.position.y + card.size.y - span.y), card.position.y))
+		_scroll.scroll_horizontal = int(clampf(_scroll.scroll_horizontal, minf(card.position.x, card.position.x + card.size.x - span.x), card.position.x))
 		return
 	_scroll.scroll_vertical = int(card.position.y + card.size.y / 2.0 - _scroll.size.y / 2.0)
 	_scroll.scroll_horizontal = int(card.position.x + card.size.x / 2.0 - _scroll.size.x / 2.0)
@@ -496,16 +500,16 @@ func _arrange_cards() -> void:
 	# 让常用宽屏下的五列也能横向拖动，边缘留半张卡片提示后续内容。
 	var columns: int = plan.columns
 	var visible_columns := 4.5 if columns >= 5 else float(columns)
-	var width := (_scroll.size.x - GUTTER - END_MARGIN + GAP_X) / visible_columns - GAP_X
+	var width := (_scroll.size.x / IronTheme.ui_scale - GUTTER - END_MARGIN + GAP_X) / visible_columns - GAP_X
 	var font := IronTheme.get_font()
-	var height := ceilf(font.get_height(IronTheme.scaled_font_size(16)) + font.get_height(IronTheme.scaled_font_size(13)) * 3.0 + 58.0)
-	var card_size := Vector2(clampf(floorf(width), _min_card_width(), CARD_MAX), height)
+	var height := ceilf(font.get_height(IronTheme.native_font_size(IronTheme.TYPE_TITLE)) + font.get_height(IronTheme.native_font_size(IronTheme.TYPE_BODY)) * 3.0 + IronTheme.px(48.0))
+	var card_size := Vector2(IronTheme.px(clampf(floorf(width), _min_card_width(), maxf(CARD_MAX, _min_card_width()))), height)
 	_canvas.card_size = card_size
 	for id in _canvas.cards:
 		var card: Control = _canvas.cards[id]
 		card.position = _canvas.cell_position(plan.cells[id])
 		card.size = card_size
-	_canvas.custom_minimum_size = _canvas.cell_position(Vector2i(plan.columns - 1, plan.rows.size() - 1)) + card_size + Vector2(24, GAP_Y / 2.0)
+	_canvas.custom_minimum_size = _canvas.cell_position(Vector2i(plan.columns - 1, plan.rows.size() - 1)) + card_size + Vector2(IronTheme.px(24), IronTheme.px(GAP_Y / 2.0))
 	_canvas.queue_redraw()
 
 
@@ -736,11 +740,13 @@ class TechCard extends Button:
 	var share := 0.0
 
 	func _draw() -> void:
-		draw_rect(Rect2(3, 10, 3, size.y - 20), tone)
-		draw_line(Vector2(16, size.y - 45), Vector2(size.x - 14, size.y - 45), IronTheme.BORDER_STRONG)
+		var u := IronTheme.ui_scale
+		draw_rect(Rect2(roundf(3 * u), roundf(10 * u), roundf(3 * u), size.y - roundf(20 * u)), tone)
 		if share > 0.0:
-			draw_rect(Rect2(12, size.y - 5, size.x - 20, 2), IronTheme.BORDER_STRONG)
-			draw_rect(Rect2(12, size.y - 5, (size.x - 20) * minf(share, 1.0), 2), IronTheme.BRONZE_BRIGHT)
+			var track := Rect2(roundf(12 * u), size.y - roundf(5 * u), size.x - roundf(20 * u), roundf(2 * u))
+			draw_rect(track, IronTheme.BORDER_STRONG)
+			track.size.x *= minf(share, 1.0)
+			draw_rect(track, IronTheme.BRONZE_BRIGHT)
 
 
 # 图标：房屋为建筑，盾牌为兵种，卷轴为国家加成
@@ -753,6 +759,7 @@ class TechGlyph extends Control:
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 	func _draw() -> void:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * size.x / 16.0)
 		match kind:
 			"building":
 				draw_polyline([Vector2(1, 8), Vector2(8, 2), Vector2(15, 8)], tone, 1.6, true)
@@ -777,7 +784,7 @@ class TreeCanvas extends Control:
 	var route: Array = []
 
 	func cell_position(cell: Vector2i) -> Vector2:
-		return Vector2(GUTTER + cell.x * (card_size.x + GAP_X), GAP_Y / 2.0 + cell.y * (card_size.y + GAP_Y))
+		return Vector2(IronTheme.px(GUTTER) + cell.x * (card_size.x + IronTheme.px(GAP_X)), IronTheme.px(GAP_Y / 2.0) + cell.y * (card_size.y + IronTheme.px(GAP_Y)))
 
 	# 折线：能沿前置所在列直下就在子科技上方拐弯，否则在前置下方先拐弯
 	func edge_points(from: String, to: String) -> PackedVector2Array:
@@ -787,8 +794,9 @@ class TreeCanvas extends Control:
 		var end := cell_position(b) + Vector2(card_size.x / 2.0, 0)
 		if a.x == b.x: return [start, end]
 		# 同一间隙里不同前置的横线错开，免得看成一条
-		var shift := float(a.x % 5) * 8.0
-		var bend := end.y - 20.0 - shift if TechPanel._lane_free(plan.cells, a.x, a.y, b.y) else start.y + 20.0 + shift
+		var shift := IronTheme.px(float(a.x % 5) * 8.0)
+		var lead := IronTheme.px(20.0)
+		var bend := end.y - lead - shift if TechPanel._lane_free(plan.cells, a.x, a.y, b.y) else start.y + lead + shift
 		return [start, Vector2(start.x, bend), Vector2(end.x, bend), end]
 
 	func _draw() -> void:
@@ -801,17 +809,17 @@ class TreeCanvas extends Control:
 			var tier: int = plan.rows[r]
 			var last := r
 			while last + 1 < plan.rows.size() and plan.rows[last + 1] == tier: last += 1
-			var top := cell_position(Vector2i(0, r)).y - GAP_Y / 2.0
-			var bottom := cell_position(Vector2i(0, last)).y + card_size.y + GAP_Y / 2.0
+			var top := cell_position(Vector2i(0, r)).y - IronTheme.px(GAP_Y / 2.0)
+			var bottom := cell_position(Vector2i(0, last)).y + card_size.y + IronTheme.px(GAP_Y / 2.0)
 			var open := institute >= tier
 			if not open: draw_rect(Rect2(0, top, full, bottom - top), Color(IronTheme.BG_VOID, 0.55))
 			if r > 0: draw_line(Vector2(0, top), Vector2(full, top), IronTheme.BRONZE_DIM if open else IronTheme.BORDER_STRONG, 1.0)
 			var middle := (top + bottom) / 2.0
 			var lines := ["基础科技", "无需研究院"] if tier == 0 else ["%s级" % TIER_NUMERALS[tier], "研究院", "已开放" if open else "未达到"]
 			for i in lines.size():
-				var px := IronTheme.scaled_font_size(12)
-				draw_string(font if i == 0 else small, Vector2(2, middle + (i - (lines.size() - 1) / 2.0) * (px + 6.0) + px * 0.4), lines[i],
-					HORIZONTAL_ALIGNMENT_CENTER, GUTTER - 10.0, px, (IronTheme.BRONZE_BRIGHT if i == 0 else IronTheme.INK_SECONDARY) if open else IronTheme.INK_MUTED)
+				var px := IronTheme.native_font_size(IronTheme.TYPE_SECONDARY)
+				draw_string(font if i == 0 else small, Vector2(2, middle + (i - (lines.size() - 1) / 2.0) * (px + IronTheme.px(6.0)) + px * 0.4), lines[i],
+					HORIZONTAL_ALIGNMENT_CENTER, IronTheme.px(GUTTER - 10.0), px, (IronTheme.BRONZE_BRIGHT if i == 0 else IronTheme.INK_SECONDARY) if open else IronTheme.INK_MUTED)
 			r = last + 1
 		# 高亮的路线最后画，不被普通连线盖住
 		for bright in [false, true]:
@@ -820,6 +828,6 @@ class TreeCanvas extends Control:
 				if on_route != bright: continue
 				var tone := IronTheme.BRONZE_BRIGHT if on_route else IronTheme.MOSS_BORDER if known.has(edge[0]) else IronTheme.BORDER_STRONG
 				var points := edge_points(edge[0], edge[1])
-				draw_polyline(points, tone, 2.5 if on_route else 1.5)
+				draw_polyline(points, tone, (2.5 if on_route else 1.5) * IronTheme.ui_scale)
 				var tip := points[points.size() - 1]
-				draw_colored_polygon([tip, tip + Vector2(-4, -6), tip + Vector2(4, -6)], tone)
+				draw_colored_polygon([tip, tip + Vector2(-4, -6) * IronTheme.ui_scale, tip + Vector2(4, -6) * IronTheme.ui_scale], tone)

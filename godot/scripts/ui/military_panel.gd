@@ -58,7 +58,7 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED and is_node_ready():
-		var next_narrow := size.x > 0.0 and size.x < 720.0
+		var next_narrow := size.x > 0.0 and size.x < IronTheme.px(720.0)
 		if next_narrow != _is_narrow:
 			_is_narrow = next_narrow
 			if not _state.is_empty():
@@ -153,7 +153,7 @@ func _rebuild() -> void:
 		summary += " ｜ 超编 %d：军费 ×%.2f、治安 -%d/月" % [fl_over, float(fl.get("upkeepMult", 1.0)), int(fl.get("orderPenalty", 0))]
 	hl.add_child(IronTheme.make_label(summary, 11, IronTheme.RUST_BRIGHT if fl_over > 0 else IronTheme.INK_SECONDARY, false, true))
 	header.add_child(hl)
-	header.add_child(IronTheme.make_badge("军团 %d / %d" % [player_legions.size(), max_legions], "bronze"))
+	header.add_child(IronTheme.make_label("军团 %d / %d" % [player_legions.size(), max_legions], 13, IronTheme.BRONZE_BRIGHT, true))
 	_content.add_child(header)
 
 	# 视图筛选栏：军团编制 / 在任封臣 / 酒馆与继承
@@ -181,7 +181,7 @@ func _rebuild() -> void:
 		# 现役军团卡片列表
 		if player_legions.is_empty():
 			var empty := PanelContainer.new()
-			empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 1, 14, 14))
+			empty.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, Color.TRANSPARENT, 5, 0, 14, 14))
 			empty.add_child(IronTheme.make_label("当前尚无常备军团，请在下方组建第一支军团并征募兵员。", 12, IronTheme.INK_SECONDARY, false, true))
 			_content.add_child(empty)
 		else:
@@ -267,7 +267,7 @@ func _rebuild() -> void:
 		_content.add_child(lower)
 
 		# 左：酒馆人物招募
-		var tav_sec := IronTheme.make_section("酒馆人物招募", IronTheme.make_badge("候任 %d 人" % candidates.size()))
+		var tav_sec := IronTheme.make_section("酒馆人物招募", IronTheme.make_label("候任 %d 人" % candidates.size(), 12, IronTheme.INK_SECONDARY))
 		var tav_panel: PanelContainer = tav_sec["panel"]
 		tav_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if not _is_narrow:
@@ -283,7 +283,7 @@ func _rebuild() -> void:
 				var cid := str(cand.get("id", ""))
 				var hire_cost := int(cand.get("hireCostGold", 40))
 				var crow := PanelContainer.new()
-				crow.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER_SUBTLE, 4, 1, 10, 8))
+				crow.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, Color.TRANSPARENT, 4, 0, 10, 8))
 				var cv := VBoxContainer.new()
 				cv.add_theme_constant_override("separation", 4)
 				crow.add_child(cv)
@@ -322,7 +322,7 @@ func _rebuild() -> void:
 		var info_box := PanelContainer.new()
 		info_box.add_theme_stylebox_override("panel", IronTheme.make_box(
 			IronTheme.BG_INSET if reg else IronTheme.RUST_SUBTLE,
-			IronTheme.BORDER if reg else IronTheme.RUST_BORDER,
+			Color.TRANSPARENT,
 			4,
 			1,
 			9,
@@ -334,7 +334,7 @@ func _rebuild() -> void:
 			iv.add_child(IronTheme.make_label("当前合法继承人：%s · %s" % [str(heir.get("name", "")), str(heir.get("title", ""))], 13, IronTheme.BRONZE_BRIGHT, true, true))
 			iv.add_child(IronTheme.make_label("若领主在暗杀或乱局中不幸身亡，合法继承人将接掌领地与军权，避免触发「停止」败局。", 11, IronTheme.INK_SECONDARY, false, true))
 		else:
-			iv.add_child(IronTheme.make_label("尚未册封合法继承人！一旦遭遇暗杀危机确认身亡，将直接导致断嗣终局。", 11, IronTheme.RUST_BRIGHT, true, true))
+			iv.add_child(IronTheme.make_alert("尚未册封合法继承人。一旦遭遇暗杀危机确认身亡，将直接导致断嗣终局。"))
 		info_box.add_child(iv)
 		heir_body.add_child(info_box)
 
@@ -371,7 +371,7 @@ func _rebuild() -> void:
 
 
 func _build_roster_section(roster: Array) -> PanelContainer:
-	var sec := IronTheme.make_section("在任封臣与内庭名录", IronTheme.make_badge("在册 %d 人" % roster.size(), "bronze"))
+	var sec := IronTheme.make_section("在任封臣与内庭名录", IronTheme.make_label("在册 %d 人" % roster.size(), 12, IronTheme.INK_SECONDARY))
 	var body: VBoxContainer = sec["body"]
 	if roster.is_empty():
 		body.add_child(IronTheme.make_label("当前尚无在任封臣。可在下方酒馆延揽奇才，或通过探索、月度事件结识隐世人物。", 11, IronTheme.INK_MUTED, false, true))
@@ -391,7 +391,7 @@ func _build_roster_section(roster: Array) -> PanelContainer:
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel", IronTheme.make_box(
 			IronTheme.BG_PARCHMENT if is_egg else IronTheme.BG_INSET,
-			IronTheme.BRONZE_BORDER if is_egg else IronTheme.BORDER_SUBTLE,
+			IronTheme.BRONZE_BORDER if is_egg else Color.TRANSPARENT,
 			5, 1, 10, 8
 		))
 		var cv := VBoxContainer.new()
@@ -437,7 +437,7 @@ func _build_scout_section(built_buildings: Dictionary, owned_land_hexes: Array, 
 	var scouts: Array = _state.get("scouts", []) if _state.get("scouts", []) is Array else []
 	var sc_cap := TurnEngine.get_scout_cap(_state)
 	var has_tavern := built_buildings.has("tavern")
-	var sec := IronTheme.make_section("斥候编队（酒馆探图）", IronTheme.make_badge("斥候 %d / %d" % [scouts.size(), sc_cap], "steel"))
+	var sec := IronTheme.make_section("斥候编队（酒馆探图）", IronTheme.make_label("斥候 %d / %d" % [scouts.size(), sc_cap], 12, IronTheme.INK_SECONDARY))
 	var body: VBoxContainer = sec["body"]
 
 	body.add_child(IronTheme.make_label("斥候无任何作战能力，亦不可占领领土；机动力 %d、视野 %d 格（维护 %d 金/月）。仅签订「斥候过境协议」后方可穿行他国领土，主力军团仍不可借道。" % [
@@ -506,7 +506,7 @@ func _make_legion_card(
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", IronTheme.make_box(
 		IronTheme.BG_PARCHMENT if is_imp else IronTheme.BG_PANEL,
-		IronTheme.BRONZE_BORDER if is_imp else IronTheme.BORDER_STRONG,
+		IronTheme.BRONZE_BORDER if is_imp else Color.TRANSPARENT,
 		6,
 		1,
 		12,
@@ -910,7 +910,8 @@ func _count_label(node_name: String, value: String, color: Color) -> Label:
 	var label := IronTheme.make_label(value, 14, color, true)
 	label.name = node_name
 	label.custom_minimum_size = Vector2(52, 0)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label.add_theme_stylebox_override("normal", IronTheme.make_box(Color.TRANSPARENT, Color.TRANSPARENT, 0, 0, 10, 0))
 	return label
 
 

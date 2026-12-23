@@ -22,7 +22,7 @@ var actions = {}
 
 func _initialize():
 	quit(1)
-	for suite in [_calendar,_tech_tree,_research_queues,_tech_effects,_tech_saves,_race_roster,_reequip,_nation_research,_training_limits,_muster_and_gear,_tech_path,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_colonies,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_planned_routes,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
+	for suite in [_calendar,_tech_tree,_research_queues,_tech_effects,_tech_saves,_race_roster,_reequip,_nation_research,_training_limits,_muster_and_gear,_tech_path,_economy,_world,_military,_stages,_governance,_events,_intel,_previews,_limits_fog_raids,_vision_index,_territory,_colonies,_war_goals,_targeted_territorial_claims,_press_claim_revalidation,_industrial_routes,_regional_trade,_maritime_and_empires,_joint_and_march,_planned_routes,_march_waypoints,_ck3_terrains_and_movement,_air_force,_character_interactions,_scouts_and_envoys,_vassal_contract_and_auto_trade,_data_and_mods,_ai_key_security,_replay,_saves]:
 		_check(suite.call()==true,suite.get_method())
 	print("Engine tests: %d checks, %d failures, %d action types" % [checks,failures,actions.size()])
 	quit(1 if failures else 0)
@@ -2360,27 +2360,18 @@ func _targeted_territorial_claims():
 		"targeted claim survives the existing save format without a version change")
 	_reject_territorial_claim(single, FID, [ids[2]], "持有宣称")
 
-	# Keep the legacy multi-plot action and its exact three-plot limit.
+	# A multi-plot action stays valid up to the per-claim limit.
 	var triple = _run(s, {"type":"FABRICATE_CLAIM","factionId":FID,"kind":"conquest","hexIds":ids.slice(0, 3)})
 	_check(triple.claims.size() == 1 and triple.claims[0].hexIds == ids.slice(0, 3)
-		and int(triple.influence) == 100 - W.claim_cost(fac, "conquest", 3), "old three-plot claim remains valid")
-	_reject_territorial_claim(s, FID, ids, "最多宣称 3 块")
-	_reject_territorial_claim(s, FID, [clicked, clicked], "接壤的非首府")
+		and int(triple.influence) == 100 - W.claim_cost(fac, "conquest", 3), "three-plot claim remains valid")
+	_reject_territorial_claim(s, FID, ids + ids.slice(0, 2), "最多 5 块")
+	_reject_territorial_claim(s, FID, [clicked, clicked], "已在宣称之内")
 
 	# Force a capital on the border, so the rejection cannot be due to distance.
 	var capital_case: Dictionary = s.duplicate(true)
 	C.lookup(capital_case.factions, FID).capitalHexId = clicked
-	_reject_territorial_claim(capital_case, FID, [clicked], "接壤的非首府")
-
-	# Keep other valid border targets, but remove player adjacency from the clicked one.
-	var remote_case: Dictionary = s.duplicate(true)
-	var target: Dictionary = H.find_hex(remote_case.hexes, clicked)
-	for nb in _adj_lands(remote_case, clicked):
-		if nb.ownerId == "player":
-			nb.ownerId = null
-	_check(target.ownerId == FID and not W.conquest_candidates(remote_case, "player", FID).has(clicked),
-		"distance fixture still has a foreign clicked tile but no player adjacency")
-	_reject_territorial_claim(remote_case, FID, [clicked], "接壤")
+	_reject_territorial_claim(capital_case, FID, [clicked], "首府不可宣称")
+	_extend_and_withdraw_claims(s, FID, ids)
 
 	for flag in ["hasAlliance", "isVassalOfPlayer"]:
 		var protected_case: Dictionary = s.duplicate(true)
@@ -2397,6 +2388,58 @@ func _targeted_territorial_claims():
 	var exact = _run(poor, claim)
 	_check(exact.influence == 0, "exact cost must suffice")
 	return true
+
+
+# 追加、撤回与非接壤地块：计价、顺延、上限，失败时状态不变
+func _extend_and_withdraw_claims(base: Dictionary, fid: String, ids: Array) -> void:
+	var s: Dictionary = base.duplicate(true)
+	var by_range := {}
+	var homes: Array = s.hexes.filter(func(h): return h.ownerId == "player")
+	for h in s.hexes:
+		if h.ownerId == null and h.terrain != "ocean":
+			var gap: int = homes.map(func(home): return H.hex_distance(h, home)).min()
+			if gap in [2, 3, 4] and not by_range.has(gap):
+				by_range[gap] = str(h.id)
+				h.ownerId = fid
+	if by_range.size() < 3:
+		_check(false, "remote claim fixture needs neutral land 2, 3 and 4 tiles away")
+		return
+	var far := str(by_range[3])
+	_check(not W.conquest_candidates(s, "player", fid).has(far) and W.claimable_hexes(s, fid).has(far)
+		and not W.claimable_hexes(s, fid).has(by_range[4]), "remote plots are claimable by the player without widening NPC candidates")
+	_reject_territorial_claim(s, fid, [by_range[4]], "3 格以内")
+	var remote = _run(s, {"type":"FABRICATE_CLAIM","factionId":fid,"kind":"conquest","hexIds":[far]})
+	_check(100 - int(remote.influence) == C.CLAIM_CONQUEST_BASE + C.CLAIM_CONQUEST_PER_HEX * 2, "a remote plot costs double")
+
+	var extend := func(hid) -> Dictionary: return {"type":"EXTEND_CLAIM","factionId":fid,"hexIds":[hid]}
+	_fail(s, extend.call(ids[0]))
+	var one = _run(s, {"type":"FABRICATE_CLAIM","factionId":fid,"kind":"conquest","hexIds":[ids[0]]})
+	var opinion := int(C.lookup(one.factions, fid).opinion)
+	var two = _run(one, extend.call(ids[1]))
+	_check(two.claims[0].hexIds == ids.slice(0, 2) and one.claims[0].hexIds == [ids[0]]
+		and int(one.influence) - int(two.influence) == C.CLAIM_CONQUEST_PER_HEX
+		and int(two.claims[0].monthsLeft) == C.CLAIM_MONTHS.conquest + 1 and int(C.lookup(two.factions, fid).opinion) == opinion,
+		"extending charges the plot only and delays readiness by one month")
+	var three = _run(two, extend.call(far))
+	_check(int(two.influence) - int(three.influence) == C.CLAIM_CONQUEST_PER_HEX * 2, "extending with a remote plot costs double")
+	_fail(three, extend.call(ids[1]))
+	_fail(three, extend.call(by_range[4]))
+	_fail(three, extend.call(C.lookup(three.factions, fid).capitalHexId))
+	three.influence = C.CLAIM_CONQUEST_PER_HEX - 1
+	_fail(three, extend.call(ids[2]))
+	three.influence = 100
+	var full = _run(_run(three, extend.call(ids[2])), extend.call(ids[3]))
+	_check(full.claims[0].hexIds.size() == C.CLAIM_CONQUEST_MAX_HEXES and T.deserialize_game_state(T.serialize_game_state(full)) == full, "a full claim survives saving")
+	_fail(full, extend.call(by_range[2]))
+	var ready: Dictionary = two.duplicate(true)
+	ready.claims[0].monthsLeft = 0
+	_fail(ready, extend.call(ids[2]))
+
+	var withdraw := func(hid) -> Dictionary: return {"type":"WITHDRAW_CLAIM","factionId":fid,"hexId":hid}
+	_fail(two, withdraw.call(ids[2]))
+	var left = _run(two, withdraw.call(ids[0]))
+	_check(left.claims[0].hexIds == [ids[1]] and left.influence == two.influence and left.claims[0].monthsLeft == two.claims[0].monthsLeft, "withdrawal refunds nothing")
+	_check(_run(left, withdraw.call(ids[1])).claims.is_empty(), "withdrawing every plot voids the claim")
 
 
 func _reject_territorial_claim(s: Dictionary, fid: String, ids: Array, reason: String) -> void:
@@ -2782,6 +2825,8 @@ func _planned_routes():
 	var before = T.serialize_game_state(s)
 	var plan := T.preview_march(s, "colonists", "colonists", target)
 	_check(plan.months == 3 and plan.people == 24 and plan.path.size() == 3 and T.serialize_game_state(s) == before, "planning predicts time and losses without mutation")
+	var detour := T.preview_march(s, "colonists", "colonists", target, [chain[1]])
+	_check(detour.path.find(chain[1]) == 0 and detour.people == 30 - 2 * detour.path.size() and detour.stops.size() == detour.path.size() and T.preview_march(s, "scout", s.scouts[0].id, target, [chain[1]]).has("path"), "settlers and scouts share waypoint planning")
 	var weak = s.duplicate(true)
 	weak.colonists.people = 13
 	_fail(weak, settlers)
@@ -2825,6 +2870,70 @@ func _planned_routes():
 	s.legions[0].movesLeft = 4
 	T._step_auto_marches(s, T._march_orders(s), ledger)
 	_check(s.legions[0].hexId == start and not s.legions[0].has("march") and s.battleReports.size() == reports and "敌军" in str(ledger.marchNotices), "adjacent enemy halts legion without auto-attack")
+	return true
+
+
+func _march_waypoints():
+	var s = _rich()
+	var start := _start_id(s)
+	var home := C.lookup(s.hexes, start)
+	s.legions = s.legions.filter(func(l): return l.id == "private")
+	var army = s.legions[0]
+	army.movesLeft = 0
+	army.domesticMovesLeft = 0
+	army.roadMovesLeft = 0
+	for h in s.hexes:
+		if H.hex_distance(home, h) in range(1, 6) and not str(h.ownerId).begins_with("caravan-"):
+			h.merge({"terrain":"plains", "garrisonPower":0, "explored":true}, true)
+			if h.ownerId != "player": h.ownerId = null
+	var at := func(dq: int, dr: int) -> String: return H.hex_id(int(home.q) + dq, int(home.r) + dr)
+	var east: String = at.call(2, 0)
+	var north: String = at.call(2, -3)
+	var west: String = at.call(-2, 0)
+	var before = T.serialize_game_state(s)
+	var plan := T.preview_march(s, "legion", "private", west, [east, north])
+	var path: Array = plan.get("path", [])
+	var unique := {start:true}
+	for id in path: unique[id] = true
+	_check(path.find(east) >= 0 and path.find(east) < path.find(north) and path.back() == west, "waypoints are visited in the chosen order")
+	_check(unique.size() == path.size() + 1 and T.serialize_game_state(s) == before, "stitched route never repeats a tile and preview is pure")
+	var swapped: Array = T.preview_march(s, "legion", "private", west, [north, east]).get("path", [])
+	_check(swapped.find(north) >= 0 and swapped.find(north) < swapped.find(east), "waypoint order changes the route")
+	# 逐月位置与总月数、实际推进一致
+	_check(plan.stops.back() == {"hexId":west, "months":plan.months} and plan.stops[0].months == 2 and plan.months > 2, "month marks end at the estimated arrival")
+	var order := {"type":"PLAN_MARCH", "unitKind":"legion", "unitId":"private", "targetHexId":west, "viaHexIds":[east, north]}
+	var live = _run(s, order)
+	_check(live.legions[0].march == path and live.version == s.version and not live.legions[0].has("viaHexIds") and T.deserialize_game_state(T.serialize_game_state(live)) == live, "waypoint route is saved as an ordinary march")
+	for stop in plan.stops:
+		live.pendingEvent = null
+		live = _month(live)
+		_check(live.legions[0].hexId == stop.hexId, "month mark %d matches the real march" % stop.months)
+	_check(not live.legions[0].has("march"), "waypoint march finishes in the estimated month")
+	# 旧存档里已走了一半的路线照常读取和推算
+	var legacy = s.duplicate(true)
+	legacy.legions[0].merge({"march":T.preview_march(s, "legion", "private", west).path, "marchTargetHexId":west}, true)
+	legacy = T.deserialize_game_state(T.serialize_game_state(legacy))
+	_check(legacy != null and T.March.stops(legacy, "legion", legacy.legions[0], legacy.legions[0].march, TR.hex_index(legacy)).back().hexId == west, "existing saved routes stay valid")
+	# 途经点只有一个出入口，后段必须折返
+	var blocked = s.duplicate(true)
+	var trap := C.lookup(blocked.hexes, east)
+	for id in H.get_neighbor_ids(trap.q, trap.r):
+		if id != at.call(1, 0): C.lookup(blocked.hexes, id).terrain = "ocean"
+	var refused := T.preview_march(blocked, "legion", "private", west, [east])
+	_check("第 2 段" in str(refused.get("error", "")) and "重复经过" in refused.error, "dead-end waypoint names the failing leg")
+	blocked = _run(blocked, {"type":"PLAN_MARCH", "unitKind":"legion", "unitId":"private", "targetHexId":west})
+	order.viaHexIds = [east]
+	_fail(blocked, order)
+	order.viaHexIds = [start]
+	_fail(blocked, order)
+	order.viaHexIds = "bad"
+	_fail(blocked, order)
+	# 地形利弊取自会战修正，未探明地块不透露地形
+	C.lookup(s.hexes, path[0]).terrain = "forest"
+	C.lookup(s.hexes, path[1]).terrain = "swamp"
+	C.lookup(s.hexes, path[1]).explored = false
+	var notes := T.March.terrain_notes(s, army, path.slice(0, 2), TR.hex_index(s), {})
+	_check(notes.unknown == 1 and notes.known.size() == 1 and notes.known[0].pct == M.terrain_unit_summary(army.units, "forest").pct, "terrain notes reuse combat modifiers without leaking fog")
 	return true
 
 
@@ -3616,7 +3725,7 @@ func _saves():
 	hist_old.stocks.iron_arms.erase("history")
 	var hist_loaded = T.deserialize_game_state(JSON.stringify(hist_old))
 	_check(hist_loaded is Dictionary and hist_loaded.stocks.iron_arms.history == [int(hist_old.stocks.iron_arms.prevPrice)],"legacy stock missing history backfills prevPrice")
-	return actions.size()==64 and actions.has_all(["RESPOND_OFFER", "PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
+	return actions.size()==66 and actions.has_all(["EXTEND_CLAIM", "WITHDRAW_CLAIM", "RESPOND_OFFER", "PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
 
 func _regional_trade():
 	var trade = T.Commerce

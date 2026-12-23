@@ -74,20 +74,60 @@ static func _cost(kind: String, u: Dictionary, h: Dictionary) -> int:
 	return H.get_step_move_cost(h, u)
 
 
-# A* 以格距为下界，按整数代价分桶。殖民队优先减少伤亡，其余队伍按地形机动消耗规划。
-static func preview(s: Dictionary, kind: String, id: String, target: String) -> Dictionary:
+# 途经点依次为 via，与目的地各成一段，拼成一条不重复经过任何格子的路线。
+# 后段避开已走的格子，前段也让开后面的途经点和目的地。
+static func preview(s: Dictionary, kind: String, id: String, target: String, via: Array = []) -> Dictionary:
 	var u := unit(s, kind, id)
 	if u.is_empty() or u.get("size", 1) <= 0: return {"error":"未找到可行军的队伍"}
 	if u.get("restMonthsLeft", 0) > 0: return {"error":"斥候正在休整"}
 	var tiles := TR.hex_index(s)
-	if not tiles.has(target): return {"error":"目标地块不存在"}
+	var goals: Array = via + [target]
+	for goal in goals:
+		if not tiles.has(goal): return {"error":"目标地块不存在"}
 	var start: String = u.hexId
-	if start == target: return {"error":"已在目标格"}
+	if start == target and via.is_empty(): return {"error":"已在目标格"}
 	var risk := danger(s, tiles[start], tiles)
 	if not risk.is_empty(): return {"error":risk + "，请手动下令"}
 	var visible: Dictionary = H.compute_player_vision(s).visible
-	var reason := blocked(s, kind, u, tiles[target], visible.has(target))
-	if not reason.is_empty(): return {"error":reason}
+	var used := {start:true}
+	for goal in goals:
+		if used.has(goal): return {"error":"%s已在路线上，不能重复经过" % _label(tiles[goal])}
+		used[goal] = true
+	var walker := u.duplicate()
+	var path := []
+	var from := start
+	for i in goals.size():
+		var goal: String = goals[i]
+		var leg := "" if via.is_empty() else "第 %d 段（%s → %s）" % [i + 1, _label(tiles[from]), _label(tiles[goal])]
+		var reason := blocked(s, kind, walker, tiles[goal], visible.has(goal))
+		if not reason.is_empty(): return {"error":leg + reason}
+		var part := _route(s, kind, walker, from, goal, tiles, visible, used)
+		if part.is_empty():
+			if not via.is_empty() and not _route(s, kind, walker, from, goal, tiles, visible, {}).is_empty():
+				return {"error":leg + "只能重复经过路线上的格子，请调整途经点"}
+			return {"error":leg + "没有可通行路线，请调整目标"}
+		for step in part: used[step] = true
+		path.append_array(part)
+		# 舰队在途经点登陆后，后续按陆军行进。
+		if walker.get("isEmbarked", false) and tiles[goal].terrain != "ocean": walker.isEmbarked = false
+		from = goal
+	var people := 0
+	if kind == "colonists":
+		people = int(u.people)
+		for step in path: people -= TR.colony_loss(tiles[step])
+		if people < TR.SETTLE_MIN: return {"error":"沿途损耗后不足 %d 人，请缩短路线" % TR.SETTLE_MIN}
+	var halts := stops(s, kind, u, path, tiles)
+	return {"path":path, "months":halts.back().months, "stops":halts, "people":people,
+		"uncertain":path.any(func(step): return not visible.has(step))}
+
+
+static func _label(h: Dictionary) -> String:
+	return h.name if h.explored else "未探索地块"
+
+
+# A* 以格距为下界，按整数代价分桶。殖民队优先减少伤亡，其余队伍按地形机动消耗规划。
+# 不进入 avoid 中的格子（目标除外）；走不通时返回空数组。
+static func _route(s: Dictionary, kind: String, u: Dictionary, start: String, target: String, tiles: Dictionary, visible: Dictionary, avoid: Dictionary) -> Array:
 	var fleet := kind == "legion" and bool(u.isEmbarked) and not M.is_pure_air_legion(u)
 	var estimate := 2 if kind == "colonists" else 1
 	var queue := {0:[start]}
@@ -105,20 +145,15 @@ static func preview(s: Dictionary, kind: String, id: String, target: String) -> 
 		if visited.has(current): continue
 		if current == target:
 			var path := []
-			var uncertain := false
 			while current != start:
-				uncertain = uncertain or not visible.has(current)
 				path.append(current)
 				current = parent[current]
 			path.reverse()
-			var people := int(u.people) - int(cost[target]) if kind == "colonists" else 0
-			if kind == "colonists" and people < TR.SETTLE_MIN:
-				return {"error":"沿途损耗后不足 %d 人，请缩短路线" % TR.SETTLE_MIN}
-			return {"path":path, "months":_months(s, kind, u, path, tiles), "people":people, "uncertain":uncertain}
+			return path
 		visited[current] = true
 		var here: Dictionary = tiles[current]
 		for next in H.get_neighbor_ids(here.q, here.r):
-			if visited.has(next) or not tiles.has(next): continue
+			if visited.has(next) or not tiles.has(next) or (avoid.has(next) and next != target): continue
 			var h: Dictionary = tiles[next]
 			if fleet and h.terrain != "ocean" and next != target: continue
 			var total := int(cost[current]) + _cost(kind, u, h)
@@ -129,22 +164,34 @@ static func preview(s: Dictionary, kind: String, id: String, target: String) -> 
 			var rank := total + estimate * H.hex_distance(h, tiles[target])
 			if not queue.has(rank): queue[rank] = []
 			queue[rank].append(next)
-	return {"error":"没有可通行路线，请调整目标"}
+	return []
 
 
+# 各月月末的预计位置 {hexId, months}，months 含当月，末项为终点。当月走不动时不列出发格。
 # 按现有行动力、季节与境内/官道加成模拟换月，不预判随机事件。
-static func _months(s: Dictionary, kind: String, u: Dictionary, path: Array, tiles: Dictionary) -> int:
-	if kind == "colonists": return path.size() + (1 if u.movesLeft == 0 else 0)
+static func stops(s: Dictionary, kind: String, u: Dictionary, path: Array, tiles: Dictionary) -> Array:
+	var out := []
+	if path.is_empty(): return out
 	var months := 1
 	var m := int(u.movesLeft)
+	if kind == "colonists":
+		if m == 0: months = 2
+		for id in path:
+			out.append({"hexId":id, "months":months})
+			months += 1
+		return out
+	var at: String = u.hexId
 	if kind == "scout":
 		for id in path:
 			var cost := H.get_scout_step_cost(tiles[id])
 			if cost > m:
+				if at != u.hexId: out.append({"hexId":at, "months":months})
 				months += 1
 				m = u.mobility
 			m -= cost
-		return months
+			at = id
+		out.append({"hexId":at, "months":months})
+		return out
 	var d := int(u.domesticMovesLeft)
 	var r := int(u.roadMovesLeft)
 	var army := u.duplicate()
@@ -152,6 +199,7 @@ static func _months(s: Dictionary, kind: String, u: Dictionary, path: Array, til
 	for id in path:
 		var step := H.consume_step_budget(m, d, r, tiles[id], army, m >= army.mobility)
 		if not step.ok:
+			if at != u.hexId: out.append({"hexId":at, "months":months})
 			forecast.season = C.get_season_by_month((s.month + months - 1) % 12 + 1)
 			months += 1
 			army.mobility = M.stats(army, forecast, false).mobility
@@ -163,4 +211,25 @@ static func _months(s: Dictionary, kind: String, u: Dictionary, path: Array, til
 		d = step.d
 		r = step.r
 		army.hexId = id
-	return months
+		if army.isEmbarked and tiles[id].terrain != "ocean": army.isEmbarked = false
+		at = id
+	out.append({"hexId":at, "months":months})
+	return out
+
+
+# 沿途陆地地形对军团战力的修正，沿用会战的兵种与种族系数。
+# 按途经次序列出，未探明的格子只计数，不透露地形。
+static func terrain_notes(s: Dictionary, army: Dictionary, path: Array, tiles: Dictionary, visible: Dictionary) -> Dictionary:
+	var known := {}
+	var unknown := 0
+	for id in path:
+		var h: Dictionary = tiles[id]
+		if not h.explored and not visible.has(id):
+			unknown += 1
+		elif known.has(h.terrain):
+			known[h.terrain].tiles += 1
+		elif h.terrain != "ocean":
+			var note := M.terrain_unit_summary(army.units, h.terrain)
+			note.merge({"terrain":h.terrain, "tiles":1, "racePct":roundi((M.race_terrain_mult(str(s.race), h.terrain) - 1.0) * 100.0)})
+			known[h.terrain] = note
+	return {"known":known.values(), "unknown":unknown}

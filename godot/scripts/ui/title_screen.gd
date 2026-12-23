@@ -74,6 +74,7 @@ var _hall := MarginContainer.new()
 var _setup_panel := PanelContainer.new()
 var _setup_scroll: ScrollContainer
 var _opening_ui_scale := 1.0
+var _footer: HBoxContainer
 var _opening_layout_applied := 0.0
 var _opening_font_delta := -999
 var _archives := PanelContainer.new()
@@ -309,23 +310,27 @@ func get_opening_ui_scale() -> float:
 	return _opening_ui_scale
 
 
+# 开场表单按窗口贴合，倍率与局内不同，由本页自行缩放。
+func native_subtrees() -> Array[Control]:
+	return [_hall]
+
+
 func _layout_hall_width() -> void:
 	if size.x < 1.0 or size.y < 1.0:
 		return
 	var logical_size := Vector2.ZERO
 	if _archives.visible:
-		# The archive page keeps its original fixed-size viewport.
-		_opening_ui_scale = 1.0
-		logical_size = Vector2(minf(size.x * 0.72, 1040.0), size.y)
+		# 档案页跟随全局界面倍率。
+		_opening_ui_scale = IronTheme.ui_scale
+		logical_size = Vector2(minf(size.x * 0.72, 1040.0 * _opening_ui_scale), size.y) / _opening_ui_scale
 	else:
 		# Fit the complete form, not just its width. A large window gets uniformly
 		# larger typography, buttons and painted preview; a short window scrolls
 		# within the form instead of indefinitely shrinking its text.
 		var available := Vector2(size.x * 0.86, size.y - maxf(size.y - OPENING_REFERENCE_SIZE.y, 0.0) * 0.12)
-		_opening_ui_scale = maxf(1.0, minf(available.x / OPENING_REFERENCE_SIZE.x, available.y / OPENING_REFERENCE_SIZE.y))
+		_opening_ui_scale = maxf(IronTheme.ui_scale, minf(available.x / OPENING_REFERENCE_SIZE.x, available.y / OPENING_REFERENCE_SIZE.y))
 		logical_size = (available / _opening_ui_scale).min(OPENING_REFERENCE_SIZE)
-	# Use real integer sizes for type, spacing and controls. The global UI
-	# density still works, but this page doesn't add another drawing transform.
+	# Use real integer sizes for type, spacing and controls, without a drawing transform.
 	_apply_native_opening_layout()
 	_hall.size = (logical_size * _opening_ui_scale).round()
 	_hall.position = ((size - _hall.size) * 0.5).round()
@@ -333,7 +338,7 @@ func _layout_hall_width() -> void:
 
 func _apply_native_opening_layout() -> void:
 	# Limit style/cache churn while someone drags the window edge.
-	var factor := maxf(1.0, floorf(_opening_ui_scale * 100.0 + 0.001) * 0.01)
+	var factor := maxf(0.9, floorf(_opening_ui_scale * 100.0 + 0.001) * 0.01)
 	var font_delta := IronTheme.get_font_size_delta()
 	if is_equal_approx(factor, _opening_layout_applied) and font_delta == _opening_font_delta:
 		return
@@ -344,6 +349,19 @@ func _apply_native_opening_layout() -> void:
 
 
 func refresh_opening_fonts() -> void:
+	_layout_footer()
+	_reapply_hall()
+
+
+func _layout_footer() -> void:
+	_footer.offset_left = IronTheme.px(44)
+	_footer.offset_right = -IronTheme.px(44)
+	_footer.offset_top = -IronTheme.px(78)
+	_footer.offset_bottom = -IronTheme.px(38)
+
+
+# 表单内容重建后，从基准值重新套用当前倍率。
+func _reapply_hall() -> void:
 	_opening_layout_applied = 0.0
 	_layout_hall_width()
 
@@ -434,10 +452,8 @@ func _build_ui() -> void:
 	col.add_child(IronTheme.ForgedButton.new("模组 / Mod",open_mods_requested.emit))
 	var footer := HBoxContainer.new()
 	footer.set_anchors_preset(PRESET_BOTTOM_WIDE)
-	footer.offset_left = 44
-	footer.offset_right = -44
-	footer.offset_top = -78
-	footer.offset_bottom = -38
+	_footer = footer
+	_layout_footer()
 	_menu.add_child(footer)
 	var leave := Button.new()
 	leave.text = "退出游戏"
@@ -1118,6 +1134,7 @@ func _rebuild_saves_list() -> void:
 		watermark.size_flags_vertical = SIZE_EXPAND_FILL
 		watermark.modulate = Color(1,0.83,0.61,0.36)
 		_saves_list_box.add_child(watermark)
+	_reapply_hall()
 
 
 func _add_empty_slot(slot_id: String) -> void:

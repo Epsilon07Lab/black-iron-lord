@@ -56,7 +56,7 @@ const MAP_LAYERS: Array = [
 	["control", "控制力", "我方各地控制力：越低产出越少、越易生乱"],
 	["race", "种族", "各地统治者的种族分布"],
 	["resource", "资源", "按产出类别标出资源节点"],
-	["diplomacy", "外交", "各国对我方的关系；金纹为我方宣称，红纹为敌方索要的我方领土"],
+	["diplomacy", "外交", "各国对我方的关系；金纹为我方宣称，虚线为筹备中，红纹为敌方索要的我方领土"],
 	["supply", "补给", "当前可见地块的驻军维护费变化，迷雾内不显示实时补给。基准花 10 时，本土花 8，前沿花 10，境外和海上花 14；不表示可通行。"],
 ]
 const RACE_LAYER_COLORS: Dictionary = {
@@ -87,6 +87,7 @@ const ATLAS_DETAIL_ZOOM := 0.62
 # 描边按世界坐标分块存放，绘制时只取镜头内的块。
 const STROKE_CHUNK := HEX_SIZE * 8.0
 const ALL_NODE_LABELS_ZOOM := 0.73
+const PLACE_NAME_ZOOM := 1.1
 const LANDMARK_TYPES := ["manor_seat", "fortress", "city", "port"]
 const HEX_CORNERS := [
 	Vector2(SQRT3 * 0.5, -0.5), Vector2(SQRT3 * 0.5, 0.5), Vector2(0.0, 1.0),
@@ -250,8 +251,9 @@ class StrokeBatch2D:
 class HexCanvas extends Control:
 	signal hex_clicked(hex_id: String)
 	signal hex_left_clicked(hex_id: String, shift_pressed: bool)
-	signal hex_right_clicked(hex_id: String, viewport_position: Vector2)
+	signal hex_right_clicked(hex_id: String, viewport_position: Vector2, shift_pressed: bool)
 	signal hex_hover_changed(hex_id: String)
+	signal view_moved
 
 	# 远景与近景各存一套合批，缩放跨档时切换，首次用到才建立。
 	var _batch_tiers: Dictionary = {}
@@ -278,6 +280,9 @@ class HexCanvas extends Control:
 	var trade_port_hex_ids: Dictionary = {}
 	var hub_ids: Dictionary = {}
 	var draft_route: Array = []
+	var draft_waypoints: Array = []
+	# 月末位置 [{hexId, text}]，规划时只标草案。
+	var draft_marks: Array = []
 	var trade_block := ""
 	var planned_routes: Array = []
 	var hover_routes: Array = []
@@ -416,6 +421,20 @@ class HexCanvas extends Control:
 	func show_world() -> void:
 		_user_moved = true
 		_center_world()
+		view_moved.emit()
+		queue_redraw()
+
+	func capture_view() -> Dictionary:
+		return {"center": camera_center, "pan": pan_offset, "zoom": zoom_level, "moved": _user_moved, "overview": is_equal_approx(zoom_level, _world_zoom)}
+
+	func restore_view(view: Dictionary) -> void:
+		camera_center = view.center
+		pan_offset = view.pan
+		zoom_level = maxf(float(view.zoom), _world_zoom)
+		_user_moved = view.moved
+		# 期间窗口可能变化，全景重新贴合当前大小。
+		if view.overview:
+			_center_world()
 		queue_redraw()
 
 	# 取景框住一片疆域，四周留两格多余地；不会比开局近景更近。
@@ -432,6 +451,7 @@ class HexCanvas extends Control:
 		pan_offset = Vector2.ZERO
 		zoom_level = clampf(minf(fit.x, fit.y), _world_zoom, maxf(_world_zoom, _close_zoom(usable)))
 		_user_moved = true
+		view_moved.emit()
 		queue_redraw()
 
 	func _close_zoom(usable: Vector2) -> float:
@@ -457,6 +477,7 @@ class HexCanvas extends Control:
 				var limit := _world_bounds.size * (zoom_level - _world_zoom) * 0.5
 				pan_offset += offset.clamp(-limit, limit) - offset
 		_user_moved = true
+		view_moved.emit()
 		queue_redraw()
 
 	func center_on_hex(hex: Dictionary) -> void:
@@ -467,6 +488,7 @@ class HexCanvas extends Control:
 		zoom_level = maxf(zoom_level, _close_zoom(focus_rect().size))
 		pan_offset = Vector2.ZERO
 		_user_moved = true
+		view_moved.emit()
 		queue_redraw()
 
 	func _pick_hex_at(screen_pos: Vector2) -> String:
@@ -510,10 +532,12 @@ class HexCanvas extends Control:
 				else:
 					var is_right_click := mb.button_index == MOUSE_BUTTON_RIGHT and _dragging and _drag_button == MOUSE_BUTTON_RIGHT and not _drag_moved and mb.position.distance_to(_drag_start_pos) <= 6.0
 					_dragging = false
+					if _drag_moved:
+						view_moved.emit()
 					if is_right_click:
 						var hit_r := _pick_hex_at(mb.position)
 						if not hit_r.is_empty():
-							hex_right_clicked.emit(hit_r, get_global_transform_with_canvas() * mb.position)
+							hex_right_clicked.emit(hit_r, get_global_transform_with_canvas() * mb.position, mb.shift_pressed)
 				accept_event()
 				return
 			if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -526,7 +550,9 @@ class HexCanvas extends Control:
 				else:
 					var was_drag := _drag_moved
 					_dragging = false
-					if not was_drag:
+					if was_drag:
+						view_moved.emit()
+					else:
 						var hit_id := _pick_hex_at(mb.position)
 						if not hit_id.is_empty():
 							hex_clicked.emit(hit_id)
@@ -634,8 +660,8 @@ class HexCanvas extends Control:
 					var u_loop := poly.duplicate()
 					u_loop.append(poly[0])
 					highlight_queue.append({"loop": u_loop, "selected": is_sel_u, "hovered": is_hov_u, "move": is_mv_u, "attack": is_atk_u})
-				if z >= 0.7 and (is_sel_u or is_hov_u):
-					_draw_centered_text(font_reg, Vector2(sc.x, sc.y + 4.0 * z), "?", clampi(int(round(11.0 * z)), 8, 15), Color("#465263"), false)
+				if z >= 0.7 * IronTheme.ui_scale and (is_sel_u or is_hov_u):
+					_draw_centered_text(font_reg, Vector2(sc.x, sc.y + 4.0 * z), "?", _text_px(11.0 * z, 8, 15), Color("#465263"), false)
 				continue
 
 			var owner_id: Variant = hex.get("ownerId", null)
@@ -694,31 +720,31 @@ class HexCanvas extends Control:
 			var ntype := str(hex.get("nodeType", "none"))
 			var node_tag := str(NODE_SHORT_TAG.get(ntype, ""))
 			if str(hex.ownerId).begins_with("caravan-"):
-				draw_circle(sc, clampf(13.0 * z, 8, 23), Color("#24483f"))
-				draw_arc(sc, clampf(13.0 * z, 8, 23), 0, TAU, 24, Color("#f7d68e"), 1.6, true)
-				_draw_centered_text(font_bold, sc + Vector2(0, 5), "商", 15, Color("#fff1bd"))
+				draw_circle(sc, _mark_px(13.0 * z, 8, 23), Color("#24483f"))
+				draw_arc(sc, _mark_px(13.0 * z, 8, 23), 0, TAU, 24, Color("#f7d68e"), 1.6 * IronTheme.ui_scale, true)
+				_draw_centered_text(font_bold, sc + Vector2(0, 5) * IronTheme.ui_scale, "商", int(IronTheme.px(15)), Color("#fff1bd"))
 				continue
 			var deposit := HexMapEngine.strategic_resource(hex)
 			if deposit == "coal":
 				node_tag = "煤矿"
-			elif deposit != "" and z >= ALL_NODE_LABELS_ZOOM:
+			elif deposit != "" and z >= ALL_NODE_LABELS_ZOOM * IronTheme.ui_scale:
 				node_tag = IronTheme.res_name(deposit)
-			var close_labels := z > 2.3
-			var label_sz := clampi(int(round(10.5 * z)), 8, 22 if close_labels else 15)
-			var sub_sz := clampi(int(round(8.5 * z)), 7, 17 if close_labels else 12)
+			var close_labels := z > 2.3 * IronTheme.ui_scale
+			var label_sz := _text_px(10.5 * z, 8, 22 if close_labels else 15)
+			var sub_sz := _text_px(8.5 * z, 7, 17 if close_labels else 12)
 
 			# 远景仅保留庄园、城镇、港口和要塞；放大后再逐步显示资源标签。
 			var landmark := deposit == "coal" or ntype in LANDMARK_TYPES or hid == str(owner_fac.get("capitalHexId", ""))
-			if not node_tag.is_empty() and (z >= ALL_NODE_LABELS_ZOOM or (landmark and detailed)):
+			if not node_tag.is_empty() and (z >= ALL_NODE_LABELS_ZOOM * IronTheme.ui_scale or (landmark and detailed)):
 				# 驻军底座会遮住格子中心，文字和徽记依次排在底座上方。
 				var has_unit := not my_all.is_empty() or not enemy_unit.is_empty()
 				var ny := sc.y - (14.0 if has_unit else 1.0) * z
-				if z >= 0.68 and (not has_unit or close_labels):
+				if z >= 0.68 * IronTheme.ui_scale and (not has_unit or close_labels):
 					_draw_node_emblem(ntype, Vector2(sc.x, ny - (9.0 if has_unit else 11.5) * z), z, is_visible_now)
 				var f_use := font_bold if landmark else font_reg
 				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
 			elif landmark and not detailed and my_all.is_empty() and enemy_unit.is_empty():
-				var radius := clampf(9.0 * z, 2.0, 5.0)
+				var radius := _mark_px(9.0 * z, 2.0, 5.0)
 				var pin := PackedVector2Array([sc + Vector2(0, -radius), sc + Vector2(radius, 0), sc + Vector2(0, radius), sc + Vector2(-radius, 0)])
 				var pin_color := Color("#e5c88a") if is_visible_now else Color("#8da6ab")
 				draw_colored_polygon(pin, pin_color)
@@ -726,7 +752,7 @@ class HexCanvas extends Control:
 				draw_polyline(pin, Color("#281e17"), 1.0, true)
 
 			# 放大后显示地名和守军。
-			if my_all.is_empty() and enemy_unit.is_empty() and z >= 1.1:
+			if my_all.is_empty() and enemy_unit.is_empty() and z >= PLACE_NAME_ZOOM * IronTheme.ui_scale:
 				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * z if not node_tag.is_empty() else 3.0 * z)
@@ -738,8 +764,8 @@ class HexCanvas extends Control:
 			if not my_all.is_empty():
 				_draw_player_unit_token(font_bold, sc, r_outer, my_all, false, hex)
 			elif not enemy_unit.is_empty():
-				var pill_w := clampf(38.0 * maxf(0.72, z), 26.0, 52.0)
-				var pill_h := clampf(16.0 * maxf(0.72, z), 12.0, 22.0)
+				var pill_w := _mark_px(38.0 * maxf(0.72 * IronTheme.ui_scale, z), 26.0, 52.0)
+				var pill_h := _mark_px(16.0 * maxf(0.72 * IronTheme.ui_scale, z), 12.0, 22.0)
 				var pill_rect := Rect2(sc.x - pill_w * 0.5, sc.y + 1.5 * z, pill_w, pill_h)
 				var is_raider_unit := str(enemy_unit.get("ownerId", "")) == "raiders"
 				var f_owner := str(enemy_unit.get("ownerId", ""))
@@ -751,7 +777,7 @@ class HexCanvas extends Control:
 				_draw_piece_base(sc, r_outer, hex, enemy_unit, pill_bg, false, e_elite, true)
 				draw_rect(pill_rect, pill_bg, true)
 				draw_rect(pill_rect, IronTheme.BG_VOID, false, 1.2)
-				var cnt_sz := clampi(int(round(9.5 * maxf(0.75, z))), 9, 14)
+				var cnt_sz := _text_px(9.5 * maxf(0.75 * IronTheme.ui_scale, z), 9, 14)
 				var cnt_str := ("匪%d" % int(enemy_unit.get("size", 0))) if is_raider_unit else ("%d" % int(enemy_unit.get("size", 0)))
 				_draw_centered_text(font_bold, Vector2(sc.x, pill_rect.position.y + pill_h * 0.74), cnt_str, cnt_sz, IronTheme.INK_PRIMARY, false)
 
@@ -767,19 +793,19 @@ class HexCanvas extends Control:
 					var off_y := -13.0 * z if not my_all.is_empty() else 1.0 * z
 					var off_x := 14.0 * z if not my_all.is_empty() else 0.0
 					var ctr := sc + Vector2(off_x, off_y)
-					var rad := clampf(10.0 * maxf(0.75, z), 8.0, 15.0)
+					var rad := _mark_px(10.0 * maxf(0.75 * IronTheme.ui_scale, z), 8.0, 15.0)
 					var dia := PackedVector2Array([ctr + Vector2(0, -rad), ctr + Vector2(rad, 0), ctr + Vector2(0, rad), ctr + Vector2(-rad, 0)])
 					draw_colored_polygon(dia, Color("#1c4e63") if int(sc0.get("restMonthsLeft", 0)) > 0 else Color("#287d9c"))
 					var dloop := dia.duplicate()
 					dloop.append(dia[0])
 					draw_polyline(dloop, Color("#f5e6c8") if is_act_sc else Color("#7ce2f5"), 2.0 if is_act_sc else 1.3, true)
-					_draw_centered_text(font_bold, ctr + Vector2(0, 3.5 * maxf(0.75, z)), "斥", clampi(int(round(9.5 * maxf(0.75, z))), 8, 13), Color("#e6fbff"), false)
+					_draw_centered_text(font_bold, ctr + Vector2(0, 3.5 * maxf(0.75 * IronTheme.ui_scale, z)), "斥", _text_px(9.5 * maxf(0.75 * IronTheme.ui_scale, z), 8, 13), Color("#e6fbff"), false)
 
-			if hub_ids.has(hid) and z >= 0.60:
+			if hub_ids.has(hid) and z >= 0.60 * IronTheme.ui_scale:
 				var badge := sc + Vector2(-0.48, -0.38) * r_outer
-				draw_circle(badge, 10, Color("#24483f"))
-				_draw_centered_text(font_bold, badge + Vector2(0, 4), "市", 12, Color("#fff1bd"))
-			if trade_port_hex_ids.has(hid) and is_visible_now and z >= 0.60:
+				draw_circle(badge, IronTheme.px(10), Color("#24483f"))
+				_draw_centered_text(font_bold, badge + Vector2(0, 4) * IronTheme.ui_scale, "市", int(IronTheme.px(12)), Color("#fff1bd"))
+			if trade_port_hex_ids.has(hid) and is_visible_now and z >= 0.60 * IronTheme.ui_scale:
 				_draw_trade_port_anchor(sc, r_outer)
 
 			# 边境袭警标记
@@ -839,6 +865,18 @@ class HexCanvas extends Control:
 		_draw_routes(planned_routes, false)
 		if not draft_route.is_empty():
 			_draw_routes([{"points": draft_route, "color": Color("#ffda86"), "draft": true}], true)
+		if draft_route.is_empty():
+			_draw_month_marks(planned_routes)
+		else:
+			_draw_month_marks([{"marks": draft_marks, "color": Color("#ffda86")}])
+		for i in draft_waypoints.size():
+			var stop: Dictionary = hex_by_id[draft_waypoints[i]]
+			var badge_r := _mark_px(7.0 * z, 6.0, 13.0)
+			# 标在格子上缘，让开地名和军团。
+			var badge_c := world_to_screen(hex_to_world(stop.q, stop.r)) - Vector2(0, r_outer * 0.74)
+			draw_circle(badge_c, badge_r, Color("#141d26"))
+			draw_arc(badge_c, badge_r, 0, TAU, 24, Color("#ffda86"), 1.6, true)
+			_draw_centered_text(font_bold, badge_c + Vector2(0, badge_r * 0.40), str(i + 1), roundi(badge_r * 1.2), Color("#ffda86"), false)
 		if hex_by_id.has(trade_block):
 			var blocked: Dictionary = hex_by_id[trade_block]
 			var point := world_to_screen(hex_to_world(blocked.q, blocked.r))
@@ -846,18 +884,18 @@ class HexCanvas extends Control:
 			outline.append(outline[0])
 			draw_polyline(outline, Color("#ff9169"), 3.5, true)
 			var pin := point - Vector2(0, r_outer * 0.78)
-			draw_circle(pin, 11, Color("#952f1a"))
-			_draw_centered_text(font_bold, pin + Vector2(0, 5), "!", 15, Color.WHITE, false)
+			draw_circle(pin, IronTheme.px(11), Color("#952f1a"))
+			_draw_centered_text(font_bold, pin + Vector2(0, 5) * IronTheme.ui_scale, "!", int(IronTheme.px(15)), Color.WHITE, false)
 		_draw_routes(hover_routes, true)
 		if not hover_badge_text.is_empty() and not hovered_hex_id.is_empty() and hex_by_id.has(hovered_hex_id):
 			var hh: Dictionary = hex_by_id[hovered_hex_id]
 			var hsc := world_to_screen(hex_to_world(int(hh.get("q", 0)), int(hh.get("r", 0))))
-			var bw := clampf(float(hover_badge_text.length()) * 9.5 + 16.0, 68.0, 210.0)
-			var bh := 20.0
-			var brect := Rect2(hsc.x - bw * 0.5, hsc.y - r_outer - 24.0, bw, bh)
+			var bw := IronTheme.px(clampf(float(hover_badge_text.length()) * 9.5 + 16.0, 68.0, 210.0))
+			var bh := IronTheme.px(20.0)
+			var brect := Rect2(hsc.x - bw * 0.5, hsc.y - r_outer - IronTheme.px(24.0), bw, bh)
 			draw_rect(brect, Color(0.08, 0.10, 0.13, 0.92), true)
 			draw_rect(brect, hover_badge_color, false, 1.4)
-			_draw_centered_text(font_bold, Vector2(hsc.x, brect.position.y + 14.0), hover_badge_text, 11, hover_badge_color, false)
+			_draw_centered_text(font_bold, Vector2(hsc.x, brect.position.y + IronTheme.px(14.0)), hover_badge_text, int(IronTheme.px(11)), hover_badge_color, false)
 
 	func _ensure_batches() -> Dictionary:
 		var detailed := zoom_level >= ATLAS_DETAIL_ZOOM
@@ -1292,23 +1330,35 @@ class HexCanvas extends Control:
 		RoadArt.paint(roads, current_season, detailed, cache["roads"], cache["stroke_roads"])
 		return cache
 
-	# 我方宣称画金色斜纹，被敌方索要画红色斜纹，放大后附「宣」「索」字样。
+	# 我方宣称画金色斜纹（筹备中只画虚线边），被敌方索要画红色斜纹，放大后附「宣」「索」字样。
 	func _draw_claim_mark(kind: String, sc: Vector2, r_tint: float, font: Font) -> void:
-		var col := Color("#e8c45a") if kind == "claim" else Color("#e0604c")
+		var col := Color("#e0604c") if kind == "threat" else Color("#e8c45a")
 		var inner := build_hex_polygon(sc, r_tint * 0.92)
-		var loop := inner.duplicate()
-		loop.append(inner[0])
-		draw_polyline(loop, col, clampf(2.0 * zoom_level, 1.2, 3.0), true)
-		var stripe := Color(col, 0.42)
-		for k in range(-2, 3):
-			var off := float(k) * r_tint * 0.34
-			draw_line(sc + Vector2(-r_tint * 0.45, off + r_tint * 0.20), sc + Vector2(r_tint * 0.45, off - r_tint * 0.20), stripe, maxf(1.0, 1.4 * zoom_level), true)
-		if zoom_level >= 0.7:
+		var width := _mark_px(2.0 * zoom_level, 1.2, 3.0)
+		if kind == "preparing":
+			for i in inner.size():
+				draw_dashed_line(inner[i], inner[(i + 1) % inner.size()], col, width, maxf(3.0, r_tint * 0.2), true, true)
+		else:
+			var loop := inner.duplicate()
+			loop.append(inner[0])
+			draw_polyline(loop, col, width, true)
+			var stripe := Color(col, 0.42)
+			for k in range(-2, 3):
+				var off := float(k) * r_tint * 0.34
+				draw_line(sc + Vector2(-r_tint * 0.45, off + r_tint * 0.20), sc + Vector2(r_tint * 0.45, off - r_tint * 0.20), stripe, maxf(1.0, 1.4 * zoom_level), true)
+		if zoom_level >= 0.7 * IronTheme.ui_scale:
 			var bc := sc + Vector2(r_tint * 0.55, -r_tint * 0.48)
-			var br := clampf(7.0 * zoom_level, 6.0, 11.0)
+			var br := _mark_px(7.0 * zoom_level, 6.0, 11.0)
 			draw_circle(bc, br, Color(0.06, 0.08, 0.10, 0.92))
 			draw_arc(bc, br, 0.0, TAU, 24, col, 1.3, true)
-			_draw_centered_text(font, bc + Vector2(0, br * 0.42), "宣" if kind == "claim" else "索", clampi(int(round(br * 1.15)), 8, 13), col, false)
+			_draw_centered_text(font, bc + Vector2(0, br * 0.42), "索" if kind == "threat" else "宣", _text_px(br * 1.15, 8, 13), col, false)
+
+	# 缩放倍率已含窗口分辨率，只有上下限需要跟着界面倍率放大。
+	func _mark_px(value: float, low: float, high: float) -> float:
+		return clampf(value, low * IronTheme.ui_scale, high * IronTheme.ui_scale)
+
+	func _text_px(value: float, low: float, high: float) -> int:
+		return roundi(_mark_px(value, low, high))
 
 	func _draw_centered_text(font: Font, center_baseline: Vector2, text: String, font_size: int, color: Color, with_shadow: bool = true) -> void:
 		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
@@ -1498,7 +1548,7 @@ class HexCanvas extends Control:
 
 	# 我方领土角标：六边形左上角的小金旗
 	func _draw_owner_flag(sc: Vector2, r_outer: float) -> void:
-		var z := clampf(zoom_level, 0.6, 2.0)
+		var z := _mark_px(zoom_level, 0.6, 2.0)
 		var base := sc + Vector2(-r_outer * 0.50, -r_outer * 0.58)
 		var top := base + Vector2(0, -11.0 * z)
 		draw_line(base, top, Color("#2a2010"), 2.2 * z, true)
@@ -1740,7 +1790,7 @@ class HexCanvas extends Control:
 				draw_texture_rect(bronze_tex, dst, false, Color.WHITE)
 
 	func _draw_player_unit_token(font_bold: Font, sc: Vector2, r_outer: float, my_legions: Array, is_sea: bool, hex: Dictionary = {}) -> void:
-		var z := clampf(zoom_level, 0.72, 1.85)
+		var z := _mark_px(zoom_level, 0.72, 1.85)
 		var total_size := 0
 		var any_active := false
 		var any_ready := false
@@ -1781,8 +1831,8 @@ class HexCanvas extends Control:
 		var player_fac_col := Color(str((faction_by_id.get("player", {}) as Dictionary).get("color", "#c89b54")))
 		_draw_piece_base(sc, r_outer, hex, lead_legion, player_fac_col, is_sea, p_elite, p_regular)
 
-		var token_w := clampf(44.0 * z, 30.0, 62.0)
-		var token_h := clampf(18.0 * z, 14.0, 26.0)
+		var token_w := _mark_px(44.0 * z, 30.0, 62.0)
+		var token_h := _mark_px(18.0 * z, 14.0, 26.0)
 		var ty := (sc.y - token_h * 0.5) if is_sea else (sc.y + 1.5 * z)
 		var rect := Rect2(sc.x - token_w * 0.5, ty, token_w, token_h)
 		draw_rect(Rect2(rect.position + Vector2(1.5, 2.0), rect.size), Color(0.02, 0.02, 0.03, 0.65), true)
@@ -1800,7 +1850,7 @@ class HexCanvas extends Control:
 		_draw_unit_type_glyph(lead_legion, is_sea and not MilitaryEngine.is_pure_air_legion(lead_legion), icon_c, 3.6 * z, icon_col)
 
 		# 中间兵力数
-		var cnt_sz := clampi(int(round(10.0 * z)), 9, 14)
+		var cnt_sz := _text_px(10.0 * z, 9, 14)
 		var cnt_col := IronTheme.INK_PRIMARY if total_size > 0 else IronTheme.INK_MUTED
 		_draw_centered_text(font_bold, Vector2(rect.position.x + token_w * 0.54, rect.position.y + token_h * 0.75), str(total_size), cnt_sz, cnt_col, false)
 
@@ -1820,7 +1870,7 @@ class HexCanvas extends Control:
 			var badge_rect := Rect2(rect.position.x + token_w - 13.0 * z, rect.position.y - 8.0 * z, 15.0 * z, 10.5 * z)
 			draw_rect(badge_rect, Color("#15191f"), true)
 			draw_rect(badge_rect, IronTheme.BRONZE_BRIGHT, false, 1.0)
-			_draw_centered_text(font_bold, Vector2(badge_rect.position.x + badge_rect.size.x * 0.5, badge_rect.position.y + 8.5 * z), "×%d" % my_legions.size(), clampi(int(round(8.0 * z)), 8, 11), IronTheme.BRONZE_BRIGHT, false)
+			_draw_centered_text(font_bold, Vector2(badge_rect.position.x + badge_rect.size.x * 0.5, badge_rect.position.y + 8.5 * z), "×%d" % my_legions.size(), _text_px(8.0 * z, 8, 11), IronTheme.BRONZE_BRIGHT, false)
 
 	func _draw_unit_type_glyph(legion: Dictionary, is_sea: bool, pos: Vector2, s: float, col: Color) -> void:
 		if is_sea:
@@ -1857,6 +1907,7 @@ class HexCanvas extends Control:
 				draw_colored_polygon(shield, col)
 
 	func _draw_routes(routes: Array, is_hover: bool) -> void:
+		var ui := IronTheme.ui_scale
 		for r_var in routes:
 			if not (r_var is Dictionary):
 				continue
@@ -1873,23 +1924,48 @@ class HexCanvas extends Control:
 				var p1 := world_to_screen(hex_to_world(int(h1.get("q", 0)), int(h1.get("r", 0))))
 				var p2 := world_to_screen(hex_to_world(int(h2.get("q", 0)), int(h2.get("r", 0))))
 				if r.get("draft", false):
-					draw_line(p1, p2, Color("#141d26cb"), 6.0, true)
-					draw_line(p1, p2, col, 2.6, true)
+					draw_line(p1, p2, Color("#141d26cb"), 6.0 * ui, true)
+					draw_line(p1, p2, col, 2.6 * ui, true)
 					var d := (p2 - p1).normalized()
 					var mid := p1.lerp(p2, 0.55)
-					var tip := minf(6.0, p1.distance_to(p2) * 0.24)
-					draw_polyline(PackedVector2Array([mid + d.rotated(2.4) * tip, mid, mid + d.rotated(-2.4) * tip]), col, 2.6, true)
+					var tip := minf(6.0 * ui, p1.distance_to(p2) * 0.24)
+					draw_polyline(PackedVector2Array([mid + d.rotated(2.4) * tip, mid, mid + d.rotated(-2.4) * tip]), col, 2.6 * ui, true)
 				else:
-					draw_dashed_line(p1, p2, col, 2.4 if is_hover else 1.8, 6.0, true)
+					draw_dashed_line(p1, p2, col, (2.4 if is_hover else 1.8) * ui, 6.0 * ui, true)
 			var last_h: Dictionary = hex_by_id.get(str(pts_ids.back()), {})
 			if not last_h.is_empty():
 				var ep := world_to_screen(hex_to_world(int(last_h.get("q", 0)), int(last_h.get("r", 0))))
 				if r.get("draft", false):
-					draw_arc(ep, 10, 0, TAU, 28, col, 2.5, true)
-				draw_circle(ep, 4.0 if is_hover else 3.2, col)
+					draw_arc(ep, 10.0 * ui, 0, TAU, 28, col, 2.5 * ui, true)
+				draw_circle(ep, (4.0 if is_hover else 3.2) * ui, col)
+
+	# 月末位置写在格子下缘，与地名同一档缩放才显示。多条路线同格时合并。
+	func _draw_month_marks(routes: Array) -> void:
+		if zoom_level < PLACE_NAME_ZOOM * IronTheme.ui_scale:
+			return
+		var marks := {}
+		for route: Dictionary in routes:
+			for mark: Dictionary in route.get("marks", []):
+				if not marks.has(mark.hexId):
+					marks[mark.hexId] = {"text": mark.text, "color": route.color}
+				elif not str(mark.text) in str(marks[mark.hexId].text):
+					marks[mark.hexId].text += " / " + str(mark.text)
+		var font := IronTheme.get_font(true)
+		var font_size := _text_px(8.5 * zoom_level, 9, 17)
+		for hid: String in marks:
+			var tile: Dictionary = hex_by_id[hid]
+			var text_size := font.get_string_size(marks[hid].text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+			var spot := world_to_screen(hex_to_world(tile.q, tile.r))
+			var occupied: bool = player_legions_by_hex.has(hid) or (vision_visible.has(hid) and legions_by_hex.has(hid))
+			# 有驻军时再下移一些，不压住兵棋。
+			var center := spot + Vector2(0, HEX_SIZE * (0.80 if occupied else 0.66) * zoom_level)
+			var rect := Rect2(center - Vector2(text_size.x * 0.5 + IronTheme.px(4.0), font_size * 0.66), Vector2(text_size.x + IronTheme.px(8.0), font_size * 1.32))
+			draw_rect(rect, Color(0.08, 0.11, 0.15, 0.88), true)
+			draw_rect(rect, Color(marks[hid].color, 0.8), false, 1.0)
+			_draw_centered_text(font, center + Vector2(0, font_size * 0.36), marks[hid].text, font_size, marks[hid].color, false)
 
 	func _draw_trade_port_anchor(sc: Vector2, r_outer: float) -> void:
-		var z := clampf(zoom_level, 0.6, 2.0)
+		var z := _mark_px(zoom_level, 0.6, 2.0)
 		var pos := sc + Vector2(r_outer * 0.44, -r_outer * 0.48)
 		draw_line(pos + Vector2(0, -5.0 * z), pos + Vector2(0, 4.5 * z), Color("#8fd0f5"), 1.6 * z, true)
 		draw_line(pos + Vector2(-3.5 * z, -2.5 * z), pos + Vector2(3.5 * z, -2.5 * z), Color("#8fd0f5"), 1.3 * z, true)
@@ -1939,6 +2015,11 @@ var _order_accept: Button
 var _order_close: Button
 var _planning := false
 var _destination := ""
+var _waypoints: Array[String] = []
+var _order_undo: Button
+var _return_button: Button
+var _return_view := {}
+var _return_target := ""
 var _colonists_active := false
 var _colony_button: Button
 var _colony_target := ""
@@ -2037,7 +2118,8 @@ func _layout_map_overlays() -> void:
 	var right := minf(_hud_insets.z, size.x * 0.30)
 	var top := minf(_hud_insets.y, size.y * 0.25)
 	var bottom := minf(_hud_insets.w, size.y * 0.25)
-	_order_panel.custom_minimum_size.x = clampf(size.x - left - right - 16.0, 220.0, 590.0)
+	UiScaler.keep_minimum(_order_panel)
+	_order_panel.custom_minimum_size.x = clampf(size.x - left - right - IronTheme.px(16.0), IronTheme.px(220.0), IronTheme.px(590.0))
 	_map_overlays.offset_left = left + 8.0
 	_map_overlays.offset_top = top + 7.0
 	_map_overlays.offset_right = -right - 8.0
@@ -2082,6 +2164,7 @@ func _build_ui() -> void:
 	_canvas.hex_left_clicked.connect(_on_left_clicked)
 	_canvas.hex_right_clicked.connect(_on_right_clicked)
 	_canvas.hex_hover_changed.connect(_on_hover_changed)
+	_canvas.view_moved.connect(_expire_return_view)
 	add_child(_canvas)
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -2119,6 +2202,16 @@ func _build_ui() -> void:
 	_colony_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_colony_button.pressed.connect(_locate_colony)
 	toolbar_row.add_child(_colony_button)
+
+	_return_button = Button.new()
+	_return_button.name = "ReturnView"
+	_return_button.text = "返回原视角"
+	_return_button.tooltip_text = "回到定位前的位置和缩放\n移开所定位的地块后不再保留"
+	_return_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_return_button.pressed.connect(_go_back_view)
+	IronTheme.style_button(_return_button, "default", true)
+	toolbar_row.add_child(_return_button)
+	_return_button.hide()
 
 	_build_orders(toolbar_row, root)
 	var spacer := Control.new()
@@ -2235,7 +2328,7 @@ func _build_orders(toolbar: HBoxContainer, root: VBoxContainer) -> void:
 	_plan_button = Button.new()
 	_plan_button.name = "PlanMarch"
 	_plan_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_plan_button.tooltip_text = "点选目的地，预览路线后自动逐月行军。遇敌或道路受阻时暂停。"
+	_plan_button.tooltip_text = "点选目的地，预览路线后自动逐月行军。遇敌或道路受阻时暂停。\nShift+右键地图可依次加入途经点。"
 	_plan_button.pressed.connect(func() -> void:
 		if _planning: _close_order()
 		else: _preview_order("")
@@ -2264,6 +2357,12 @@ func _build_orders(toolbar: HBoxContainer, root: VBoxContainer) -> void:
 	_order_accept.tooltip_text = "再次右键目的地或按 Enter 也可确认"
 	IronTheme.style_button(_order_accept, "primary", true)
 	_order_accept.pressed.connect(_confirm_order)
+	_order_undo = Button.new()
+	_order_undo.name = "UndoWaypoint"
+	_order_undo.text = "撤销途经点"
+	_order_undo.tooltip_text = "移除最后一个途经点，也可按 Backspace"
+	IronTheme.style_button(_order_undo, "ghost", true)
+	_order_undo.pressed.connect(_undo_waypoint)
 	_order_close = Button.new()
 	_order_close.name = "CloseOrder"
 	IronTheme.style_button(_order_close, "ghost", true)
@@ -2271,7 +2370,7 @@ func _build_orders(toolbar: HBoxContainer, root: VBoxContainer) -> void:
 		if _planning or not _canvas.trade_block.is_empty(): _close_order()
 		else: action_requested.emit(_order_action("CANCEL_MARCH"))
 	)
-	for btn: Button in [_order_accept, _order_close]:
+	for btn: Button in [_order_accept, _order_undo, _order_close]:
 		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(btn)
 
@@ -2297,12 +2396,15 @@ func _target_label(hid: String) -> String:
 	return "%s (%d, %d)" % [title, tile.q, tile.r]
 
 
-func _show_order(title: String, detail: String, close: String, confirm := false) -> void:
+func _show_order(title: String, detail: String, close: String, confirm := false, tip := "") -> void:
 	_order_label.text = title
 	_order_detail.text = detail
 	_order_detail.visible = not detail.is_empty()
 	_order_close.text = close
+	_order_close.tooltip_text = "左键点别处或按 Esc 也可退出，草案不保存" if _planning else ""
 	_order_accept.visible = confirm
+	_order_undo.visible = _planning and not _waypoints.is_empty()
+	_order_panel.tooltip_text = tip
 	_order_panel.show()
 	_canvas.clear_hover()
 	_canvas.queue_redraw()
@@ -2311,7 +2413,8 @@ func _show_order(title: String, detail: String, close: String, confirm := false)
 func _close_order() -> void:
 	_planning = false
 	_destination = ""
-	_canvas.draft_route = []
+	_waypoints.clear()
+	_clear_draft()
 	_canvas.trade_block = ""
 	_order_panel.hide()
 	_plan_button.hide()
@@ -2322,10 +2425,53 @@ func _close_order() -> void:
 		IronTheme.style_button(_plan_button, "steel", true)
 		_plan_button.show()
 		if not path.is_empty():
-			_show_order("%s  →  %s" % [unit.get("name", "殖民队"), _target_label(path.back())], "自动行军中 · 剩余 %d 格 · 遇敌或受阻时停止" % path.size(), "停止行军")
+			_show_order("%s  →  %s" % [unit.get("name", "殖民队"), _target_label(path.back())], "自动行军中 · 剩余 %d 格 · 预计%s抵达 · 遇敌或受阻时停止" % [path.size(), _eta_text(_march_stops(unit, path).back().months)], "停止行军", false, _terrain_text(unit, path).tip)
 	_canvas.queue_redraw()
 
 
+func _clear_draft() -> void:
+	_canvas.draft_route = []
+	_canvas.draft_waypoints = []
+	_canvas.draft_marks = []
+
+
+func _eta_text(months: int) -> String:
+	return "本月" if months <= 1 else ("下月" if months == 2 else "%d 个月后" % (months - 1))
+
+
+func _march_stops(unit: Dictionary, path: Array) -> Array:
+	var kind := "legion" if unit.has("units") else ("colonists" if unit.has("people") else "scout")
+	return TurnEngine.March.stops(_state, kind, unit, path, _canvas.hex_by_id)
+
+
+func _month_marks(stops: Array) -> Array:
+	return stops.map(func(stop: Dictionary) -> Dictionary:
+		var ahead := int(stop.months) - 1
+		return {"hexId": stop.hexId, "text": "%d月末" % ((int(_state.month) + ahead - 1) % 12 + 1) if ahead < 12 else "%d个月后" % ahead})
+
+
+# 途经地形只报军团在该地形交战时的既有修正，逐项构成放进悬停提示。
+func _terrain_text(unit: Dictionary, path: Array) -> Dictionary:
+	if not unit.has("units"): return {"line": "", "tip": ""}
+	var notes := TurnEngine.March.terrain_notes(_state, unit, path, _canvas.hex_by_id, _canvas.vision_visible)
+	var brief: Array[String] = []
+	var tip: Array[String] = ["在沿途地形交战时，本军团的战力修正（攻守相同，非胜率）"]
+	for note: Dictionary in notes.known:
+		var label := ActionPreview._terrain_label(note.terrain)
+		var race := " · 种族 %+d%%" % note.racePct if note.racePct != 0 else ""
+		if note.pct != 0 or note.racePct != 0:
+			brief.append(label + (" %+d%%" % note.pct if note.pct != 0 else "") + ("（种族 %+d%%）" % note.racePct if note.racePct != 0 else ""))
+		var units := ActionPreview._format_terrain_units(_state, note.bonuses + note.penalties)
+		tip.append("%s %d 格：%s%s%s" % [label, note.tiles, "兵种 %+d%%" % note.pct if note.pct != 0 else "兵种无修正", "（%s）" % units if not units.is_empty() else "", race])
+	if notes.unknown > 0: tip.append("未探明 %d 格：地形未知" % notes.unknown)
+	if tip.size() == 1: return {"line": "", "tip": ""}
+	var line := ""
+	if not brief.is_empty(): line = "沿途交战修正：" + "、".join(brief)
+	elif not notes.known.is_empty(): line = "沿途地形对该军团无明显利弊"
+	return {"line": line, "tip": "\n".join(tip)}
+
+
+# hid 为空时等待点选目的地，已加入的途经点继续保留。
 func _preview_order(hid: String) -> void:
 	var unit := _order_unit()
 	if unit.is_empty(): return
@@ -2333,20 +2479,30 @@ func _preview_order(hid: String) -> void:
 	_plan_button.text = "退出规划"
 	IronTheme.style_button(_plan_button, "selected", true)
 	_destination = ""
-	_canvas.draft_route = []
+	_clear_draft()
 	var name_text: String = unit.get("name", "殖民队")
-	if hid.is_empty() or hid == unit.hexId:
-		_show_order(name_text + " · 请点选目的地", "左键或右键选点，拖动地图查看远方。按 Esc 退出预览。", "取消")
-		return
+	if hid == unit.hexId and _waypoints.is_empty(): hid = ""
+	# 直接右键最后一个途经点，就以它为目的地。
+	if not _waypoints.is_empty() and hid == _waypoints.back(): _waypoints.pop_back()
 	var order := _order_action("PLAN_MARCH")
-	var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid)
-	if preview.has("error"):
-		_show_order(name_text + " · 无法前往", str(preview.error) + "。可另选目的地。", "取消")
+	var preview := {}
+	if not hid.is_empty():
+		preview = TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid, _waypoints)
+	var error := str(preview.get("error", ""))
+	if hid.is_empty() or not error.is_empty():
+		if not _waypoints.is_empty():
+			_draw_draft(unit, TurnEngine.preview_march(_state, order.unitKind, order.unitId, _waypoints.back(), _waypoints.slice(0, -1)))
+		if not error.is_empty():
+			_show_order(name_text + " · 无法前往", error + "。可另选目的地。", "取消")
+		elif _waypoints.is_empty():
+			_show_order(name_text + " · 请点选目的地", "左键或右键选点，Shift+右键加途经点，拖动地图查看远方。", "取消")
+		else:
+			_show_order("%s · 已设 %d 个途经点，请点选目的地" % [name_text, _waypoints.size()], "Shift+右键继续加途经点 · Backspace 撤销上一个", "取消")
 		return
 	_destination = hid
-	_canvas.draft_route = [unit.hexId] + preview.path
-	var eta := "本月" if preview.months <= 1 else ("下月" if preview.months == 2 else "%d 个月后" % (preview.months - 1))
-	var title := "预览：%s  →  %s · %d 格 · 预计%s抵达 [未确认]" % [name_text, _target_label(hid), preview.path.size(), eta]
+	_draw_draft(unit, preview)
+	var via := "（经 %d 处）" % _waypoints.size() if not _waypoints.is_empty() else ""
+	var title := "预览：%s  →  %s%s · %d 格 · 预计%s抵达 [未确认]" % [name_text, _target_label(hid), via, preview.path.size(), _eta_text(preview.months)]
 	var detail := "遇敌或受阻时停止"
 	if _colonists_active:
 		var tile: Dictionary = _canvas.hex_by_id[hid]
@@ -2356,14 +2512,47 @@ func _preview_order(hid: String) -> void:
 		elif tile.ownerId != null: construction = "须在无主地建点"
 		detail = "预计损失 %d 人，余 %d 人 · %s · " % [unit.people - preview.people, preview.people, construction] + detail
 	if preview.get("uncertain", false): detail += " · 途经视野外"
-	detail += " · 再次右键目的地 / 按 Enter 确认，左键点别处退出预览（未保存）"
-	_show_order(title, detail, "取消", true)
+	var terrain := _terrain_text(unit, preview.path)
+	if not str(terrain.line).is_empty(): detail = "%s\n%s" % [terrain.line, detail]
+	detail += "\n再次右键目的地或按 Enter 确认 · Shift+右键加途经点"
+	_show_order(title, detail, "取消", true, terrain.tip)
+
+
+func _draw_draft(unit: Dictionary, preview: Dictionary) -> void:
+	_canvas.draft_waypoints = _waypoints.duplicate()
+	if preview.has("path"):
+		_canvas.draft_route = [unit.hexId] + preview.path
+		_canvas.draft_marks = _month_marks(preview.stops)
+
+
+# 已有目的地时插在它之前。走不通则草案不变，只说明原因。
+func _add_waypoint(hid: String) -> void:
+	if not _planning: _preview_order("")
+	var target := _destination if _destination != hid else ""
+	var goals: Array = _waypoints + [hid]
+	if not target.is_empty(): goals.append(target)
+	var order := _order_action("PLAN_MARCH")
+	var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, goals.back(), goals.slice(0, -1))
+	if preview.has("error"):
+		var kept := "原草案保留，可另选途经点。" if not _canvas.draft_route.is_empty() else "可另选途经点。"
+		_show_order("%s · 未加入途经点" % _order_unit().get("name", "殖民队"), "%s。%s" % [preview.error, kept], "取消", not _destination.is_empty())
+		return
+	_waypoints.append(hid)
+	if target.is_empty(): _preview_order("")
+	else: _preview_order(target)
+
+
+func _undo_waypoint() -> void:
+	if _waypoints.is_empty(): return
+	_waypoints.pop_back()
+	_preview_order(_destination)
 
 
 func _confirm_order() -> void:
 	if not _planning or _destination.is_empty(): return
 	var action := _order_action("PLAN_MARCH")
 	action.targetHexId = _destination
+	if not _waypoints.is_empty(): action.viaHexIds = _waypoints.duplicate()
 	_close_order()
 	action_requested.emit(action)
 
@@ -2371,7 +2560,7 @@ func _confirm_order() -> void:
 func focus_trade_block(hex_id: String, reason: String) -> void:
 	if not _canvas.hex_by_id.has(hex_id): return
 	clear_unit_selection()
-	focus_hex(hex_id)
+	locate_hex(hex_id)
 	_canvas.trade_block = hex_id
 	_show_order("商路受阻", reason, "关闭")
 
@@ -2519,7 +2708,7 @@ func _build_claim_marks() -> Dictionary:
 				var hid := str(target)
 				var hex: Dictionary = _canvas.hex_by_id.get(hid, {})
 				if not hex.is_empty() and str(hex.get("ownerId", "")) == fid:
-					marks[hid] = "claim"
+					marks[hid] = "preparing" if int(claim.get("monthsLeft", 0)) > 0 else "claim"
 	for w_var in WarEngine.wars(_state):
 		if not w_var is Dictionary:
 			continue
@@ -2590,6 +2779,7 @@ func _on_reset_view() -> void:
 	if _state.get("observer", false):
 		show_world()
 		return
+	_clear_return_view()
 	_colonists_active = false
 	var focus := _get_default_focus_hex()
 	if not focus.is_empty():
@@ -2621,6 +2811,7 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 				follow = current.hexId
 	_state = state
 	if campaign_changed or force_fit:
+		_clear_return_view()
 		_colonists_active = false
 		_active_scout_id = ""
 		_active_legion_id = ""
@@ -2671,6 +2862,40 @@ func focus_hex(hex_id: String) -> void:
 	_refresh_all(false)
 	_canvas.center_on_hex(hex_var as Dictionary)
 	hex_selected.emit(hex_id)
+
+
+# 从外交页、战报等处跳到地图，并留下返回入口。连续定位时仍回到最初的视角。
+func locate_hex(hex_id: String) -> void:
+	if not _canvas.hex_by_id.has(hex_id):
+		return
+	var origin := _canvas.capture_view() if _return_view.is_empty() else _return_view
+	focus_hex(hex_id)
+	_return_view = origin
+	_return_target = hex_id
+	_return_button.show()
+
+
+func _go_back_view() -> void:
+	var origin := _return_view
+	_clear_return_view()
+	if not origin.is_empty():
+		_canvas.clear_hover()
+		_canvas.restore_view(origin)
+
+
+func _clear_return_view() -> void:
+	_return_view = {}
+	_return_target = ""
+	_return_button.hide()
+
+
+# 定位的地块仍在画面内，视为就近查看；移出画面则玩家已另去他处，不再保留返回点。
+func _expire_return_view() -> void:
+	if _return_view.is_empty():
+		return
+	var tile: Dictionary = _canvas.hex_by_id.get(_return_target, {})
+	if tile.is_empty() or not _canvas.focus_rect().has_point(_canvas.world_to_screen(HexCanvas.hex_to_world(tile.q, tile.r))):
+		_clear_return_view()
 
 
 func _get_player_legions() -> Array:
@@ -2798,11 +3023,14 @@ func _needs_route(unit: Dictionary, tile: Dictionary) -> bool:
 	return far or HexMapEngine.legion_total_moves_left(unit) == 0
 
 
-func _on_right_clicked(hid: String, viewport_position: Vector2) -> void:
+func _on_right_clicked(hid: String, viewport_position: Vector2, shift_pressed := false) -> void:
 	if _state.is_empty() or _state.get("observer", false):
 		return
 	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
 	if target_h.is_empty():
+		return
+	if shift_pressed and not _order_unit().is_empty():
+		_add_waypoint(hid)
 		return
 	if _planning:
 		if not _destination.is_empty() and hid == _destination:
@@ -2862,7 +3090,7 @@ func _build_foreign_hex_menu() -> void:
 	_foreign_hex_menu = PopupMenu.new()
 	_foreign_hex_menu.name = "ForeignHexContextMenu"
 	_foreign_hex_menu.add_theme_font_override("font", IronTheme.get_font(false))
-	_foreign_hex_menu.add_theme_font_size_override("font_size", 14)
+	_foreign_hex_menu.add_theme_font_size_override("font_size", IronTheme.native_font_size(IronTheme.TYPE_BODY))
 	_foreign_hex_menu.add_theme_color_override("font_color", IronTheme.INK_PRIMARY)
 	_foreign_hex_menu.add_theme_color_override("font_disabled_color", IronTheme.INK_SECONDARY)
 	_foreign_hex_menu.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 5, 1, 10, 7))
@@ -2888,18 +3116,31 @@ func _inspectable_hex_faction(hex: Dictionary) -> String:
 	return fid
 
 
+# 已有筹备中的领土宣称时追加地块，否则新造宣称。
+func _claim_option(fid: String, hid: String) -> Dictionary:
+	var extending := not WarEngine.preparing_claim(_state, fid).is_empty()
+	var check := WarEngine.check_extend_claim(_state, fid, [hid]) if extending else WarEngine.check_claim(_state, fid, "conquest", [hid])
+	var label := "加入对%s的宣称" % WarEngine.name_of(_state, fid) if extending else "制造宣称"
+	if not bool(check.ok):
+		return {"ok": false, "text": "%s · %s" % [label, str(check.reason)], "tip": str(check.reason)}
+	var cost := int(check.cost)
+	if extending:
+		return {"ok": true, "text": "%s（+%d 影响力）" % [label, cost], "tip": "筹备顺延 %d 个月，%d 个月后就绪" % [GameConstants.CLAIM_EXTEND_MONTHS, int(check.months)],
+			"action": {"type": "EXTEND_CLAIM", "factionId": fid, "hexIds": [hid]}}
+	return {"ok": true, "text": "%s（%d 影响力）" % [label, cost], "tip": "%d 个月后就绪，筹备期间可继续追加地块" % int(GameConstants.CLAIM_MONTHS.conquest),
+		"action": {"type": "FABRICATE_CLAIM", "factionId": fid, "kind": "conquest", "hexIds": [hid]}}
+
+
 func _open_foreign_hex_menu(hex: Dictionary, viewport_position: Vector2) -> void:
 	var fid := _inspectable_hex_faction(hex)
 	if fid.is_empty():
 		return
 	var hid := str(hex.id)
-	var check := WarEngine.check_claim(_state, fid, "conquest", [hid])
-	var can_claim := bool(check.get("ok", false))
-	var reason := str(check.get("reason", ""))
+	var option := _claim_option(fid, hid)
 	var claim_index := _foreign_hex_menu.get_item_index(ContextAction.FABRICATE_CLAIM)
-	_foreign_hex_menu.set_item_text(claim_index, ("制造宣称（%d 影响力）" % int(check.cost)) if can_claim else "制造宣称 · " + reason)
-	_foreign_hex_menu.set_item_disabled(claim_index, not can_claim)
-	_foreign_hex_menu.set_item_tooltip(claim_index, ("耗 %d 影响力，%d 个月后就绪" % [int(check.cost), int(GameConstants.CLAIM_MONTHS.conquest)]) if can_claim else reason)
+	_foreign_hex_menu.set_item_text(claim_index, str(option.text))
+	_foreign_hex_menu.set_item_disabled(claim_index, not bool(option.ok))
+	_foreign_hex_menu.set_item_tooltip(claim_index, str(option.tip))
 	_context_hex_id = hid
 	_context_faction_id = fid
 	_foreign_hex_menu.popup_on_parent(Rect2i(Vector2i(viewport_position), Vector2i.ONE))
@@ -2915,9 +3156,9 @@ func _on_foreign_hex_menu_item(id: int) -> void:
 		return
 	match id:
 		ContextAction.FABRICATE_CLAIM:
-			var check := WarEngine.check_claim(_state, fid, "conquest", [hid])
-			if bool(check.get("ok", false)):
-				action_requested.emit({"type": "FABRICATE_CLAIM", "factionId": fid, "kind": "conquest", "hexIds": [hid]})
+			var option := _claim_option(fid, hid)
+			if bool(option.ok):
+				action_requested.emit(option.action)
 		ContextAction.INSPECT_COUNTRY:
 			country_inspect_requested.emit(fid)
 
@@ -3382,11 +3623,13 @@ func _refresh_all(fit_camera: bool) -> void:
 				path = HexMapEngine.find_march_path(_state, unit, unit.marchTargetHexId)
 			if not path.is_empty():
 				var tint := Color("#63b3ed") if unit.has("units") else (Color("#8de1af") if unit.has("people") else Color("#5ad2e6"))
-				planned_routes.append({"points":[unit.hexId] + path, "color":tint})
+				planned_routes.append({"points":[unit.hexId] + path, "color":tint, "unit":unit})
 
 	_canvas.world_hexes = hexes
 	_canvas.world_board_radius = int(_state.get("worldRadius", 0))
 	_canvas.hex_by_id = hex_by_id
+	for route: Dictionary in planned_routes:
+		if route.has("unit"): route["marks"] = _month_marks(_march_stops(route.unit, route.points.slice(1)))
 	_canvas.faction_by_id = faction_by_id
 	_canvas.legions_by_hex = legions_by_hex
 	_canvas.player_legions_by_hex = player_legions_by_hex
@@ -4485,6 +4728,10 @@ func _input(event: InputEvent) -> void:
 		if not (foc is LineEdit or foc is TextEdit) and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed or event.shift_pressed):
 			if event.keycode == KEY_ESCAPE and (_planning or not _canvas.trade_block.is_empty()):
 				_close_order()
+				get_viewport().set_input_as_handled()
+				return
+			if event.keycode == KEY_BACKSPACE and _planning and not _waypoints.is_empty():
+				_undo_waypoint()
 				get_viewport().set_input_as_handled()
 				return
 			if (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and _planning and not _destination.is_empty():

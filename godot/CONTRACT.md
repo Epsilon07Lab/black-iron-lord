@@ -152,7 +152,7 @@
 - `district_work(state, district)` 只列出工程。同区可并行。用 `construction_lock(state, district, cost)` 检查占领与余额，用 `building_lock(state, district, kind)` 检查新建全部条件。`EXPAND_BUILDING_SLOTS` 传 `districtId`，持久化 `maxBuildings`（6–8）和可选 `expansionMonths`。读档移除旧 `startedTurn`。
 - `expansion_lock(state, district)` 返回扩建限制，空串表示可用。`expansion_quota(state)` 返回全国 `used`、`pending` 与 `limit`。开工预占额度，暂时被占领时工程暂停，永久失地时归还额度，不退款。
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`, 可选 `worldSize`, 可选 `observer`（`true` 时生成没有玩家的看海世界）
-- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，支持 `PlayerAction`（含 `RECRUIT_COLONISTS`、`MOVE_COLONISTS`、`FOUND_COLONY`、`DISBAND_COLONISTS`、 `EXPAND_BUILDING_SLOTS`、`SET_PRODUCTION`、`REGIONAL_TRADE`、`REGIONAL_ORDER`、`MARKET_HUB`、`MARKET_UNION`、 `SET_AUTO_TRADE`、`BUILD_ROAD`、`FABRICATE_CLAIM`、`PRESS_CLAIM`、`PEACE_DEAL`、`PACIFY_UNREST`、`BUILD_OUTPOST`、`CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`PLAN_MARCH`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`、`EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`、`SET_STOCK_ORDER`、`MARGIN_LOAN`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
+- `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，支持 `PlayerAction`（含 `RECRUIT_COLONISTS`、`MOVE_COLONISTS`、`FOUND_COLONY`、`DISBAND_COLONISTS`、 `EXPAND_BUILDING_SLOTS`、`SET_PRODUCTION`、`REGIONAL_TRADE`、`REGIONAL_ORDER`、`MARKET_HUB`、`MARKET_UNION`、 `SET_AUTO_TRADE`、`BUILD_ROAD`、`FABRICATE_CLAIM`、`EXTEND_CLAIM`、`WITHDRAW_CLAIM`、`PRESS_CLAIM`、`PEACE_DEAL`、`PACIFY_UNREST`、`BUILD_OUTPOST`、`CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`PLAN_MARCH`、`CANCEL_MARCH`、`JOINT_ATTACK`、`EMBARK_FLEET`、`PORT_TRANSFER`、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`、`EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`、`SET_STOCK_ORDER`、`MARGIN_LOAN`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
 - `static func serialize_game_state(state: Dictionary) -> String`
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（`version` 必须为 `6` 且关键字段齐全），非法返回 `null`；`static func is_outdated_save(raw_json: String) -> bool` 判断是否为其他版本的存档
@@ -187,9 +187,12 @@
 
 #### 行军与定位
 
-- `TurnEngine.preview_march(s, kind, id, target)` 返回 `path`（不含起点）、`months`（含当月）、`people`（殖民队预计余员）和 `uncertain`（途经视野外），失败返回 `error`。预览不改变状态。
-- `PLAN_MARCH` 使用 `unitKind`（`legion`、`scout` 或 `colonists`）、`unitId`（殖民队固定 `colonists`）和 `targetHexId`。`CANCEL_MARCH` 使用前两个参数。军团仍可使用旧的 `legionIds` 批量指令。
+- `TurnEngine.preview_march(s, kind, id, target, via := [])` 返回 `path`（不含起点）、`months`（含当月）、`stops`（各月月末位置 `{hexId, months}`，末项为终点，与 `months` 一致）、`people`（殖民队预计余员）和 `uncertain`（途经视野外），失败返回 `error`。预览不改变状态。
+- `via` 是按次序经过的地块 ID 数组。各段拼成一条不重复经过任何格子的路线，走不通时 `error` 指明第几段。已保存的路线用 `March.stops(s, kind, unit, path, tiles)` 推算月末位置。
+- `March.terrain_notes(s, army, path, tiles, visible)` 按会战的兵种与种族系数列出沿途陆地地形的修正，未探明的格子只计入 `unknown`。
+- `PLAN_MARCH` 使用 `unitKind`（`legion`、`scout` 或 `colonists`）、`unitId`（殖民队固定 `colonists`）、`targetHexId` 和可选的 `viaHexIds`。途经点只用于生成 `march`，不写入存档。`CANCEL_MARCH` 使用前两个参数。军团仍可使用旧的 `legionIds` 批量指令。
 - 队伍可选字段 `march` 保存未走完的相邻格 ID 数组。只有 `marchTargetHexId` 时在下月重新规划。下令当月即开始，之后每月恢复机动后沿原路线逐格前进。遇敌、受阻、被调离时清除计划，抵达后不自动战斗或建点。月初通知记录在上月 `ledger.marchNotices` 与 `actionsTaken`。
+- 外交页宣称、战报和商路断点通过 `HexMapView.locate_hex(hex_id)` 定位，并显示返回原视角的入口。连续定位保留最初的视角，所定位的地块移出画面、复位、读档或新开局时清除。普通选中居中仍用 `focus_hex`。
 - `GameModals.end_month_jump_requested(reminder)` 传递整条提醒。左栏与弹窗共用定位逻辑，待命军团按 `ActionPreview.is_ready_legion` 筛选，空闲区块使用 `districtIds` 顺序。
 - 领地页和军团页点击锁定提示时发出 `tech_requested(tech_id)`，主场景切到科技页并调用 `TechPanel.focus_tech(id)`。
 - 玩家商路失败且断点可见时，`Commerce.route` 可返回 `blockedHexId` 和 `error`。交易所发出 `trade_block_requested(hex_id, reason)`，主场景切换地图并调用 `focus_trade_block`。
@@ -209,9 +212,9 @@
   - 电脑国家决策（`NpcBrain`）：`static func step_month(s, roll_fn) -> Array`、`offers(s) -> Array`、`respond(s, fid, accept) -> Dictionary`、`intent_text(s, f) -> String`、`clean_saved(s) -> void`；顶层 `npcOffers` 元素为 `{factionId, kind: trade|non_aggression|alliance, expires}`，指令 `RESPOND_OFFER`（`factionId`, `accept`）
   - 开局选项：`npcTolerance`、`npcExpansion`（`low` / `high`，标准档不写入），由 `GameDifficulty.tolerance(s)`、`expansion(s)` 读取
   - 边境局势：`static func border_threats(s) -> Array`（只读，元素含 `factionId`, `name`, `level`（`war` / `danger` / `watch`）, `reason`, `power`, `playerPower`，不含未探明国家）、`static func truce_left(s, a, b) -> int`、`static func step_border_friction(s, borders := {}) -> void`
-  - 宣称与和谈：`static func claim_cost(f, kind, n) -> int`、`static func conquest_candidates(s, attacker_id, fid, index := {}) -> Array`、`static func check_claim(s, fid, kind, hex_ids: Array) -> Dictionary`、`static func fabricate_claim(...)`、`static func ready_claim(s, fid) -> Dictionary`、`static func start_war(s, attacker, defender, goal: Dictionary, play_months: int) -> Dictionary`、`static func goal_text(s, war) -> String`、`static func check_peace(s, fid, mode) -> Dictionary`、`static func make_peace(s, war, mode) -> String`、`static func apply_outcome(s, war, winner_side) -> String`
+  - 宣称与和谈：`static func claim_cost(f, kind, n) -> int`、`static func conquest_candidates(s, attacker_id, fid, index := {}) -> Array`、`static func check_claim(s, fid, kind, hex_ids: Array) -> Dictionary`、`static func fabricate_claim(...)`、`static func claimable_hexes(s, fid) -> Array`（玩家可宣称的地块，接壤在前；电脑国家只用 `conquest_candidates`）、`static func preparing_claim(s, fid) -> Dictionary`、`static func check_extend_claim(s, fid, hex_ids: Array) -> Dictionary`、`static func extend_claim(s, fid, chk) -> String`、`static func withdraw_claim_hex(s, fid, hid) -> String`（失败为空串）、`static func ready_claim(s, fid) -> Dictionary`、`static func start_war(s, attacker, defender, goal: Dictionary, play_months: int) -> Dictionary`、`static func goal_text(s, war) -> String`、`static func check_peace(s, fid, mode) -> Dictionary`、`static func make_peace(s, war, mode) -> String`、`static func apply_outcome(s, war, winner_side) -> String`
   - 月结：`static func ensure_war_records(s) -> void`、`static func step_wars_month(s, roll_fn) -> Dictionary`（`urgent`, `news`）、`static func step_vassals_month(s) -> Array`、`static func step_unrest_month(s, roll_fn) -> Array`、`static func spawn_rebels(s, overlord, hex_ids) -> Dictionary`、`static func start_independence(s, f, overlord) -> Dictionary`、`static func pacify_unrest(s, hex_id) -> Dictionary`、`static func unrest_delta(s, h, over_capacity) -> int`
-- 规则要点：`FABRICATE_CLAIM`（`factionId`, `kind`, 可选 `hexIds` 1~3 块接壤的非首府地块）花影响力，领土 2 月、附庸战 3 月就绪（附庸战须爵位序号高于对方阶位）；`PRESS_CLAIM`（`factionId`）消耗就绪宣称进入 2 个月外交博弈，期间不可越境，期满 NPC 可能让步（兑现目标），否则开战；交战中攻下敌方地块只写入 `occupierId`；`PEACE_DEAL`（`factionId`, `mode` = `enforce` | `white_peace` | `concede`）按战争分数兑现、白和或认输，博弈期只能 `concede`（进攻方退让扣信誉，防守方让步即接受目标）；NPC 只与交战方作战，按性格对接壤弱邻发难；附庸忠诚随宗主实力与好感月度涨落，归零发动独立战争；`PACIFY_UNREST`（`hexId`）花金币与影响力压低本格及相邻民怨，民怨满值的连片地块起事为新势力并发动独立战争；`DIPLOMACY_ACTION` 不再接受 `declare_war` / `make_peace`，`demand_vassal` 须爵位高于对方阶位、好感 ≥ 50 且兵力达 1.5 倍；`VASSAL_ACTION` 不再要求称帝，`integrate` 须国王起并受契约自治权限与门槛约束；`VASSAL_ACTION` 支持 `mode: "set_contract"`（及兼容别名 `"set_tribute"`）调整金币贡赋、物资征贡、进贡偏向、军事义务与自治权限，越宽松月度忠诚与好感越容易上升，收紧契约将立刻扣除忠诚与好感并压低月度增长
+- 规则要点：`FABRICATE_CLAIM`（`factionId`, `kind`, 可选 `hexIds` 1~5 块距我方领土 3 格内的非首府地块，非接壤者单块费用翻倍）花影响力，领土 2 月、附庸战 3 月就绪（附庸战须爵位序号高于对方阶位）；`EXTEND_CLAIM`（`factionId`, `hexIds`）向筹备中的领土宣称追加地块，只收每块费用，每次顺延 1 个月；`WITHDRAW_CLAIM`（`factionId`, `hexId`）逐块撤回领土宣称，不退影响力，全部撤回后宣称作废；`PRESS_CLAIM`（`factionId`）消耗就绪宣称进入 2 个月外交博弈，期间不可越境，期满 NPC 可能让步（兑现目标），否则开战；交战中攻下敌方地块只写入 `occupierId`；`PEACE_DEAL`（`factionId`, `mode` = `enforce` | `white_peace` | `concede`）按战争分数兑现、白和或认输，博弈期只能 `concede`（进攻方退让扣信誉，防守方让步即接受目标）；NPC 只与交战方作战，按性格对接壤弱邻发难；附庸忠诚随宗主实力与好感月度涨落，归零发动独立战争；`PACIFY_UNREST`（`hexId`）花金币与影响力压低本格及相邻民怨，民怨满值的连片地块起事为新势力并发动独立战争；`DIPLOMACY_ACTION` 不再接受 `declare_war` / `make_peace`，`demand_vassal` 须爵位高于对方阶位、好感 ≥ 50 且兵力达 1.5 倍；`VASSAL_ACTION` 不再要求称帝，`integrate` 须国王起并受契约自治权限与门槛约束；`VASSAL_ACTION` 支持 `mode: "set_contract"`（及兼容别名 `"set_tribute"`）调整金币贡赋、物资征贡、进贡偏向、军事义务与自治权限，越宽松月度忠诚与好感越容易上升，收紧契约将立刻扣除忠诚与好感并压低月度增长
 
 ### 3.11 `res://scripts/engine/observer.gd` -> `class_name ObserverEngine extends RefCounted`
 - 顶层可选键 `observer: true` 表示看海世界：无玩家领地与军团，`compute_player_vision` 返回全图，`dispatch_action` 只接受 `END_MONTH`
@@ -263,6 +266,13 @@
 - 持久化路径：`user://user_settings.json`（`.tmp` + `DirAccess.rename_absolute` 原子写入）
 - 字段：`windowMode` (`"windowed"` | `"borderless"` | `"fullscreen"`), `resolution` (`"1280x720"` | `"1360x860"` | `"1600x900"` | `"1920x1080"`), `uiScale` (`0.9` | `1.0` | `1.1` | `1.25`), `fontSize` (`"small"` | `"normal"` | `"large"`), `masterVolume`, `bgmVolume`, `ambientVolume`, `sfxVolume` (`0.0..1.0`), `muted` (bool)
 - 方法：`static func default_settings() -> Dictionary`、`static func sanitize_settings(raw: Variant) -> Dictionary`、`load_settings() -> Dictionary`、`save_settings(raw: Dictionary) -> Dictionary`、`static func apply_display_settings(window: Window, settings: Dictionary) -> void`
+- `static func apply_display_scale(window, settings) -> float`：窗口固定 1:1 输出（`content_scale_factor` 恒为 1.0），返回当前窗口的界面倍率。
+
+### 4.4.1 界面缩放与主题（`ui_scaler.gd`、`theme_builder.gd`、`month_brief.gd`）
+- `IronTheme.ui_scale` 为当前界面倍率。搭建控件时一律写 100% 基准值，`UiScaler` 在绘制前按倍率放大字号、边距、样式和最小尺寸，重复调用不会叠加。
+- 自绘、`position` / `offset` 和宽度阈值用 `IronTheme.px(value)`；自绘文字用 `IronTheme.native_font_size(base)`。控件进树后再改最小尺寸用 `UiScaler.set_minimum(control, base)`；已按实际像素计算的用 `UiScaler.keep_minimum(control)`。
+- 阅读区用 `IronTheme.make_paper()` 搭好内容，再调用 `IronTheme.to_paper(node)` 换成纸面配色。警告用 `IronTheme.make_alert(text, severity)`，对齐的数字用 `IronTheme.make_number()`。
+- `MonthBrief.advice(state)` 返回按紧急程度排序并合并同类的月度待办，左栏与推进确认共用；`MonthBrief.shortages(state)` 返回顶栏的紧缺物资。两者只读。
 
 ### 4.5 `res://scripts/services/audio_manager.gd` -> `class_name AudioManager extends Node`
 - 总线结构：`Master` 下动态挂载 `BGM`、`Ambient`、`SFX` 三条总线
@@ -272,7 +282,7 @@
 ### 4.6 `res://scripts/main.gd`
 - 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 看海 / 设置 / 模组** 等选项；点击「看海」只选世界与势力规则，开局或读取看海存档后进入 `ObserverDesk`（`open(state)`、`close()`、`watch(fid)`、`watch_random()`、`set_speed(index)`），此时不写自动档案；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
-  - 顶部 `TopBar`（年月季节、18 项资源与月净值、Esc 系统菜单、「推进下月」按钮）
+  - 顶部 `TopBar`（首行为年月季节、国库、粮食、人口与紧缺物资，第二行为其余物资，明细见悬停提示；另有 Esc 系统菜单与「推进下月」按钮）
   - 左侧 5 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
   - 中央工作区：`HexMapView`（默认聚焦本国，支持拖拽平移、滚轮连续缩放至整张世界地图、古海图地形/海岸/资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）

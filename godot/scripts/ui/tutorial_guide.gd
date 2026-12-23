@@ -78,7 +78,7 @@ const STEPS: Array[Dictionary] = [
 		"id": "map_march",
 		"badge": "行军开疆",
 		"title": "派庄园卫队走出第一步",
-		"body": "左键选中我方兵棋，再右键相邻地块，就能行军或进攻。路远时点「规划路线」选终点，之后每月自动前进，遇敌或受阻会停下提醒。滚轮缩放地图，按 Home 回到本国。",
+		"body": "左键选中我方兵棋，再右键相邻地块，就能行军或进攻。路远时点「规划路线」选终点，之后每月自动前进，遇敌或受阻会停下提醒。规划时按住 Shift 右键可依次加入途经点，Backspace 撤销上一个。滚轮缩放地图，按 Home 回到本国。",
 		"objective": "左键选中庄园卫队，右键相邻地块完成一次行军。",
 		"tip": "按 Tab 轮选待命军团，按 Esc 退出预览。肃清守军后可在地块详情建立哨站，下月纳入版图。",
 		"required_tab": "map",
@@ -133,7 +133,7 @@ const STEPS: Array[Dictionary] = [
 		"id": "empire_diplomacy",
 		"badge": "进阶 · 外交",
 		"title": "爵位进阶与列强外交",
-		"body": "在「外交与帝国」页签可追踪五阶段晋升（庄园领主→地方领主→大公→国王→皇帝）及各国动向。未选中军团、斥候或殖民队时，可在地图上右键他国地块制造宣称，也可在国家详情里查看并定位已宣称地块。政治与外交图层以金色斜纹「宣」标出这些地块；宣称就绪后可发难进入外交博弈，期满开战。加冕称帝后不会结束游戏，而是开启枢密院、帝国法令、行省总督与世界霸权新纪元！",
+		"body": "在「外交与帝国」页签可追踪五阶段晋升（庄园领主→地方领主→大公→国王→皇帝）及各国动向。未选中军团、斥候或殖民队时，可在地图上右键他国地块制造宣称，筹备期间还能继续右键追加；国家详情里可定位或撤回已宣称地块。地图以金色虚线标出筹备中的地块，就绪后改为斜纹；宣称就绪后可发难进入外交博弈，期满开战。加冕称帝后不会结束游戏，而是开启枢密院、帝国法令、行省总督与世界霸权新纪元！",
 		"objective": "前往「外交与帝国」页签，查看爵位晋升条件与列强外交关系。",
 		"tip": "赠礼改善关系后可缔结通商或同盟，降低多线受敌风险。",
 		"required_tab": "empire",
@@ -146,7 +146,7 @@ const STEPS: Array[Dictionary] = [
 		"title": "地图图层与宣称标记",
 		"body": "地图左上角的下拉框可切换七种图层：【政治】势力疆域；【地形】只看山川林泽；【控制力】我方各地统治是否稳固；【种族】各地统治者的种族；【资源】粮食、木石铁、金银魔晶与据点分布；【外交】各国对我方的态度；【补给】驻军维护费的本土/前沿/境外分区。专题图层在左下角附有图例。",
 		"objective": "在地图左上角的下拉框中切换到任意一种专题图层（如「控制力」或「外交」）。",
-		"tip": "金色斜纹「宣」为我方已宣称的地块，红色斜纹「索」为敌国在战争中索要的我方领土，政治与外交图层均会标出。地名随当地种族风格而定。",
+		"tip": "金色「宣」为我方宣称的地块，虚线表示筹备中，斜纹表示已就绪；红色斜纹「索」为敌国在战争中索要的我方领土，政治与外交图层均会标出。地名随当地种族风格而定。",
 		"required_tab": "map",
 		"target_key": "map_layer_select",
 		"optional": false,
@@ -719,15 +719,15 @@ func _reposition_card() -> void:
 	# 收起态胶囊固定在中央工作区左下角
 	_pill.reset_size()
 	var pill_sz := _pill.get_combined_minimum_size()
-	_pill.position = Vector2(NAV_SAFE_LEFT + 12.0, maxf(16.0, vp.y - pill_sz.y - 16.0))
+	_pill.position = Vector2(IronTheme.px(NAV_SAFE_LEFT + 12.0), maxf(IronTheme.px(16.0), vp.y - pill_sz.y - IronTheme.px(16.0)))
 
 	if _collapsed:
 		return
 
-	_card.custom_minimum_size = Vector2(CARD_WIDTH, 0)
+	UiScaler.set_minimum(_card, Vector2(CARD_WIDTH, 0))
 	_prime_wrap_widths()
 	_card.reset_size()
-	var card_sz := Vector2(CARD_WIDTH, maxf(220.0, _card.get_combined_minimum_size().y))
+	var card_sz := Vector2(IronTheme.px(CARD_WIDTH), maxf(IronTheme.px(220.0), _card.get_combined_minimum_size().y))
 	_card.size = card_sz
 
 	if _user_dragged_step:
@@ -735,23 +735,23 @@ func _reposition_card() -> void:
 		return
 
 	var key := _effective_target_key()
-	var safe_right := maxf(NAV_SAFE_LEFT + card_sz.x + 12.0, vp.x - CHRONICLE_SAFE_RIGHT)
-	var pos := Vector2(NAV_SAFE_LEFT + 14.0, vp.y - card_sz.y - 18.0)
+	var safe_right := maxf(IronTheme.px(NAV_SAFE_LEFT + 12.0) + card_sz.x, vp.x - IronTheme.px(CHRONICLE_SAFE_RIGHT))
+	var pos := Vector2(IronTheme.px(NAV_SAFE_LEFT + 14.0), vp.y - card_sz.y - IronTheme.px(18.0))
 
 	if key in ["top_bar", "end_month_btn", "tutorial_btn"]:
-		pos = Vector2(safe_right - card_sz.x - 14.0, 96.0)
+		pos = Vector2(safe_right - card_sz.x - IronTheme.px(14.0), IronTheme.px(96.0))
 	elif key == "intel_panel":
-		pos = Vector2(safe_right - card_sz.x - 14.0, 104.0)
+		pos = Vector2(safe_right - card_sz.x - IronTheme.px(14.0), IronTheme.px(104.0))
 	elif key.begins_with("nav_"):
 		var target := _resolve_target_control()
-		var ty := 120.0
+		var ty := IronTheme.px(120.0)
 		if target != null:
 			ty = target.get_global_rect().position.y
-		pos = Vector2(NAV_SAFE_LEFT + 12.0, ty)
+		pos = Vector2(IronTheme.px(NAV_SAFE_LEFT + 12.0), ty)
 	elif key == "map_workspace":
-		pos = Vector2(NAV_SAFE_LEFT + 14.0, vp.y - card_sz.y - 18.0)
+		pos = Vector2(IronTheme.px(NAV_SAFE_LEFT + 14.0), vp.y - card_sz.y - IronTheme.px(18.0))
 	else:
-		pos = Vector2(safe_right - card_sz.x - 14.0, vp.y - card_sz.y - 18.0)
+		pos = Vector2(safe_right - card_sz.x - IronTheme.px(14.0), vp.y - card_sz.y - IronTheme.px(18.0))
 
 	_card.position = _clamp_card_pos(pos, card_sz, vp)
 
@@ -759,7 +759,7 @@ func _reposition_card() -> void:
 # 自动换行的 Label 按自身当前宽度计算最小高度。卡片首次弹出时尚未排版，宽度为 0，
 # 会逐字换行把卡片撑到数千像素高；测量前先按卡片内宽给它们定宽。
 func _prime_wrap_widths() -> void:
-	var inner_w := CARD_WIDTH - _card.get_theme_stylebox("panel").get_minimum_size().x
+	var inner_w := IronTheme.px(CARD_WIDTH) - _card.get_theme_stylebox("panel").get_minimum_size().x
 	var obj_w := inner_w - _obj_panel.get_theme_stylebox("panel").get_minimum_size().x
 	for pair: Array in [[_title_lbl, inner_w], [_body_lbl, inner_w], [_tip_lbl, inner_w], [_obj_lbl, obj_w]]:
 		var lbl: Label = pair[0]
@@ -769,9 +769,8 @@ func _prime_wrap_widths() -> void:
 
 
 func _clamp_card_pos(pos: Vector2, card_sz: Vector2, vp: Vector2) -> Vector2:
-	var max_x := maxf(12.0, vp.x - card_sz.x - 12.0)
-	var max_y := maxf(12.0, vp.y - card_sz.y - 12.0)
-	return Vector2(clampf(pos.x, 12.0, max_x), clampf(pos.y, 12.0, max_y))
+	var edge := IronTheme.px(12.0)
+	return Vector2(clampf(pos.x, edge, maxf(edge, vp.x - card_sz.x - edge)), clampf(pos.y, edge, maxf(edge, vp.y - card_sz.y - edge)))
 
 
 func _process(delta: float) -> void:

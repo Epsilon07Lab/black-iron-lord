@@ -719,15 +719,15 @@ func _reposition_card() -> void:
 	# 收起态胶囊固定在中央工作区左下角
 	_pill.reset_size()
 	var pill_sz := _pill.get_combined_minimum_size()
-	_pill.position = Vector2(NAV_SAFE_LEFT + 12.0, maxf(16.0, vp.y - pill_sz.y - 16.0))
+	_pill.position = Vector2(IronTheme.px(NAV_SAFE_LEFT + 12.0), maxf(IronTheme.px(16.0), vp.y - pill_sz.y - IronTheme.px(16.0)))
 
 	if _collapsed:
 		return
 
-	_card.custom_minimum_size = Vector2(CARD_WIDTH, 0)
+	UiScaler.set_minimum(_card, Vector2(CARD_WIDTH, 0))
 	_prime_wrap_widths()
 	_card.reset_size()
-	var card_sz := Vector2(CARD_WIDTH, maxf(220.0, _card.get_combined_minimum_size().y))
+	var card_sz := Vector2(IronTheme.px(CARD_WIDTH), maxf(IronTheme.px(220.0), _card.get_combined_minimum_size().y))
 	_card.size = card_sz
 
 	if _user_dragged_step:
@@ -735,23 +735,23 @@ func _reposition_card() -> void:
 		return
 
 	var key := _effective_target_key()
-	var safe_right := maxf(NAV_SAFE_LEFT + card_sz.x + 12.0, vp.x - CHRONICLE_SAFE_RIGHT)
-	var pos := Vector2(NAV_SAFE_LEFT + 14.0, vp.y - card_sz.y - 18.0)
+	var safe_right := maxf(IronTheme.px(NAV_SAFE_LEFT + 12.0) + card_sz.x, vp.x - IronTheme.px(CHRONICLE_SAFE_RIGHT))
+	var pos := Vector2(IronTheme.px(NAV_SAFE_LEFT + 14.0), vp.y - card_sz.y - IronTheme.px(18.0))
 
 	if key in ["top_bar", "end_month_btn", "tutorial_btn"]:
-		pos = Vector2(safe_right - card_sz.x - 14.0, 96.0)
+		pos = Vector2(safe_right - card_sz.x - IronTheme.px(14.0), IronTheme.px(96.0))
 	elif key == "intel_panel":
-		pos = Vector2(safe_right - card_sz.x - 14.0, 104.0)
+		pos = Vector2(safe_right - card_sz.x - IronTheme.px(14.0), IronTheme.px(104.0))
 	elif key.begins_with("nav_"):
 		var target := _resolve_target_control()
-		var ty := 120.0
+		var ty := IronTheme.px(120.0)
 		if target != null:
 			ty = target.get_global_rect().position.y
-		pos = Vector2(NAV_SAFE_LEFT + 12.0, ty)
+		pos = Vector2(IronTheme.px(NAV_SAFE_LEFT + 12.0), ty)
 	elif key == "map_workspace":
-		pos = Vector2(NAV_SAFE_LEFT + 14.0, vp.y - card_sz.y - 18.0)
+		pos = Vector2(IronTheme.px(NAV_SAFE_LEFT + 14.0), vp.y - card_sz.y - IronTheme.px(18.0))
 	else:
-		pos = Vector2(safe_right - card_sz.x - 14.0, vp.y - card_sz.y - 18.0)
+		pos = Vector2(safe_right - card_sz.x - IronTheme.px(14.0), vp.y - card_sz.y - IronTheme.px(18.0))
 
 	_card.position = _clamp_card_pos(pos, card_sz, vp)
 
@@ -759,7 +759,7 @@ func _reposition_card() -> void:
 # 自动换行的 Label 按自身当前宽度计算最小高度。卡片首次弹出时尚未排版，宽度为 0，
 # 会逐字换行把卡片撑到数千像素高；测量前先按卡片内宽给它们定宽。
 func _prime_wrap_widths() -> void:
-	var inner_w := CARD_WIDTH - _card.get_theme_stylebox("panel").get_minimum_size().x
+	var inner_w := IronTheme.px(CARD_WIDTH) - _card.get_theme_stylebox("panel").get_minimum_size().x
 	var obj_w := inner_w - _obj_panel.get_theme_stylebox("panel").get_minimum_size().x
 	for pair: Array in [[_title_lbl, inner_w], [_body_lbl, inner_w], [_tip_lbl, inner_w], [_obj_lbl, obj_w]]:
 		var lbl: Label = pair[0]
@@ -769,9 +769,8 @@ func _prime_wrap_widths() -> void:
 
 
 func _clamp_card_pos(pos: Vector2, card_sz: Vector2, vp: Vector2) -> Vector2:
-	var max_x := maxf(12.0, vp.x - card_sz.x - 12.0)
-	var max_y := maxf(12.0, vp.y - card_sz.y - 12.0)
-	return Vector2(clampf(pos.x, 12.0, max_x), clampf(pos.y, 12.0, max_y))
+	var edge := IronTheme.px(12.0)
+	return Vector2(clampf(pos.x, edge, maxf(edge, vp.x - card_sz.x - edge)), clampf(pos.y, edge, maxf(edge, vp.y - card_sz.y - edge)))
 
 
 func _process(delta: float) -> void:

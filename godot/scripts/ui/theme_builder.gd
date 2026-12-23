@@ -5,14 +5,30 @@ extends RefCounted
 # 《黑铁领主》V0.3.1 铸铁青铜与微光羊皮纸 视觉主题与组件样式工厂
 # ============================================================================
 
-const BG_VOID := Color("#0e0d0c")
-const BG_DESK := Color("#141311")
-const BG_PANEL := Color("#1b1916")
-const BG_ELEVATED := Color("#24211c")
-const BG_HOVER := Color("#2c2822")
-const BG_INSET := Color("#11100e")
-const BG_PARCHMENT := Color("#211d17")
-const BG_SCRIM := Color(0.035, 0.031, 0.027, 0.80)
+# 常驻框架：深色黑铁，略偏冷的中性灰；黄铜只用于分隔、选中和关键操作。
+const BG_VOID := Color("#0b0c0e")
+const BG_DESK := Color("#111315")
+const BG_PANEL := Color("#181b1e")
+const BG_ELEVATED := Color("#22262a")
+const BG_HOVER := Color("#2c3136")
+const BG_INSET := Color("#101214")
+const BG_PARCHMENT := Color("#28241d")
+const BG_SCRIM := Color(0.030, 0.034, 0.040, 0.78)
+
+# 阅读区：浅色纸面，用于账簿、战报、政令和编年史。
+const PAPER := Color("#e5dbc5")
+const PAPER_ALT := Color("#d8ccb1")
+const PAPER_EDGE := Color("#a8946c")
+const PAPER_RULE := Color("#bfae8a")
+const PAPER_INK := Color("#261f16")
+const PAPER_INK_SECONDARY := Color("#4f4434")
+const PAPER_INK_MUTED := Color("#655842")
+const PAPER_ACCENT := Color("#6f4a12")
+const PAPER_GOOD := Color("#2a5f38")
+const PAPER_BAD := Color("#92281b")
+const PAPER_WARN := Color("#7f4a08")
+const PAPER_STEEL := Color("#2b5273")
+const PAPER_ARCANE := Color("#573a80")
 
 const INK_PRIMARY := Color("#efe6d5")
 const INK_BODY := Color("#e8dfd0")
@@ -42,6 +58,7 @@ const STEEL_SUBTLE := Color(0.388, 0.533, 0.659, 0.18)
 const STEEL_BORDER := Color(0.388, 0.533, 0.659, 0.46)
 
 const AMBER := Color("#c4873b")
+const AMBER_BRIGHT := Color("#e0a45a")
 const AMBER_SUBTLE := Color(0.769, 0.529, 0.231, 0.18)
 const AMBER_BORDER := Color(0.769, 0.529, 0.231, 0.46)
 
@@ -50,9 +67,19 @@ const ARCANE_BRIGHT := Color("#b292d8")
 const ARCANE_SUBTLE := Color(0.561, 0.431, 0.710, 0.18)
 const ARCANE_BORDER := Color(0.561, 0.431, 0.710, 0.48)
 
-const BORDER := Color("#2e2923")
-const BORDER_STRONG := Color("#433b31")
-const BORDER_SUBTLE := Color("#24201b")
+const BORDER := Color("#2b3034")
+const BORDER_STRONG := Color("#40474d")
+const BORDER_SUBTLE := Color("#212529")
+
+# 字号档位（标准字号下的实际像素）。界面代码继续写 10–18 的基准号，由 TYPE_STEPS 归入五档，
+# 相邻档位至少差 1 像素：注释 12、次要 13、正文 14、小标题 16、页面标题 18。
+const TYPE_NOTE := 11
+const TYPE_SECONDARY := 12
+const TYPE_BODY := 13
+const TYPE_HEADING := 14
+const TYPE_TITLE := 17
+const TYPE_STEPS: Dictionary = {12: 13, 13: 14, 14: 16, 15: 16, 16: 18, 17: 18, 18: 20, 19: 20, 20: 22}
+const TYPE_MIN := 12
 
 const CJK_FONT_NAMES: Array[String] = [
 	"Microsoft YaHei UI",
@@ -65,8 +92,13 @@ const CJK_FONT_NAMES: Array[String] = [
 static var _cached_regular_font: SystemFont = null
 static var _cached_bold_font: SystemFont = null
 static var _font_size_delta: int = 0
-static var _font_oversampling: float = 1.0
 static var _cached_icons: Dictionary = {}
+# 界面倍率。窗口按 1:1 输出，由 UiScaler 按此值放大控件；自绘代码用 px() 和 native_font_size()。
+static var ui_scale: float = 1.0
+
+
+static func px(value: float) -> float:
+	return roundf(value * ui_scale)
 
 
 static func get_icon_texture(icon_key: String) -> Texture2D:
@@ -115,38 +147,29 @@ static func get_font_size_delta() -> int:
 static func scaled_font_size(base_size: int) -> int:
 	if base_size >= 36:
 		return base_size
-	# 正文最小 12 号，更小的字长时间看会累
-	return clampi(maxi(base_size, 12) + _font_size_delta, 11, 32)
+	return clampi(int(TYPE_STEPS.get(base_size, maxi(base_size, TYPE_MIN))) + _font_size_delta, 11, 32)
+
+
+# 自绘文字的实际像素字号，已含玩家字号设置与界面倍率。
+static func native_font_size(base_size: int) -> int:
+	return maxi(1, roundi(float(scaled_font_size(base_size)) * ui_scale))
 
 
 static func apply_font_size_recursive(node: Node) -> void:
 	if node == null:
 		return
-	if node is Control:
-		var ctrl := node as Control
-		if ctrl.has_meta("_iron_base_font_size"):
-			var base_sz := int(ctrl.get_meta("_iron_base_font_size"))
-			ctrl.add_theme_font_size_override("font_size", scaled_font_size(base_sz))
+	if node is Control and node.has_meta("_iron_base_font_size"):
+		(node as Control).add_theme_font_size_override("font_size", native_font_size(int(node.get_meta("_iron_base_font_size"))))
 	for child in node.get_children():
 		apply_font_size_recursive(child)
 
 
 static func apply_font_clarity(f: SystemFont) -> void:
+	# 窗口固定 1:1，字形按最终像素栅格化。灰阶抗锯齿，不引入 LCD 彩边。
 	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-	# 分数 UI 缩放时 SystemFont 默认按 1x 栅格化后再拉伸，字形会发虚；
-	# 按最终画布缩放做字形体素采样，保持灰阶抗锯齿，不引入 LCD 彩边。
 	f.hinting = TextServer.HINTING_NORMAL
 	f.disable_embedded_bitmaps = true
 	f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
-	f.oversampling = maxf(0.1, _font_oversampling)
-
-
-static func set_font_oversampling(scale: float) -> void:
-	_font_oversampling = maxf(0.1, scale)
-	if _cached_regular_font != null:
-		apply_font_clarity(_cached_regular_font)
-	if _cached_bold_font != null:
-		apply_font_clarity(_cached_bold_font)
 
 
 static func get_font(bold: bool = false) -> SystemFont:
@@ -208,7 +231,7 @@ static func build_theme() -> Theme:
 
 	# Panel & PanelContainer
 	theme.set_stylebox("panel", "Panel", make_box(BG_DESK, BORDER_SUBTLE, 0, 0, 0, 0))
-	theme.set_stylebox("panel", "PanelContainer", make_box(BG_PANEL, BORDER, 6, 1, 10, 8))
+	theme.set_stylebox("panel", "PanelContainer", make_box(BG_PANEL, Color.TRANSPARENT, 5, 0, 10, 8))
 
 	# Button
 	theme.set_stylebox("normal", "Button", make_box(BG_ELEVATED, BORDER_STRONG, 4, 1, 10, 5))
@@ -262,6 +285,18 @@ static func build_theme() -> Theme:
 	theme.set_color("font_hover_color", "CheckBox", INK_PRIMARY)
 	theme.set_color("font_pressed_color", "CheckBox", BRONZE_BRIGHT)
 	theme.set_color("font_disabled_color", "CheckBox", INK_MUTED)
+	for toggle_type: String in ["CheckBox", "CheckButton"]:
+		for state_name: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+			theme.set_stylebox(state_name, toggle_type, make_box(Color.TRANSPARENT, Color.TRANSPARENT, 3, 0, 4, 4))
+		theme.set_stylebox("focus", toggle_type, make_box(Color.TRANSPARENT, BRONZE_DIM, 3, 1, 4, 4))
+	# 引擎默认的未勾选图标是深灰底，在黑铁底色上看不见
+	for state_name: String in ["", "_disabled"]:
+		var rim := BORDER_STRONG if state_name == "_disabled" else INK_SECONDARY
+		var mark := INK_MUTED if state_name == "_disabled" else BRONZE_BRIGHT
+		theme.set_icon("unchecked" + state_name, "CheckBox", _check_icon(rim, Color.TRANSPARENT))
+		theme.set_icon("checked" + state_name, "CheckBox", _check_icon(mark, mark))
+		theme.set_icon("unchecked" + state_name, "CheckButton", _switch_icon(rim, false))
+		theme.set_icon("checked" + state_name, "CheckButton", _switch_icon(mark, true))
 
 	# ProgressBar
 	theme.set_stylebox("background", "ProgressBar", make_box(BG_INSET, BORDER_STRONG, 4, 1, 0, 0))
@@ -290,17 +325,30 @@ static func build_theme() -> Theme:
 	var sep := StyleBoxFlat.new()
 	sep.bg_color = BORDER
 	sep.content_margin_top = 1
-	sep.content_margin_bottom = 1
 	theme.set_stylebox("separator", "HSeparator", sep)
-	theme.set_stylebox("separator", "VSeparator", sep)
+	var upright := StyleBoxFlat.new()
+	upright.bg_color = BORDER_STRONG
+	upright.content_margin_left = 1
+	theme.set_stylebox("separator", "VSeparator", upright)
 
 	# Tooltip
-	theme.set_stylebox("panel", "TooltipPanel", make_box(BG_VOID, BRONZE_BORDER, 4, 1, 8, 6))
+	theme.set_stylebox("panel", "TooltipPanel", make_box(BG_VOID, BRONZE_BORDER, 4, 1, 11, 8))
 	theme.set_color("font_color", "TooltipLabel", INK_PRIMARY)
 	theme.set_font("font", "TooltipLabel", font)
-	theme.set_font_size("font_size", "TooltipLabel", scaled_font_size(12))
+	theme.set_font_size("font_size", "TooltipLabel", scaled_font_size(TYPE_SECONDARY))
+	theme.set_constant("line_spacing", "TooltipLabel", 4)
 
 	return theme
+
+
+static func _check_icon(rim: Color, fill: Color) -> DPITexture:
+	var tick := '<path d="M4.6 8.2 7 10.6 11.6 5.6" fill="none" stroke="#%s" stroke-width="1.8"/>' % BG_VOID.to_html(false) if fill.a > 0.0 else ""
+	return DPITexture.create_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2" fill="#%s" fill-opacity="%d" stroke="#%s" stroke-width="1.5"/>%s</svg>' % [fill.to_html(false), 1 if fill.a > 0.0 else 0, rim.to_html(false), tick])
+
+
+static func _switch_icon(tone: Color, on: bool) -> DPITexture:
+	var hue := tone.to_html(false)
+	return DPITexture.create_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="34" height="18"><rect x="1.75" y="1.75" width="30.5" height="14.5" rx="7.25" fill="#%s" fill-opacity="%s" stroke="#%s" stroke-width="1.5"/><circle cx="%d" cy="9" r="4.5" fill="#%s"/></svg>' % [hue, "0.35" if on else "0", hue, 25 if on else 9, hue])
 
 
 static func style_button(btn: Button, variant: String = "default", compact: bool = false) -> void:
@@ -308,6 +356,8 @@ static func style_button(btn: Button, variant: String = "default", compact: bool
 	var pad_v := 4 if compact else 6
 	var font_sz := 12 if compact else 13
 	btn.set_meta("_iron_base_font_size", font_sz)
+	btn.set_meta("_iron_variant", variant)
+	btn.set_meta("_iron_compact", compact)
 	btn.add_theme_font_size_override("font_size", scaled_font_size(font_sz))
 	# 不可用的按钮只留淡字，内边距与常态一致，启用前后不挪位
 	btn.add_theme_stylebox_override("disabled", make_box(Color(BG_ELEVATED, 0.35), Color.TRANSPARENT, 4, 1, pad_h, pad_v))
@@ -375,19 +425,37 @@ static func style_button(btn: Button, variant: String = "default", compact: bool
 			btn.add_theme_color_override("font_hover_color", BRONZE_BRIGHT)
 			btn.add_theme_color_override("font_pressed_color", BRONZE_BRIGHT)
 			btn.add_theme_font_override("font", get_font(true))
-		"nav":
-			btn.add_theme_stylebox_override("normal", make_box(Color(0, 0, 0, 0), Color.TRANSPARENT, 5, 1, 10, 8))
-			btn.add_theme_stylebox_override("hover", make_box(BG_ELEVATED, BORDER_STRONG, 5, 1, 10, 8))
-			btn.add_theme_stylebox_override("pressed", make_box(BG_PARCHMENT, BRONZE_BORDER, 5, 1, 10, 8))
-			btn.add_theme_color_override("font_color", INK_SECONDARY)
-			btn.add_theme_color_override("font_hover_color", INK_PRIMARY)
-		"nav_active":
-			btn.add_theme_stylebox_override("normal", make_box(BRONZE_SUBTLE, BRONZE, 5, 1, 10, 8))
-			btn.add_theme_stylebox_override("hover", make_box(BRONZE_SUBTLE, BRONZE_BRIGHT, 5, 1, 10, 8))
-			btn.add_theme_stylebox_override("pressed", make_box(BRONZE_SUBTLE, BRONZE_BRIGHT, 5, 1, 10, 8))
+		"nav", "nav_active":
+			# 导航选中：左侧一道铜条加淡底色，不画整圈边框
+			var on := variant == "nav_active"
+			for state_name in ["normal", "hover", "pressed"]:
+				var box := make_box(BRONZE_SUBTLE if on else (Color.TRANSPARENT if state_name == "normal" else BG_ELEVATED), BRONZE_BRIGHT if on else Color.TRANSPARENT, 3, 0, 11, 8)
+				if on:
+					box.border_width_left = 3
+				btn.add_theme_stylebox_override(state_name, box)
+			btn.add_theme_color_override("font_color", BRONZE_BRIGHT if on else INK_SECONDARY)
+			btn.add_theme_color_override("font_hover_color", BRONZE_BRIGHT if on else INK_PRIMARY)
+			btn.add_theme_font_override("font", get_font(on))
+		"amber":
+			# 次一级的重要操作：黄铜描边，不填满
+			btn.add_theme_stylebox_override("normal", make_box(BRONZE_SUBTLE, BRONZE_DIM, 4, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("hover", make_box(BRONZE_SUBTLE, BRONZE_BRIGHT, 4, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("pressed", make_box(BG_INSET, BRONZE, 4, 1, pad_h, pad_v))
 			btn.add_theme_color_override("font_color", BRONZE_BRIGHT)
-			btn.add_theme_color_override("font_hover_color", BRONZE_BRIGHT)
-			btn.add_theme_font_override("font", get_font(true))
+			btn.add_theme_color_override("font_hover_color", INK_PRIMARY)
+		"paper", "paper_ghost":
+			# 纸面上的按钮：墨色文字，悬停才加深
+			var quiet := variant == "paper_ghost"
+			btn.add_theme_stylebox_override("normal", make_box(Color.TRANSPARENT if quiet else PAPER_ALT, Color.TRANSPARENT if quiet else PAPER_EDGE, 3, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("hover", make_box(PAPER_RULE, PAPER_INK_MUTED, 3, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("pressed", make_box(PAPER_EDGE, PAPER_INK_MUTED, 3, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("focus", make_box(PAPER_ALT, PAPER_ACCENT, 3, 1, pad_h, pad_v))
+			btn.add_theme_stylebox_override("disabled", make_box(Color.TRANSPARENT, Color.TRANSPARENT, 3, 1, pad_h, pad_v))
+			btn.add_theme_color_override("font_color", PAPER_INK_SECONDARY if quiet else PAPER_INK)
+			btn.add_theme_color_override("font_hover_color", PAPER_INK)
+			btn.add_theme_color_override("font_pressed_color", PAPER_INK)
+			btn.add_theme_color_override("font_focus_color", PAPER_INK)
+			btn.add_theme_color_override("font_disabled_color", Color(PAPER_INK_MUTED, 0.6))
 		_:
 			btn.add_theme_stylebox_override("normal", make_box(BG_ELEVATED, BORDER_STRONG, 4, 1, pad_h, pad_v))
 			btn.add_theme_stylebox_override("hover", make_box(BG_HOVER, BRONZE_BORDER, 4, 1, pad_h, pad_v))
@@ -422,7 +490,7 @@ static func make_badge(text: String, variant: String = "default", custom_border:
 		"amber":
 			bg = AMBER_SUBTLE
 			border = AMBER_BORDER
-			fg = AMBER
+			fg = AMBER_BRIGHT
 		"arcane":
 			bg = ARCANE_SUBTLE
 			border = ARCANE_BORDER
@@ -460,7 +528,7 @@ static func make_label(text: String, font_size: int = 13, color: Color = INK_BOD
 
 static func make_section(title: String, right_control: Control = null) -> Dictionary:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", make_box(BG_PANEL, BORDER_SUBTLE, 6, 1, 14, 12))
+	panel.add_theme_stylebox_override("panel", make_box(BG_PANEL, Color.TRANSPARENT, 5, 0, 14, 12))
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 10)
 	panel.add_child(root)
@@ -479,6 +547,102 @@ static func make_section(title: String, right_control: Control = null) -> Dictio
 	root.add_child(body)
 
 	return { "panel": panel, "head": head, "body": body }
+
+
+# 浅色纸面。先照常搭好内容，再用 to_paper() 把深色主题的墨色、按钮和分隔线换成纸面配色。
+static func make_paper(pad_h: int = 16, pad_v: int = 14) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", make_box(PAPER, PAPER_EDGE, 2, 1, pad_h, pad_v))
+	return panel
+
+
+static func paper_color(color: Color) -> Color:
+	match color:
+		INK_PRIMARY, INK_BODY:
+			return PAPER_INK
+		INK_SECONDARY:
+			return PAPER_INK_SECONDARY
+		INK_MUTED:
+			return PAPER_INK_MUTED
+		BRONZE, BRONZE_BRIGHT, BRONZE_DIM:
+			return PAPER_ACCENT
+		MOSS, MOSS_BRIGHT:
+			return PAPER_GOOD
+		RUST, RUST_BRIGHT:
+			return PAPER_BAD
+		AMBER, AMBER_BRIGHT:
+			return PAPER_WARN
+		STEEL, STEEL_BRIGHT:
+			return PAPER_STEEL
+		ARCANE, ARCANE_BRIGHT:
+			return PAPER_ARCANE
+	return color
+
+
+static func to_paper(node: Node) -> void:
+	if node is Label:
+		var label := node as Label
+		label.add_theme_color_override("font_color", paper_color(label.get_theme_color("font_color") if label.has_theme_color_override("font_color") else INK_BODY))
+	elif node is Button and node.has_meta("_iron_variant"):
+		var variant := str(node.get_meta("_iron_variant"))
+		if variant != "primary" and not variant.begins_with("paper"):
+			var tone := paper_color((node as Button).get_theme_color("font_color"))
+			style_button(node as Button, "paper_ghost" if variant in ["ghost", "danger_quiet"] else "paper", bool(node.get_meta("_iron_compact")))
+			if tone in [PAPER_GOOD, PAPER_BAD, PAPER_WARN, PAPER_STEEL]:
+				(node as Button).add_theme_color_override("font_color", tone)
+			if variant == "selected":
+				node.add_theme_stylebox_override("normal", make_box(PAPER_RULE, PAPER_ACCENT, 3, 1, 8, 4))
+				node.add_theme_font_override("font", get_font(true))
+	elif node is PanelContainer and node.has_theme_stylebox_override("panel"):
+		# 深色内衬改成略深的纸色；只有表示好坏的描边保留。
+		var dark := (node as Control).get_theme_stylebox("panel") as StyleBoxFlat
+		if dark != null and (dark.bg_color.a < 0.5 or dark.bg_color.get_luminance() < 0.4):
+			var sheet := dark.duplicate() as StyleBoxFlat
+			sheet.bg_color = Color(PAPER_ALT, 0.0 if dark.bg_color.a == 0.0 else 1.0)
+			var rim := paper_color(Color(dark.border_color, 1.0))
+			sheet.border_color = rim if rim in [PAPER_GOOD, PAPER_BAD, PAPER_WARN, PAPER_ACCENT] else Color.TRANSPARENT
+			node.add_theme_stylebox_override("panel", sheet)
+	elif node is HSeparator:
+		var rule := StyleBoxFlat.new()
+		rule.bg_color = PAPER_RULE
+		rule.content_margin_top = 1
+		(node as Control).add_theme_stylebox_override("separator", rule)
+	elif node is ScrollContainer:
+		var bar := (node as ScrollContainer).get_v_scroll_bar()
+		bar.add_theme_stylebox_override("scroll", make_box(PAPER_ALT, Color.TRANSPARENT, 2, 0, 2, 2))
+		bar.add_theme_stylebox_override("grabber", make_box(PAPER_EDGE, Color.TRANSPARENT, 3, 0, 2, 2))
+		for state_name: String in ["grabber_highlight", "grabber_pressed"]:
+			bar.add_theme_stylebox_override(state_name, make_box(PAPER_INK_MUTED, Color.TRANSPARENT, 3, 0, 2, 2))
+	elif node is SeverityGlyph:
+		(node as SeverityGlyph).on_paper = true
+	for child in node.get_children():
+		to_paper(child)
+
+
+# 警告同时给出图标和文字，形状随级别变化，不只靠颜色区分。
+static func severity_color(severity: String) -> Color:
+	return RUST_BRIGHT if severity == "danger" else (AMBER_BRIGHT if severity == "warning" else INK_SECONDARY)
+
+
+static func make_alert(text: String, severity: String = "danger", font_size: int = TYPE_SECONDARY, wrap: bool = true) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var glyph := SeverityGlyph.new()
+	glyph.severity = severity
+	glyph.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if wrap else Control.SIZE_SHRINK_CENTER
+	row.add_child(glyph)
+	var label := make_label(text, font_size, severity_color(severity), severity == "danger", wrap)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	return row
+
+
+# 右对齐的数字格，配合等宽数字让上下行按位对齐。
+static func make_number(text: String, font_size: int = TYPE_BODY, color: Color = INK_BODY, bold: bool = false) -> Label:
+	var label := make_label(text, font_size, color, bold)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return label
 
 
 static func clear_children(node: Node) -> void:
@@ -693,6 +857,36 @@ static func slot_display_name(slot_id: String, verbose: bool = false) -> String:
 		var num := slot_id.substr(5)
 		return ("手动档案槽 %s" % num) if verbose else ("档案槽 %s" % num)
 	return slot_id
+
+# 危险为实心三角，提醒为空心菱形，普通待办为圆点。
+class SeverityGlyph extends Control:
+	var severity := "danger"
+	var on_paper := false
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(14, 18)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var unit := size.x / 14.0
+		var tone := IronTheme.severity_color(severity)
+		var mark := IronTheme.BG_VOID
+		if on_paper:
+			tone = IronTheme.paper_color(tone)
+			mark = IronTheme.PAPER
+		draw_set_transform(size * 0.5, 0.0, Vector2.ONE * unit)
+		match severity:
+			"danger":
+				draw_colored_polygon(PackedVector2Array([Vector2(0, -6.5), Vector2(7, 6), Vector2(-7, 6)]), tone)
+				draw_line(Vector2(0, -2.5), Vector2(0, 2), mark, 1.8)
+				draw_circle(Vector2(0, 4.2), 1.0, mark)
+			"warning":
+				draw_polyline(PackedVector2Array([Vector2(0, -6), Vector2(6, 0), Vector2(0, 6), Vector2(-6, 0), Vector2(0, -6)]), tone, 1.6, true)
+				draw_line(Vector2(0, -2.8), Vector2(0, 0.8), tone, 1.6)
+				draw_circle(Vector2(0, 2.8), 0.9, tone)
+			_:
+				draw_circle(Vector2.ZERO, 2.5, tone)
+
 
 # 菜单专用浮雕按钮，流光只在交互期间重绘。
 class ForgedButton extends Button:

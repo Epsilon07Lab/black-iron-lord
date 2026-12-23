@@ -25,6 +25,7 @@ var suspended := false
 var followed := ""
 
 var _map: HexMapView
+var _frame: VBoxContainer
 var _top: PanelContainer
 var _left: PanelContainer
 var _right: PanelContainer
@@ -75,7 +76,7 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_theme_constant_override("separation", 7)
 	add_child(root)
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 7)
+	_frame = root
 
 	_top = _panel()
 	root.add_child(_top)
@@ -156,13 +157,20 @@ func _build_ui() -> void:
 
 	_top.resized.connect(_sync_insets)
 	resized.connect(_sync_insets)
+	refresh_scale()
 	set_speed(speed)
 	_sync_play()
 
 
+# 界面倍率变化后由主场景调用；控件本身由 UiScaler 放大，这里只处理外边距和地图安全区。
+func refresh_scale() -> void:
+	_frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, int(IronTheme.px(7)))
+	_sync_insets()
+
+
 func _panel() -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", IronTheme.make_box(Color(0.065, 0.094, 0.121, 0.86), Color(0.39, 0.53, 0.58, 0.5), 5, 1, 10, 8))
+	panel.add_theme_stylebox_override("panel", IronTheme.make_box(Color(IronTheme.BG_PANEL, 0.88), Color(IronTheme.BORDER_STRONG, 0.7), 5, 1, 10, 8))
 	return panel
 
 
@@ -179,7 +187,7 @@ func _button(parent: Container, caption: String, variant: String, tip: String, a
 
 
 func _sync_insets() -> void:
-	_map.set_hud_insets(LEFT_WIDTH + 14.0, _top.size.y + 14.0, RIGHT_WIDTH + 14.0, 7.0)
+	_map.set_hud_insets(IronTheme.px(LEFT_WIDTH + 14.0), _top.size.y + IronTheme.px(14.0), IronTheme.px(RIGHT_WIDTH + 14.0), IronTheme.px(7.0))
 
 
 func set_map_shortcuts(bindings: Dictionary) -> void:
@@ -422,7 +430,7 @@ func _make_row(entry: Dictionary) -> Dictionary:
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_theme_constant_override("separation", 7)
 	button.add_child(line)
-	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
+	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, int(IronTheme.px(6)))
 	var swatch := ColorRect.new()
 	swatch.color = Color(entry.color)
 	swatch.custom_minimum_size = Vector2(10, 10)

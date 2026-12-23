@@ -2,9 +2,9 @@ class_name TopBar
 extends PanelContainer
 
 # ============================================================================
-# 《黑铁领主》V0.3.0 顶部战略资源与月度历法状态栏
-# - 年月季节与季节特效提示、18 项资源数字与月净值（红负绿正）
-# - 人口/治安/声望、Esc 系统菜单、醒目的「推进下月」按钮
+# 《黑铁领主》顶栏
+# - 第一行只突出日期、国库、粮食、人口与本月紧缺物资，右侧为菜单与「推进下月」
+# - 第二行（物资栏，可收起）安静列出其余国情与库存，月净值、来源和耗尽月份在悬停提示里
 # ============================================================================
 
 signal end_month_requested()
@@ -13,8 +13,8 @@ signal tutorial_requested()
 signal toggle_left_rail_requested()
 signal toggle_right_rail_requested()
 
-const PRIMARY_RESOURCES: Array[String] = ["gold", "food", "wood", "stone", "metal"]
-const SECONDARY_RESOURCES: Array[String] = ["ironOre", "manaCrystal", "magicMaterials", "herbs", "tools", "weapons", "relics", "coal", "horses", "steel", "parts", "mithril", "cores"]
+const SCARCE_SHOWN := 4
+const SECONDARY_RESOURCES: Array[String] = ["wood", "stone", "metal", "ironOre", "manaCrystal", "magicMaterials", "herbs", "tools", "weapons", "relics", "coal", "horses", "steel", "parts", "mithril", "cores"]
 
 var _show_secondary: bool = true
 var _compact_mode: bool = false
@@ -29,7 +29,7 @@ var _last_rem_cnt: int = 0
 var _primary_row: HBoxContainer
 var _realm_box: VBoxContainer
 var _metrics_box: HBoxContainer
-var _secondary_row: HBoxContainer
+var _secondary_row: HFlowContainer
 var _btn_toggle_sec: Button
 var _btn_tutorial: Button
 var _btn_menu: Button
@@ -39,19 +39,20 @@ var _btn_end_month: Button
 
 
 func _ready() -> void:
-	add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER_STRONG, 0, 1, 12, 8))
+	var frame := IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 0, 0, 14, 8)
+	frame.border_width_bottom = 1
+	add_theme_stylebox_override("panel", frame)
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 6)
 	add_child(root)
 
-	# 第一行：领地与历法 + 核心资源/人口/治安/声望 + 操作按钮
 	_primary_row = HBoxContainer.new()
-	_primary_row.add_theme_constant_override("separation", 10)
+	_primary_row.add_theme_constant_override("separation", 14)
 	root.add_child(_primary_row)
 
 	_realm_box = VBoxContainer.new()
-	_realm_box.custom_minimum_size = Vector2(168, 0)
-	_realm_box.add_theme_constant_override("separation", 3)
+	_realm_box.custom_minimum_size = Vector2(172, 0)
+	_realm_box.add_theme_constant_override("separation", 0)
 	_primary_row.add_child(_realm_box)
 
 	var scroll_metrics := ScrollContainer.new()
@@ -61,7 +62,7 @@ func _ready() -> void:
 	_primary_row.add_child(scroll_metrics)
 
 	_metrics_box = HBoxContainer.new()
-	_metrics_box.add_theme_constant_override("separation", 4)
+	_metrics_box.add_theme_constant_override("separation", 18)
 	scroll_metrics.add_child(_metrics_box)
 
 	var right_box := HBoxContainer.new()
@@ -108,153 +109,22 @@ func _ready() -> void:
 	_btn_end_month = Button.new()
 	_btn_end_month.text = "推进下月 ▶"
 	IronTheme.style_button(_btn_end_month, "primary", false)
-	_btn_end_month.custom_minimum_size = Vector2(114, 34)
+	_btn_end_month.custom_minimum_size = Vector2(124, 40)
 	_btn_end_month.pressed.connect(func() -> void: end_month_requested.emit())
 	right_box.add_child(_btn_end_month)
 
-	# 第二行：次级工业与特种物资 + 预警与法令徽章
-	_secondary_row = HBoxContainer.new()
-	_secondary_row.add_theme_constant_override("separation", 10)
+	_secondary_row = HFlowContainer.new()
+	_secondary_row.add_theme_constant_override("h_separation", 16)
+	_secondary_row.add_theme_constant_override("v_separation", 2)
 	root.add_child(_secondary_row)
 
 
 func update_view(state: Dictionary, ai_enabled: bool) -> void:
 	if _realm_box == null:
 		return
-
-	var resources: Dictionary = state.get("resources", {})
-	var ledger: Dictionary = state.get("previewLedger", {})
-	var net_map: Dictionary = ledger.get("net", {})
-	var pop: Dictionary = state.get("population", {})
-	var empire: Dictionary = state.get("empire", {})
-	var season_key := str(state.get("season", "spring"))
-	var stage_key := str(state.get("stage", "manor_lord"))
-	var stage_lore: Dictionary = WorldLore.STAGE_LORE.get(stage_key, {})
-	var season_eff: Dictionary = GameConstants.SEASON_EFFECTS.get(season_key, {})
-	var realm_title := str(empire.get("empireName", "")) if (bool(empire.get("established", false)) and not str(empire.get("empireName", "")).is_empty()) else str(state.get("manorName", ""))
-
-	# 领地名与历法
-	IronTheme.clear_children(_realm_box)
-	var r1 := HBoxContainer.new()
-	r1.add_theme_constant_override("separation", 6)
-	var realm_lbl := IronTheme.make_label(realm_title, 15, IronTheme.BRONZE_BRIGHT, true)
-	realm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	realm_lbl.clip_text = true
-	realm_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	realm_lbl.tooltip_text = realm_title
-	r1.add_child(realm_lbl)
-	r1.add_child(IronTheme.make_badge(str(stage_lore.get("title", stage_key)), "bronze" if stage_key == "emperor" else "steel"))
-	_realm_box.add_child(r1)
-
-	var r2 := HBoxContainer.new()
-	r2.add_theme_constant_override("separation", 6)
-	var month_num := int(state.get("month", 3))
-	var season_lbl := str(WorldLore.SEASON_LABELS.get(season_key, season_key))
-	r2.add_child(IronTheme.make_label("第四纪元 %d年%d月" % [int(state.get("year", 1952)), month_num], 11, IronTheme.INK_SECONDARY))
-	var season_tip := "%s：%s（粮产×%s，商贸×%s）" % [
-		str(season_eff.get("name", season_lbl)),
-		str(season_eff.get("summary", "")),
-		str(season_eff.get("foodMult", 1.0)),
-		str(season_eff.get("tradeMult", 1.0)),
-	]
-	var season_icon := IronTheme.make_icon_rect(season_key, 16)
-	if season_icon != null:
-		var season_chip := HBoxContainer.new()
-		season_chip.add_theme_constant_override("separation", 3)
-		season_chip.tooltip_text = season_tip
-		season_chip.add_child(season_icon)
-		season_chip.add_child(IronTheme.make_label(season_lbl, 11, IronTheme.INK_SECONDARY))
-		r2.add_child(season_chip)
-	else:
-		var season_variant := "moss" if season_key == "spring" else ("amber" if season_key == "autumn" else ("steel" if season_key == "winter" else "bronze"))
-		var sp := IronTheme.make_badge(str(season_eff.get("name", season_lbl)), season_variant)
-		sp.tooltip_text = season_tip
-		r2.add_child(sp)
-	_realm_box.add_child(r2)
-
-	# 5 主资源 + 人口 + 治安 + 声望
-	IronTheme.clear_children(_metrics_box)
-	for res_key in PRIMARY_RESOURCES:
-		var val := int(floor(float(resources.get(res_key, 0.0))))
-		var net := float(net_map.get(res_key, 0.0))
-		var tip := "%s：%s（下月预计净变动 %s）" % [
-			IronTheme.res_name(res_key),
-			str((WorldLore.RESOURCE_LORE.get(res_key, {}) as Dictionary).get("desc", "")),
-			IronTheme.fmt_signed(net),
-		]
-		if res_key == "gold":
-			var gb_tip := IronTheme.format_gold_breakdown_tooltip(ledger)
-			if not gb_tip.is_empty():
-				tip += "\n\n" + gb_tip
-		_metrics_box.add_child(_make_metric_chip(IronTheme.res_short(res_key), str(val), IronTheme.fmt_signed(net), IronTheme.delta_color(net), tip, IronTheme.INK_PRIMARY, res_key))
-
-	var total_pop := int(pop.get("civilians", 0)) + int(pop.get("military", 0))
-	var pop_cap := int(pop.get("capacity", 0))
-	var pop_growth := float(ledger.get("populationGrowth", 0))
-	var pop_tip := "总人口 %d（平民 %d / 军人 %d），上限 %d；预计下月净增 %s 人" % [
-		total_pop,
-		int(pop.get("civilians", 0)),
-		int(pop.get("military", 0)),
-		pop_cap,
-		IronTheme.fmt_signed(pop_growth),
-	]
-	_metrics_box.add_child(_make_metric_chip("人口", "%d/%d" % [total_pop, pop_cap], "%s/月" % IronTheme.fmt_signed(pop_growth), IronTheme.delta_color(pop_growth), pop_tip, IronTheme.INK_PRIMARY, "population"))
-
-	var order_val := int(round(float(pop.get("order", 0))))
-	var order_delta := float(ledger.get("orderDelta", 0))
-	var att := EconomyEngine.get_subject_attitude(order_val)
-	var tax_pol: Dictionary = state.get("taxPolicy", GameConstants.default_tax_policy()) if state.get("taxPolicy", {}) is Dictionary else GameConstants.default_tax_policy()
-	var tax_def: Dictionary = GameConstants.TAX_LEVELS.get(str(tax_pol.get("level", "normal")), GameConstants.TAX_LEVELS.normal)
-	var war_tax_str := " · 战争税征稽中" if bool(tax_pol.get("warTax", false)) else ""
-	_metrics_box.add_child(_make_metric_chip(
-		"治安",
-		str(order_val),
-		IronTheme.fmt_signed(order_delta) if int(round(order_delta)) != 0 else "",
-		IronTheme.delta_color(order_delta),
-		"领地治安 %d/100（下月预计 %s）\n臣民态度：%s（%s）\n当前税政：%s%s" % [order_val, IronTheme.fmt_signed(order_delta), str(att.label), str(att.desc), str(tax_def.name), war_tax_str],
-		IronTheme.RUST_BRIGHT if order_val < 40 else IronTheme.INK_PRIMARY,
-		"order"
-	))
-
-	var rep := int(state.get("reputation", 0))
-	_metrics_box.add_child(_make_metric_chip(
-		"声望",
-		IronTheme.fmt_signed(float(rep)),
-		"",
-		IronTheme.INK_MUTED,
-		"外交信誉与列强威望（-100 ~ +100）",
-		IronTheme.MOSS_BRIGHT if rep >= 10 else (IronTheme.RUST_BRIGHT if rep < 0 else IronTheme.INK_PRIMARY),
-		"prestige"
-	))
-
-	var prev_ledger: Dictionary = state.get("previewLedger", {}) if state.get("previewLedger", {}) is Dictionary else {}
-	var inf_info: Dictionary = prev_ledger.get("influence", {}) if prev_ledger.get("influence", {}) is Dictionary else {}
-	var inf_val := int(state.get("influence", 0))
-	var inf_net := float(inf_info.get("net", 0))
-	var inf_items: Dictionary = inf_info.get("items", {})
-	_metrics_box.add_child(_make_metric_chip(
-		"影响力",
-		"%d/%d" % [inf_val, int(inf_info.get("cap", 0))],
-		IronTheme.fmt_signed(inf_net) if int(round(inf_net)) != 0 else "",
-		IronTheme.delta_color(inf_net),
-		"影响力：建立哨站（及日后的战争宣称）所需的政治点数\n月入：爵位 +%d、府邸议事厅王宫 +%d、声望 +%d\n超出帝国容量：%d" % [int(inf_items.get("stage", 0)), int(inf_items.get("buildings", 0)), int(inf_items.get("reputation", 0)), int(inf_items.get("overCapacity", 0))],
-		IronTheme.INK_PRIMARY
-	))
-	var power := TurnEngine.construction_power(state)
-	_metrics_box.add_child(_make_metric_chip(
-		"建造力", "%d/%d" % [power.current, power.cap], "+%d/月" % power.monthly, IronTheme.MOSS_BRIGHT,
-		"全国共享建造力。新建、升级和扩建在开工时扣除，可同时开工多项。\n每月恢复 %d 点，最多储存 %d 点。拆除或催工不返还建造力。" % [power.monthly, power.cap]
-	))
-	var cap_info: Dictionary = prev_ledger.get("capacity", {}) if prev_ledger.get("capacity", {}) is Dictionary else {}
-	var cap_over := int(cap_info.get("over", 0))
-	_metrics_box.add_child(_make_metric_chip(
-		"疆域",
-		"%d/%d" % [int(cap_info.get("used", 0)), int(cap_info.get("cap", 0))],
-		"",
-		IronTheme.INK_MUTED,
-		"帝国容量：已控地块 / 可有效治理上限（随爵位、议事厅/王宫/枢密院等级与地方长官提升）\n超出后全境控制力下滑，并按超额加收影响力与行政金\n低控制力（<%d）地块：%d" % [GameConstants.CONTROL_LOW, int(prev_ledger.get("lowControlHexes", 0))],
-		IronTheme.RUST_BRIGHT if cap_over > 0 else IronTheme.INK_PRIMARY
-	))
+	_rebuild_calendar(state)
+	_rebuild_essentials(state)
+	_rebuild_stock_row(state, ai_enabled)
 
 	# 按钮状态
 	_last_ai_enabled = ai_enabled
@@ -268,7 +138,7 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		_last_rem_cnt = 0
 		_btn_end_month.tooltip_text = "请先处理当前弹出的月度事件"
 	else:
-		var reminders := ActionPreview.collect_end_month_reminders(state)
+		var reminders := MonthBrief.advice(state)
 		var danger_cnt := 0
 		var warn_cnt := 0
 		var tip_lines: Array[String] = []
@@ -292,114 +162,165 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 			_btn_end_month.tooltip_text = "结算本月收支、建筑工期、人口增长、军团机动与列强动态" + (("\n" + "\n".join(tip_lines)) if not tip_lines.is_empty() else "")
 	_sync_button_labels()
 
-	# 次级物资行
-	IronTheme.clear_children(_secondary_row)
-	var sec_left := HFlowContainer.new()
-	sec_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sec_left.add_theme_constant_override("h_separation", 14)
-	sec_left.add_theme_constant_override("v_separation", 3)
-	_secondary_row.add_child(sec_left)
 
-	for res_key in SECONDARY_RESOURCES:
-		var val := int(floor(float(resources.get(res_key, 0.0))))
-		var net := float(net_map.get(res_key, 0.0))
-		if res_key in GameConstants.STRATEGIC_RESOURCES and val == 0 and net == 0:
-			continue
-		var item := HBoxContainer.new()
-		item.add_theme_constant_override("separation", 4)
-		item.tooltip_text = "%s：%d（下月预计 %s）\n%s" % [
-			IronTheme.res_name(res_key),
-			val,
-			IronTheme.fmt_signed(net),
-			str((WorldLore.RESOURCE_LORE.get(res_key, {}) as Dictionary).get("desc", "")),
-		]
-		var icon := IronTheme.make_icon_rect(res_key, 16)
-		if icon != null:
-			item.add_child(icon)
-		else:
-			item.add_child(IronTheme.make_label(IronTheme.res_short(res_key), 11, IronTheme.INK_SECONDARY))
-		item.add_child(IronTheme.make_label(str(val), 12, IronTheme.INK_PRIMARY, true))
-		if roundi(net) != 0: item.add_child(IronTheme.make_label(IronTheme.fmt_signed(net), 11, IronTheme.delta_color(net)))
-		sec_left.add_child(item)
+# 日期最醒目，领地名与爵位退为次行；季节影响放在悬停提示。
+func _rebuild_calendar(state: Dictionary) -> void:
+	IronTheme.clear_children(_realm_box)
+	var empire: Dictionary = state.get("empire", {})
+	var season_key := str(state.get("season", "spring"))
+	var stage_key := str(state.get("stage", "manor_lord"))
+	var stage_title := str((WorldLore.STAGE_LORE.get(stage_key, {}) as Dictionary).get("title", stage_key))
+	var season: Dictionary = GameConstants.SEASON_EFFECTS.get(season_key, {})
+	var season_label := str(WorldLore.SEASON_LABELS.get(season_key, season_key))
+	var realm := str(state.get("manorName", ""))
+	if bool(empire.get("established", false)) and not str(empire.get("empireName", "")).is_empty():
+		realm = str(empire.empireName)
 
-	var sec_tags := HFlowContainer.new()
-	sec_tags.add_theme_constant_override("h_separation", 6)
-	sec_tags.add_theme_constant_override("v_separation", 3)
-	_secondary_row.add_child(sec_tags)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 7)
+	line.mouse_filter = Control.MOUSE_FILTER_PASS
+	line.tooltip_text = "第四纪元 %d年%d月，第 %d 月\n%s：%s（粮产×%s，商贸×%s）" % [
+		int(state.get("year", 1952)), int(state.get("month", 3)), int(state.get("turn", 1)),
+		str(season.get("name", season_label)), str(season.get("summary", "")),
+		str(season.get("foodMult", 1.0)), str(season.get("tradeMult", 1.0)),
+	]
+	line.add_child(IronTheme.make_label("%d年%d月" % [int(state.get("year", 1952)), int(state.get("month", 3))], 18, IronTheme.INK_PRIMARY, true))
+	var icon := IronTheme.make_icon_rect(season_key, 18)
+	if icon != null: line.add_child(icon)
+	line.add_child(IronTheme.make_label(season_label, IronTheme.TYPE_SECONDARY, IronTheme.INK_SECONDARY))
+	_realm_box.add_child(line)
 
-	if bool(ledger.get("foodShortage", false)) and str(state.get("race", "")) != "undead":
-		sec_tags.add_child(IronTheme.make_badge("粮荒预警", "rust"))
-
-	var fl: Dictionary = MilitaryEngine.get_force_limit(state)
-	if int(fl.get("overCount", 0)) > 0:
-		var ob := IronTheme.make_badge("超编 +%d" % int(fl.get("overCount", 0)), "amber")
-		ob.tooltip_text = "全军兵力超出软上限（%d/%d），军费 ×%.2f、治安 -%d/月" % [
-			int(fl.get("current", 0)),
-			int(fl.get("softCap", 80)),
-			float(fl.get("upkeepMult", 1.0)),
-			int(fl.get("orderPenalty", 0)),
-		]
-		sec_tags.add_child(ob)
-
-	var raid_warnings: Array = state.get("raidWarnings", []) if state.get("raidWarnings", []) is Array else []
-	if not raid_warnings.is_empty():
-		var rb := IronTheme.make_badge("边境袭警", "rust")
-		rb.tooltip_text = "迷雾中发现游匪集结：%s" % str((raid_warnings[0] as Dictionary).get("name", "荒野游匪"))
-		sec_tags.add_child(rb)
-
-	var active_decree: Variant = empire.get("activeDecree", null)
-	if active_decree != null and GameConstants.IMPERIAL_DECREES.has(str(active_decree)):
-		var dec_info: Dictionary = GameConstants.IMPERIAL_DECREES[str(active_decree)]
-		var b := IronTheme.make_badge("法令：%s" % str(dec_info.get("name", "")), "arcane")
-		b.tooltip_text = str(dec_info.get("summary", ""))
-		sec_tags.add_child(b)
-
-	sec_tags.add_child(IronTheme.make_badge("第 %d 月" % int(state.get("turn", 1))))
-	if ai_enabled:
-		var ai_badge := IronTheme.make_badge("AI 史官 ●", "bronze")
-		ai_badge.name = "AiChroniclerIndicator"
-		ai_badge.tooltip_text = "外部 AI 史官已启用；可在「菜单 → 系统设置 → 外部 AI 史官接口」调整"
-		sec_tags.add_child(ai_badge)
+	var realm_line := IronTheme.make_label("%s · %s" % [realm, stage_title], IronTheme.TYPE_SECONDARY, IronTheme.BRONZE_BRIGHT)
+	realm_line.clip_text = true
+	realm_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	realm_line.tooltip_text = realm_line.text
+	realm_line.mouse_filter = Control.MOUSE_FILTER_PASS
+	_realm_box.add_child(realm_line)
 
 
-func _make_metric_chip(
-	label_text: String,
-	val_text: String,
-	delta_text: String,
-	delta_col: Color,
-	tip: String,
-	val_col: Color = IronTheme.INK_PRIMARY,
-	icon_key: String = ""
-) -> PanelContainer:
-	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", IronTheme.make_box(Color.TRANSPARENT, Color.TRANSPARENT, 4, 0, 6, 4))
-	pc.tooltip_text = tip
-	var icon := IronTheme.make_icon_rect(icon_key, 20)
+func _rebuild_essentials(state: Dictionary) -> void:
+	IronTheme.clear_children(_metrics_box)
+	var ledger: Dictionary = state.get("previewLedger", {})
+	var resources: Dictionary = state.get("resources", {})
+	var pop: Dictionary = state.get("population", {})
+	for key: String in ["gold", "food"]:
+		var stock := float(resources.get(key, 0.0))
+		var net := float((ledger.get("net", {}) as Dictionary).get(key, 0.0))
+		var left := MonthBrief.months_left(stock, net)
+		var severity := "danger" if left < 1 else ("warning" if left <= MonthBrief.SCARCE_MONTHS else "")
+		if key == "food" and str(state.get("race", "")) != "undead" and bool(ledger.get("foodShortage", false)):
+			severity = "danger"
+		_metrics_box.add_child(_make_metric(key, str(floori(stock)), IronTheme.fmt_signed(net), IronTheme.delta_color(net), MonthBrief.resource_tooltip(state, key), severity))
+
+	var people := int(pop.get("civilians", 0)) + int(pop.get("military", 0))
+	var growth := float(ledger.get("populationGrowth", 0))
+	_metrics_box.add_child(_make_metric("population", str(people), "%s / 上限 %d" % [IronTheme.fmt_signed(growth), int(pop.get("capacity", 0))], IronTheme.delta_color(growth),
+		"总人口 %d，上限 %d\n平民 %d，军人 %d\n预计下月 %s" % [people, int(pop.get("capacity", 0)), int(pop.get("civilians", 0)), int(pop.get("military", 0)), IronTheme.fmt_signed(growth)]))
+
+	var scarce := MonthBrief.shortages(state)
+	if scarce.is_empty():
+		return
+	_metrics_box.add_child(VSeparator.new())
+	for item: Dictionary in scarce.slice(0, 2 if _compact_mode else SCARCE_SHOWN):
+		var stalled: bool = not item.users.is_empty()
+		var severity := "danger" if stalled or item.months < 1 else "warning"
+		var note := "停工缺料" if stalled else ("下月用尽" if item.months < 1 else "余 %d 月" % item.months)
+		_metrics_box.add_child(_make_metric(item.key, "%s %d" % [IronTheme.res_name(item.key), item.stock], note, IronTheme.severity_color(severity), MonthBrief.resource_tooltip(state, item.key, item.users), severity, IronTheme.TYPE_HEADING))
+	var rest := scarce.slice(2 if _compact_mode else SCARCE_SHOWN)
+	if not rest.is_empty():
+		var more := IronTheme.make_label("另 %d 项" % rest.size(), IronTheme.TYPE_SECONDARY, IronTheme.INK_SECONDARY)
+		more.mouse_filter = Control.MOUSE_FILTER_PASS
+		more.tooltip_text = "同样紧缺：%s" % "、".join(rest.map(func(item: Dictionary) -> String: return "%s %d" % [IronTheme.res_name(item.key), item.stock]))
+		_metrics_box.add_child(more)
+
+
+# 大字数值在上，月净值或状态在下，两行右对齐，个位上下对正。
+func _make_metric(icon_key: String, value: String, note: String, note_color: Color, tip: String, severity: String = "", value_size: int = IronTheme.TYPE_TITLE) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 7)
+	row.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.tooltip_text = tip
+	var icon := IronTheme.make_icon_rect(icon_key, 24)
 	if icon != null:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 5)
 		row.add_child(icon)
-		var vb_i := VBoxContainer.new()
-		vb_i.add_theme_constant_override("separation", 0)
-		vb_i.alignment = BoxContainer.ALIGNMENT_CENTER
-		vb_i.add_child(IronTheme.make_label(val_text, 13, val_col, true))
-		if not delta_text.is_empty():
-			vb_i.add_child(IronTheme.make_label(delta_text, 11, delta_col))
-		row.add_child(vb_i)
-		pc.add_child(row)
-		return pc
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 1)
-	pc.add_child(vb)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", -2)
+	stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(IronTheme.make_number(value, value_size, IronTheme.INK_PRIMARY, true))
+	var under := HBoxContainer.new()
+	under.alignment = BoxContainer.ALIGNMENT_END
+	under.add_theme_constant_override("separation", 3)
+	under.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if not severity.is_empty():
+		var glyph := IronTheme.SeverityGlyph.new()
+		glyph.severity = severity
+		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		under.add_child(glyph)
+	under.add_child(IronTheme.make_number(note, IronTheme.TYPE_SECONDARY, note_color))
+	stack.add_child(under)
+	row.add_child(stack)
+	return row
 
-	vb.add_child(IronTheme.make_label(label_text, 10, IronTheme.INK_MUTED))
-	var vh := HBoxContainer.new()
-	vh.add_theme_constant_override("separation", 4)
-	vh.add_child(IronTheme.make_label(val_text, 13, val_col, true))
-	if not delta_text.is_empty():
-		vh.add_child(IronTheme.make_label(delta_text, 11, delta_col))
-	vb.add_child(vh)
-	return pc
+
+func _rebuild_stock_row(state: Dictionary, ai_enabled: bool) -> void:
+	IronTheme.clear_children(_secondary_row)
+	var ledger: Dictionary = state.get("previewLedger", {})
+	var resources: Dictionary = state.get("resources", {})
+	var net_map: Dictionary = ledger.get("net", {})
+	var empire: Dictionary = state.get("empire", {})
+
+	var order := roundi(float((state.get("population", {}) as Dictionary).get("order", 0)))
+	var order_delta := float(ledger.get("orderDelta", 0))
+	var attitude := EconomyEngine.get_subject_attitude(order)
+	var tax: Dictionary = state.taxPolicy if state.get("taxPolicy") is Dictionary else GameConstants.default_tax_policy()
+	var tax_def: Dictionary = GameConstants.TAX_LEVELS.get(str(tax.get("level", "normal")), GameConstants.TAX_LEVELS.normal)
+	_add_stock("治安", "order", str(order), "治安 %d/100，预计下月 %s\n臣民态度：%s（%s）\n当前税政：%s%s" % [
+		order, IronTheme.fmt_signed(order_delta), str(attitude.label), str(attitude.desc), str(tax_def.name), "，正在征收战争税" if bool(tax.get("warTax", false)) else "",
+	], order < 40)
+	var reputation := int(state.get("reputation", 0))
+	_add_stock("声望", "prestige", IronTheme.fmt_signed(float(reputation)), "声望 %s\n外交信誉与列强威望，范围 -100 到 +100" % IronTheme.fmt_signed(float(reputation)), reputation < 0)
+	var influence: Dictionary = ledger.get("influence", {}) if ledger.get("influence", {}) is Dictionary else {}
+	var sources: Dictionary = influence.get("items", {})
+	_add_stock("影响力", "", "%d/%d" % [int(state.get("influence", 0)), int(influence.get("cap", 0))], "影响力，预计下月 %s\n爵位 +%d，府邸、议事厅与王宫 +%d，声望 +%d，超出帝国容量 %d\n用于建立哨站和制造战争宣称" % [
+		IronTheme.fmt_signed(float(influence.get("net", 0))), int(sources.get("stage", 0)), int(sources.get("buildings", 0)), int(sources.get("reputation", 0)), int(sources.get("overCapacity", 0)),
+	])
+	var power := TurnEngine.construction_power(state)
+	_add_stock("建造力", "", "%d/%d" % [power.current, power.cap], "全国共享建造力，每月恢复 %d 点，最多储存 %d 点\n新建、升级和扩建在开工时扣除，可同时开工多项\n拆除或催工不返还" % [power.monthly, power.cap])
+	var capacity: Dictionary = ledger.get("capacity", {}) if ledger.get("capacity", {}) is Dictionary else {}
+	_add_stock("疆域", "", "%d/%d" % [int(capacity.get("used", 0)), int(capacity.get("cap", 0))], "已控地块 / 可有效治理的上限\n上限随爵位、议事厅、王宫、枢密院和地方长官提升\n超出后全境控制力下滑，并加收影响力与行政金\n控制力低于 %d 的地块：%d" % [GameConstants.CONTROL_LOW, int(ledger.get("lowControlHexes", 0))], int(capacity.get("over", 0)) > 0)
+	_secondary_row.add_child(VSeparator.new())
+
+	for key: String in SECONDARY_RESOURCES:
+		var stock := floori(float(resources.get(key, 0.0)))
+		if (_compact_mode or key in GameConstants.STRATEGIC_RESOURCES) and stock == 0 and float(net_map.get(key, 0.0)) == 0.0:
+			continue
+		_add_stock(IronTheme.res_short(key), key, str(stock), MonthBrief.resource_tooltip(state, key))
+
+	var decree := str(empire.get("activeDecree", ""))
+	if GameConstants.IMPERIAL_DECREES.has(decree):
+		_add_stock("法令", "", str(GameConstants.IMPERIAL_DECREES[decree].get("name", "")), str(GameConstants.IMPERIAL_DECREES[decree].get("summary", "")))
+	if ai_enabled:
+		var mark := IronTheme.make_label("AI 史官已启用", IronTheme.TYPE_NOTE, IronTheme.INK_SECONDARY)
+		mark.name = "AiChroniclerIndicator"
+		mark.mouse_filter = Control.MOUSE_FILTER_PASS
+		mark.tooltip_text = "外部 AI 史官已启用；可在「菜单 → 系统设置 → 外部 AI 史官接口」调整"
+		_secondary_row.add_child(mark)
+
+
+func _add_stock(caption: String, icon_key: String, value: String, tip: String, alarming: bool = false) -> void:
+	var item := HBoxContainer.new()
+	item.add_theme_constant_override("separation", 5)
+	item.mouse_filter = Control.MOUSE_FILTER_PASS
+	item.tooltip_text = tip
+	if alarming:
+		var glyph := IronTheme.SeverityGlyph.new()
+		glyph.severity = "warning"
+		item.add_child(glyph)
+	var icon := IronTheme.make_icon_rect(icon_key, 16)
+	item.add_child(icon if icon != null else IronTheme.make_label(caption, IronTheme.TYPE_NOTE, IronTheme.INK_MUTED))
+	item.add_child(IronTheme.make_label(value, IronTheme.TYPE_SECONDARY, IronTheme.AMBER_BRIGHT if alarming else IronTheme.INK_BODY))
+	_secondary_row.add_child(item)
 
 
 func set_compact_mode(compact: bool) -> void:
@@ -407,9 +328,9 @@ func set_compact_mode(compact: bool) -> void:
 		return
 	_compact_mode = compact
 	if _primary_row != null:
-		_primary_row.add_theme_constant_override("separation", 6 if compact else 10)
+		_primary_row.add_theme_constant_override("separation", 8 if compact else 14)
 	if _btn_end_month != null:
-		_btn_end_month.custom_minimum_size = Vector2(88 if compact else 114, 34)
+		UiScaler.set_minimum(_btn_end_month, Vector2(92 if compact else 124, 40))
 	_sync_button_labels()
 
 

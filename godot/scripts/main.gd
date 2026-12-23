@@ -634,7 +634,7 @@ func _on_claim_location_requested(hex_id: String) -> void:
 	if hex.is_empty() or HexMapEngine.get_hex_visibility(hex, HexMapEngine.compute_player_vision(state)) == "unexplored":
 		return
 	_set_active_tab("map")
-	_hex_map_view.focus_hex(hex_id)
+	_hex_map_view.locate_hex(hex_id)
 
 
 func _on_right_tab_changed(tab: int) -> void:
@@ -1105,7 +1105,7 @@ func _dispatch_player_action(action: Dictionary) -> void:
 func _on_intel_locate(hex_id: String) -> void:
 	_selected_hex_id = hex_id
 	_set_active_tab("map")
-	_hex_map_view.focus_hex(hex_id)
+	_hex_map_view.locate_hex(hex_id)
 	if _tutorial_guide != null and _game_state != null:
 		_tutorial_guide.on_action_succeeded("LOCATE_BATTLE_REPORT", _game_state as Dictionary, _active_tab)
 

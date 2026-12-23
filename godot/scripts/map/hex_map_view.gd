@@ -87,6 +87,7 @@ const ATLAS_DETAIL_ZOOM := 0.62
 # 描边按世界坐标分块存放，绘制时只取镜头内的块。
 const STROKE_CHUNK := HEX_SIZE * 8.0
 const ALL_NODE_LABELS_ZOOM := 0.73
+const PLACE_NAME_ZOOM := 1.1
 const LANDMARK_TYPES := ["manor_seat", "fortress", "city", "port"]
 const HEX_CORNERS := [
 	Vector2(SQRT3 * 0.5, -0.5), Vector2(SQRT3 * 0.5, 0.5), Vector2(0.0, 1.0),
@@ -250,8 +251,9 @@ class StrokeBatch2D:
 class HexCanvas extends Control:
 	signal hex_clicked(hex_id: String)
 	signal hex_left_clicked(hex_id: String, shift_pressed: bool)
-	signal hex_right_clicked(hex_id: String, viewport_position: Vector2)
+	signal hex_right_clicked(hex_id: String, viewport_position: Vector2, shift_pressed: bool)
 	signal hex_hover_changed(hex_id: String)
+	signal view_moved
 
 	# 远景与近景各存一套合批，缩放跨档时切换，首次用到才建立。
 	var _batch_tiers: Dictionary = {}
@@ -278,6 +280,9 @@ class HexCanvas extends Control:
 	var trade_port_hex_ids: Dictionary = {}
 	var hub_ids: Dictionary = {}
 	var draft_route: Array = []
+	var draft_waypoints: Array = []
+	# 月末位置 [{hexId, text}]，规划时只标草案。
+	var draft_marks: Array = []
 	var trade_block := ""
 	var planned_routes: Array = []
 	var hover_routes: Array = []
@@ -416,6 +421,20 @@ class HexCanvas extends Control:
 	func show_world() -> void:
 		_user_moved = true
 		_center_world()
+		view_moved.emit()
+		queue_redraw()
+
+	func capture_view() -> Dictionary:
+		return {"center": camera_center, "pan": pan_offset, "zoom": zoom_level, "moved": _user_moved, "overview": is_equal_approx(zoom_level, _world_zoom)}
+
+	func restore_view(view: Dictionary) -> void:
+		camera_center = view.center
+		pan_offset = view.pan
+		zoom_level = maxf(float(view.zoom), _world_zoom)
+		_user_moved = view.moved
+		# 期间窗口可能变化，全景重新贴合当前大小。
+		if view.overview:
+			_center_world()
 		queue_redraw()
 
 	# 取景框住一片疆域，四周留两格多余地；不会比开局近景更近。
@@ -432,6 +451,7 @@ class HexCanvas extends Control:
 		pan_offset = Vector2.ZERO
 		zoom_level = clampf(minf(fit.x, fit.y), _world_zoom, maxf(_world_zoom, _close_zoom(usable)))
 		_user_moved = true
+		view_moved.emit()
 		queue_redraw()
 
 	func _close_zoom(usable: Vector2) -> float:
@@ -457,6 +477,7 @@ class HexCanvas extends Control:
 				var limit := _world_bounds.size * (zoom_level - _world_zoom) * 0.5
 				pan_offset += offset.clamp(-limit, limit) - offset
 		_user_moved = true
+		view_moved.emit()
 		queue_redraw()
 
 	func center_on_hex(hex: Dictionary) -> void:
@@ -467,6 +488,7 @@ class HexCanvas extends Control:
 		zoom_level = maxf(zoom_level, _close_zoom(focus_rect().size))
 		pan_offset = Vector2.ZERO
 		_user_moved = true
+		view_moved.emit()
 		queue_redraw()
 
 	func _pick_hex_at(screen_pos: Vector2) -> String:
@@ -510,10 +532,12 @@ class HexCanvas extends Control:
 				else:
 					var is_right_click := mb.button_index == MOUSE_BUTTON_RIGHT and _dragging and _drag_button == MOUSE_BUTTON_RIGHT and not _drag_moved and mb.position.distance_to(_drag_start_pos) <= 6.0
 					_dragging = false
+					if _drag_moved:
+						view_moved.emit()
 					if is_right_click:
 						var hit_r := _pick_hex_at(mb.position)
 						if not hit_r.is_empty():
-							hex_right_clicked.emit(hit_r, get_global_transform_with_canvas() * mb.position)
+							hex_right_clicked.emit(hit_r, get_global_transform_with_canvas() * mb.position, mb.shift_pressed)
 				accept_event()
 				return
 			if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -526,7 +550,9 @@ class HexCanvas extends Control:
 				else:
 					var was_drag := _drag_moved
 					_dragging = false
-					if not was_drag:
+					if was_drag:
+						view_moved.emit()
+					else:
 						var hit_id := _pick_hex_at(mb.position)
 						if not hit_id.is_empty():
 							hex_clicked.emit(hit_id)
@@ -726,7 +752,7 @@ class HexCanvas extends Control:
 				draw_polyline(pin, Color("#281e17"), 1.0, true)
 
 			# 放大后显示地名和守军。
-			if my_all.is_empty() and enemy_unit.is_empty() and z >= 1.1:
+			if my_all.is_empty() and enemy_unit.is_empty() and z >= PLACE_NAME_ZOOM:
 				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * z if not node_tag.is_empty() else 3.0 * z)
@@ -839,6 +865,18 @@ class HexCanvas extends Control:
 		_draw_routes(planned_routes, false)
 		if not draft_route.is_empty():
 			_draw_routes([{"points": draft_route, "color": Color("#ffda86"), "draft": true}], true)
+		if draft_route.is_empty():
+			_draw_month_marks(planned_routes)
+		else:
+			_draw_month_marks([{"marks": draft_marks, "color": Color("#ffda86")}])
+		for i in draft_waypoints.size():
+			var stop: Dictionary = hex_by_id[draft_waypoints[i]]
+			var badge_r := clampf(7.0 * z, 6.0, 13.0)
+			# 标在格子上缘，让开地名和军团。
+			var badge_c := world_to_screen(hex_to_world(stop.q, stop.r)) - Vector2(0, r_outer * 0.74)
+			draw_circle(badge_c, badge_r, Color("#141d26"))
+			draw_arc(badge_c, badge_r, 0, TAU, 24, Color("#ffda86"), 1.6, true)
+			_draw_centered_text(font_bold, badge_c + Vector2(0, badge_r * 0.40), str(i + 1), roundi(badge_r * 1.2), Color("#ffda86"), false)
 		if hex_by_id.has(trade_block):
 			var blocked: Dictionary = hex_by_id[trade_block]
 			var point := world_to_screen(hex_to_world(blocked.q, blocked.r))
@@ -1893,6 +1931,31 @@ class HexCanvas extends Control:
 					draw_arc(ep, 10, 0, TAU, 28, col, 2.5, true)
 				draw_circle(ep, 4.0 if is_hover else 3.2, col)
 
+	# 月末位置写在格子下缘，与地名同一档缩放才显示。多条路线同格时合并。
+	func _draw_month_marks(routes: Array) -> void:
+		if zoom_level < PLACE_NAME_ZOOM:
+			return
+		var marks := {}
+		for route: Dictionary in routes:
+			for mark: Dictionary in route.get("marks", []):
+				if not marks.has(mark.hexId):
+					marks[mark.hexId] = {"text": mark.text, "color": route.color}
+				elif not str(mark.text) in str(marks[mark.hexId].text):
+					marks[mark.hexId].text += " / " + str(mark.text)
+		var font := IronTheme.get_font(true)
+		var font_size := clampi(roundi(8.5 * zoom_level), 9, 17)
+		for hid: String in marks:
+			var tile: Dictionary = hex_by_id[hid]
+			var text_size := font.get_string_size(marks[hid].text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+			var spot := world_to_screen(hex_to_world(tile.q, tile.r))
+			var occupied: bool = player_legions_by_hex.has(hid) or (vision_visible.has(hid) and legions_by_hex.has(hid))
+			# 有驻军时再下移一些，不压住兵棋。
+			var center := spot + Vector2(0, HEX_SIZE * (0.80 if occupied else 0.66) * zoom_level)
+			var rect := Rect2(center - Vector2(text_size.x * 0.5 + 4.0, font_size * 0.66), Vector2(text_size.x + 8.0, font_size * 1.32))
+			draw_rect(rect, Color(0.08, 0.11, 0.15, 0.88), true)
+			draw_rect(rect, Color(marks[hid].color, 0.8), false, 1.0)
+			_draw_centered_text(font, center + Vector2(0, font_size * 0.36), marks[hid].text, font_size, marks[hid].color, false)
+
 	func _draw_trade_port_anchor(sc: Vector2, r_outer: float) -> void:
 		var z := clampf(zoom_level, 0.6, 2.0)
 		var pos := sc + Vector2(r_outer * 0.44, -r_outer * 0.48)
@@ -1944,6 +2007,11 @@ var _order_accept: Button
 var _order_close: Button
 var _planning := false
 var _destination := ""
+var _waypoints: Array[String] = []
+var _order_undo: Button
+var _return_button: Button
+var _return_view := {}
+var _return_target := ""
 var _colonists_active := false
 var _colony_button: Button
 var _colony_target := ""
@@ -2087,6 +2155,7 @@ func _build_ui() -> void:
 	_canvas.hex_left_clicked.connect(_on_left_clicked)
 	_canvas.hex_right_clicked.connect(_on_right_clicked)
 	_canvas.hex_hover_changed.connect(_on_hover_changed)
+	_canvas.view_moved.connect(_expire_return_view)
 	add_child(_canvas)
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -2124,6 +2193,16 @@ func _build_ui() -> void:
 	_colony_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_colony_button.pressed.connect(_locate_colony)
 	toolbar_row.add_child(_colony_button)
+
+	_return_button = Button.new()
+	_return_button.name = "ReturnView"
+	_return_button.text = "返回原视角"
+	_return_button.tooltip_text = "回到定位前的位置和缩放\n移开所定位的地块后不再保留"
+	_return_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_return_button.pressed.connect(_go_back_view)
+	IronTheme.style_button(_return_button, "default", true)
+	toolbar_row.add_child(_return_button)
+	_return_button.hide()
 
 	_build_orders(toolbar_row, root)
 	var spacer := Control.new()
@@ -2240,7 +2319,7 @@ func _build_orders(toolbar: HBoxContainer, root: VBoxContainer) -> void:
 	_plan_button = Button.new()
 	_plan_button.name = "PlanMarch"
 	_plan_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_plan_button.tooltip_text = "点选目的地，预览路线后自动逐月行军。遇敌或道路受阻时暂停。"
+	_plan_button.tooltip_text = "点选目的地，预览路线后自动逐月行军。遇敌或道路受阻时暂停。\nShift+右键地图可依次加入途经点。"
 	_plan_button.pressed.connect(func() -> void:
 		if _planning: _close_order()
 		else: _preview_order("")
@@ -2269,6 +2348,12 @@ func _build_orders(toolbar: HBoxContainer, root: VBoxContainer) -> void:
 	_order_accept.tooltip_text = "再次右键目的地或按 Enter 也可确认"
 	IronTheme.style_button(_order_accept, "primary", true)
 	_order_accept.pressed.connect(_confirm_order)
+	_order_undo = Button.new()
+	_order_undo.name = "UndoWaypoint"
+	_order_undo.text = "撤销途经点"
+	_order_undo.tooltip_text = "移除最后一个途经点，也可按 Backspace"
+	IronTheme.style_button(_order_undo, "ghost", true)
+	_order_undo.pressed.connect(_undo_waypoint)
 	_order_close = Button.new()
 	_order_close.name = "CloseOrder"
 	IronTheme.style_button(_order_close, "ghost", true)
@@ -2276,7 +2361,7 @@ func _build_orders(toolbar: HBoxContainer, root: VBoxContainer) -> void:
 		if _planning or not _canvas.trade_block.is_empty(): _close_order()
 		else: action_requested.emit(_order_action("CANCEL_MARCH"))
 	)
-	for btn: Button in [_order_accept, _order_close]:
+	for btn: Button in [_order_accept, _order_undo, _order_close]:
 		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(btn)
 
@@ -2302,12 +2387,15 @@ func _target_label(hid: String) -> String:
 	return "%s (%d, %d)" % [title, tile.q, tile.r]
 
 
-func _show_order(title: String, detail: String, close: String, confirm := false) -> void:
+func _show_order(title: String, detail: String, close: String, confirm := false, tip := "") -> void:
 	_order_label.text = title
 	_order_detail.text = detail
 	_order_detail.visible = not detail.is_empty()
 	_order_close.text = close
+	_order_close.tooltip_text = "左键点别处或按 Esc 也可退出，草案不保存" if _planning else ""
 	_order_accept.visible = confirm
+	_order_undo.visible = _planning and not _waypoints.is_empty()
+	_order_panel.tooltip_text = tip
 	_order_panel.show()
 	_canvas.clear_hover()
 	_canvas.queue_redraw()
@@ -2316,7 +2404,8 @@ func _show_order(title: String, detail: String, close: String, confirm := false)
 func _close_order() -> void:
 	_planning = false
 	_destination = ""
-	_canvas.draft_route = []
+	_waypoints.clear()
+	_clear_draft()
 	_canvas.trade_block = ""
 	_order_panel.hide()
 	_plan_button.hide()
@@ -2327,10 +2416,53 @@ func _close_order() -> void:
 		IronTheme.style_button(_plan_button, "steel", true)
 		_plan_button.show()
 		if not path.is_empty():
-			_show_order("%s  →  %s" % [unit.get("name", "殖民队"), _target_label(path.back())], "自动行军中 · 剩余 %d 格 · 遇敌或受阻时停止" % path.size(), "停止行军")
+			_show_order("%s  →  %s" % [unit.get("name", "殖民队"), _target_label(path.back())], "自动行军中 · 剩余 %d 格 · 预计%s抵达 · 遇敌或受阻时停止" % [path.size(), _eta_text(_march_stops(unit, path).back().months)], "停止行军", false, _terrain_text(unit, path).tip)
 	_canvas.queue_redraw()
 
 
+func _clear_draft() -> void:
+	_canvas.draft_route = []
+	_canvas.draft_waypoints = []
+	_canvas.draft_marks = []
+
+
+func _eta_text(months: int) -> String:
+	return "本月" if months <= 1 else ("下月" if months == 2 else "%d 个月后" % (months - 1))
+
+
+func _march_stops(unit: Dictionary, path: Array) -> Array:
+	var kind := "legion" if unit.has("units") else ("colonists" if unit.has("people") else "scout")
+	return TurnEngine.March.stops(_state, kind, unit, path, _canvas.hex_by_id)
+
+
+func _month_marks(stops: Array) -> Array:
+	return stops.map(func(stop: Dictionary) -> Dictionary:
+		var ahead := int(stop.months) - 1
+		return {"hexId": stop.hexId, "text": "%d月末" % ((int(_state.month) + ahead - 1) % 12 + 1) if ahead < 12 else "%d个月后" % ahead})
+
+
+# 途经地形只报军团在该地形交战时的既有修正，逐项构成放进悬停提示。
+func _terrain_text(unit: Dictionary, path: Array) -> Dictionary:
+	if not unit.has("units"): return {"line": "", "tip": ""}
+	var notes := TurnEngine.March.terrain_notes(_state, unit, path, _canvas.hex_by_id, _canvas.vision_visible)
+	var brief: Array[String] = []
+	var tip: Array[String] = ["在沿途地形交战时，本军团的战力修正（攻守相同，非胜率）"]
+	for note: Dictionary in notes.known:
+		var label := ActionPreview._terrain_label(note.terrain)
+		var race := " · 种族 %+d%%" % note.racePct if note.racePct != 0 else ""
+		if note.pct != 0 or note.racePct != 0:
+			brief.append(label + (" %+d%%" % note.pct if note.pct != 0 else "") + ("（种族 %+d%%）" % note.racePct if note.racePct != 0 else ""))
+		var units := ActionPreview._format_terrain_units(_state, note.bonuses + note.penalties)
+		tip.append("%s %d 格：%s%s%s" % [label, note.tiles, "兵种 %+d%%" % note.pct if note.pct != 0 else "兵种无修正", "（%s）" % units if not units.is_empty() else "", race])
+	if notes.unknown > 0: tip.append("未探明 %d 格：地形未知" % notes.unknown)
+	if tip.size() == 1: return {"line": "", "tip": ""}
+	var line := ""
+	if not brief.is_empty(): line = "沿途交战修正：" + "、".join(brief)
+	elif not notes.known.is_empty(): line = "沿途地形对该军团无明显利弊"
+	return {"line": line, "tip": "\n".join(tip)}
+
+
+# hid 为空时等待点选目的地，已加入的途经点继续保留。
 func _preview_order(hid: String) -> void:
 	var unit := _order_unit()
 	if unit.is_empty(): return
@@ -2338,20 +2470,30 @@ func _preview_order(hid: String) -> void:
 	_plan_button.text = "退出规划"
 	IronTheme.style_button(_plan_button, "selected", true)
 	_destination = ""
-	_canvas.draft_route = []
+	_clear_draft()
 	var name_text: String = unit.get("name", "殖民队")
-	if hid.is_empty() or hid == unit.hexId:
-		_show_order(name_text + " · 请点选目的地", "左键或右键选点，拖动地图查看远方。按 Esc 退出预览。", "取消")
-		return
+	if hid == unit.hexId and _waypoints.is_empty(): hid = ""
+	# 直接右键最后一个途经点，就以它为目的地。
+	if not _waypoints.is_empty() and hid == _waypoints.back(): _waypoints.pop_back()
 	var order := _order_action("PLAN_MARCH")
-	var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid)
-	if preview.has("error"):
-		_show_order(name_text + " · 无法前往", str(preview.error) + "。可另选目的地。", "取消")
+	var preview := {}
+	if not hid.is_empty():
+		preview = TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid, _waypoints)
+	var error := str(preview.get("error", ""))
+	if hid.is_empty() or not error.is_empty():
+		if not _waypoints.is_empty():
+			_draw_draft(unit, TurnEngine.preview_march(_state, order.unitKind, order.unitId, _waypoints.back(), _waypoints.slice(0, -1)))
+		if not error.is_empty():
+			_show_order(name_text + " · 无法前往", error + "。可另选目的地。", "取消")
+		elif _waypoints.is_empty():
+			_show_order(name_text + " · 请点选目的地", "左键或右键选点，Shift+右键加途经点，拖动地图查看远方。", "取消")
+		else:
+			_show_order("%s · 已设 %d 个途经点，请点选目的地" % [name_text, _waypoints.size()], "Shift+右键继续加途经点 · Backspace 撤销上一个", "取消")
 		return
 	_destination = hid
-	_canvas.draft_route = [unit.hexId] + preview.path
-	var eta := "本月" if preview.months <= 1 else ("下月" if preview.months == 2 else "%d 个月后" % (preview.months - 1))
-	var title := "预览：%s  →  %s · %d 格 · 预计%s抵达 [未确认]" % [name_text, _target_label(hid), preview.path.size(), eta]
+	_draw_draft(unit, preview)
+	var via := "（经 %d 处）" % _waypoints.size() if not _waypoints.is_empty() else ""
+	var title := "预览：%s  →  %s%s · %d 格 · 预计%s抵达 [未确认]" % [name_text, _target_label(hid), via, preview.path.size(), _eta_text(preview.months)]
 	var detail := "遇敌或受阻时停止"
 	if _colonists_active:
 		var tile: Dictionary = _canvas.hex_by_id[hid]
@@ -2361,14 +2503,47 @@ func _preview_order(hid: String) -> void:
 		elif tile.ownerId != null: construction = "须在无主地建点"
 		detail = "预计损失 %d 人，余 %d 人 · %s · " % [unit.people - preview.people, preview.people, construction] + detail
 	if preview.get("uncertain", false): detail += " · 途经视野外"
-	detail += " · 再次右键目的地 / 按 Enter 确认，左键点别处退出预览（未保存）"
-	_show_order(title, detail, "取消", true)
+	var terrain := _terrain_text(unit, preview.path)
+	if not str(terrain.line).is_empty(): detail = "%s\n%s" % [terrain.line, detail]
+	detail += "\n再次右键目的地或按 Enter 确认 · Shift+右键加途经点"
+	_show_order(title, detail, "取消", true, terrain.tip)
+
+
+func _draw_draft(unit: Dictionary, preview: Dictionary) -> void:
+	_canvas.draft_waypoints = _waypoints.duplicate()
+	if preview.has("path"):
+		_canvas.draft_route = [unit.hexId] + preview.path
+		_canvas.draft_marks = _month_marks(preview.stops)
+
+
+# 已有目的地时插在它之前。走不通则草案不变，只说明原因。
+func _add_waypoint(hid: String) -> void:
+	if not _planning: _preview_order("")
+	var target := _destination if _destination != hid else ""
+	var goals: Array = _waypoints + [hid]
+	if not target.is_empty(): goals.append(target)
+	var order := _order_action("PLAN_MARCH")
+	var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, goals.back(), goals.slice(0, -1))
+	if preview.has("error"):
+		var kept := "原草案保留，可另选途经点。" if not _canvas.draft_route.is_empty() else "可另选途经点。"
+		_show_order("%s · 未加入途经点" % _order_unit().get("name", "殖民队"), "%s。%s" % [preview.error, kept], "取消", not _destination.is_empty())
+		return
+	_waypoints.append(hid)
+	if target.is_empty(): _preview_order("")
+	else: _preview_order(target)
+
+
+func _undo_waypoint() -> void:
+	if _waypoints.is_empty(): return
+	_waypoints.pop_back()
+	_preview_order(_destination)
 
 
 func _confirm_order() -> void:
 	if not _planning or _destination.is_empty(): return
 	var action := _order_action("PLAN_MARCH")
 	action.targetHexId = _destination
+	if not _waypoints.is_empty(): action.viaHexIds = _waypoints.duplicate()
 	_close_order()
 	action_requested.emit(action)
 
@@ -2376,7 +2551,7 @@ func _confirm_order() -> void:
 func focus_trade_block(hex_id: String, reason: String) -> void:
 	if not _canvas.hex_by_id.has(hex_id): return
 	clear_unit_selection()
-	focus_hex(hex_id)
+	locate_hex(hex_id)
 	_canvas.trade_block = hex_id
 	_show_order("商路受阻", reason, "关闭")
 
@@ -2595,6 +2770,7 @@ func _on_reset_view() -> void:
 	if _state.get("observer", false):
 		show_world()
 		return
+	_clear_return_view()
 	_colonists_active = false
 	var focus := _get_default_focus_hex()
 	if not focus.is_empty():
@@ -2626,6 +2802,7 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 				follow = current.hexId
 	_state = state
 	if campaign_changed or force_fit:
+		_clear_return_view()
 		_colonists_active = false
 		_active_scout_id = ""
 		_active_legion_id = ""
@@ -2676,6 +2853,40 @@ func focus_hex(hex_id: String) -> void:
 	_refresh_all(false)
 	_canvas.center_on_hex(hex_var as Dictionary)
 	hex_selected.emit(hex_id)
+
+
+# 从外交页、战报等处跳到地图，并留下返回入口。连续定位时仍回到最初的视角。
+func locate_hex(hex_id: String) -> void:
+	if not _canvas.hex_by_id.has(hex_id):
+		return
+	var origin := _canvas.capture_view() if _return_view.is_empty() else _return_view
+	focus_hex(hex_id)
+	_return_view = origin
+	_return_target = hex_id
+	_return_button.show()
+
+
+func _go_back_view() -> void:
+	var origin := _return_view
+	_clear_return_view()
+	if not origin.is_empty():
+		_canvas.clear_hover()
+		_canvas.restore_view(origin)
+
+
+func _clear_return_view() -> void:
+	_return_view = {}
+	_return_target = ""
+	_return_button.hide()
+
+
+# 定位的地块仍在画面内，视为就近查看；移出画面则玩家已另去他处，不再保留返回点。
+func _expire_return_view() -> void:
+	if _return_view.is_empty():
+		return
+	var tile: Dictionary = _canvas.hex_by_id.get(_return_target, {})
+	if tile.is_empty() or not _canvas.focus_rect().has_point(_canvas.world_to_screen(HexCanvas.hex_to_world(tile.q, tile.r))):
+		_clear_return_view()
 
 
 func _get_player_legions() -> Array:
@@ -2803,11 +3014,14 @@ func _needs_route(unit: Dictionary, tile: Dictionary) -> bool:
 	return far or HexMapEngine.legion_total_moves_left(unit) == 0
 
 
-func _on_right_clicked(hid: String, viewport_position: Vector2) -> void:
+func _on_right_clicked(hid: String, viewport_position: Vector2, shift_pressed := false) -> void:
 	if _state.is_empty() or _state.get("observer", false):
 		return
 	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
 	if target_h.is_empty():
+		return
+	if shift_pressed and not _order_unit().is_empty():
+		_add_waypoint(hid)
 		return
 	if _planning:
 		if not _destination.is_empty() and hid == _destination:
@@ -3400,11 +3614,13 @@ func _refresh_all(fit_camera: bool) -> void:
 				path = HexMapEngine.find_march_path(_state, unit, unit.marchTargetHexId)
 			if not path.is_empty():
 				var tint := Color("#63b3ed") if unit.has("units") else (Color("#8de1af") if unit.has("people") else Color("#5ad2e6"))
-				planned_routes.append({"points":[unit.hexId] + path, "color":tint})
+				planned_routes.append({"points":[unit.hexId] + path, "color":tint, "unit":unit})
 
 	_canvas.world_hexes = hexes
 	_canvas.world_board_radius = int(_state.get("worldRadius", 0))
 	_canvas.hex_by_id = hex_by_id
+	for route: Dictionary in planned_routes:
+		if route.has("unit"): route["marks"] = _month_marks(_march_stops(route.unit, route.points.slice(1)))
 	_canvas.faction_by_id = faction_by_id
 	_canvas.legions_by_hex = legions_by_hex
 	_canvas.player_legions_by_hex = player_legions_by_hex
@@ -4503,6 +4719,10 @@ func _input(event: InputEvent) -> void:
 		if not (foc is LineEdit or foc is TextEdit) and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed or event.shift_pressed):
 			if event.keycode == KEY_ESCAPE and (_planning or not _canvas.trade_block.is_empty()):
 				_close_order()
+				get_viewport().set_input_as_handled()
+				return
+			if event.keycode == KEY_BACKSPACE and _planning and not _waypoints.is_empty():
+				_undo_waypoint()
 				get_viewport().set_input_as_handled()
 				return
 			if (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and _planning and not _destination.is_empty():

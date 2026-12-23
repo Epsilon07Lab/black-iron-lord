@@ -120,6 +120,9 @@ func run() -> void:
 	game.call("_dispatch_player_action", {"type": "CANCEL_MARCH", "legionId": "private"})
 	await frames()
 
+	if not await verify_waypoints(game, view, canvas, manor, target_c): return
+	if not await verify_return_view(game, view, canvas, manor): return
+
 	# ── Unreachable target: Enter and second right-click must never confirm ──
 	view.call("focus_hex", manor.id)
 	await frames()
@@ -192,10 +195,91 @@ func run() -> void:
 	await frames()
 	state = game.get("_game_state")
 	if not check(not view.get("_planning") and state.colonists.get("march", []).back() == colonist_target.id, "Second right-click did not confirm the colonist PLAN_MARCH"): return
-	print("March planning UX: double right-click, Enter, left-click guard, unreachable guard, drag guard, and legion/scout/colonist consistency passed.")
+	print("March planning UX: double right-click, Enter, left-click guard, unreachable guard, drag guard, waypoints, return view, and legion/scout/colonist consistency passed.")
 	game.queue_free()
 	await frames()
 	quit(0)
+
+
+# Shift+right-click queues waypoints; Backspace undoes; Esc keeps the confirmed order.
+func verify_waypoints(game: Node, view: Control, canvas: Control, manor: Dictionary, target: Dictionary) -> bool:
+	view.call("focus_hex", manor.id)
+	await frames()
+	click(canvas.global_position + (canvas.call("world_to_screen", world(manor)) as Vector2))
+	await frames()
+	var state: Dictionary = game.get("_game_state")
+	var stops: Array = []
+	for tile: Dictionary in state.hexes:
+		if tile.id in [manor.id, target.id] or HexMapEngine.hex_distance(manor, tile) > 4: continue
+		var goals: Array = stops.map(func(h): return h.id) + [tile.id]
+		if TurnEngine.preview_march(state, "legion", "private", target.id, goals).has("path"): stops.append(tile)
+		if stops.size() == 2: break
+	if not check(stops.size() == 2, "No waypoint fixture"): return false
+	var undo := find(view, "UndoWaypoint") as Button
+	for tile: Dictionary in stops:
+		click(pan_to(canvas, tile), MOUSE_BUTTON_RIGHT, true)
+		await frames()
+	if not check(view.get("_planning") and view.get("_waypoints") == [stops[0].id, stops[1].id] and view.get("_destination") == "" and canvas.get("draft_route").back() == stops[1].id and open(undo), "Shift+right-click did not queue two waypoints: %s / %s / %s" % [view.get("_waypoints"), stops.map(func(h): return h.id), (view.get("_order_label") as Label).text + (view.get("_order_detail") as Label).text]): return false
+	key(KEY_BACKSPACE)
+	await frames()
+	if not check(view.get("_waypoints") == [stops[0].id] and canvas.get("draft_route").back() == stops[0].id, "Backspace did not undo the last waypoint"): return false
+	click(pan_to(canvas, stops[1]), MOUSE_BUTTON_RIGHT, true)
+	await frames()
+	var point := pan_to(canvas, target)
+	click(point, MOUSE_BUTTON_RIGHT)
+	await frames()
+	var draft: Array = canvas.get("draft_route").duplicate()
+	if not check(view.get("_destination") == target.id and draft.find(stops[0].id) < draft.find(stops[1].id) and draft.back() == target.id and canvas.get("draft_marks").back().hexId == target.id, "Waypoint draft lost its order or month marks"): return false
+	# A refused waypoint leaves the whole draft in place.
+	view.call("_add_waypoint", manor.id)
+	await frames()
+	if not check(canvas.get("draft_route") == draft and view.get("_destination") == target.id and "未加入途经点" in (view.get("_order_label") as Label).text, "Refused waypoint changed the draft"): return false
+	click(point, MOUSE_BUTTON_RIGHT)
+	await frames()
+	var saved: Array = GameConstants.lookup(game.get("_game_state").legions, "private").get("march", [])
+	if not check(not view.get("_planning") and saved == draft.slice(1), "Confirming did not save the stitched route"): return false
+	click(pan_to(canvas, stops[0]), MOUSE_BUTTON_RIGHT, true)
+	await frames()
+	key(KEY_ESCAPE)
+	await frames()
+	if not check(not view.get("_planning") and GameConstants.lookup(game.get("_game_state").legions, "private").get("march", []) == saved, "Cancelling a new draft changed the confirmed order"): return false
+	game.call("_dispatch_player_action", {"type": "CANCEL_MARCH", "legionId": "private"})
+	await frames()
+	return true
+
+
+# Locating from another page offers one way back, until the player moves on or reloads.
+func verify_return_view(game: Node, view: Control, canvas: Control, manor: Dictionary) -> bool:
+	var back := find(view, "ReturnView") as Button
+	var spots: Array = game.get("_game_state").hexes.filter(func(h): return h.explored and HexMapEngine.hex_distance(h, manor) == 3)
+	view.call("focus_hex", manor.id)
+	canvas.call("adjust_zoom", 0.7)
+	var origin: Dictionary = canvas.call("capture_view")
+	if not check(not open(back), "Return control must stay hidden before a jump"): return false
+	game.call("_set_active_tab", "empire")
+	await frames()
+	game.call("_on_claim_location_requested", spots[0].id)
+	await frames()
+	game.call("_on_intel_locate", spots[1].id)
+	await frames()
+	if not check(open(back) and canvas.call("capture_view") != origin, "Locating did not offer a way back"): return false
+	click(back.get_global_rect().get_center())
+	await frames()
+	if not check(canvas.call("capture_view") == origin and not open(back), "Return did not restore the first camera"): return false
+	game.call("_on_intel_locate", spots[0].id)
+	await frames()
+	var middle := canvas.global_position + (canvas.call("world_to_screen", world(spots[0])) as Vector2)
+	drag(middle, middle + Vector2(20, 10), MOUSE_BUTTON_RIGHT)
+	await frames()
+	if not check(open(back), "A small pan must keep the way back"): return false
+	for i in 4: drag(middle, middle + Vector2(260, 0), MOUSE_BUTTON_RIGHT)
+	await frames()
+	if not check(not open(back), "Panning away must drop the way back"): return false
+	game.call("_on_intel_locate", spots[0].id)
+	await frames()
+	game.call("_refresh_desk", true)
+	await frames()
+	return check(not open(back), "Loading or restarting must drop the way back")
 
 
 func find_route_target(state: Dictionary, view: Control, kind: String, id: String, min_distance: int = 3, exclude_id: String = "") -> Dictionary:
@@ -247,6 +331,12 @@ func focus_tile(view: Control, canvas: Control, tile: Dictionary) -> Vector2:
 	return canvas.global_position + (canvas.call("world_to_screen", world(tile)) as Vector2)
 
 
+# Moves only the camera, so an open draft survives.
+func pan_to(canvas: Control, tile: Dictionary) -> Vector2:
+	canvas.call("center_on_hex", tile)
+	return canvas.global_position + (canvas.call("world_to_screen", world(tile)) as Vector2)
+
+
 func world(h: Dictionary) -> Vector2:
 	return Vector2(32.0 * sqrt(3.0) * (float(h.q) + float(h.r) * 0.5), float(h.r) * 48.0)
 
@@ -258,7 +348,7 @@ func key(code: Key) -> void:
 	root.push_input(e, true)
 
 
-func click(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
+func click(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift := false) -> void:
 	var move := InputEventMouseMotion.new()
 	move.position = p
 	move.global_position = p
@@ -268,6 +358,7 @@ func click(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
 		e.position = p
 		e.global_position = p
 		e.button_index = button
+		e.shift_pressed = shift
 		e.pressed = down
 		root.push_input(e, true)
 

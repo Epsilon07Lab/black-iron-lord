@@ -735,12 +735,13 @@ static func _move(s,l,id):
 		report += "，发现古代遗物与魔晶原石"
 	return report
 
-static func preview_march(s: Dictionary, kind: String, id: String, target: String) -> Dictionary:
-	return March.preview(s, kind, id, target)
+static func preview_march(s: Dictionary, kind: String, id: String, target: String, via: Array = []) -> Dictionary:
+	return March.preview(s, kind, id, target, via)
 
 
-static func _plan_march(s: Dictionary, kind: String, id: String, target: String) -> Variant:
-	var plan := preview_march(s, kind, id, target)
+static func _plan_march(s: Dictionary, kind: String, id: String, target: String, via: Variant = []) -> Variant:
+	if not via is Array: return _error("途经点无效")
+	var plan := preview_march(s, kind, id, target, via)
 	if plan.has("error"): return plan
 	var u := March.unit(s, kind, id)
 	u["march"] = plan.path
@@ -1634,7 +1635,7 @@ static func _act(s,a):
 			s.get_or_add("defaultUnits", {})[category] = kind
 			return "默认招募兵种设为%s" % C.unit_def(kind, s.race).name
 		"RECRUIT_UNITS","DISBAND_UNITS","REEQUIP_UNITS","SET_REPLENISH_TARGET","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
-		"PLAN_MARCH": return _plan_march(s, str(a.get("unitKind", "")), str(a.get("unitId", "")), str(a.get("targetHexId", "")))
+		"PLAN_MARCH": return _plan_march(s, str(a.get("unitKind", "")), str(a.get("unitId", "")), str(a.get("targetHexId", "")), a.get("viaHexIds", []))
 		"MARCH_LEGIONS": return _march_legions(s,a)
 		"CANCEL_MARCH": return _cancel_march(s,a)
 		"JOINT_ATTACK": return _joint_attack(s,a)

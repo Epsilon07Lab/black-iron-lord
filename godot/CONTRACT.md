@@ -187,9 +187,12 @@
 
 #### 行军与定位
 
-- `TurnEngine.preview_march(s, kind, id, target)` 返回 `path`（不含起点）、`months`（含当月）、`people`（殖民队预计余员）和 `uncertain`（途经视野外），失败返回 `error`。预览不改变状态。
-- `PLAN_MARCH` 使用 `unitKind`（`legion`、`scout` 或 `colonists`）、`unitId`（殖民队固定 `colonists`）和 `targetHexId`。`CANCEL_MARCH` 使用前两个参数。军团仍可使用旧的 `legionIds` 批量指令。
+- `TurnEngine.preview_march(s, kind, id, target, via := [])` 返回 `path`（不含起点）、`months`（含当月）、`stops`（各月月末位置 `{hexId, months}`，末项为终点，与 `months` 一致）、`people`（殖民队预计余员）和 `uncertain`（途经视野外），失败返回 `error`。预览不改变状态。
+- `via` 是按次序经过的地块 ID 数组。各段拼成一条不重复经过任何格子的路线，走不通时 `error` 指明第几段。已保存的路线用 `March.stops(s, kind, unit, path, tiles)` 推算月末位置。
+- `March.terrain_notes(s, army, path, tiles, visible)` 按会战的兵种与种族系数列出沿途陆地地形的修正，未探明的格子只计入 `unknown`。
+- `PLAN_MARCH` 使用 `unitKind`（`legion`、`scout` 或 `colonists`）、`unitId`（殖民队固定 `colonists`）、`targetHexId` 和可选的 `viaHexIds`。途经点只用于生成 `march`，不写入存档。`CANCEL_MARCH` 使用前两个参数。军团仍可使用旧的 `legionIds` 批量指令。
 - 队伍可选字段 `march` 保存未走完的相邻格 ID 数组。只有 `marchTargetHexId` 时在下月重新规划。下令当月即开始，之后每月恢复机动后沿原路线逐格前进。遇敌、受阻、被调离时清除计划，抵达后不自动战斗或建点。月初通知记录在上月 `ledger.marchNotices` 与 `actionsTaken`。
+- 外交页宣称、战报和商路断点通过 `HexMapView.locate_hex(hex_id)` 定位，并显示返回原视角的入口。连续定位保留最初的视角，所定位的地块移出画面、复位、读档或新开局时清除。普通选中居中仍用 `focus_hex`。
 - `GameModals.end_month_jump_requested(reminder)` 传递整条提醒。左栏与弹窗共用定位逻辑，待命军团按 `ActionPreview.is_ready_legion` 筛选，空闲区块使用 `districtIds` 顺序。
 - 领地页和军团页点击锁定提示时发出 `tech_requested(tech_id)`，主场景切到科技页并调用 `TechPanel.focus_tech(id)`。
 - 玩家商路失败且断点可见时，`Commerce.route` 可返回 `blockedHexId` 和 `error`。交易所发出 `trade_block_requested(hex_id, reason)`，主场景切换地图并调用 `focus_trade_block`。

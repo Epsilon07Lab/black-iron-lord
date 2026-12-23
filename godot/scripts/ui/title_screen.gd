@@ -28,6 +28,8 @@ var _ai_cap: SpinBox
 var _difficulty: OptionButton
 var _difficulty_scaling: OptionButton
 var _difficulty_note: Label
+var _npc_tolerance: OptionButton
+var _npc_expansion: OptionButton
 var _start_button: Button
 var _launch_hint: Label
 var _seed_rng := RandomNumberGenerator.new()
@@ -36,6 +38,7 @@ var _cap_changed := false
 var _updating_cap := false
 
 const DIFFICULTY_IDS := ["story", "standard", "hard", "very_hard", "extreme"]
+const NPC_LEVEL_IDS := ["low", "standard", "high"]
 const DIFFICULTY_LABELS := ["故事", "标准", "困难", "严酷", "极限"]
 const DIFFICULTY_RATES := [80, 100, 125, 150, 175]
 const SCALING_IDS := ["none", "mid", "late"]
@@ -787,6 +790,10 @@ func _build_opening_card(parent: VBoxContainer) -> void:
 	_difficulty_scaling.tooltip_text = "标准以上可用。由标准国库收入起步，逐月增长，第 61 或 121 回合达到所选难度的完整倍率。"
 	_difficulty_scaling.item_selected.connect(func(_index: int) -> void: _update_difficulty_note())
 	_add_opening_field(fields, "难度渐进", _difficulty_scaling)
+	_npc_tolerance = _make_level_option(["苛刻", "标准", "宽容"], "各国对你的容忍度。\n苛刻：边境关系恶化更快，更早向你索地，停战期减半。\n标准：好战邻国会逐渐与你交恶。\n宽容：只有你主动得罪对方才会被索地，各国也不会结盟针对你。")
+	_add_opening_field(fields, "对玩家容忍度", _npc_tolerance)
+	_npc_expansion = _make_level_option(["克制", "标准", "进取"], "各国扩张的意愿，影响疆域上限、占地速度与开战频率。")
+	_add_opening_field(fields, "列强扩张意愿", _npc_expansion)
 	_difficulty_note = IronTheme.make_label("", 11, IronTheme.INK_MUTED, false, true)
 	body.add_child(_difficulty_note)
 	_update_difficulty_note()
@@ -796,6 +803,15 @@ func _build_opening_card(parent: VBoxContainer) -> void:
 	_preview_timer.wait_time = 0.35
 	_preview_timer.timeout.connect(_refresh_opening_preview)
 	add_child(_preview_timer)
+
+
+func _make_level_option(labels: Array, hint: String) -> OptionButton:
+	var option := OptionButton.new()
+	for label in labels:
+		option.add_item(label)
+	option.select(1)
+	option.tooltip_text = hint
+	return option
 
 
 func _add_opening_field(parent: HFlowContainer, label: String, input: Control) -> void:
@@ -898,6 +914,8 @@ func _opening_config() -> Dictionary:
 		"aiFactionCap": int(_ai_cap.value),
 		"difficulty": DIFFICULTY_IDS[_difficulty.selected],
 		"difficultyScaling": SCALING_IDS[_difficulty_scaling.selected] if _difficulty.selected > 1 else "none",
+		"npcTolerance": NPC_LEVEL_IDS[_npc_tolerance.selected],
+		"npcExpansion": NPC_LEVEL_IDS[_npc_expansion.selected],
 		"enableTutorial": _tutorial_check.button_pressed if _tutorial_check != null else _tutorial_default,
 	}
 

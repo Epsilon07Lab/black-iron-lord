@@ -524,83 +524,132 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 	_append_report(s, report)
 	return {"won": won_all, "summary": "；".join(reports)}
 
-static func _neighbors(tiles):
-	var index = {}
-	var graph = {}
-	for h in tiles:
-		if h.terrain != "ocean": index[h.id] = h
-	for h in index.values():
-		graph[h.id] = []
-		for id in H.get_neighbor_ids(h.q,h.r):
-			if index.has(id): graph[h.id].append(index[id])
-	return graph
+# 陆地邻格查询：按需计算并缓存，寻路只触及少数地块，不必每月为全图建表
+static func _graph(index: Dictionary) -> Dictionary:
+	return {"index":index, "near":{}}
+
+static func _near(graph: Dictionary, id) -> Array:
+	var near: Dictionary = graph.near
+	if near.has(id): return near[id]
+	var out := []
+	var here: Dictionary = graph.index.get(id, {})
+	if not here.is_empty() and here.terrain != "ocean":
+		for nid in H.get_neighbor_ids(here.q, here.r):
+			var h: Dictionary = graph.index.get(nid, {})
+			if not h.is_empty() and h.terrain != "ocean": out.append(h)
+	near[id] = out
+	return out
+
+# 地块按所有者分组，保持地图次序。各国行动期间只有无主与游匪地块会易主，整月可共用
+static func _lands_by_owner(s: Dictionary) -> Dictionary:
+	var out := {}
+	for h in s.hexes:
+		if h.ownerId == null: continue
+		if out.has(h.ownerId): out[h.ownerId].append(h)
+		else: out[h.ownerId] = [h]
+	return out
+
+# 他方军团在各地块的总兵力
+static func _foreign_strength(s: Dictionary, owner_id: String) -> Dictionary:
+	var out := {}
+	for l in s.get("legions", []):
+		if str(l.ownerId) != owner_id: out[l.hexId] = int(out.get(l.hexId, 0)) + int(l.size)
+	return out
 
 # Breadth-first search through own or neutral land. Each visited cell remembers the first move on its path.
-# 前往最近的交战敌方实控地块（含被敌方占领的己方地块）
-static func _first_enemy(graph,army,enemies: Dictionary):
+# goal(地块, 实控方) 判定终点，返回途中第一步。foes 中兵力超过本军两倍的地块绕行；home_only 时只走己方土地
+static func _seek(graph: Dictionary, army: Dictionary, goal: Callable, foes: Dictionary = {}, home_only := false, reach := -1):
+	var limit := reach if reach >= 0 else int(army.size) * 2
 	var queue = [army.hexId]
 	var first = {army.hexId:null}
 	var i = 0
 	while i < queue.size():
 		var id = queue[i]
 		i += 1
-		for h in graph.get(id, []):
+		for h in _near(graph, id):
 			if first.has(h.id): continue
-			first[h.id] = first[id] if first[id] else h
 			var ctrl := W.controller_of(h)
-			if enemies.has(ctrl): return first[h.id]
-			if ctrl == army.ownerId or ctrl.is_empty(): queue.append(h.id)
+			if ctrl != army.ownerId and int(foes.get(h.id, 0)) > limit: continue
+			first[h.id] = first[id] if first[id] else h
+			if goal.call(h, ctrl): return first[h.id]
+			if ctrl == army.ownerId or (ctrl.is_empty() and not home_only): queue.append(h.id)
 	return null
 
-# 经己方或无主地块前往指定目标格（NPC 肃清扩张目标的守军）
-static func _first_to(graph,army,target_id):
-	var queue = [army.hexId]
-	var first = {army.hexId:null}
-	var i = 0
-	while i < queue.size():
-		var id = queue[i]
-		i += 1
-		for h in graph.get(id, []):
-			if first.has(h.id): continue
-			first[h.id] = first[id] if first[id] else h
-			if h.id == target_id: return first[h.id]
-			var ctrl := W.controller_of(h)
-			if ctrl == army.ownerId or ctrl.is_empty(): queue.append(h.id)
-	return null
+# 处于外交博弈、尚未开战的对手
+static func _play_rivals(s: Dictionary, fid: String) -> Dictionary:
+	var out := {}
+	for w in W.wars(s):
+		if str(w.get("phase", "")) != "play": continue
+		var side := W.side_of(s, w, fid)
+		if side.is_empty(): continue
+		for id in W.side_ids(s, w, "defender" if side == "attacker" else "attacker"): out[id] = true
+	return out
 
-static func _first_unguarded_player(graph,army,legions):
-	var guarded = {}
-	for l in legions:
-		if str(l.get("ownerId","")) == "player" and int(l.get("size",0)) > 0:
-			guarded[str(l.get("hexId",""))] = true
-	var queue = [army.hexId]
-	var first = {army.hexId:null}
-	var i = 0
-	while i < queue.size():
-		var id = queue[i]
-		i += 1
-		for h in graph[id]:
-			if first.has(h.id): continue
-			first[h.id] = first[id] if first[id] else h
-			var ctrl := W.controller_of(h)
-			if ctrl == "player" and not guarded.has(h.id): return first[h.id]
-			if ctrl == army.ownerId or ctrl.is_empty(): queue.append(h.id)
-	return null
+# 该国参与的战争中须夺取或收复的地块
+static func _war_goals(s: Dictionary, fid: String, land: Array) -> Dictionary:
+	var out := {}
+	for w in W.wars(s):
+		if str(w.get("phase", "")) == "war" and not W.side_of(s, w, fid).is_empty():
+			for id in w.goal.get("hexIds", []): out[id] = true
+	for h in land:
+		if h.get("occupierId") != null: out[h.id] = true
+	return out
 
-# 战时进攻交战方（游骑优先袭扰无人驻守的玩家地块），平时肃清扩张目标或巡防本土；只与交战方发生战斗
-static func _step(graph,f,army,roll,s={}):
+# 与对手实控地相邻的本国地块，供集结布防
+static func _border_posts(graph: Dictionary, land: Array, fid: String, rivals: Dictionary) -> Dictionary:
+	var out := {}
+	if rivals.is_empty(): return out
+	for h in land:
+		if W.controller_of(h) == fid and _near(graph, h.id).any(func(n): return rivals.has(W.controller_of(n))): out[h.id] = true
+	return out
+
+# 本月去向，返回当前所在地块表示原地驻守。战时进攻最近的交战方实控地块（含己方失地，游骑优先袭扰无人驻守的玩家地块），
+# 敌军悬殊则另寻弱处或退守本土；博弈期在本土向边境集结；平时肃清扩张目标或巡防
+static func _step(graph: Dictionary, f: Dictionary, army: Dictionary, roll: Callable, s: Dictionary, enemies: Dictionary, rivals: Dictionary, goals: Dictionary = {}, posts: Dictionary = {}):
+	var fid := str(f.id)
+	var here: Dictionary = graph.index.get(army.hexId, {})
+	var at_home := W.controller_of(here) == fid
+	var is_home := func(_h, ctrl): return ctrl == fid
+	var foes := _foreign_strength(s, fid)
+	# 邻近友军可以接连进攻同一处，合力足够时不必绕行
+	var reach := int(army.size) * 2
+	var group := 0
+	for l in s.legions:
+		if l.ownerId == fid and H.hex_distance(graph.index[l.hexId], here) <= 2: group += int(l.size)
+	reach = maxi(reach, group)
 	var dest = null
-	var enemies: Dictionary = W.enemies_of(s, str(f.id)) if not s.is_empty() else {}
 	if not enemies.is_empty():
-		if enemies.has("player") and str(army.get("id","")).begins_with("flank-"):
-			dest = _first_unguarded_player(graph,army,s.get("legions",[]))
-		if not dest: dest = _first_enemy(graph,army,enemies)
+		if enemies.has("player") and str(army.id).begins_with("flank-"):
+			var guarded := {}
+			for l in s.legions:
+				if l.ownerId == "player" and int(l.size) > 0: guarded[l.hexId] = true
+			dest = _seek(graph, army, func(h, ctrl): return ctrl == "player" and not guarded.has(h.id), foes)
+		var is_enemy := func(_h, ctrl): return enemies.has(ctrl)
+		# 先收复失地、夺取战争目标，各军团因此汇向同一处；途中不绕过身旁打得过的敌人
+		if not dest and not goals.is_empty():
+			dest = _seek(graph, army, func(h, ctrl): return goals.has(h.id) and enemies.has(ctrl), foes, false, reach)
+			if dest and not enemies.has(W.controller_of(dest)) and _near(graph, army.hexId).any(func(h): return enemies.has(W.controller_of(h)) and int(foes.get(h.id, 0)) <= reach): dest = null
+		if not dest: dest = _seek(graph, army, is_enemy, foes, false, reach)
+		if not dest and _seek(graph, army, is_enemy) != null:
+			return here if at_home else _seek(graph, army, is_home, foes)
+	elif not rivals.is_empty():
+		if posts.has(here.id): dest = here
+		elif not posts.is_empty(): dest = _seek(graph, army, func(h, _ctrl): return posts.has(h.id), {}, true)
 	var expand_id = f.get("expandTargetHexId", null)
-	if not dest and expand_id != null: dest = _first_to(graph,army,str(expand_id))
+	if not dest and rivals.is_empty() and expand_id != null: dest = _seek(graph, army, func(h, _ctrl): return h.id == expand_id, foes)
 	if dest: return dest
-	var patrol = graph.get(army.hexId, []).filter(func(h): return W.controller_of(h) == str(f.id))
+	var patrol = _near(graph, army.hexId).filter(func(h): return W.controller_of(h) == fid)
 	var pick = floori(roll.call()*patrol.size())
 	return patrol[pick] if patrol else null
+
+# 王国疆域达到此数即可供养第三支军团，帝国不限
+const NPC_THIRD_LEGION_LAND := 24
+
+# 军团 id 按编号取首个空缺，主力覆灭后补建时不与现存偏师重号
+static func _free_slot(f: Dictionary, armies: Array, slots: Array) -> String:
+	for slot in slots:
+		if C.lookup(armies, slot + f.id).is_empty(): return slot + f.id
+	return slots[0] + f.id
 
 # 电脑国家征兵的偏好权重；基础兵种随新型号出现而减少，火炮不超过全军两成
 const NPC_UNIT_WEIGHTS := {"light_infantry":4.0, "heavy_infantry":3.0, "spearman":2.5, "volley_infantry":5.0, "jager":2.0,
@@ -732,18 +781,16 @@ static func _has_player_legion_at(s: Dictionary, hex_id: String) -> bool:
 			return true
 	return false
 
-static func _step_border_raids(s: Dictionary, graph: Dictionary, roll_fn: Callable, urgent: Array) -> void:
+static func _step_border_raids(s: Dictionary, graph: Dictionary, lands: Dictionary, defense_map: Dictionary, roll_fn: Callable, urgent: Array) -> void:
 	if int(s.turn) < 12: return
-	var defense_map: Dictionary = E.calculate_district_bonuses(s).defenseByHex
 	for f in s.factions:
 		if not f.alive or f.isVassalOfPlayer or f.hasAlliance or f.atWarWithPlayer: continue
 		if int(f.get("nonAggressionMonths", 0)) > 0: continue
 		if int(f.opinion) > -40: continue
 		if not (f.personality in ["expansionist","zealot"] or f.id == "death"): continue
 		var target_hex = null
-		for h in s.hexes:
-			if h.ownerId != f.id or not graph.has(h.id): continue
-			for nb in graph[h.id]:
+		for h in lands.get(f.id, []):
+			for nb in _near(graph, h.id):
 				if nb.ownerId == "player" and not _has_player_legion_at(s, nb.id) and int(defense_map.get(nb.id,0)) < 60:
 					target_hex = nb
 					break
@@ -770,12 +817,11 @@ static func _clear_raider_camp(s: Dictionary, hex_id: String) -> void:
 	if not camp.is_empty() and str(camp.get("ownerId","")) == "raiders":
 		camp.ownerId = null
 
-static func _step_raiders_month(s: Dictionary, graph: Dictionary, roll_fn: Callable, urgent: Array) -> void:
+static func _step_raiders_month(s: Dictionary, graph: Dictionary, lands: Dictionary, defense_map: Dictionary, roll_fn: Callable, urgent: Array) -> void:
 	if not s.has("raidWarnings") or not (s.raidWarnings is Array):
 		s["raidWarnings"] = []
 	if int(s.turn) < 12: return
 
-	var defense_map: Dictionary = E.calculate_district_bonuses(s).defenseByHex
 	var to_remove: Array = []
 	for l_var in s.legions:
 		var l: Dictionary = l_var
@@ -788,7 +834,7 @@ static func _step_raiders_month(s: Dictionary, graph: Dictionary, roll_fn: Calla
 			continue
 		var origin_id := str(l.get("hexId",""))
 		var target_hex = null
-		for nb in graph.get(origin_id, []):
+		for nb in _near(graph, origin_id):
 			if nb.ownerId == "player":
 				target_hex = nb
 				break
@@ -874,9 +920,9 @@ static func _step_raiders_month(s: Dictionary, graph: Dictionary, roll_fn: Calla
 			chance += 0.10
 			reasons.append("军费超编动荡")
 		var border_pair: Dictionary = {}
-		for h in s.hexes:
-			if h.ownerId != "player" or _has_player_legion_at(s, h.id) or not graph.has(h.id): continue
-			for nb in graph[h.id]:
+		for h in lands.get("player", []):
+			if _has_player_legion_at(s, h.id): continue
+			for nb in _near(graph, h.id):
 				if nb.ownerId == null and str(nb.terrain) != "ocean":
 					border_pair = {"target": h, "spawn": nb}
 					break
@@ -905,17 +951,27 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 	var s = state
 	var news = []
 	var urgent = []
-	var graph = _neighbors(s.hexes)
+	var raids = []
+	var promotions = []
 	var index := TR.hex_index(s)
-	var alchemy = E.calculate_district_bonuses(s).alchemy > 0
+	var graph := _graph(index)
+	var lands := _lands_by_owner(s)
+	var counts := TR.owned_counts(s)
+	# 各国行动不影响建筑与官员，本月的加成只算一次
+	var bonuses: Dictionary = E.calculate_district_bonuses(s)
+	var alchemy: bool = bonuses.alchemy > 0
+	var fresh := {}
 	var income_multiplier := DIFFICULTY.treasury_multiplier(s.get("difficulty"), s.get("difficultyScaling"), int(s.turn))
 	for f in s.factions:
 		if not f.alive: continue
-		var count = 0
-		for h in s.hexes:
-			if h.ownerId == f.id and h.get("occupierId", null) == null: count += 1
-		if not count and not s.hexes.any(func(h): return h.ownerId == f.id): continue
+		var land: Array = lands.get(f.id, [])
+		if land.is_empty(): continue
+		var count := 0
+		for h in land:
+			if h.get("occupierId", null) == null: count += 1
 		var treasury_income: int = 12 + count * 4
+		var development := int(f.get("development", 0))
+		treasury_income = roundi(treasury_income * (1.0 + C.NPC_DEVELOPMENT_INCOME * development))
 		if not bool(f.isVassalOfPlayer) and income_multiplier != 1.0:
 			treasury_income = roundi(float(treasury_income) * income_multiplier)
 		f.treasury += treasury_income
@@ -928,36 +984,48 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 				f.vassalLoyalty -= 1
 		var learned := Tech.step_npc(s, f)
 		update_relation(f)
-		var expand_note := TR.step_npc_expansion(s, f, index)
+		var promoted := TR.step_npc_promotion(s, f)
+		if not promoted.is_empty(): promotions.append(promoted)
+		var expand_note := TR.step_npc_expansion(s, f, index, counts)
 		var f_legions = s.legions.filter(func(l): return l.ownerId == f.id)
 		if f_legions.is_empty():
 			var new_army = M.new_legion("army-"+f.id,f.shortName+"新军",f.id,f.capitalHexId,{"light_infantry":18})
 			s.legions.append(new_army)
 			f_legions = [new_army]
 		if int(s.turn) >= 8 and (f.tier in ["kingdom","empire"] or count >= 6) and f_legions.size() < 2 and int(f.treasury) >= 80:
-			var flank = M.new_legion("flank-"+f.id,f.shortName+_flank_name(f),f.id,f.capitalHexId,_muster(f,{"cavalry":12,"archer":10,"light_infantry":10}))
+			var flank = M.new_legion(_free_slot(f,f_legions,["flank-","third-","army-"]),f.shortName+_flank_name(f),f.id,f.capitalHexId,_muster(f,{"cavalry":12,"archer":10,"light_infantry":10}))
 			f.treasury -= 60
 			s.legions.append(flank)
 			f_legions.append(flank)
-		if int(s.turn) >= 12 and f.tier == "empire" and f_legions.size() < 3 and int(f.treasury) >= 100:
-			var third = M.new_legion("third-"+f.id,f.shortName+("巡洋铁骑" if Tech.npc_can_field(f,"cavalry") else "巡洋铁卫"),f.id,f.capitalHexId,_muster(f,{"cavalry":15,"heavy_infantry":15,"archer":10}))
+		var wants_third: bool = f.tier == "empire" or (f.tier == "kingdom" and int(counts.get(f.id, 0)) >= NPC_THIRD_LEGION_LAND)
+		if int(s.turn) >= 12 and wants_third and f_legions.size() < 3 and int(f.treasury) >= 100:
+			var third = M.new_legion(_free_slot(f,f_legions,["third-","flank-","army-"]),f.shortName+("巡洋铁骑" if Tech.npc_can_field(f,"cavalry") else "巡洋铁卫"),f.id,f.capitalHexId,_muster(f,{"cavalry":15,"heavy_infantry":15,"archer":10}))
 			f.treasury -= 70
 			s.legions.append(third)
 			f_legions.append(third)
 		_npc_pay_gear(f, f_legions)
-		var cap_per_legion = mini(360, 140 + count*14 + mini(100, int(s.turn)*2))
+		var cap_per_legion = mini(360, 140 + count*14 + mini(100, int(s.turn)*2)) + C.NPC_DEVELOPMENT_LEGION_CAP * development
+		var enemies := W.enemies_of(s, str(f.id))
+		var rivals := _play_rivals(s, str(f.id)) if enemies.is_empty() else {}
+		var plan := TR.plan_of(f)
+		var staging: Dictionary = {plan.target: true} if enemies.is_empty() and rivals.is_empty() and plan.get("goal", "") in ["conquer", "defend"] else {}
+		var goals := _war_goals(s, str(f.id), land) if not enemies.is_empty() else {}
+		var posts := _border_posts(graph, land, str(f.id), rivals if not rivals.is_empty() else staging)
 		for army in f_legions:
 			var recruits = maxi(0,min(4+floori(roll_fn.call()*6),floori(f.treasury/2.0),cap_per_legion-army.size))
 			var unit_pick = _npc_pick_unit(f, army, int(s.turn), roll_fn)
 			army.units[unit_pick] += recruits
 			f.treasury -= recruits*2
-			_npc_reequip(f, army, W.controller_of(C.lookup(s.hexes, army.hexId)) == f.id)
+			_npc_reequip(f, army, W.controller_of(index.get(army.hexId, {})) == f.id)
 			army.merge(M.recalculate_legion(army,s),true)
-			var dest = _step(graph,f,army,roll_fn,s)
+			fresh[army.id] = fresh.get(army.id, true)
+			var dest = _step(graph,f,army,roll_fn,s,enemies,staging if rivals.is_empty() and not str(army.id).begins_with("army-") else rivals,goals,posts)
 			if dest and W.controller_of(dest) != str(f.id):
 				var rival = C.lookup(s.factions,W.controller_of(dest))
 				var result = invade(s,army,dest,roll_fn)
+				if not result.won: fresh[army.id] = false
 				f.lastMoveNote = ("与"+rival.shortName+"交锋，" if rival else "")+result.summary
+			elif dest and dest.id == army.hexId: f.lastMoveNote = "在%s集结备战" % dest.name
 			elif dest:
 				army.hexId = dest.id
 				f.lastMoveNote = "向"+dest.name+"调防"
@@ -970,12 +1038,16 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 		var note = f.name+"："+f.lastMoveNote
 		if f.atWarWithPlayer: urgent.append(note)
 		else: news.append(note)
-	_step_border_raids(s, graph, roll_fn, urgent)
-	_step_raiders_month(s, graph, roll_fn, urgent)
-	s.legions = s.legions.map(func(l): return M.stats(l,s,alchemy))
+	_step_border_raids(s, graph, lands, bonuses.defenseByHex, roll_fn, raids)
+	_step_raiders_month(s, graph, lands, bonuses.defenseByHex, roll_fn, raids)
+	# 本月刚核算过且未再受损的外邦军团不必重算
+	s.legions = s.legions.map(func(l): return l if fresh.get(l.id, false) else M.stats(l,s,alchemy))
 	for f in s.factions: f.powerRating = M.get_total_army_size(s,f.id)
 	var offset = int(s.turn)%maxi(1,news.size())
-	var changes = (urgent+news.slice(offset)+news.slice(0,offset)).slice(0,5)
+	# 关乎玩家的在前（受袭先于交战国动向），其次晋升，最后例行调动；玩家消息再多也给晋升留一席
+	var mine: Array = raids + urgent
+	if not promotions.is_empty(): mine = mine.slice(0,4)
+	var changes = (mine+promotions+news.slice(offset)+news.slice(0,offset)).slice(0,5)
 	if changes.size()<2: changes.append("各地驻军换防，尚有%d个外邦存续" % s.factions.filter(func(f): return f.alive).size())
 	if changes.size()<2: changes.append("诸国皆已降服，边境战事平息")
 	return changes

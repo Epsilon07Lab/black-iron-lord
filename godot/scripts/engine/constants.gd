@@ -514,9 +514,23 @@ const CONTROL_MIN_FOR_DISTRICT: int = 50
 const CONTROL_LOW: int = 30
 
 # NPC 扩张：同样走哨站规则，按阶位设疆域软上限与影响力月入
-const NPC_CAPACITY_BY_TIER: Dictionary = {"tribe": 10, "lord": 10, "duchy": 14, "kingdom": 20, "empire": 28}
+const NPC_CAPACITY_BY_TIER: Dictionary = {"tribe": 12, "lord": 12, "duchy": 22, "kingdom": 36, "empire": 55}
 const NPC_INFLUENCE_INCOME: Dictionary = {"tribe": 2, "lord": 2, "duchy": 3, "kingdom": 4, "empire": 5}
 const NPC_INFLUENCE_CAP: int = 60
+const NPC_OUTPOST_CONCURRENT: Dictionary = {"tribe": 1, "lord": 1, "duchy": 1, "kingdom": 2, "empire": 2}
+# 扩张时偏向最近的他国领土，每近一格加分；超出范围不加分
+const NPC_FRONTIER_PULL: Dictionary = {"expansionist": 2.5, "zealot": 2.0, "mercantile": 1.0, "diplomatic": 0.8, "defensive": 0.4}
+const NPC_FRONTIER_RANGE: int = 10
+
+# NPC 晋升：疆域、兵力、国库与年代都达标后升一级并支付 cost，附庸与叛军不晋升
+const NPC_PROMOTION: Dictionary = {
+	"tribe": {"to": "duchy", "land": 10, "power": 90, "cost": 120, "turn": 24},
+	"lord": {"to": "duchy", "land": 10, "power": 90, "cost": 120, "turn": 24},
+	"duchy": {"to": "kingdom", "land": 18, "power": 200, "cost": 220, "turn": 48},
+	"kingdom": {"to": "empire", "land": 32, "power": 450, "cost": 400, "turn": 84},
+}
+const NPC_PROMOTION_COOLDOWN: int = 24
+const NPC_MAX_EMPIRES: int = 3
 
 # 产业链：加工建筑（含 consumes）每级占用工人，并按月消耗工具作维护（工坊自身除外）
 const INDUSTRY_WORKERS_PER_LEVEL: int = 10
@@ -545,9 +559,65 @@ const WAR_REPARATIONS_GOLD: int = 60
 const WAR_WHITE_PEACE_MONTHS: int = 6
 const WAR_EXHAUSTION_MONTHS: int = 12
 const NPC_WAR_CHANCE: Dictionary = {"expansionist": 0.08, "zealot": 0.06, "mercantile": 0.02, "diplomatic": 0.01, "defensive": 0.0}
-const NPC_WAR_POWER_RATIO: float = 1.2
+# 宣战所需的兵力比。各国兵力常顶到同一上限，好战者须敢于在势均力敌时出手
+const NPC_WAR_POWER_RATIO: Dictionary = {"expansionist": 0.85, "zealot": 0.9, "mercantile": 1.1, "diplomatic": 1.2, "defensive": 1.2}
+# 对方正与别国交战时，按此比例折算其兵力
+const NPC_WAR_BUSY_TARGET_MULT: float = 0.7
+# 好战国家筹建哨站时留出的影响力，够提出一块地的要求
+const NPC_WAR_INFLUENCE_RESERVE: Dictionary = {"expansionist": 16, "zealot": 16}
 const NPC_WAR_START_TURN: int = 12
+# 当前方略对宣战概率的倍率；图谋某国时另留更多影响力
+const NPC_WAR_GOAL_MULT: Dictionary = {"conquer": 3.5, "expand": 0.6, "develop": 0.4, "defend": 0.4}
+const NPC_WAR_PLAN_RESERVE: int = 22
+# 估算对手兵力时，其盟友按此比例计入
+const NPC_WAR_ALLY_WEIGHT: float = 0.6
+# 对玩家宣战另有缓冲，且同一时间最多一国主动向玩家发难；博弈期比 NPC 互战多一个月
+const NPC_WAR_ON_PLAYER_START_TURN: int = 18
+const PLAY_MONTHS_NPC_VS_PLAYER: int = 2
+# 接壤越长越容易起争端
+const NPC_WAR_CHANCE_PER_BORDER: float = 0.004
+const NPC_WAR_CHANCE_BORDER_MAX: float = 0.04
+# 兵力达到对方的这一倍数时，一次索要三块地
+const NPC_WAR_GREED_RATIO: float = 2.0
+const NPC_TRUCE_MONTHS: int = 24
+# 边境摩擦：与玩家接壤的好战国家每隔若干个月降好感，幅度与下限见 GameDifficulty.TOLERANCE
+const NPC_BORDER_FRICTION_EVERY: int = 1
 const NPC_CONCEDE_POWER_RATIO: float = 2.0
+
+# 电脑国家决策（npc_brain.gd）：各方略的性格偏好，每隔几个月重估一次
+const NPC_PLAN_EVERY: int = 6
+const NPC_GOAL_TASTE: Dictionary = {
+	"expansionist": {"expand": 1.2, "conquer": 1.3, "defend": 0.7, "develop": 0.7},
+	"zealot": {"expand": 1.0, "conquer": 1.2, "defend": 0.8, "develop": 0.8},
+	"mercantile": {"expand": 1.0, "conquer": 0.6, "defend": 1.0, "develop": 1.3},
+	"diplomatic": {"expand": 0.9, "conquer": 0.4, "defend": 1.1, "develop": 1.2},
+	"defensive": {"expand": 0.8, "conquer": 0.0, "defend": 1.3, "develop": 1.1},
+}
+const NPC_DEVELOP_BASE: float = 25.0
+# 兵力加疆域折算后达到其余各方均值的这一倍数，视为一家独大
+const NPC_HEGEMON_RATIO: float = 1.8
+const NPC_HEGEMON_LAND_WEIGHT: int = 8
+const NPC_PACT_MONTHS: int = 36
+const NPC_PACT_MAX: int = 2
+const NPC_PACT_MIN_SCORE: int = 30
+const NPC_THREAT_ALERT: float = 28.0
+# 国力等级：每级国库收入 +5%、每支军团编制 +15
+const NPC_DEVELOPMENT_CAP: Dictionary = {"tribe": 2, "lord": 2, "duchy": 4, "kingdom": 6, "empire": 8}
+const NPC_DEVELOPMENT_BASE_COST: int = 120
+const NPC_DEVELOPMENT_STEP_COST: int = 60
+const NPC_DEVELOPMENT_INCOME: float = 0.05
+const NPC_DEVELOPMENT_LEGION_CAP: int = 15
+const NPC_TREASURY_FLOOR: int = 60
+const NPC_FORT_COST: int = 50
+const NPC_FORT_STEP: int = 20
+const NPC_FORT_MAX: int = 40
+# 向玩家提议：同时最多一份，过期作废
+const NPC_OFFER_START_TURN: int = 8
+const NPC_OFFER_CHANCE: float = 0.15
+const NPC_OFFER_COOLDOWN: int = 18
+const NPC_OFFER_MONTHS: int = 3
+const NPC_OFFER_ACCEPT_OPINION: int = 5
+const NPC_OFFER_DECLINE_OPINION: int = 2
 
 # 附庸：爵位高于对方阶位即可劝降或发动附庸战
 const VASSAL_DEMAND_OPINION: int = 50

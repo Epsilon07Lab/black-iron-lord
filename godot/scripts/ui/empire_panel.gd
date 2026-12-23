@@ -60,6 +60,7 @@ var _country_list_scroll: int = 0
 var _pending_scroll := -1
 var _scroll_revision := 0
 var _is_narrow: bool = false
+var _border_threats: Dictionary = {}
 var _scroll: ScrollContainer
 var _content: VBoxContainer
 
@@ -160,6 +161,9 @@ func _rebuild() -> void:
 		return
 	var next_scroll := _requested_scroll()
 	IronTheme.clear_children(_content)
+	_border_threats.clear()
+	for threat: Dictionary in WarEngine.border_threats(_state):
+		_border_threats[str(threat.factionId)] = threat
 	if not _selected_faction_id.is_empty():
 		var fac := _known_country(_selected_faction_id)
 		if not fac.is_empty():
@@ -482,6 +486,8 @@ func _rebuild() -> void:
 
 	var dip_sec := IronTheme.make_section("世界列强与诸侯外交", IronTheme.make_badge("已探明 %d / %d 国" % [discovered_factions.size(), alive_factions.size()]))
 	var dip_body: VBoxContainer = dip_sec["body"]
+	for offer in NpcBrain.offers(_state):
+		dip_body.add_child(_make_offer_row(offer))
 	dip_body.add_child(_build_envoy_bar())
 	if discovered_factions.is_empty():
 		dip_body.add_child(IronTheme.make_label("尚未探明任何域外势力。请在酒馆招募斥候出境探图，以发现周边列强并派遣特使建交。", 12, IronTheme.AMBER, false, true))
@@ -490,7 +496,7 @@ func _rebuild() -> void:
 			var f: Dictionary = f_var
 			dip_body.add_child(_make_country_list_row(f, int(hex_cnt_by_fac.get(str(f.get("id", "")), 0))))
 		if discovered_factions.size() < alive_factions.size():
-			dip_body.add_child(IronTheme.make_label("另有 %d 个势力尚隐于战争迷雾中，可派斥候探图或与已建交国家「交换舆图」探明。", 11, IronTheme.INK_MUTED, false, true))
+			dip_body.add_child(IronTheme.make_label("另有 %d 个势力尚隐于战争迷雾中，可派斥候探图或与已建交国家「交换舆图」探明。" % (alive_factions.size() - discovered_factions.size()), 11, IronTheme.INK_MUTED, false, true))
 	if empire_est:
 		_content.add_child(emp_sec["panel"])
 		_content.add_child(dip_sec["panel"])
@@ -517,14 +523,70 @@ func _make_country_list_row(fac: Dictionary, hex_count: int) -> HFlowContainer:
 	var fid := str(fac.get("id", ""))
 	var open_button := Button.new()
 	open_button.text = "%s　查看详情" % str(fac.get("name", fid))
-	open_button.tooltip_text = open_button.text
+	open_button.tooltip_text = "\n".join([open_button.text] + _border_notes(fid))
 	IronTheme.style_button(open_button, "steel", true)
 	open_button.pressed.connect(open_country.bind(fid))
 	row.add_child(open_button)
 	var relation := str(fac.get("relation", "neutral"))
 	row.add_child(IronTheme.make_badge(str(WorldLore.RELATION_LABELS.get(relation, relation))))
+	_add_danger_badge(row, fac)
 	row.add_child(IronTheme.make_label("%d 格" % hex_count, 11, IronTheme.INK_SECONDARY))
 	return row
+
+
+# 他国主动提出的邀约，条款放在悬停提示里
+func _make_offer_row(offer: Dictionary) -> HFlowContainer:
+	var fid := str(offer.get("factionId", ""))
+	var kind := str(offer.get("kind", ""))
+	var row := HFlowContainer.new()
+	row.name = "NpcOffer"
+	row.add_theme_constant_override("h_separation", 8)
+	row.add_child(IronTheme.make_label("%s遣使，愿与我方%s" % [WarEngine.name_of(_state, fid), str(NpcBrain.OFFER_LABELS.get(kind, ""))], 12, IronTheme.BRONZE_BRIGHT))
+	var terms := {
+		"trade": "每月增加金币收入，对方不会向我方索地",
+		"non_aggression": "%d 个月内对方不会索地或奇袭，毁约将重挫信誉" % GameConstants.ENVOY_NAP_MONTHS,
+		"alliance": "对方不会索地，并在我方遭到索地时参战",
+	}
+	for accept in [true, false]:
+		var button := Button.new()
+		button.text = "接受" if accept else "婉拒"
+		button.tooltip_text = (str(terms.get(kind, "")) + "。无需费用") if accept else "好感 -%d" % GameConstants.NPC_OFFER_DECLINE_OPINION
+		IronTheme.style_button(button, "moss" if accept else "ghost", true)
+		button.pressed.connect(func() -> void: action_requested.emit({"type": "RESPOND_OFFER", "factionId": fid, "accept": accept}))
+		row.add_child(button)
+	return row
+
+
+# 只有随时可能索地的国家才占一枚徽记，缘由与化解办法放在悬停提示里。
+func _add_danger_badge(row: Container, fac: Dictionary) -> void:
+	var threat: Dictionary = _border_threats.get(str(fac.get("id", "")), {})
+	if str(threat.get("level", "")) != "danger":
+		return
+	var badge := IronTheme.make_badge("可能索地", "amber")
+	badge.tooltip_text = "%s\n实力：对方 %d，我方 %d\n化解：%s赠礼改善关系，签订通商、互不侵犯或同盟，或增兵使对方不敢妄动。" % [
+		str(threat.get("reason", "")), int(threat.get("power", 0)), int(threat.get("playerPower", 0)),
+		"" if bool(fac.get("contacted", true)) else "先派特使建交，再",
+	]
+	row.add_child(badge)
+
+
+func _border_notes(faction_id: String) -> Array[String]:
+	var notes: Array[String] = []
+	var threat: Dictionary = _border_threats.get(faction_id, {})
+	var truce := WarEngine.truce_left(_state, faction_id, "player")
+	if truce > 0:
+		notes.append("停战：对方 %d 个月内不会主动向我方索地" % truce)
+	elif str(threat.get("level", "")) == "watch":
+		notes.append("边境留意：%s" % str(threat.get("reason", "")))
+	var fac := GameConstants.lookup(_state.get("factions", []), faction_id)
+	if bool(fac.get("contacted", false)):
+		var intent := NpcBrain.intent_text(_state, fac)
+		if not intent.is_empty():
+			notes.append("近期意图：%s" % intent)
+		var friends := WarEngine.pacts_of(_state, fac).filter(func(id): return bool(GameConstants.lookup(_state.get("factions", []), str(id)).get("discovered", false)))
+		if not friends.is_empty():
+			notes.append("防御同盟：%s" % "、".join(friends.map(func(id): return WarEngine.name_of(_state, str(id)))))
+	return notes
 
 
 func _build_country_detail(fac: Dictionary) -> void:
@@ -619,6 +681,11 @@ func _request_claim_location(hex_id: String, faction_id: String) -> void:
 		claim_location_requested.emit(hex_id)
 
 
+func _allies_warning(press_check: Dictionary) -> String:
+	var known: Array = press_check.get("allies", []).map(func(id): return GameConstants.lookup(_state.get("factions", []), str(id))).map(func(f): return str(f.name) if bool(f.get("discovered", false)) else "未探明的国家")
+	return "" if known.is_empty() else "。\n%s与其有防御同盟，将一同参战" % "、".join(known)
+
+
 # 保留原有的制造宣称与发难入口，不改变宣称规则。
 func _add_claim_controls(acts: HFlowContainer, fac: Dictionary, claims: Array[Dictionary], press_check: Dictionary, vision: Dictionary) -> void:
 	var fid := str(fac.get("id", ""))
@@ -636,7 +703,7 @@ func _add_claim_controls(acts: HFlowContainer, fac: Dictionary, claims: Array[Di
 			b_press.name = "ClaimPressButton"
 			b_press.text = "发难宣战（%s）" % kind_lbl
 			b_press.disabled = not bool(press_check.get("ok", false))
-			b_press.tooltip_text = str(press_check.get("reason", "")) if b_press.disabled else ("递交宣战书进入 %d 个月外交博弈：双方调兵布防，期满对方不让步即开战；撕毁互不侵犯条约将重挫信誉" % GameConstants.PLAY_MONTHS)
+			b_press.tooltip_text = str(press_check.get("reason", "")) if b_press.disabled else ("递交宣战书进入 %d 个月外交博弈：双方调兵布防，期满对方不让步即开战；撕毁互不侵犯条约将重挫信誉%s" % [GameConstants.PLAY_MONTHS, _allies_warning(press_check)])
 			IronTheme.style_button(b_press, "danger", true)
 			b_press.pressed.connect(func() -> void: action_requested.emit({ "type": "PRESS_CLAIM", "factionId": fid }))
 			acts.add_child(b_press)
@@ -1039,7 +1106,10 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	top.add_child(IronTheme.make_badge(str(PERSONALITY_LABELS.get(str(fac.get("personality", "")), ""))))
 
 	var rel_var := "rust" if rel_key == "hostile" else ("amber" if rel_key == "tense" else ("moss" if (rel_key == "allied" or rel_key == "friendly") else ("bronze" if rel_key == "vassal" else "default")))
-	top.add_child(IronTheme.make_badge("%s (%s)" % [str(WorldLore.RELATION_LABELS.get(rel_key, rel_key)), IronTheme.fmt_signed(float(opinion))], rel_var))
+	var relation_badge := IronTheme.make_badge("%s (%s)" % [str(WorldLore.RELATION_LABELS.get(rel_key, rel_key)), IronTheme.fmt_signed(float(opinion))], rel_var)
+	relation_badge.tooltip_text = "\n".join(_border_notes(fid))
+	top.add_child(relation_badge)
+	_add_danger_badge(top, fac)
 
 	if not contacted and not at_war:
 		top.add_child(IronTheme.make_badge("尚未建交", "amber"))
@@ -1162,6 +1232,7 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 			var b_al := Button.new()
 			b_al.text = "缔结同盟"
 			b_al.disabled = envoy_busy or opinion < 60
+			b_al.tooltip_text = "好感 ≥ 60 可签：对方不会索地，并在我方遭到索地时参战"
 			IronTheme.style_button(b_al, "default", true)
 			b_al.pressed.connect(func() -> void: action_requested.emit({ "type": "DIPLOMACY_ACTION", "factionId": fid, "kind": "alliance", "officerId": oid_param }))
 			acts.add_child(b_al)

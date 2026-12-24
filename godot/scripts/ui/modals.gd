@@ -319,6 +319,8 @@ func _apply_host_size(target_w: float, target_h: float) -> void:
 func refresh_scale() -> void:
 	if visible:
 		_apply_host_size(_target_modal_size.x, _target_modal_size.y)
+		if _settings_open and OS.get_name() == "macOS":
+			_refresh_display_status(_host_box.find_child("DisplayRenderStatus", true, false) as Label)
 
 
 func _use_iron_frame() -> void:
@@ -1383,11 +1385,12 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 	scale_col.add_child(IronTheme.make_label("界面整体缩放", 12, IronTheme.INK_SECONDARY))
 	var scale_opt := OptionButton.new()
 	scale_opt.name = "DisplayUIScale"
-	scale_opt.add_item("自动（随窗口分辨率）", 0)
+	scale_opt.add_item("自动（随屏幕与窗口）" if OS.get_name() == "macOS" else "自动（随窗口分辨率）", 0)
 	var auto_scale := bool(_user_settings_draft.get("autoUiScale", UserSettings.default_settings().get("autoUiScale", false)))
 	var cur_scale := float(_user_settings_draft.get("uiScale", 1.0))
-	for i in range(UserSettings.UI_SCALES.size()):
-		var sc: float = UserSettings.UI_SCALES[i]
+	var scales := UserSettings.ui_scales()
+	for i in range(scales.size()):
+		var sc: float = scales[i]
 		scale_opt.add_item("%d%%" % int(round(sc * 100.0)), i + 1)
 		if not auto_scale and absf(sc - cur_scale) < 0.02:
 			scale_opt.select(i + 1)
@@ -1396,7 +1399,7 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 	scale_opt.item_selected.connect(func(idx: int) -> void:
 		_user_settings_draft["autoUiScale"] = idx == 0
 		if idx > 0:
-			_user_settings_draft["uiScale"] = UserSettings.UI_SCALES[idx - 1]
+			_user_settings_draft["uiScale"] = scales[idx - 1]
 	)
 	scale_col.add_child(scale_opt)
 	grid.add_child(scale_col)

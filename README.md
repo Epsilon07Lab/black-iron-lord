@@ -6,7 +6,7 @@
 ![GDScript](https://img.shields.io/badge/GDScript-478cbf)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 
-> 当前版本：`0.13.0` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
+> 当前版本：`0.13.1` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
 
 ## 核心特性
 
@@ -32,7 +32,19 @@
 1. 前往 [Releases](https://github.com/Epsilon07Lab/black-iron-lord/releases) 下载最新版本的 `BlackIronLord-v<版本号>-win64.exe`（Windows 64 位独立单文件，无需安装 Godot 或其他运行环境）。
 2. 双击直接运行；首次运行如遇 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可。
 
-### 源码运行与开发
+### 在 Mac 上运行源码
+
+使用 Godot 4.7.2 标准版打开 `godot/project.godot`，按 F5 运行。也可在仓库根目录用终端启动（下例假设 Godot 装在个人应用程序目录）。
+
+```sh
+"$HOME/Applications/Godot.app/Contents/MacOS/Godot" --headless --path godot --import
+"$HOME/Applications/Godot.app/Contents/MacOS/Godot" --path godot
+```
+
+- 在地图上双指张开放大，捏合缩小，缩放以指针所在位置为中心。双指滑动可平移地图或科技树。使用鼠标时仍可滚轮缩放地图、按住拖动。
+- 在「设置 → 显示与视听 → 界面整体缩放」选择自动，Retina 屏幕上的 2560 × 1440 窗口会使用 200% 缩放。也可手动选择最高 250%，实际倍率受窗口可用空间限制。旧设置里已选手动档的玩家可切回自动。
+
+### 在 Windows 上运行源码与开发
 
 1. 下载 [`Godot 4.7.2-stable` 标准版（GDScript，无需 .NET SDK）](https://github.com/godotengine/godot/releases/tag/4.7.2-stable)，解压至 `%LOCALAPPDATA%\Programs\Godot\4.7.2-stable\`（或配置环境变量 `GODOT_BIN`）。
 2. 双击 `启动黑铁领主.bat` 运行源码，首次启动会自动导入资源。也可在 Godot 编辑器打开 `godot/project.godot` 按 `F5`。要运行已导出的程序，请双击 `exports\BlackIronLord.exe`。

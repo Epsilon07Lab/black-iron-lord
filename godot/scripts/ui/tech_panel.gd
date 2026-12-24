@@ -6,6 +6,7 @@ extends VBoxContainer
 signal action_requested(action: Dictionary)
 
 const PAGE_LABELS := TechEngine.PAGE_LABELS
+const MAC_TRACKPAD = preload("res://scripts/platform/macos/trackpad.gd")
 const TIER_NUMERALS: Array[String] = ["", "一", "二", "三"]
 const GUTTER := 88.0
 const GAP_X := 40.0
@@ -87,6 +88,8 @@ func _ready() -> void:
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.resized.connect(_on_tree_resized)
+	if OS.get_name() == "macOS":
+		_scroll.gui_input.connect(_on_tree_gesture)
 	add_child(_scroll)
 	_canvas = TreeCanvas.new()
 	_canvas.name = "Tree"
@@ -124,6 +127,17 @@ func _on_canvas_focus(control: Control) -> void:
 	await get_tree().process_frame
 	if revision == _scroll_revision and _pan_source == null and is_instance_valid(control) and control.has_focus():
 		_scroll.ensure_control_visible(control)
+
+
+func _on_tree_gesture(event: InputEvent) -> void:
+	if not event is InputEventPanGesture: return
+	# 卡片与按钮的手势会冒泡到这里。按屏幕位移平移，避免原生滚动再按页长放大。
+	accept_event()
+	_scroll_revision += 1
+	_end_pan()
+	var movement := MAC_TRACKPAD.scroll_pixels(event.delta, get_window())
+	_scroll.get_h_scroll_bar().value += movement.x
+	_scroll.get_v_scroll_bar().value += movement.y
 
 
 func _on_tree_wheel(event: InputEvent) -> void:
@@ -416,7 +430,8 @@ func _rebuild_summary() -> void:
 	if level == 0: hint = "尚无研究院，" + ("可在首都区块兴建" if TechEngine.has_tech(_state, "academia") else "先研究「学术圈」")
 	elif level < 3: hint += "，升到 %d 级开放下一层" % (level + 1)
 	var rate := "每月 %d 点" % speed.total if active.size() <= 1 else "各项独立计点"
-	var info := IronTheme.make_label("并行 %d/3 · %s · 识字率 %d%% · %s　　左键拖动画布 · 滚轮上下滚动" % [active.size(), rate, roundi(speed.literacy), hint], 11, IronTheme.INK_SECONDARY, false, true)
+	var controls := "双指滑动或左键拖动画布" if OS.get_name() == "macOS" else "左键拖动画布 · 滚轮上下滚动"
+	var info := IronTheme.make_label("并行 %d/3 · %s · 识字率 %d%% · %s　　%s" % [active.size(), rate, roundi(speed.literacy), hint, controls], 11, IronTheme.INK_SECONDARY, false, true)
 	info.mouse_filter = Control.MOUSE_FILTER_STOP
 	info.tooltip_text = "每月 %d 点 = （基础 %d + 研究院 %d）×（1 + 识字率加成 %.1f%%）%s\n识字率上限 %d%%" % [speed.total, speed.base, speed.institute, speed.literacyPct,
 		"" if is_equal_approx(speed.raceMult, 1.0) else " × 种族 %d%%" % roundi(speed.raceMult * 100.0), GameConstants.LITERACY_CAP_BASE + TechEngine.bonus(_state, "literacyCap")]

@@ -328,7 +328,11 @@ func set_compact_mode(compact: bool) -> void:
 		return
 	_compact_mode = compact
 	if _primary_row != null:
-		_primary_row.add_theme_constant_override("separation", 8 if compact else 14)
+		var gap := 8 if compact else 14
+		if OS.get_name() == "macOS":
+			UiScaler.set_separation(_primary_row, gap)
+		else:
+			_primary_row.add_theme_constant_override("separation", gap)
 	if _btn_end_month != null:
 		UiScaler.set_minimum(_btn_end_month, Vector2(92 if compact else 124, 40))
 	_sync_button_labels()

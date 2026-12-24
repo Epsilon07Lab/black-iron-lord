@@ -264,9 +264,9 @@
 
 ### 4.4 `res://scripts/services/user_settings.gd` -> `class_name UserSettings extends RefCounted`
 - 持久化路径：`user://user_settings.json`（`.tmp` + `DirAccess.rename_absolute` 原子写入）
-- 字段：`windowMode` (`"windowed"` | `"borderless"` | `"fullscreen"`), `resolution` (`"1280x720"` | `"1360x860"` | `"1600x900"` | `"1920x1080"`), `uiScale` (`0.9` | `1.0` | `1.1` | `1.25`), `fontSize` (`"small"` | `"normal"` | `"large"`), `masterVolume`, `bgmVolume`, `ambientVolume`, `sfxVolume` (`0.0..1.0`), `muted` (bool)
+- 字段：`windowMode` (`"windowed"` | `"borderless"` | `"fullscreen"`), `resolution` (`"1280x720"` | `"1360x860"` | `"1600x900"` | `"1920x1080"` | `"2560x1440"` | `"3840x2160"`), `autoUiScale`（默认开启），`uiScale`（通用档 0.9、1.0、1.1、1.25、1.5，macOS 另有 1.75、2.0、2.25、2.5）, `fontSize` (`"small"` | `"normal"` | `"large"`), `masterVolume`, `bgmVolume`, `ambientVolume`, `sfxVolume` (`0.0..1.0`), `muted` (bool)
 - 方法：`static func default_settings() -> Dictionary`、`static func sanitize_settings(raw: Variant) -> Dictionary`、`load_settings() -> Dictionary`、`save_settings(raw: Dictionary) -> Dictionary`、`static func apply_display_settings(window: Window, settings: Dictionary) -> void`
-- `static func apply_display_scale(window, settings) -> float`：窗口固定 1:1 输出（`content_scale_factor` 恒为 1.0），返回当前窗口的界面倍率。
+- `static func apply_display_scale(window, settings) -> float`：窗口固定 1:1 输出（`content_scale_factor` 恒为 1.0），返回当前窗口的界面倍率。macOS 自动档考虑当前屏幕的 Retina 倍率，手动档与自动档均按 960 × 600 的布局基准限制放大。
 
 ### 4.4.1 界面缩放与主题（`ui_scaler.gd`、`theme_builder.gd`、`month_brief.gd`）
 - `IronTheme.ui_scale` 为当前界面倍率。搭建控件时一律写 100% 基准值，`UiScaler` 在绘制前按倍率放大字号、边距、样式和最小尺寸，重复调用不会叠加。

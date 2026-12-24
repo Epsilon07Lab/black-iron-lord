@@ -50,6 +50,16 @@ static func set_minimum(control: Control, base: Vector2) -> void:
 	NATIVE.set_base_minimum(control, base, IronTheme.ui_scale)
 
 
+# 紧凑栏在 180% 下的 8 像素间距会取整为 14，恰好等于常规栏的基准值。
+# 明确记录新基准，避免布局切换时被当成上一次缩放的结果。
+static func set_separation(control: BoxContainer, base: int) -> void:
+	var record: Dictionary = control.get_meta(NATIVE.BASE, {})
+	var applied := roundi(base * IronTheme.ui_scale)
+	record[&"separation"] = [base, applied]
+	control.set_meta(NATIVE.BASE, record)
+	control.add_theme_constant_override(&"separation", applied)
+
+
 # 最小尺寸已是实际像素（动画、按窗口计算）的控件，缩放时不再相乘。
 static func keep_minimum(control: Control) -> void:
 	control.set_meta(NATIVE.KEEP_MINIMUM, true)

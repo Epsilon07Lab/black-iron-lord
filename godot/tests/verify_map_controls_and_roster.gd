@@ -140,6 +140,21 @@ func _test() -> void:
 		_fail("Locating a legion either failed or unexpectedly changed right sidebar tab.")
 		return
 
+	var group := roster.find_children("*", "CheckBox", true, false).front() as CheckBox
+	if group == null or not group.button_pressed:
+		_fail("Locating a legion should also select its group checkbox.")
+		return
+	await _click(group.get_global_rect().get_center())
+	await _settle()
+	if not view.get("_selected_legion_ids").is_empty() or not view.get("_active_legion_id").is_empty():
+		_fail("Unchecking the last legion should clear the active group.")
+		return
+	await _click(loc.get_global_rect().get_center())
+	await _settle()
+	if not group.button_pressed or view.get("_selected_legion_ids") != [initial.id]:
+		_fail("Re-selecting a legion must keep its checkbox and active group in sync.")
+		return
+
 	var base := float(canvas.get("zoom_level"))
 	_key(KEY_PAGEDOWN)
 	var down := float(canvas.get("zoom_level"))

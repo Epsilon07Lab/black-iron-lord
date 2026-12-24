@@ -91,18 +91,21 @@
 - `static func default_market() -> Dictionary`、`static func default_stocks() -> Dictionary`、`static func default_tax_policy() -> Dictionary`、`static func default_vassal_contract() -> Dictionary`、`static func sanitize_vassal_contract(raw: Variant) -> Dictionary`、`const VASSAL_GOLD_TRIBUTE_RATES: Dictionary`、`const VASSAL_TRIBUTE_RATES: Dictionary`、`const VASSAL_MILITARY_OBLIGATIONS: Dictionary`、`const VASSAL_AUTONOMY_LEVELS: Dictionary`、`const VASSAL_RESOURCE_FOCUS_KEYS: Array`、`const VASSAL_BASE_RESOURCE_POOL: Dictionary`、`const AUTO_TRADE_MAX_AMOUNT: int = 100`
 
 ### 3.2 `res://scripts/engine/hex_map.gd` -> `class_name HexMapEngine extends RefCounted`
-- `const MAP_COLS: int = 32`
-- `const MAP_ROWS: int = 36`
+- 新地图半径来自 `GameConstants.WORLD_SIZE_DEFS`，读档沿用存档地图。旧接口 `MAP_COLS = 30`、`MAP_ROWS = 34` 保留原值，不用于推算棋盘尺寸。
+- `index_hexes(hexes: Array)` 按地块 ID 建索引。`build_nav_context(state: Dictionary)` 返回地块和势力索引、敌军所在格与当前视野，仅供同一状态下的查询复用，不序列化。
+- `reveal(hexes, center, radius = 2, index = {})` 标记已探索地块，沿路线连续揭图时可传入本次状态的地块索引。
+- `scout_routes(state, scout, index)` 返回本月可达格的消耗表 `costs` 和前驱表 `parent`。`scout_path(routes, target)` 返回不含起点的路线，独立查询 `find_scout_path` 仍可跨月。
 - `static func hex_id(q: int, r: int) -> String`
 - `static func hex_distance(a: Dictionary, b: Dictionary) -> int`
 - `static func get_neighbor_ids(q: int, r: int) -> Array`
 - `static func is_coastal_hex(hex: Dictionary, hexes_or_index) -> bool`、`static func has_sea_route(hexes: Array, from_hex_id: String, to_hex_id: String) -> bool`
 - `static func is_domestic_hex(hex: Dictionary, owner_id: String = "player") -> bool`、`static func legion_total_moves_left(legion: Dictionary) -> int`、`static func consume_step_budget(m: int, d: int, r: int, hex: Dictionary, legion: Dictionary, is_start_full: bool) -> Dictionary`
 - `static func get_step_move_cost(hex: Dictionary, legion: Dictionary = {}) -> int`、`static func can_legion_enter_step(legion: Dictionary, hex: Dictionary) -> bool` — 11 种地形（新增 `farmland` / `basin` / `urban`）的步进移动消耗（`plains`/`farmland`/`urban`/舰队 `ocean`=1，`forest`/`hills`/`basin`/`swamp`/`desert`/`tundra`=2，`mountain`=3；己方无路领土 -1 最低 1、己方官道恒为 1），满机动时允许迈入任意相邻 1 格；境内/官道内线机动仅限进入己方领土/官道使用
-- `static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array`、`static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Dictionary` — 基于地形移耗的 Dijkstra 寻路与可达范围计算
-- `static func generate_world_hexes(race: String, manor_name: String, world_size: String = "medium") -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary, "worldSize": String, "radius": int, "cols": int, "rows": int }`（按 `world_size` 生成纯确定性真随机双大陆与海岛蜂窝六边形地图，保证玩家周边分散的一产与沿海渔村，旧档沿用原地图）
+- `static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String, ctx: Dictionary = {}) -> Array`、`static func compute_reachable_hexes(state: Dictionary, legion: Dictionary, ctx: Dictionary = {}) -> Dictionary` — 基于地形移耗的 Dijkstra 寻路与可达范围计算。迷雾中的伏兵不改变可达提示，只有可见目标才标为攻击
+- `generate_seeded(race, manor_name, random, world_size = "medium", ai_faction_cap = 0)` 用给定随机状态生成新局。以下兼容入口使用固定种子 42。
+- `static func generate_world_hexes(race: String, manor_name: String, world_size: String = "medium") -> Dictionary` — 返回 `{ "hexes": Array, "playerStartHexId": String, "secondHexId": String, "factionCapitals": Dictionary, "worldSize": String, "radius": int, "cols": int, "rows": int }`（按 `world_size` 生成确定性双大陆与海岛蜂窝六边形地图，保证玩家周边分散的一产与沿海渔村，旧档沿用原地图）
 - 新档的 `worldRadius` 等于棋盘轴坐标半径，合法地块满足 `max(|q|, |r|, |q+r|) ≤ worldRadius`。生成结果的 `cols` / `rows` 表示包围盒，不等于实际格数。
-- `static func compute_player_vision(state: Dictionary) -> Dictionary`、`static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String`、`static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool`、`static func can_scout_enter_hex(state: Dictionary, hex: Dictionary) -> bool`、`static func compute_scout_reachable(state: Dictionary, scout: Dictionary) -> Dictionary`、`static func find_scout_path(state: Dictionary, scout: Dictionary, target_hex_id: String) -> Array` — 三态战争迷雾、斥候通行与寻路计算
+- `static func compute_player_vision(state: Dictionary, index: Dictionary = {}) -> Dictionary`、`static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String`、`static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool`、`static func can_scout_enter_hex(state: Dictionary, hex: Dictionary) -> bool`、`static func compute_scout_reachable(state: Dictionary, scout: Dictionary) -> Dictionary`、`static func find_scout_path(state: Dictionary, scout: Dictionary, target_hex_id: String) -> Array` — 三态战争迷雾、斥候通行与寻路计算
 
 ### 3.3 `res://scripts/engine/economy.gd` -> `class_name EconomyEngine extends RefCounted`
 - `SET_PRODUCTION` 采用 `districtId`、`buildingId`、`mode`（`normal` / `limited` / `paused`）、`priority`（0 至 2，越大越先分料）和 `low`、`high`（0 ≤ 下限 < 上限 ≤ 999999）。仅已投产的加工建筑可设。建筑可选字段 `production` 记录计划，缺省正常、常规优先级。限产在月初库存达到上限后停产，降至下限复工，`holding` 只在月结更新。暂停或限产待机的工业建筑按四分之一维护费向上取整。市场直接产生每级 16 金的基础商业税，不参与生产计划。
@@ -112,6 +115,7 @@
 - `static func add_resources(current: Dictionary, delta: Dictionary) -> Dictionary`
 - `static func compute_preview_ledger(state: Dictionary) -> Dictionary` — 返回完整 `TurnLedger` Dictionary（民居 `+5/+9/+14` 人口自然增长、18 项资源收支与工业加工、季节系数、总督与帝国法令加成、通商协定递减收益、`vassalResources` 附庸物资进贡与 `goldBreakdown` 收支明细（`expenses` 含 `interest` 融资利息）；另含 `influence`（`TerritoryEngine.influence_breakdown`）、`capacity`（`{ "cap", "used", "over" }`）与 `lowControlHexes`；地块与建筑产出乘以控制力系数 `0.3 + 0.7 × control / 100`，行政金按超出帝国容量的地块计）
 - `static func get_vassal_resource_pool(state: Dictionary, faction: Dictionary) -> Dictionary`、`static func compute_vassal_tribute_for(state: Dictionary, faction: Dictionary) -> Dictionary`、`static func compute_vassal_resource_tribute(state: Dictionary) -> Dictionary`、`static func preview_auto_trades(state: Dictionary) -> Dictionary`
+- `preview_auto_trades` 使用当前经营账本试算，返回 `estGoldDelta` 和 `items`。每项的 `requested` 是委托量，`amount` 是预计成交量，`estGold` 是成交金额绝对值，`reason` 说明未足额成交原因。实际月结由 `settle_auto_trades` 在经营收支入账后执行。
 - `static func get_market_depth_factor(state: Dictionary) -> float`、`static func get_market_equilibrium(state: Dictionary, res_key: String) -> int`、`static func quote_market_trade(state: Dictionary, res_key: String, mode: String, amount: int) -> Dictionary`、`static func step_market_month(state: Dictionary) -> void`、`static func compute_trade_pact_details(state: Dictionary) -> Dictionary`
 - `static func get_total_trade_port_levels(state: Dictionary) -> int`、`static func get_subject_attitude(order_val: int) -> Dictionary`、`static func get_stock_exchange_level(state: Dictionary) -> int`、`static func get_best_building_level(state: Dictionary, kinds: Array) -> int`、`static func get_magic_buy_quota_left(state: Dictionary) -> int`、`static func get_market_trade_access(state: Dictionary, res_key: String, mode: String) -> Dictionary`（返回 `ok`、`reason`，魔材购入可用时另含 `quotaLeft`；`MARKET_TRADE` 与商栈界面共用）、`static func get_stock_fee_rate(state: Dictionary) -> float`、`static func quote_stock_trade(state: Dictionary, stock_id: String, mode: String, shares: int) -> Dictionary`、`static func compute_quarterly_dividends(state: Dictionary) -> Dictionary`、`static func step_stocks_month(state: Dictionary, ledger_data: Dictionary) -> Array`（更新市场情绪与崩盘、各股涨跌、内幕交易核查，再执行条件委托与融资强平；返回月报提示）、`static func market_noise(state: Dictionary, salt: int) -> float`（种子 + 回合派生的确定性噪声，不推进 `rngState`）、`static func get_exchange(state: Dictionary) -> Dictionary`、`static func stock_holdings_value(state: Dictionary) -> int`、`static func margin_interest_pct(state: Dictionary) -> float`、`static func margin_interest(state: Dictionary) -> int`、`static func margin_capacity(state: Dictionary) -> int`、`static func apply_stock_trade(state: Dictionary, sid: String, mode: String, sh: int) -> Dictionary`（`TRADE_STOCK`、条件委托与强平共用）、`static func company_finance(state: Dictionary, company: Dictionary, bonuses: Dictionary = {}, steady: bool = false) -> Dictionary`（营收 = 划转的本行业已注资建筑金币产出 + 商业化收益 × 行情 × 爬坡；成本 = 划转维护费 + 管理费；返回 `profit` 等明细）、`static func company_profit(state: Dictionary, company: Dictionary, bonuses: Dictionary = {}) -> int`（可为负）、`static func company_unfunded_levels(state: Dictionary, company: Dictionary) -> int`、`static func company_sector_levels(state: Dictionary, sector: String) -> int`、`static func company_found_cost(state: Dictionary, sector: String) -> int`、`static func get_company_cap(state: Dictionary) -> int`、`static func company_age_months(state: Dictionary, company: Dictionary) -> int`、`static func company_fair_price(state: Dictionary, company: Dictionary, extra_months: int = 0, bonuses: Dictionary = {}) -> int`（`capital` + 月利 × min(36, 3 × 经营月数)；亏损时按至多 6 个月亏损折价）、`static func company_player_income(state: Dictionary, bonuses: Dictionary = {}) -> Dictionary`（`total` = 企业所得税 + 你按持股分得的派发利润；条目含 `tax`、`netProfit`、`dividend`、`retained`；另返回 `transferBuildingGold`、`transferIndustryGold`、`transferUpkeep`，账本从国库建筑收支中扣除）、`static func step_companies_month(state: Dictionary, ledger_data: Dictionary = {}) -> Array`（留存利润计入、亏损冲减 `capital`，耗尽即破产：声望 −8、已上市治安 −5、`creditBanUntil` 禁办 12 个月；季末发布季报；外国势力认购或交战撤资；返回月报提示）
 
@@ -187,7 +191,7 @@
 
 #### 行军与定位
 
-- `TurnEngine.preview_march(s, kind, id, target, via := [])` 返回 `path`（不含起点）、`months`（含当月）、`stops`（各月月末位置 `{hexId, months}`，末项为终点，与 `months` 一致）、`people`（殖民队预计余员）和 `uncertain`（途经视野外），失败返回 `error`。预览不改变状态。
+- `TurnEngine.preview_march(s, kind, id, target, via := [], ctx := {})` 返回 `path`（不含起点）、`months`（含当月）、`stops`（各月月末位置 `{hexId, months}`，末项为终点，与 `months` 一致）、`people`（殖民队预计余员）和 `uncertain`（途经视野外），失败返回 `error`。预览不改变状态，可传入同一状态的 `build_nav_context` 结果。
 - `via` 是按次序经过的地块 ID 数组。各段拼成一条不重复经过任何格子的路线，走不通时 `error` 指明第几段。已保存的路线用 `March.stops(s, kind, unit, path, tiles)` 推算月末位置。
 - `March.terrain_notes(s, army, path, tiles, visible)` 按会战的兵种与种族系数列出沿途陆地地形的修正，未探明的格子只计入 `unknown`。
 - `PLAN_MARCH` 使用 `unitKind`（`legion`、`scout` 或 `colonists`）、`unitId`（殖民队固定 `colonists`）、`targetHexId` 和可选的 `viaHexIds`。途经点只用于生成 `march`，不写入存档。`CANCEL_MARCH` 使用前两个参数。军团仍可使用旧的 `legionIds` 批量指令。
@@ -225,8 +229,8 @@
 - 纯确定性操作前预估与月结提醒（零 SceneTree/Node/随机源依赖，不修改传入 `state`）：
   - `static func preview_building(state: Dictionary, district_id: String, building_type: String, mode: String = "build", building_id: String = "") -> Dictionary`
   - `static func preview_recruit(state: Dictionary, legion_id: String, unit_type: String, count: int) -> Dictionary`
-  - `static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: String) -> Dictionary`
-  - `static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_hex_id: String) -> Dictionary`
+  - `static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: String, nav: Dictionary = {}) -> Dictionary`
+  - `static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_hex_id: String, nav: Dictionary = {}) -> Dictionary`
   - `static func collect_end_month_reminders(state: Dictionary) -> Array`
 
 ---
@@ -283,7 +287,7 @@
 - 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 看海 / 设置 / 模组** 等选项；点击「看海」只选世界与势力规则，开局或读取看海存档后进入 `ObserverDesk`（`open(state)`、`close()`、`watch(fid)`、`watch_random()`、`set_speed(index)`），此时不写自动档案；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
   - 顶部 `TopBar`（首行为年月季节、国库、粮食、人口与紧缺物资，第二行为其余物资，明细见悬停提示；另有 Esc 系统菜单与「推进下月」按钮）
-  - 左侧 5 页签导航（六边形地图 / 领地与建设 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
+  - 左侧导航（六边形地图 / 领地与建设 / 科技研究 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
   - 中央工作区：`HexMapView`（默认聚焦本国，支持拖拽平移、滚轮连续缩放至整张世界地图、古海图地形/海岸/资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
   - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化、有效战力对比与含兵种克制在内的实际生效修正）

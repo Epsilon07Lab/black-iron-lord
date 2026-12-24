@@ -10,11 +10,7 @@ const D = preload("game_difficulty.gd")
 
 
 static func hex_index(s: Dictionary) -> Dictionary:
-	var index := {}
-	for h_var in s.get("hexes", []):
-		if h_var is Dictionary:
-			index[str((h_var as Dictionary).get("id", ""))] = h_var
-	return index
+	return H.index_hexes(s.get("hexes", []))
 
 
 static func _stage(s: Dictionary) -> String:

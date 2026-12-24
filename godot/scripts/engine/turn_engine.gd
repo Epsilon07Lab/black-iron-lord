@@ -123,24 +123,23 @@ static func _player_capital_hex_id(s: Dictionary) -> String:
 	return ""
 
 
-static func _sync_faction_discoveries(s: Dictionary) -> Array[String]:
+static func _sync_faction_discoveries(s: Dictionary, tiles: Dictionary = {}) -> Array[String]:
 	var newly: Array[String] = []
-	var vis := H.compute_player_vision(s)
+	var vis := H.compute_player_vision(s, tiles)
 	var visible_map: Dictionary = vis.get("visible", {})
 	var seen_hexes := {}
+	var hex_owners := {}
 	for h in s.hexes:
 		if bool(h.get("explored", false)) or visible_map.has(str(h.id)):
 			seen_hexes[str(h.id)] = true
-			if str(h.ownerId).begins_with("caravan-"): h.explored = true
+			var oid: Variant = h.get("ownerId")
+			if oid != null and oid != "player" and oid != "raiders":
+				hex_owners[str(oid)] = true
+				if str(oid).begins_with("caravan-"): h.explored = true
 	var leg_owners := {}
 	for l in s.legions:
 		if str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0 and seen_hexes.has(str(l.get("hexId", ""))):
 			leg_owners[str(l.get("ownerId", ""))] = true
-	var hex_owners := {}
-	for h in s.hexes:
-		var oid: Variant = h.get("ownerId", null)
-		if oid != null and str(oid) != "player" and str(oid) != "raiders" and seen_hexes.has(str(h.id)):
-			hex_owners[str(oid)] = true
 	for f in s.factions:
 		if not bool(f.get("alive", false)):
 			continue
@@ -154,7 +153,8 @@ static func _sync_faction_discoveries(s: Dictionary) -> Array[String]:
 
 
 static func _refresh(s,reset=false):
-	s.districts = s.districts.filter(func(d): return C.lookup(s.hexes,d.hexId).get("ownerId") == "player")
+	var tiles := TR.hex_index(s)
+	s.districts = s.districts.filter(func(d): return tiles.get(d.hexId, {}).get("ownerId") == "player")
 	s.empire.governors = s.empire.governors.filter(func(g): return not C.lookup(s.districts,g.districtId).is_empty())
 	s.empire.hasPrivyCouncil = E.has_building(s,"imperial_senate")
 	var bonuses = E.calculate_district_bonuses(s)
@@ -164,7 +164,7 @@ static func _refresh(s,reset=false):
 	if reset:
 		for l in s.legions:
 			l.movesLeft = l.mobility
-			if str(l.get("ownerId", "")) == "player" and int(l.get("size", 0)) > 0 and not bool(l.get("isEmbarked", false)) and not M.is_pure_air_legion(l) and H.is_domestic_hex(C.lookup(s.hexes, str(l.get("hexId", ""))), "player"):
+			if str(l.get("ownerId", "")) == "player" and int(l.get("size", 0)) > 0 and not bool(l.get("isEmbarked", false)) and not M.is_pure_air_legion(l) and H.is_domestic_hex(tiles.get(l.hexId, {}), "player"):
 				l["domesticMovesLeft"] = C.DOMESTIC_MOVE_BONUS
 				l["roadMovesLeft"] = C.ROAD_MOVE_BONUS
 			else:
@@ -173,7 +173,6 @@ static func _refresh(s,reset=false):
 	if reset and s.has("colonists"):
 		s.colonists.movesLeft = 1
 	var sue_active := _has_active_officer(s, "egg_char_suethekitten")
-	var cap_hid := _player_capital_hex_id(s)
 	if not (s.get("scouts") is Array):
 		s["scouts"] = []
 	for sc in s.scouts:
@@ -184,8 +183,9 @@ static func _refresh(s,reset=false):
 		sc["mobility"] = mob
 		sc["visionRadius"] = vr
 		sc["upkeepGold"] = C.SCOUT_UPKEEP_GOLD
-		var sc_h := C.lookup(s.hexes, str(sc.get("hexId", "")))
+		var sc_h: Dictionary = tiles.get(sc.hexId, {})
 		if sc_h.is_empty() or not H.can_scout_enter_hex(s, sc_h):
+			var cap_hid := _player_capital_hex_id(s)
 			if not cap_hid.is_empty():
 				March.clear(sc)
 				sc["hexId"] = cap_hid
@@ -195,10 +195,10 @@ static func _refresh(s,reset=false):
 			sc["movesLeft"] = mob if int(sc.get("restMonthsLeft", 0)) == 0 else 0
 		else:
 			sc["movesLeft"] = clampi(int(sc.get("movesLeft", mob)), 0, mob)
-	_sync_faction_discoveries(s)
+	_sync_faction_discoveries(s, tiles)
 	s.population.military = M.get_total_army_size(s)
 	s.reputation = clampi(s.reputation,-100,100)
-	s.population.order = clampi(p_order_clamp(s.population.order),0,100)
+	s.population.order = clampi(int(s.population.order), 0, 100)
 	s.population.civilians = maxi(0,s.population.civilians)
 	for f in s.factions: F.update_relation(f)
 	var independent = s.factions.filter(func(f): return f.alive and not f.isVassalOfPlayer).size()
@@ -206,9 +206,6 @@ static func _refresh(s,reset=false):
 	s.previewLedger = E.ledger(s,bonuses)
 	s.population.capacity = s.previewLedger.populationCap
 
-
-static func p_order_clamp(v) -> int:
-	return clampi(int(v), 0, 100)
 
 static func _active(kind):
 	return {"id":kind,"type":kind,"level":1,"monthsLeft":0,"activeLevel":1}
@@ -668,9 +665,9 @@ static func _roll_sea_event(s: Dictionary, l: Dictionary, is_port_transfer: bool
 	s.resources.gold += 59
 	return "打捞古商船残骸，获 59 金"
 
-static func _move(s,l,id):
-	var origin = C.lookup(s.hexes,l.hexId)
-	var h = C.lookup(s.hexes,id)
+static func _move(s, l, id, tiles: Dictionary):
+	var origin: Dictionary = tiles.get(l.hexId, {})
+	var h: Dictionary = tiles.get(id, {})
 	if not l.size or H.legion_total_moves_left(l)<=0: return _error("军团无人或机动不足")
 	if not origin or not h or H.hex_distance(origin,h)!=1: return _error("请选择相邻六边形格")
 	var embarked := bool(l.get("isEmbarked", false))
@@ -683,13 +680,13 @@ static func _move(s,l,id):
 		if pure_air:
 			l.movesLeft = maxi(0, int(l.movesLeft) - 1)
 			l.hexId = h.id
-			H.reveal(s.hexes, h, 2)
+			H.reveal(s.hexes, h, 2, tiles)
 			return "空军编队飞越%s" % h.name
 		if not embarked:
 			return _error("需先在贸易港组建舰队方可出海")
 		l.movesLeft -= 1
 		l.hexId = h.id
-		H.reveal(s.hexes, h, 2)
+		H.reveal(s.hexes, h, 2, tiles)
 		var sea_note := _roll_sea_event(s, l, false)
 		return ("舰队航行至%s" % h.name) + (("；" + sea_note) if not sea_note.is_empty() else "")
 	var gate := _war_gate(s, h)
@@ -703,7 +700,7 @@ static func _move(s,l,id):
 	var bud := H.consume_step_budget(cur_m, cur_d, cur_r, h, l, cur_m >= mob)
 	if not bool(bud.ok):
 		return _error("剩余机动不足以进入该地形（需 %d 机动）" % step_cost)
-	var pre_vision = H.compute_player_vision(s)
+	var pre_vision = H.compute_player_vision(s, tiles)
 	var has_hostile = _is_hostile_step(s, h)
 	var is_ambushed = has_hostile and not pre_vision.visible.has(h.id)
 	var from_sea := embarked and not pure_air and str(origin.get("terrain", "")) == "ocean"
@@ -712,7 +709,7 @@ static func _move(s,l,id):
 	l["domesticMovesLeft"] = int(bud.d)
 	l["roadMovesLeft"] = int(bud.r)
 	var reveal_radius = 3 if l.get("commanderId") == "egg_char_suethekitten" and _has_active_officer(s, "egg_char_suethekitten") else 2
-	H.reveal(s.hexes,h,reveal_radius)
+	H.reveal(s.hexes, h, reveal_radius, tiles)
 	var report = ("跨海登陆" if from_sea else "进驻")+h.name
 	if has_hostile:
 		var battle = F.invade(s,l,h,C.roll.bind(s),is_ambushed,from_sea)
@@ -735,8 +732,8 @@ static func _move(s,l,id):
 		report += "，发现古代遗物与魔晶原石"
 	return report
 
-static func preview_march(s: Dictionary, kind: String, id: String, target: String, via: Array = []) -> Dictionary:
-	return March.preview(s, kind, id, target, via)
+static func preview_march(s: Dictionary, kind: String, id: String, target: String, via: Array = [], ctx: Dictionary = {}) -> Dictionary:
+	return March.preview(s, kind, id, target, via, ctx)
 
 
 static func _plan_march(s: Dictionary, kind: String, id: String, target: String, via: Variant = []) -> Variant:
@@ -787,7 +784,8 @@ static func _cancel_march(s: Dictionary, a: Dictionary) -> Variant:
 
 static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 	var target_id := str(a.get("targetHexId", ""))
-	var h := C.lookup(s.hexes, target_id)
+	var tiles := TR.hex_index(s)
+	var h: Dictionary = tiles.get(target_id, {})
 	if h.is_empty() or str(h.get("terrain", "")) == "ocean":
 		return _error("请选择有效的陆地目标")
 	var gate := _war_gate(s, h)
@@ -807,7 +805,7 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 		var l := C.lookup(_armies(s), lid)
 		if l.is_empty():
 			return _error("参战军团不存在")
-		var lh := C.lookup(s.hexes, str(l.get("hexId", "")))
+		var lh: Dictionary = tiles.get(l.hexId, {})
 		if int(l.get("size", 0)) <= 0 or int(l.get("movesLeft", 0)) <= 0:
 			return _error("%s兵力或机动不足，无法参战" % str(l.get("name", lid)))
 		if lh.is_empty() or H.hex_distance(lh, h) != 1:
@@ -819,7 +817,7 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 		return _error("联合总攻至少需要 2 支相邻军团")
 	if attackers.size() > C.JOINT_ATTACK_MAX_LEGIONS:
 		return _error("单次联合总攻最多投入 %d 支军团" % C.JOINT_ATTACK_MAX_LEGIONS)
-	var pre_vision := H.compute_player_vision(s)
+	var pre_vision := H.compute_player_vision(s, tiles)
 	var is_ambushed: bool = not pre_vision.visible.has(h.id)
 	var was_raider_camp := str(h.get("ownerId", "")) == "raiders"
 	for l_var in attackers:
@@ -828,7 +826,7 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 		l["domesticMovesLeft"] = 0
 		l["roadMovesLeft"] = 0
 		March.clear(l)
-	H.reveal(s.hexes, h, 2)
+	H.reveal(s.hexes, h, 2, tiles)
 	var battle := F.invade_joint(s, attackers, h, C.roll.bind(s), is_ambushed)
 	var report := str(battle.summary)
 	if bool(battle.won):
@@ -862,7 +860,7 @@ static func _advance_march(s: Dictionary, kind: String, u: Dictionary, tiles: Di
 			"legion": ready = H.can_legion_enter_step(u, h)
 			"scout": ready = u.movesLeft >= H.get_scout_step_cost(h)
 			"colonists": ready = u.movesLeft > 0
-		if not ready and not H.compute_player_vision(s).visible.has(h.id): break
+		if not ready and not H.compute_player_vision(s, tiles).visible.has(h.id): break
 		var reason := March.blocked(s, kind, u, h)
 		if H.hex_distance(here, h) != 1: reason = "队伍位置变更"
 		if kind == "colonists" and u.people - TR.colony_loss(h) < TR.SETTLE_MIN: reason = "继续移动将不足以建点"
@@ -871,7 +869,7 @@ static func _advance_march(s: Dictionary, kind: String, u: Dictionary, tiles: Di
 		var result: Variant
 		match kind:
 			"legion":
-				result = _move(s, u, h.id)
+				result = _move(s, u, h.id, tiles)
 				if u.size <= 0: return "行军中止 · " + str(result)
 				if "；" in str(result): s.turnActions.append(result)
 			"scout":
@@ -984,7 +982,7 @@ static func _army_action(s,a):
 		l.commanderId = id
 		return l.name+"调整指挥官"
 	if a.type in ["MOVE_OR_ATTACK_LEGION", "EMBARK_FLEET", "PORT_TRANSFER"]: March.clear(l)
-	if a.type=="MOVE_OR_ATTACK_LEGION": return _move(s,l,a.get("targetHexId"))
+	if a.type=="MOVE_OR_ATTACK_LEGION": return _move(s, l, a.get("targetHexId"), TR.hex_index(s))
 	if a.type=="EMBARK_FLEET":
 		var cur_h := C.lookup(s.hexes, str(l.get("hexId", "")))
 		if bool(l.get("isEmbarked", false)):
@@ -1294,12 +1292,13 @@ static func _diplomacy(s,a):
 				var req_gold := int(auto_def.integrateGold)
 				if int(f.vassalLoyalty) < req_loy: return _error("忠诚须达到 %d" % req_loy)
 				if not _pay(s,{"gold":req_gold}): return _error("资源不足（需 %d 金）" % req_gold)
+				var tiles := TR.hex_index(s)
 				for h in s.hexes:
 					if h.ownerId==f.id:
 						h.ownerId = "player"
 						h["control"] = C.CONTROL_START_INTEGRATED
 						h.garrisonPower = 0
-						H.reveal(s.hexes,h)
+						H.reveal(s.hexes, h, 2, tiles)
 				F.eliminate(s,f)
 				return "整合"+f.name
 			"set_contract", "set_tribute":
@@ -1453,10 +1452,7 @@ static func _diplomacy(s,a):
 	return "已遣%s出使%s（%s），下月回奏" % [envoy_name, str(f.name), task_label]
 
 static func _act(s,a):
-	var stage = C.STAGE_DEFS[s.stage]
-	var imperial = s.empire.established
-	var d = C.lookup(s.districts,a.get("districtId"))
-	var h = C.lookup(s.hexes,a.get("hexId"))
+	var d = C.lookup(s.districts, a.districtId) if a.has("districtId") else {}
 	var id = a.get("characterId")
 	match a.get("type"):
 		"SET_PRODUCTION":
@@ -1494,10 +1490,127 @@ static func _act(s,a):
 				if C.lookup(district.buildings,"royal_palace","type"): return _build(s,district,"imperial_senate")
 			return _build(s,available[0],"imperial_senate")
 		"UPGRADE_BUILDING","DEMOLISH_BUILDING": return _alter(s,a,d)
+		"EXPAND_DISTRICT", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS", "BUILD_OUTPOST", "BUILD_ROAD":
+			return _territory_action(s, a)
+		"CREATE_LEGION":
+			var h := C.lookup(s.hexes, a.get("hexId"))
+			if not h or h.ownerId!="player": return _error("须在己方领地组建军团")
+			if a.get("isImperial") and not s.empire.established: return _error("尚未建立帝国")
+			if _armies(s).size()>=C.STAGE_DEFS[s.stage].maxLegions+s.empire.imperialLegionCapBonus: return _error("军团数量已满")
+			var label = _name(a.get("name",""),"新军")
+			s.legions.append(M.new_legion(_next_id("legion-",s.legions),label,"player",h.id,{},a.get("isImperial",false)))
+			return "组建"+label
+		"CREATE_SCOUT", "DISBAND_SCOUT", "MOVE_SCOUT":
+			return _scout_action(s, a)
+		"SET_DEFAULT_UNIT":
+			var category := str(a.get("category", ""))
+			var kind := str(a.get("unitType", ""))
+			if not kind in C.UNIT_CATEGORIES.get(category, []): return _error("兵种不属于该类别")
+			var locked := unit_lock(s, C.unit_def(kind, s.race))
+			if not locked.is_empty(): return _error(locked)
+			s.get_or_add("defaultUnits", {})[category] = kind
+			return "默认招募兵种设为%s" % C.unit_def(kind, s.race).name
+		"RECRUIT_UNITS","DISBAND_UNITS","REEQUIP_UNITS","SET_REPLENISH_TARGET","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
+		"PLAN_MARCH": return _plan_march(s, str(a.get("unitKind", "")), str(a.get("unitId", "")), str(a.get("targetHexId", "")), a.get("viaHexIds", []))
+		"MARCH_LEGIONS": return _march_legions(s,a)
+		"CANCEL_MARCH": return _cancel_march(s,a)
+		"JOINT_ATTACK": return _joint_attack(s,a)
+		"HIRE_CHARACTER":
+			var c = C.lookup(s.tavernCandidates,id)
+			if not c or not E.has_building(s,"tavern"): return _error("须先建酒馆并选择在场人物")
+			if not _pay(s,{"gold":c.hireCostGold}): return _error("资源不足")
+			s.roster.append(c)
+			s.tavernCandidates.erase(c)
+			return "聘用"+c.name
+		"REGISTER_HEIR":
+			var label = a.get("name","").strip_edges()
+			if not label: return _error("继承人姓名不能为空")
+			s.heir = {"registered":true,"name":label,"title":_name(a.get("title",""),"法定继承人")}
+			return "指定继承人"+label
+		"ADVANCE_STAGE": return _advance(s,a)
+		"SET_IMPERIAL_DECREE":
+			var decree = a.get("decree")
+			if not s.empire.established or (decree!=null and not C.IMPERIAL_DECREES.has(decree)): return _error("帝国法令不可用")
+			s.empire.activeDecree = decree
+			return "颁布"+C.IMPERIAL_DECREES[decree].name if decree else "废止法令"
+		"ASSIGN_GOVERNOR":
+			if not d: return _error("区块不存在")
+			if not _at_least(s,"regional_lord"): return _error("晋升地方领主后方可委派地方长官")
+			s.empire.governors = s.empire.governors.filter(func(g): return g.districtId!=d.id)
+			if id and s.empire.governors.size() >= TR.governor_cap(s): return _error("地方长官已达爵位上限（%d）" % TR.governor_cap(s))
+			if id:
+				var error = _officer_error(s,id)
+				if error: return _error(error)
+			d.governorId = id
+			if id:
+				var policy = a.get("policy","balanced")
+				s.empire.governors.append({"id":"gov-"+d.id,"districtId":d.id,"characterId":id,
+					"policy":policy,"autonomy":70 if policy=="growth_focus" else 40})
+			return d.name+"调整总督任命"
+		"MARKET_HUB","MARKET_UNION","REGIONAL_TRADE","REGIONAL_ORDER": return Commerce.action(s,a)
+		"MARKET_TRADE":
+			return _market_trade(s, a)
+		"DIPLOMACY_ACTION","VASSAL_ACTION": return _diplomacy(s,a)
+		"RESPOND_OFFER":
+			var reply := Brain.respond(s, str(a.get("factionId", "")), a.get("accept") == true)
+			return str(reply.text) if bool(reply.ok) else _error(str(reply.text))
+		"FABRICATE_CLAIM":
+			var c_fid := str(a.get("factionId", ""))
+			var c_kind := str(a.get("kind", ""))
+			var c_ids = a.get("hexIds", [])
+			var c_chk := W.check_claim(s, c_fid, c_kind, c_ids if c_ids is Array else [])
+			if not bool(c_chk.ok): return _error(str(c_chk.reason))
+			return W.fabricate_claim(s, c_fid, c_kind, c_chk)
+		"EXTEND_CLAIM":
+			var x_fid := str(a.get("factionId", ""))
+			var x_ids = a.get("hexIds", [])
+			var x_chk := W.check_extend_claim(s, x_fid, x_ids if x_ids is Array else [])
+			if not bool(x_chk.ok): return _error(str(x_chk.reason))
+			return W.extend_claim(s, x_fid, x_chk)
+		"WITHDRAW_CLAIM":
+			var withdrawn := W.withdraw_claim_hex(s, str(a.get("factionId", "")), str(a.get("hexId", "")))
+			return withdrawn if not withdrawn.is_empty() else _error("该地块不在我方宣称之内")
+		"PRESS_CLAIM":
+			return _press_claim(s, str(a.get("factionId", "")))
+		"PEACE_DEAL":
+			var p_mode := str(a.get("mode", ""))
+			var p_chk := W.check_peace(s, str(a.get("factionId", "")), p_mode)
+			if not bool(p_chk.ok): return _error(str(p_chk.reason))
+			return W.make_peace(s, p_chk.war, p_mode)
+		"PACIFY_UNREST":
+			var pr := W.pacify_unrest(s, str(a.get("hexId", "")))
+			if not bool(pr.ok): return _error(str(pr.reason))
+			return str(pr.text)
+		"TRADE_STOCK", "SET_STOCK_ORDER", "MARGIN_LOAN", "REQUEST_LEVERAGE":
+			return _exchange_action(s, a)
+		"SET_TAX_POLICY":
+			var lv := str(a.get("level", ""))
+			if not C.TAX_LEVELS.has(lv):
+				return _error("无效税率档位")
+			var war_tax := bool(a.get("warTax", false))
+			if war_tax:
+				var at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
+				if not at_war:
+					return _error("须处于交战状态方可征收战争税")
+			s["taxPolicy"] = {"level": lv, "warTax": war_tax}
+			var tdef: Dictionary = C.TAX_LEVELS[lv]
+			return "调整税政为「%s」%s" % [str(tdef.name), "并加征战争税" if war_tax else ""]
+		"FOUND_COMPANY", "IPO_COMPANY", "EXPAND_COMPANY", "TRADE_COMPANY", "SET_COMPANY_PAYOUT":
+			return _company_action(s, a)
+		"SET_AUTO_TRADE":
+			return _set_auto_trade(s, a)
+		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
+		"CHARACTER_INTERACT": return _character_interact(s,a)
+	return _error("未知指令")
+
+
+static func _territory_action(s: Dictionary, a: Dictionary):
+	var h := C.lookup(s.hexes, a.hexId) if a.has("hexId") else {}
+	match a.type:
 		"EXPAND_DISTRICT":
 			if not h or h.ownerId!="player" or h.districtId or h.terrain=="ocean" or not C.NODE_YIELDS[h.nodeType].canExpandDistrict:
 				return _error("须选择已控制且未建区的陆地")
-			if s.districts.size()>=stage.maxDistricts: return _error("区块已达爵位上限")
+			if s.districts.size()>=C.STAGE_DEFS[s.stage].maxDistricts: return _error("区块已达爵位上限")
 			if TR.control_of(h) < C.CONTROL_MIN_FOR_DISTRICT: return _error("该地控制力不足 %d，请驻军或派地方长官巩固统治" % C.CONTROL_MIN_FOR_DISTRICT)
 			if not _pay(s,{"gold":40,"wood":15,"stone":10}): return _error("资源不足")
 			h.districtId = "district-"+h.id
@@ -1522,7 +1635,7 @@ static func _act(s,a):
 			s.colonists.people = step.people
 			s.colonists.movesLeft = 0
 			s.colonists.landed = step.landed
-			H.reveal(s.hexes, target, 1)
+			H.reveal(s.hexes, target, 1, tiles)
 			return "殖民队抵达%s，损失 %d 人，余 %d 人%s" % [target.name, step.loss, step.people, "，已不足以建点" if step.months == 0 else ""]
 		"FOUND_COLONY":
 			var site := TR.colony_site(s, TR.hex_index(s))
@@ -1551,18 +1664,17 @@ static func _act(s,a):
 			_pay(s, rchk.cost)
 			h["hasRoad"] = true
 			return "在%s修筑官道（控制力目标 +%d，部队过境提速）" % [str(h.name), C.ROAD_CONTROL_BONUS]
-		"CREATE_LEGION":
-			if not h or h.ownerId!="player": return _error("须在己方领地组建军团")
-			if a.get("isImperial") and not imperial: return _error("尚未建立帝国")
-			if _armies(s).size()>=stage.maxLegions+s.empire.imperialLegionCapBonus: return _error("军团数量已满")
-			var label = _name(a.get("name",""),"新军")
-			s.legions.append(M.new_legion(_next_id("legion-",s.legions),label,"player",h.id,{},a.get("isImperial",false)))
-			return "组建"+label
+	return _error("未知指令")
+
+
+static func _scout_action(s: Dictionary, a: Dictionary):
+	match a.type:
 		"CREATE_SCOUT":
 			if not E.has_building(s, "tavern"):
 				return _error("须先建成并投产酒馆方可招募斥候")
 			if s.scouts.size() >= get_scout_cap(s):
 				return _error("斥候数量已达上限（%d/%d）" % [s.scouts.size(), get_scout_cap(s)])
+			var h := C.lookup(s.hexes, a.hexId) if a.has("hexId") else {}
 			var sc_hex: Dictionary = h if (h and h.ownerId == "player" and h.terrain != "ocean") else C.lookup(s.hexes, _player_capital_hex_id(s))
 			if sc_hex.is_empty():
 				return _error("无可用的己方陆地据点")
@@ -1601,150 +1713,80 @@ static func _act(s,a):
 				return _error("%s正在休整中（余 %d 月）" % [str(sc_m.get("name", "")), int(sc_m.get("restMonthsLeft", 0))])
 			if int(sc_m.get("movesLeft", 0)) <= 0:
 				return _error("斥候本月机动力已耗尽")
-			var target_h := C.lookup(s.hexes, str(a.get("targetHexId", a.get("hexId", ""))))
+			var tiles := TR.hex_index(s)
+			var target_h: Dictionary = tiles.get(str(a.get("targetHexId", a.get("hexId", ""))), {})
 			if target_h.is_empty():
 				return _error("目标地块不存在")
 			if not H.can_scout_enter_hex(s, target_h):
 				return _error("斥候不可擅闯未签过境协议的他国领土或深海")
-			var reach := H.compute_scout_reachable(s, sc_m)
+			var routes := H.scout_routes(s, sc_m, tiles)
+			var reach: Dictionary = routes.costs
 			var target_id := str(target_h.id)
 			if not reach.has(target_id):
 				return _error("目标超出本月斥候机动范围")
-			var path := H.find_scout_path(s, sc_m, target_id)
+			var path := H.scout_path(routes, target_id)
 			if path.is_empty():
 				return _error("无法抵达目标地块")
 			var vr_m := int(sc_m.get("visionRadius", C.SCOUT_VISION_RADIUS))
 			for step_id in path:
-				var step_h := C.lookup(s.hexes, str(step_id))
-				if not step_h.is_empty():
-					H.reveal(s.hexes, step_h, vr_m)
+				H.reveal(s.hexes, tiles[step_id], vr_m, tiles)
 			March.clear(sc_m)
 			sc_m["hexId"] = target_id
 			sc_m["movesLeft"] = maxi(0, int(sc_m.get("movesLeft", 0)) - int(reach[target_id]))
-			var found_names := _sync_faction_discoveries(s)
+			var found_names := _sync_faction_discoveries(s, tiles)
 			var msg := "%s抵近%s探明周边" % [str(sc_m.get("name", "斥候")), str(target_h.name)]
 			if not found_names.is_empty():
 				msg += "，发现新势力：%s" % "、".join(found_names)
 			return msg
-		"SET_DEFAULT_UNIT":
-			var category := str(a.get("category", ""))
-			var kind := str(a.get("unitType", ""))
-			if not kind in C.UNIT_CATEGORIES.get(category, []): return _error("兵种不属于该类别")
-			var locked := unit_lock(s, C.unit_def(kind, s.race))
-			if not locked.is_empty(): return _error(locked)
-			s.get_or_add("defaultUnits", {})[category] = kind
-			return "默认招募兵种设为%s" % C.unit_def(kind, s.race).name
-		"RECRUIT_UNITS","DISBAND_UNITS","REEQUIP_UNITS","SET_REPLENISH_TARGET","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
-		"PLAN_MARCH": return _plan_march(s, str(a.get("unitKind", "")), str(a.get("unitId", "")), str(a.get("targetHexId", "")), a.get("viaHexIds", []))
-		"MARCH_LEGIONS": return _march_legions(s,a)
-		"CANCEL_MARCH": return _cancel_march(s,a)
-		"JOINT_ATTACK": return _joint_attack(s,a)
-		"HIRE_CHARACTER":
-			var c = C.lookup(s.tavernCandidates,id)
-			if not c or not E.has_building(s,"tavern"): return _error("须先建酒馆并选择在场人物")
-			if not _pay(s,{"gold":c.hireCostGold}): return _error("资源不足")
-			s.roster.append(c)
-			s.tavernCandidates.erase(c)
-			return "聘用"+c.name
-		"REGISTER_HEIR":
-			var label = a.get("name","").strip_edges()
-			if not label: return _error("继承人姓名不能为空")
-			s.heir = {"registered":true,"name":label,"title":_name(a.get("title",""),"法定继承人")}
-			return "指定继承人"+label
-		"ADVANCE_STAGE": return _advance(s,a)
-		"SET_IMPERIAL_DECREE":
-			var decree = a.get("decree")
-			if not imperial or (decree!=null and not C.IMPERIAL_DECREES.has(decree)): return _error("帝国法令不可用")
-			s.empire.activeDecree = decree
-			return "颁布"+C.IMPERIAL_DECREES[decree].name if decree else "废止法令"
-		"ASSIGN_GOVERNOR":
-			if not d: return _error("区块不存在")
-			if not _at_least(s,"regional_lord"): return _error("晋升地方领主后方可委派地方长官")
-			s.empire.governors = s.empire.governors.filter(func(g): return g.districtId!=d.id)
-			if id and s.empire.governors.size() >= TR.governor_cap(s): return _error("地方长官已达爵位上限（%d）" % TR.governor_cap(s))
-			if id:
-				var error = _officer_error(s,id)
-				if error: return _error(error)
-			d.governorId = id
-			if id:
-				var policy = a.get("policy","balanced")
-				s.empire.governors.append({"id":"gov-"+d.id,"districtId":d.id,"characterId":id,
-					"policy":policy,"autonomy":70 if policy=="growth_focus" else 40})
-			return d.name+"调整总督任命"
-		"MARKET_HUB","MARKET_UNION","REGIONAL_TRADE","REGIONAL_ORDER": return Commerce.action(s,a)
-		"MARKET_TRADE":
-			var res_key := str(a.get("resource", ""))
-			var price = C.RESOURCE_MARKET_PRICES.get(res_key,0)
-			if res_key not in C.TRADABLE_RESOURCES or price<=1 or not _count(a.get("amount")) or not a.amount or not _count(price*a.amount):
-				return _error("交易数量或品类无效")
-			var n = int(a.amount)
-			var mode := str(a.get("mode", ""))
-			if not (s.get("market") is Dictionary):
-				s["market"] = C.default_market()
-			var q := E.quote_market_trade(s, res_key, mode, n)
-			if not bool(q.get("ok", false)):
-				return _error("交易方式无效")
-			var access := E.get_market_trade_access(s, res_key, mode)
-			if not bool(access.ok):
-				return _error(str(access.reason))
-			var magic_buy := res_key == "magicMaterials" and mode == "buy"
-			if magic_buy and n > int(access.quotaLeft):
-				return _error("超出本月魔材采购额度（剩余 %d）" % int(access.quotaLeft))
-			if mode=="buy":
-				if not _pay(s,{"gold":int(q.totalGold)}): return _error("资源不足")
-				var left := E.local_supply(s,res_key)
-				if n > left: return _error("商栈本月仅余 %d" % left)
-				s.commerce.used["local-"+res_key] = 100-left+n
-				s.resources[res_key] += n
-				if magic_buy:
-					s["magicPurchasedThisMonth"] = int(s.get("magicPurchasedThisMonth", 0)) + n
-			elif mode=="sell":
-				if not _pay(s,{res_key:n}): return _error("资源不足")
-				s.resources.gold += int(q.totalGold)
-			else: return _error("交易方式无效")
-			s.market[res_key] = int(q.endIndex)
-			return "%s %d 单位（%s %d 金，行情 %d%%→%d%%）" % [
-				"购入" if mode == "buy" else "售出",
-				n,
-				"耗" if mode == "buy" else "得",
-				int(q.totalGold),
-				int(q.startIndex),
-				int(q.endIndex),
-			]
-		"DIPLOMACY_ACTION","VASSAL_ACTION": return _diplomacy(s,a)
-		"RESPOND_OFFER":
-			var reply := Brain.respond(s, str(a.get("factionId", "")), a.get("accept") == true)
-			return str(reply.text) if bool(reply.ok) else _error(str(reply.text))
-		"FABRICATE_CLAIM":
-			var c_fid := str(a.get("factionId", ""))
-			var c_kind := str(a.get("kind", ""))
-			var c_ids = a.get("hexIds", [])
-			var c_chk := W.check_claim(s, c_fid, c_kind, c_ids if c_ids is Array else [])
-			if not bool(c_chk.ok): return _error(str(c_chk.reason))
-			return W.fabricate_claim(s, c_fid, c_kind, c_chk)
-		"EXTEND_CLAIM":
-			var x_fid := str(a.get("factionId", ""))
-			var x_ids = a.get("hexIds", [])
-			var x_chk := W.check_extend_claim(s, x_fid, x_ids if x_ids is Array else [])
-			if not bool(x_chk.ok): return _error(str(x_chk.reason))
-			return W.extend_claim(s, x_fid, x_chk)
-		"WITHDRAW_CLAIM":
-			var withdrawn := W.withdraw_claim_hex(s, str(a.get("factionId", "")), str(a.get("hexId", "")))
-			return withdrawn if not withdrawn.is_empty() else _error("该地块不在我方宣称之内")
-		"PRESS_CLAIM":
-			return _press_claim(s, str(a.get("factionId", "")))
-		"PEACE_DEAL":
-			var p_mode := str(a.get("mode", ""))
-			var p_chk := W.check_peace(s, str(a.get("factionId", "")), p_mode)
-			if not bool(p_chk.ok): return _error(str(p_chk.reason))
-			return W.make_peace(s, p_chk.war, p_mode)
-		"PACIFY_UNREST":
-			var pr := W.pacify_unrest(s, str(a.get("hexId", "")))
-			if not bool(pr.ok): return _error(str(pr.reason))
-			return str(pr.text)
+	return _error("未知指令")
+
+
+static func _market_trade(s: Dictionary, a: Dictionary):
+	var res_key := str(a.get("resource", ""))
+	var price = C.RESOURCE_MARKET_PRICES.get(res_key,0)
+	if res_key not in C.TRADABLE_RESOURCES or price<=1 or not _count(a.get("amount")) or not a.amount or not _count(price*a.amount):
+		return _error("交易数量或品类无效")
+	var n = int(a.amount)
+	var mode := str(a.get("mode", ""))
+	if not (s.get("market") is Dictionary):
+		s["market"] = C.default_market()
+	var q := E.quote_market_trade(s, res_key, mode, n)
+	if not bool(q.get("ok", false)):
+		return _error("交易方式无效")
+	var access := E.get_market_trade_access(s, res_key, mode)
+	if not bool(access.ok):
+		return _error(str(access.reason))
+	var magic_buy := res_key == "magicMaterials" and mode == "buy"
+	if magic_buy and n > int(access.quotaLeft):
+		return _error("超出本月魔材采购额度（剩余 %d）" % int(access.quotaLeft))
+	if mode=="buy":
+		if not _pay(s,{"gold":int(q.totalGold)}): return _error("资源不足")
+		var left := E.local_supply(s,res_key)
+		if n > left: return _error("商栈本月仅余 %d" % left)
+		s.commerce.used["local-"+res_key] = 100-left+n
+		s.resources[res_key] += n
+		if magic_buy:
+			s["magicPurchasedThisMonth"] = int(s.get("magicPurchasedThisMonth", 0)) + n
+	elif mode=="sell":
+		if not _pay(s,{res_key:n}): return _error("资源不足")
+		s.resources.gold += int(q.totalGold)
+	else: return _error("交易方式无效")
+	s.market[res_key] = int(q.endIndex)
+	return "%s %d 单位（%s %d 金，行情 %d%%→%d%%）" % [
+		"购入" if mode == "buy" else "售出",
+		n,
+		"耗" if mode == "buy" else "得",
+		int(q.totalGold),
+		int(q.startIndex),
+		int(q.endIndex),
+	]
+
+
+static func _exchange_action(s: Dictionary, a: Dictionary):
+	if E.get_stock_exchange_level(s) <= 0:
+		return _error("须先建成并投产「黑铁交易所」")
+	match a.type:
 		"TRADE_STOCK":
-			if E.get_stock_exchange_level(s) <= 0:
-				return _error("须先建成并投产「黑铁交易所」")
 			var sid := str(a.get("stockId", ""))
 			var mode := str(a.get("mode", ""))
 			if not C.STOCK_DEFS.has(sid) or not _count(a.get("shares")) or int(a.shares) <= 0:
@@ -1766,8 +1808,6 @@ static func _act(s,a):
 				return "买入 %s %d 股（耗 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.startPrice), int(q.endPrice)]
 			return "卖出 %s %d 股（实得 %d 金，扣印花税 %d 金，股价 %d→%d 金）" % [str(sdef.name), sh, int(q.netGold), int(q.feeGold), int(q.startPrice), int(q.endPrice)]
 		"SET_STOCK_ORDER":
-			if E.get_stock_exchange_level(s) <= 0:
-				return _error("须先建成并投产「黑铁交易所」")
 			var sid := str(a.get("stockId", ""))
 			if not C.STOCK_DEFS.has(sid):
 				return _error("股票无效")
@@ -1797,8 +1837,6 @@ static func _act(s,a):
 			if dca > 0: parts.append("每月定投 %d 股" % dca)
 			return "设置 %s 月末委托：%s" % [sname, "、".join(parts)]
 		"MARGIN_LOAN":
-			if E.get_stock_exchange_level(s) <= 0:
-				return _error("须先建成并投产「黑铁交易所」")
 			if not _count(a.get("amount")) or int(a.amount) <= 0:
 				return _error("金额无效")
 			var amt := int(a.amount)
@@ -1821,8 +1859,6 @@ static func _act(s,a):
 					return "偿还融资 %d 金（余债 %d 金）" % [amt, debt - amt]
 			return _error("融资方式无效")
 		"REQUEST_LEVERAGE":
-			if E.get_stock_exchange_level(s) <= 0:
-				return _error("须先建成并投产「黑铁交易所」")
 			if s.get("pendingEvent", null) != null:
 				return _error("请先处理当前待决事件")
 			var seen_evts: Array = s.get("seenEventIds", [])
@@ -1833,18 +1869,11 @@ static func _act(s,a):
 				return _error("杠杆提案事件暂不可用")
 			s["pendingEvent"] = lev_evt
 			return "账房总管听闻你要上十倍黑铁杠杆，正急匆匆赶来劝阻……"
-		"SET_TAX_POLICY":
-			var lv := str(a.get("level", ""))
-			if not C.TAX_LEVELS.has(lv):
-				return _error("无效税率档位")
-			var war_tax := bool(a.get("warTax", false))
-			if war_tax:
-				var at_war: bool = s.factions.any(func(f): return bool(f.alive) and bool(f.atWarWithPlayer))
-				if not at_war:
-					return _error("须处于交战状态方可征收战争税")
-			s["taxPolicy"] = {"level": lv, "warTax": war_tax}
-			var tdef: Dictionary = C.TAX_LEVELS[lv]
-			return "调整税政为「%s」%s" % [str(tdef.name), "并加征战争税" if war_tax else ""]
+	return _error("未知指令")
+
+
+static func _company_action(s: Dictionary, a: Dictionary):
+	match a.type:
 		"FOUND_COMPANY":
 			if E.get_stock_exchange_level(s) <= 0:
 				return _error("须先建成并投产「黑铁交易所」")
@@ -1944,30 +1973,30 @@ static func _act(s,a):
 				return _error("分红比例无效")
 			co.payoutPct = int(a.pct)
 			return "%s分红政策调整为派发税后利润的 %d%%，其余留存扩充净资产" % [str(co.name), int(a.pct)]
-		"SET_AUTO_TRADE":
-			var res_key := str(a.get("resource", ""))
-			if not (res_key in C.TRADABLE_RESOURCES):
-				return _error("不支持自动交易的物资品类")
-			if not (s.get("autoTrades") is Dictionary):
-				s["autoTrades"] = {}
-			var mode := str(a.get("mode", "none"))
-			var raw_amt: Variant = a.get("amount", 0)
-			if mode == "none":
-				s.autoTrades.erase(res_key)
-				return "取消%s每月自动贸易" % WorldLore.RESOURCE_LORE[res_key].name
-			if mode not in ["buy", "sell"] or not _count(raw_amt):
-				return _error("自动贸易方式或数量无效")
-			var amt := int(raw_amt)
-			if amt < 1 or amt > C.AUTO_TRADE_MAX_AMOUNT:
-				return _error("自动贸易单月数量须在 1 至 %d 之间" % C.AUTO_TRADE_MAX_AMOUNT)
-			var access := E.get_market_trade_access(s, res_key, mode)
-			if not bool(access.ok):
-				return _error(str(access.reason))
-			s.autoTrades[res_key] = {"mode": mode, "amount": amt}
-			return "设定每月自动%s%s %d 单位" % ["购入" if mode == "buy" else "售出", WorldLore.RESOURCE_LORE[res_key].name, amt]
-		"RESOLVE_EVENT": return _resolve(s,a.get("choiceId"))
-		"CHARACTER_INTERACT": return _character_interact(s,a)
 	return _error("未知指令")
+
+
+static func _set_auto_trade(s: Dictionary, a: Dictionary):
+	var res_key := str(a.get("resource", ""))
+	if not (res_key in C.TRADABLE_RESOURCES):
+		return _error("不支持自动交易的物资品类")
+	if not (s.get("autoTrades") is Dictionary):
+		s["autoTrades"] = {}
+	var mode := str(a.get("mode", "none"))
+	var raw_amt: Variant = a.get("amount", 0)
+	if mode == "none":
+		s.autoTrades.erase(res_key)
+		return "取消%s每月自动贸易" % WorldLore.RESOURCE_LORE[res_key].name
+	if mode not in ["buy", "sell"] or not _count(raw_amt):
+		return _error("自动贸易方式或数量无效")
+	var amt := int(raw_amt)
+	if amt < 1 or amt > C.AUTO_TRADE_MAX_AMOUNT:
+		return _error("自动贸易单月数量须在 1 至 %d 之间" % C.AUTO_TRADE_MAX_AMOUNT)
+	var access := E.get_market_trade_access(s, res_key, mode)
+	if not bool(access.ok):
+		return _error(str(access.reason))
+	s.autoTrades[res_key] = {"mode": mode, "amount": amt}
+	return "设定每月自动%s%s %d 单位" % ["购入" if mode == "buy" else "售出", WorldLore.RESOURCE_LORE[res_key].name, amt]
 
 
 static func _character_interact(s: Dictionary, a: Dictionary):
@@ -2069,7 +2098,7 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 			match mid:
 				"role_steward_audit":
 					var g_gain := 25 + int(ch.get("stewardship", 5)) * 3
-					_apply_delta(s, { "gold": g_gain })
+					E.apply_resource_delta(s, { "gold": g_gain })
 					if cur_aff >= Interactions.HEART_BOND_MIN:
 						s.population.order = clampi(int(s.population.order) + 2, 0, 100)
 					reply = "「各区块账簿已逐笔复核完毕，追回并节余 %d 金。」" % g_gain
@@ -2086,12 +2115,12 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 						reply = "「已亲赴工坊督造，全领 %d 处工程工期提前一月！」" % rushed
 						summary = "%s工坊督造，%d 处工程工期 -1 月" % [str(ch.get("name", "")), rushed]
 					else:
-						_apply_delta(s, { "tools": 3, "weapons": 3 })
+						E.apply_resource_delta(s, { "tools": 3, "weapons": 3 })
 						reply = "「领地眼下暂无在建工程，便顺手带领匠师多锻了 3 套工具与 3 批兵器。」"
 						summary = "%s督造产出工具 +3、武器 +3" % str(ch.get("name", ""))
 				"role_merchant_intel":
 					var mg := 30 + int(ch.get("diplomacy", 5)) * 2
-					_apply_delta(s, { "gold": mg })
+					E.apply_resource_delta(s, { "gold": mg })
 					var tip := _merchant_market_tip(s)
 					reply = "「顺着水路跑了一趟短线套利，净赚 %d 金。另打探得行情：%s」" % [mg, tip]
 					summary = "%s商路套利 +%d 金并带回行情密报" % [str(ch.get("name", "")), mg]
@@ -2110,7 +2139,7 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 					reply = "阿普希娅提着初火灯盏走过夜街与营帐，笑语温柔：「今晚的风很暖，大家都安安心心睡个好觉吧！」"
 					summary = "阿普希娅星火巡街：治安 +4、全军士气 +6、声望 +2"
 				"egg_apxia_letter":
-					_apply_delta(s, { "relics": 1, "gold": 40 })
+					E.apply_resource_delta(s, { "relics": 1, "gold": 40 })
 					s.reputation = clampi(int(s.reputation) + 5, -100, 100)
 					aff_gain = 10
 					reply = "铜板背面浮现出 APXS 留下的星火铭文：「愿灯影常伴吾女与执笔之人。」阿普希娅眼眶微红，随后露出灿烂笑容。"
@@ -2125,7 +2154,7 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 					reply = "Aleketr 挥毫写就七国风雅国书，连白银灰约旧典都引得滴水不漏：「共 %d 国君主回函致意，声望稳稳上涨！」" % touched
 					summary = "Aleketr 润笔外交礼书：%d 国好感 +5、声望 +3" % touched
 				"egg_aleketr_notes":
-					_apply_delta(s, { "magicMaterials": 6, "manaCrystal": 2 })
+					E.apply_resource_delta(s, { "magicMaterials": 6, "manaCrystal": 2 })
 					s.reputation = clampi(int(s.reputation) + 8, -100, 100)
 					aff_gain = 10
 					reply = "七十页《利维希德龙鳞与风物详考》终于线装成册！各地学者争相传抄，附带赠来魔材与晶石作为润资。"
@@ -2153,12 +2182,12 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 						reply = "Claude 银羽笔偶一夜起草十二道安民告示，文风温润得体，领民与使节交口称赞。%s" % overload_note
 						summary = "御桑指派 Claude 精修公文：治安 +4、声望 +4"
 					else:
-						_apply_delta(s, { "tools": 4, "weapons": 4, "metal": 4 })
+						E.apply_resource_delta(s, { "tools": 4, "weapons": 4, "metal": 4 })
 						reply = "Codex 齿轮铁匣把炉膛底层铭文重写了一遍，废渣率骤降，当夜多出工具、兵器与精铁各 4 份！%s" % overload_note
 						summary = "御桑指派 Codex 重构铭文：工具 +4、武器 +4、金属 +4"
 				"egg_sue_fox_scout":
 					var revealed := _reveal_frontier_fog(s, 6)
-					_apply_delta(s, { "herbs": 4 })
+					E.apply_resource_delta(s, { "herbs": 4 })
 					var raid_txt := ""
 					if s.raidWarnings.size() > 0:
 						var w: Dictionary = s.raidWarnings[0]
@@ -2169,13 +2198,13 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 					reply = "三只雪狐叼着草药从林雾里钻回来，顺道替你摸清了 %d 处未知地貌%s。" % [revealed, raid_txt]
 					summary = "suethekitten 雪狐探雾：点亮 %d 格迷雾、草药 +4%s" % [revealed, raid_txt]
 				"egg_sue_nine_tails":
-					_apply_delta(s, { "relics": 1, "herbs": 10, "wood": 30 })
+					E.apply_resource_delta(s, { "relics": 1, "herbs": 10, "wood": 30 })
 					s.reputation = clampi(int(s.reputation) + 6, -100, 100)
 					aff_gain = 10
 					reply = "《北陆雪狐图鉴》最后一页落笔之时，林梢真的掠过九道如雪银尾，山林留下一件古艾格斯遗物与满筐草木。"
 					summary = "suethekitten 合卷《雪狐图鉴》：遗物 +1、草药 +10、木 +30、声望 +6"
 				"bond_split_ring":
-					_apply_delta(s, { "relics": 1 })
+					E.apply_resource_delta(s, { "relics": 1 })
 					s.reputation = clampi(int(s.reputation) + 8, -100, 100)
 					for l in _armies(s):
 						l.morale = clampi(int(l.morale) + 10, 0, 100)
@@ -2259,17 +2288,13 @@ static func _finish(s,kind):
 	var text = History.build_ending_epilogue(s,kind)
 	s.ending = {"type":kind,"turn":s.turn,"year":s.year,"month":s.month,"title":text.title,"epilogue":text.epilogue}
 
-static func _apply_delta(s,delta):
-	E.add_resources(s.resources,delta)
-	for k in C.RESOURCE_KEYS: s.resources[k] = maxi(0,s.resources[k])
-
 static func _resolve(s,id):
 	var event = s.pendingEvent
 	var choice = C.lookup(event.choices,id) if event else {}
 	if not choice or M.get_total_army_size(s)<choice.get("requiresMinArmySize",0): return _error("选项无效或军力不足")
 	if not _pay(s,choice.get("cost",{})): return _error("资源不足")
 	var o = choice.outcome
-	_apply_delta(s,o.get("resourceDelta",{}))
+	E.apply_resource_delta(s,o.get("resourceDelta",{}))
 	s.population.civilians += o.get("civiliansDelta",0)
 	s.population.order += o.get("orderDelta",0)
 	s.reputation += o.get("reputationDelta",0)
@@ -2372,12 +2397,13 @@ static func _resolve_pending_envoys(s: Dictionary) -> Array:
 				f["opinion"] = clampi(int(f.opinion) + maxi(0, r_op), -100, 100)
 				reports.append("%s与%s签订斥候过境协议，斥候可穿行其境%s" % [envoy_name, str(f.name), note_tail])
 			"exchange_maps":
+				var tiles := TR.hex_index(s)
 				var cnt := 0
 				for h in s.hexes:
 					if str(h.get("ownerId", "")) == str(f.id):
-						H.reveal(s.hexes, h, 2)
+						H.reveal(s.hexes, h, 2, tiles)
 						cnt += 1
-				var new_fs := _sync_faction_discoveries(s)
+				var new_fs := _sync_faction_discoveries(s, tiles)
 				f["opinion"] = clampi(int(f.opinion) + 3 + maxi(0, r_op), -100, 100)
 				var f_txt := ("，探明邻邦：%s" % "、".join(new_fs)) if not new_fs.is_empty() else ""
 				reports.append("%s与%s互换舆图（揭明 %d 处疆域%s）%s" % [envoy_name, str(f.name), cnt, f_txt, note_tail])
@@ -2402,89 +2428,6 @@ static func _resolve_pending_envoys(s: Dictionary) -> Array:
 				W.update_relation(f)
 				reports.append("%s受命%s宣誓臣服纳贡" % [envoy_name, str(f.name)])
 	return reports
-
-
-static func _step_auto_trades(s: Dictionary) -> Dictionary:
-	var orders_var: Variant = s.get("autoTrades", {})
-	if not (orders_var is Dictionary) or (orders_var as Dictionary).is_empty():
-		return {}
-	var orders: Dictionary = orders_var
-	if not (s.get("market") is Dictionary):
-		s["market"] = C.default_market()
-	var notes: Array = []
-	var orders_settled: Array = []
-	var net := {"gold": 0}
-	for res_key in C.TRADABLE_RESOURCES:
-		var order_var: Variant = orders.get(res_key, null)
-		if not (order_var is Dictionary):
-			continue
-		var order: Dictionary = order_var
-		var mode := str(order.get("mode", ""))
-		var amt := int(order.get("amount", 0))
-		if mode not in ["buy", "sell"] or amt <= 0:
-			continue
-		var entry := {"resource": res_key, "mode": mode, "requested": amt, "filled": 0, "goldDelta": 0, "reason": ""}
-		orders_settled.append(entry)
-		var access := E.get_market_trade_access(s, res_key, mode)
-		if not bool(access.ok):
-			entry["reason"] = str(access.get("reason", ""))
-			continue
-		var exec_amt := amt
-		if mode == "buy":
-			var left := E.local_supply(s,res_key)
-			exec_amt = mini(exec_amt,left)
-			if exec_amt <= 0:
-				entry["reason"] = "商栈本月货源售罄"
-				continue
-			if res_key == "magicMaterials":
-				exec_amt = mini(exec_amt, int(access.get("quotaLeft", 0)))
-			if exec_amt <= 0:
-				entry["reason"] = "当月魔材采购额度不足"
-				continue
-			var q := E.quote_market_trade(s, res_key, "buy", exec_amt)
-			if not bool(q.get("ok", false)):
-				entry["reason"] = "无法取得成交报价"
-				continue
-			var cost := int(q.totalGold)
-			if int(s.resources.gold) < cost:
-				entry["reason"] = "国库不足"
-				notes.append("自动购入%s略过（国库不足 %d 金）" % [res_key, cost])
-				continue
-			s.resources.gold = int(s.resources.gold) - cost
-			s.commerce.used["local-"+res_key] = 100-left+exec_amt
-			s.resources[res_key] = int(s.resources[res_key]) + exec_amt
-			s.market[res_key] = int(q.endIndex)
-			if res_key == "magicMaterials":
-				s["magicPurchasedThisMonth"] = int(s.get("magicPurchasedThisMonth", 0)) + exec_amt
-			entry["filled"] = exec_amt
-			entry["goldDelta"] = -cost
-			if exec_amt < amt:
-				entry["reason"] = "商栈余量不足" if exec_amt == left else "受当月魔材采购额度限制"
-			net["gold"] -= cost
-			net[res_key] = exec_amt
-			notes.append("自动购入 %s %d（-%d 金）" % [res_key, exec_amt, cost])
-		else:
-			var stock := int(floor(float(s.resources.get(res_key, 0))))
-			exec_amt = mini(exec_amt, stock)
-			if exec_amt <= 0:
-				entry["reason"] = "库存不足"
-				continue
-			var q := E.quote_market_trade(s, res_key, "sell", exec_amt)
-			if not bool(q.get("ok", false)):
-				entry["reason"] = "无法取得成交报价"
-				continue
-			var gain := int(q.totalGold)
-			s.resources[res_key] = int(s.resources[res_key]) - exec_amt
-			s.resources.gold = int(s.resources.gold) + gain
-			s.market[res_key] = int(q.endIndex)
-			entry["filled"] = exec_amt
-			entry["goldDelta"] = gain
-			if exec_amt < amt:
-				entry["reason"] = "库存不足"
-			net["gold"] += gain
-			net[res_key] = -exec_amt
-			notes.append("自动售出 %s %d（+%d 金）" % [res_key, exec_amt, gain])
-	return {"orders": orders_settled, "net": net, "notes": notes}
 
 
 static func _recover_organization(s: Dictionary) -> void:
@@ -2554,9 +2497,9 @@ static func _month(s):
 	var labs = bonuses.alchemy
 	TR.apply_influence_month(s)
 	var treasury_before := int(s.resources.gold)
-	_apply_delta(s,ledger.net)
+	E.apply_resource_delta(s,ledger.net)
 	M.step_gear(s, ledger.gear.paidPct)
-	var trade_settlement := _step_auto_trades(s)
+	var trade_settlement := E.settle_auto_trades(s)
 	if not trade_settlement.is_empty():
 		ledger["autoTradeSettlement"] = {"orders": trade_settlement.orders, "net": trade_settlement.net}
 		for at_note in trade_settlement.notes:
@@ -2632,8 +2575,10 @@ static func _month(s):
 	_advance_calendar(s)
 	_tavern(s)
 	_refresh(s,true)
-	_step_auto_marches(s, marches, ledger)
-	_refresh(s)
+	# 没有跨月行军时，重置机动后的视野、军团与账本已经是最终状态。
+	if not marches.is_empty():
+		_step_auto_marches(s, marches, ledger)
+		_refresh(s)
 	s.pendingEvent = Events.pick_month_event(s,C.roll.bind(s))
 	if not _eligible(s): s.pendingEvent = null
 

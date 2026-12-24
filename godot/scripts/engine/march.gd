@@ -58,13 +58,14 @@ static func blocked(s: Dictionary, kind: String, u: Dictionary, h: Dictionary, v
 	return ""
 
 
-static func danger(s: Dictionary, here: Dictionary, tiles: Dictionary) -> String:
+static func danger(s: Dictionary, here: Dictionary, tiles: Dictionary, visible: Dictionary = {}) -> String:
 	for army: Dictionary in s.legions:
 		if army.ownerId == "player" or army.size <= 0: continue
 		if army.hexId == here.id: return "所在格出现外军"
 		if H.hex_distance(tiles[army.hexId], here) != 1: continue
 		if army.ownerId == "raiders" or C.lookup(s.factions, army.ownerId).get("atWarWithPlayer", false) or W.at_war(s, "player", army.ownerId):
-			if H.compute_player_vision(s).visible.has(army.hexId): return "邻格发现敌军"
+			if visible.is_empty(): visible = H.compute_player_vision(s, tiles).visible
+			if visible.has(army.hexId): return "邻格发现敌军"
 	return ""
 
 
@@ -76,19 +77,19 @@ static func _cost(kind: String, u: Dictionary, h: Dictionary) -> int:
 
 # 途经点依次为 via，与目的地各成一段，拼成一条不重复经过任何格子的路线。
 # 后段避开已走的格子，前段也让开后面的途经点和目的地。
-static func preview(s: Dictionary, kind: String, id: String, target: String, via: Array = []) -> Dictionary:
+static func preview(s: Dictionary, kind: String, id: String, target: String, via: Array = [], ctx: Dictionary = {}) -> Dictionary:
 	var u := unit(s, kind, id)
 	if u.is_empty() or u.get("size", 1) <= 0: return {"error":"未找到可行军的队伍"}
 	if u.get("restMonthsLeft", 0) > 0: return {"error":"斥候正在休整"}
-	var tiles := TR.hex_index(s)
+	var tiles: Dictionary = TR.hex_index(s) if ctx.is_empty() else ctx.hexById
 	var goals: Array = via + [target]
 	for goal in goals:
 		if not tiles.has(goal): return {"error":"目标地块不存在"}
 	var start: String = u.hexId
 	if start == target and via.is_empty(): return {"error":"已在目标格"}
-	var risk := danger(s, tiles[start], tiles)
+	var visible: Dictionary = H.compute_player_vision(s, tiles).visible if ctx.is_empty() else ctx.vision.visible
+	var risk := danger(s, tiles[start], tiles, visible)
 	if not risk.is_empty(): return {"error":risk + "，请手动下令"}
-	var visible: Dictionary = H.compute_player_vision(s).visible
 	var used := {start:true}
 	for goal in goals:
 		if used.has(goal): return {"error":"%s已在路线上，不能重复经过" % _label(tiles[goal])}

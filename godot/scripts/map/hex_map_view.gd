@@ -2029,6 +2029,11 @@ class HexCanvas extends Control:
 
 
 var _state: Dictionary = {}
+var _nav: Dictionary = {}
+var _scout_routes: Dictionary = {}
+var _control_targets: Dictionary = {}
+var _player_legions: Dictionary = {}
+var _unit_chips: Array[Dictionary] = []
 var _selected_hex_id: String = ""
 var _active_legion_id: String = ""
 var _plan_button: Button
@@ -2513,11 +2518,11 @@ func _preview_order(hid: String) -> void:
 	var order := _order_action("PLAN_MARCH")
 	var preview := {}
 	if not hid.is_empty():
-		preview = TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid, _waypoints)
+		preview = TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid, _waypoints, _nav)
 	var error := str(preview.get("error", ""))
 	if hid.is_empty() or not error.is_empty():
 		if not _waypoints.is_empty():
-			_draw_draft(unit, TurnEngine.preview_march(_state, order.unitKind, order.unitId, _waypoints.back(), _waypoints.slice(0, -1)))
+			_draw_draft(unit, TurnEngine.preview_march(_state, order.unitKind, order.unitId, _waypoints.back(), _waypoints.slice(0, -1), _nav))
 		if not error.is_empty():
 			_show_order(name_text + " · 无法前往", error + "。可另选目的地。", "取消")
 		elif _waypoints.is_empty():
@@ -2558,7 +2563,7 @@ func _add_waypoint(hid: String) -> void:
 	var goals: Array = _waypoints + [hid]
 	if not target.is_empty(): goals.append(target)
 	var order := _order_action("PLAN_MARCH")
-	var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, goals.back(), goals.slice(0, -1))
+	var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, goals.back(), goals.slice(0, -1), _nav)
 	if preview.has("error"):
 		var kept := "原草案保留，可另选途经点。" if not _canvas.draft_route.is_empty() else "可另选途经点。"
 		_show_order("%s · 未加入途经点" % _order_unit().get("name", "殖民队"), "%s。%s" % [preview.error, kept], "取消", not _destination.is_empty())
@@ -2812,7 +2817,7 @@ func _on_reset_view() -> void:
 		var hid := str(focus.get("id", ""))
 		_selected_hex_id = hid
 		hex_selected.emit(hid)
-	_refresh_all(true)
+	_refresh_selection(true)
 
 
 func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = false) -> void:
@@ -2855,16 +2860,6 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 			_canvas.center_on_hex(here)
 
 
-func get_hex_owner(hex_id: String) -> String:
-	if _canvas == null:
-		return ""
-	var hex: Variant = _canvas.hex_by_id.get(hex_id, null)
-	if not (hex is Dictionary):
-		return ""
-	var owner_v: Variant = (hex as Dictionary).get("ownerId", null)
-	return "" if owner_v == null else str(owner_v)
-
-
 func clear_unit_selection() -> void:
 	_colonists_active = false
 	_active_legion_id = ""
@@ -2874,18 +2869,18 @@ func clear_unit_selection() -> void:
 		_canvas.hover_routes = []
 		_canvas.hover_badge_text = ""
 	if not _state.is_empty():
-		_refresh_all(false)
+		_refresh_selection()
 
 
 func focus_hex(hex_id: String) -> void:
 	if _state.is_empty() or _canvas == null:
 		return
-	var hex_var: Variant = HexMapEngine.find_hex(_state.get("hexes", []), hex_id)
+	var hex_var: Variant = _canvas.hex_by_id.get(hex_id)
 	if typeof(hex_var) != TYPE_DICTIONARY:
 		return
 	_selected_hex_id = hex_id
 	_canvas.clear_hover()
-	_refresh_all(false)
+	_refresh_selection()
 	_canvas.center_on_hex(hex_var as Dictionary)
 	hex_selected.emit(hex_id)
 
@@ -2924,20 +2919,27 @@ func _expire_return_view() -> void:
 		_clear_return_view()
 
 
-func _get_player_legions() -> Array:
-	var out: Array = []
-	for l_var in _state.get("legions", []):
-		if l_var is Dictionary and str((l_var as Dictionary).get("ownerId", "")) == "player":
-			out.append(l_var)
-	return out
+func _index_units() -> void:
+	_player_legions.clear()
+	_canvas.legions_by_hex = {}
+	_canvas.player_legions_by_hex = {}
+	_canvas.scouts_by_hex = {}
+	for unit: Dictionary in _state.legions:
+		if unit.ownerId == "player":
+			_player_legions[unit.id] = unit
+			_canvas.player_legions_by_hex.get_or_add(unit.hexId, []).append(unit)
+		if unit.size > 0:
+			_canvas.legions_by_hex.get_or_add(unit.hexId, []).append(unit)
+	for scout: Dictionary in _state.get("scouts", []):
+		_canvas.scouts_by_hex.get_or_add(scout.hexId, []).append(scout)
 
 
 func _get_selected_legions() -> Array:
 	var out: Array = []
-	for l_var in _get_player_legions():
-		var l: Dictionary = l_var
-		if _selected_legion_ids.has(str(l.get("id", ""))):
-			out.append(l)
+	# 维持军团原顺序，联军达到上限时按此顺序参战。
+	for id in _player_legions:
+		if _selected_legion_ids.has(id):
+			out.append(_player_legions[id])
 	return out
 
 
@@ -2948,14 +2950,7 @@ func _is_hex_hostile_for_player(hex: Dictionary) -> bool:
 	var owner_v: Variant = hex.get("ownerId", null)
 	if owner_v != null and str(owner_v) != "" and str(owner_v) != "player":
 		return true
-	if int(hex.get("garrisonPower", 0)) > 0:
-		return true
-	for l_var in _state.get("legions", []):
-		if l_var is Dictionary:
-			var l: Dictionary = l_var
-			if str(l.get("hexId", "")) == hid and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0:
-				return true
-	return false
+	return int(hex.get("garrisonPower", 0)) > 0 or _nav.hostileHexes.has(hid)
 
 
 func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
@@ -2978,16 +2973,10 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 		_active_legion_id = ""
 		_active_scout_id = ""
 		_selected_legion_ids.clear()
-		_refresh_all(false)
+		_refresh_selection()
 		return
-	var here: Array = []
-	for l_var in _get_player_legions():
-		if str((l_var as Dictionary).get("hexId", "")) == hid:
-			here.append(l_var)
-	var here_scouts: Array = []
-	for sc_var in _state.get("scouts", []):
-		if sc_var is Dictionary and str((sc_var as Dictionary).get("hexId", "")) == hid:
-			here_scouts.append(sc_var)
+	var here: Array = _canvas.player_legions_by_hex.get(hid, [])
+	var here_scouts: Array = _canvas.scouts_by_hex.get(hid, [])
 	if here.is_empty() and _state.get("colonists", {}).get("hexId") == hid:
 		_select_colonists()
 	elif not here.is_empty():
@@ -3020,7 +3009,7 @@ func _on_left_clicked(hid: String, shift_pressed: bool) -> void:
 		_selected_legion_ids.clear()
 	_selected_hex_id = hid
 	hex_selected.emit(hid)
-	_refresh_all(false)
+	_refresh_selection()
 
 
 func _confirm_colony_move(hid: String, step: Dictionary) -> void:
@@ -3052,7 +3041,7 @@ func _needs_route(unit: Dictionary, tile: Dictionary) -> bool:
 func _on_right_clicked(hid: String, viewport_position: Vector2, shift_pressed := false) -> void:
 	if _state.is_empty() or _state.get("observer", false):
 		return
-	var target_h := GameConstants.lookup(_state.get("hexes", []), hid)
+	var target_h: Dictionary = _canvas.hex_by_id.get(hid, {})
 	if target_h.is_empty():
 		return
 	if shift_pressed and not _order_unit().is_empty():
@@ -3091,7 +3080,7 @@ func _on_right_clicked(hid: String, viewport_position: Vector2, shift_pressed :=
 		var l: Dictionary = l_var
 		if int(l.get("size", 0)) <= 0 or HexMapEngine.legion_total_moves_left(l) <= 0:
 			continue
-		var lh := GameConstants.lookup(_state.get("hexes", []), str(l.get("hexId", "")))
+		var lh: Dictionary = _canvas.hex_by_id.get(l.hexId, {})
 		if not lh.is_empty() and HexMapEngine.hex_distance(lh, target_h) == 1:
 			adj_ready.append(str(l.get("id", "")))
 	if adj_ready.size() >= 2 and str(target_h.get("terrain", "")) != "ocean" and is_hostile:
@@ -3100,7 +3089,7 @@ func _on_right_clicked(hid: String, viewport_position: Vector2, shift_pressed :=
 		return
 	if selected.size() == 1:
 		var only_l: Dictionary = selected[0]
-		var only_h := GameConstants.lookup(_state.get("hexes", []), str(only_l.get("hexId", "")))
+		var only_h: Dictionary = _canvas.hex_by_id.get(only_l.hexId, {})
 		if not only_h.is_empty() and HexMapEngine.hex_distance(only_h, target_h) == 1:
 			action_requested.emit({"type": "MOVE_OR_ATTACK_LEGION", "legionId": str(only_l.get("id", "")), "targetHexId": hid})
 			return
@@ -3332,7 +3321,7 @@ func _update_hover_preview() -> void:
 	var unit := _order_unit()
 	if _needs_route(unit, target_h):
 		var order := _order_action("PLAN_MARCH")
-		var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid)
+		var preview := TurnEngine.preview_march(_state, order.unitKind, order.unitId, hid, [], _nav)
 		if preview.has("error"):
 			_canvas.hover_badge_text = preview.error
 			_canvas.hover_badge_color = IronTheme.RUST_BRIGHT
@@ -3360,8 +3349,8 @@ func _update_hover_preview() -> void:
 				_canvas.hover_badge_color = IronTheme.RUST_BRIGHT
 			else:
 				var sc_reach: Dictionary = _canvas.scout_reachable_ids
-				var sc_path := HexMapEngine.find_scout_path(_state, act_sc, hid)
-				if sc_reach.has(hid) and not sc_path.is_empty():
+				var sc_path := HexMapEngine.scout_path(_scout_routes, hid) if sc_reach.has(hid) else []
+				if not sc_path.is_empty():
 					var sc_pts: Array = [str(act_sc.get("hexId", ""))]
 					sc_pts.append_array(sc_path)
 					_canvas.hover_routes = [{"points": sc_pts, "color": Color("#5ad2e6")}]
@@ -3385,7 +3374,7 @@ func _update_hover_preview() -> void:
 		var lh: Dictionary = _canvas.hex_by_id.get(lhid, {})
 		if not lh.is_empty() and HexMapEngine.hex_distance(lh, target_h) == 1 and int(l.get("movesLeft", 0)) > 0:
 			adj_ready.append(l)
-		var path := HexMapEngine.find_march_path(_state, l, hid)
+		var path := HexMapEngine.find_march_path(_state, l, hid, _nav)
 		if not path.is_empty():
 			var pts: Array = [lhid]
 			pts.append_array(path)
@@ -3413,12 +3402,7 @@ func _update_hover_preview() -> void:
 
 
 func cycle_ready_legion() -> void:
-	var pls := _get_player_legions()
-	var ready: Array = []
-	for l_var in pls:
-		var l: Dictionary = l_var
-		if ActionPreview.is_ready_legion(l):
-			ready.append(l)
+	var ready := _player_legions.values().filter(ActionPreview.is_ready_legion)
 	if ready.is_empty():
 		return
 	var next_l: Dictionary = ready[0]
@@ -3455,10 +3439,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				if _selected_legion_ids.size() > 1:
 					_selected_legion_ids = [_active_legion_id] if not _active_legion_id.is_empty() else []
-					_refresh_all(false)
+					_refresh_selection()
 					get_viewport().set_input_as_handled()
 				else:
-					var act := GameConstants.lookup(_get_player_legions(), _active_legion_id)
+					var act: Dictionary = _player_legions.get(_active_legion_id, {})
 					if not act.is_empty() and act.get("marchTargetHexId", null) != null:
 						action_requested.emit({"type": "CANCEL_MARCH", "legionIds": [_active_legion_id]})
 						get_viewport().set_input_as_handled()
@@ -3481,117 +3465,34 @@ func _get_default_focus_hex() -> Dictionary:
 	return hexes[0] if hexes.size() > 0 else {}
 
 
+# 游戏状态或图层变化才重建全图索引、岸线和绘制批次。
 func _refresh_all(fit_camera: bool) -> void:
 	if _state.is_empty() or _canvas == null:
 		return
-
-	var hexes: Array = _state.get("hexes", [])
-	var factions: Array = _state.get("factions", [])
-	var legions: Array = _state.get("legions", [])
+	_nav = HexMapEngine.build_nav_context(_state)
+	_control_targets.clear()
+	_index_units()
+	var hexes: Array = _state.hexes
+	var faction_by_id: Dictionary = _nav.factionById
 	var is_observer := bool(_state.get("observer", false))
+	var visible_hexes: Dictionary = _nav.vision.visible
+	_canvas.world_hexes = hexes
+	_canvas.world_board_radius = int(_state.get("worldRadius", 0))
+	_canvas.hex_by_id = _nav.hexById
+	_canvas.faction_by_id = faction_by_id
+	_canvas.vision_visible = visible_hexes
+	_regions = {} if is_observer else TerritoryEngine.enclaves(_state)
+	_canvas.hub_ids = {}
+	if not is_observer and _state.has("commerce"):
+		for site in TurnEngine.Commerce.centers(_state): _canvas.hub_ids[site.id] = true
 
-	var faction_by_id: Dictionary = {}
-	for f in factions:
-		var fd: Dictionary = f
-		faction_by_id[str(fd.get("id", ""))] = fd
-
-	var hex_by_id: Dictionary = {}
 	var world_sig: int = (17 ^ hexes.size()) & 0x7fffffff
 	for h in hexes:
 		var hd: Dictionary = h
 		var hid := str(hd.get("id", ""))
-		hex_by_id[hid] = hd
 		world_sig = ((world_sig ^ (hash(hid) & 0x7fffffff)) * 16777619) & 0x7fffffff
 		world_sig = ((world_sig ^ (hash(str(hd.get("terrain", ""))) & 0x7fffffff)) * 16777619) & 0x7fffffff
 
-	var legions_by_hex: Dictionary = {}
-	var player_legions_by_hex: Dictionary = {}
-	var player_legions: Array = []
-	var player_legion_by_id: Dictionary = {}
-	for l in legions:
-		var ld: Dictionary = l
-		var lhid := str(ld.get("hexId", ""))
-		if str(ld.get("ownerId", "")) == "player":
-			player_legions.append(ld)
-			player_legion_by_id[str(ld.get("id", ""))] = ld
-			if not player_legions_by_hex.has(lhid):
-				player_legions_by_hex[lhid] = []
-			(player_legions_by_hex[lhid] as Array).append(ld)
-		if int(ld.get("size", 0)) <= 0:
-			continue
-		if not legions_by_hex.has(lhid):
-			legions_by_hex[lhid] = []
-		(legions_by_hex[lhid] as Array).append(ld)
-
-	# 清理已不存在的编组 ID（不自动默认选中，须由玩家显式选中）
-	var valid_sel: Array[String] = []
-	for sid in _selected_legion_ids:
-		if player_legion_by_id.has(sid) and not valid_sel.has(sid):
-			valid_sel.append(sid)
-	_selected_legion_ids = valid_sel
-
-	var active_legion: Dictionary = {}
-	if not _active_legion_id.is_empty() and player_legion_by_id.has(_active_legion_id):
-		active_legion = player_legion_by_id[_active_legion_id]
-	elif not _selected_legion_ids.is_empty():
-		_active_legion_id = _selected_legion_ids[0]
-		active_legion = player_legion_by_id.get(_active_legion_id, {})
-	else:
-		_active_legion_id = ""
-
-	var scouts_arr: Array = _state.get("scouts", []) if _state.get("scouts", []) is Array else []
-	var scouts_by_hex: Dictionary = {}
-	var active_scout: Dictionary = {}
-	for sc_var in scouts_arr:
-		if sc_var is Dictionary:
-			var sc: Dictionary = sc_var
-			var shid := str(sc.get("hexId", ""))
-			if not scouts_by_hex.has(shid):
-				scouts_by_hex[shid] = []
-			(scouts_by_hex[shid] as Array).append(sc)
-			if str(sc.get("id", "")) == _active_scout_id:
-				active_scout = sc
-	if active_scout.is_empty():
-		_active_scout_id = ""
-
-	# 解析当前选中地块
-	var selected_hex: Dictionary = {}
-	if not _selected_hex_id.is_empty() and hex_by_id.has(_selected_hex_id):
-		selected_hex = hex_by_id[_selected_hex_id]
-	else:
-		selected_hex = _get_default_focus_hex()
-		_selected_hex_id = str(selected_hex.get("id", ""))
-
-	if is_observer:
-		_colonists_active = false
-		_regions = {}
-		_colony_target = ""
-		_canvas.colony_marks.clear()
-		_canvas.colonist_steps.clear()
-		if is_instance_valid(_colony_button):
-			_colony_button.hide()
-	else:
-		if not active_legion.is_empty() or not active_scout.is_empty() or _state.get("colonists", {}).get("hexId") != _selected_hex_id:
-			_colonists_active = false
-		_regions = TerritoryEngine.enclaves(_state)
-		_refresh_colonies(hex_by_id)
-
-	# 计算多步可达进驻/攻占格 & 斥候可达格（看海无我方单位，直接留空）
-	var move_ids: Dictionary = {}
-	var attack_ids: Dictionary = {}
-	var scout_reach: Dictionary = {}
-	if not is_observer:
-		var reach := HexMapEngine.compute_reachable_hexes(_state, active_legion) if not active_legion.is_empty() else {"move": {}, "attack": {}}
-		move_ids = reach.get("move", {})
-		for id in _canvas.colonist_steps:
-			var step: Dictionary = _canvas.colonist_steps[id]
-			if not step.has("error") and (step.months > 0 or _state.colonists.people < TerritoryEngine.SETTLE_MIN): move_ids[id] = 1
-		attack_ids = reach.get("attack", {})
-		scout_reach = HexMapEngine.compute_scout_reachable(_state, active_scout) if not active_scout.is_empty() else {}
-
-	# 更新画布数据
-	var vision: Dictionary = HexMapEngine.compute_player_vision(_state)
-	var visible_hexes: Dictionary = vision.get("visible", {})
 	var coast_sig := world_sig
 	if not is_observer:
 		coast_sig = ((world_sig ^ 0x5f3759df) * 16777619) & 0x7fffffff
@@ -3622,50 +3523,6 @@ func _refresh_all(fit_camera: bool) -> void:
 						trade_port_hex_ids[str(d.get("hexId", ""))] = int((b_var as Dictionary).get("activeLevel", 0))
 						break
 
-	var active_ids_dict := {}
-	for sid in _selected_legion_ids:
-		active_ids_dict[sid] = true
-	var planned_routes: Array = []
-	_canvas.hub_ids = {}
-	if not is_observer:
-		if _state.has("commerce"):
-			for site in TurnEngine.Commerce.centers(_state): _canvas.hub_ids[site.id] = true
-			var partner := str(selected_hex.get("ownerId",""))
-			if selected_hex.get("explored",false) and _state.commerce.posts.get(partner,{}).get("hexId") == _selected_hex_id:
-				var lane := TurnEngine.Commerce.route(_state,TurnEngine.Commerce.network(_state),partner)
-				var segment := []
-				for tile_id in lane.get("path",[]):
-					if hex_by_id.get(tile_id,{}).get("explored",false):
-						segment.append(tile_id)
-					else:
-						if segment.size() > 1: planned_routes.append({"points":segment,"color":Color("#f0c578")})
-						segment = []
-				if segment.size() > 1: planned_routes.append({"points":segment,"color":Color("#f0c578")})
-		var moving := player_legions + scouts_arr
-		if _state.has("colonists"): moving.append(_state.colonists)
-		for unit: Dictionary in moving:
-			var path: Array = unit.get("march", [])
-			if path.is_empty() and unit.get("marchTargetHexId") != null:
-				path = HexMapEngine.find_march_path(_state, unit, unit.marchTargetHexId)
-			if not path.is_empty():
-				var tint := Color("#63b3ed") if unit.has("units") else (Color("#8de1af") if unit.has("people") else Color("#5ad2e6"))
-				planned_routes.append({"points":[unit.hexId] + path, "color":tint, "unit":unit})
-
-	_canvas.world_hexes = hexes
-	_canvas.world_board_radius = int(_state.get("worldRadius", 0))
-	_canvas.hex_by_id = hex_by_id
-	for route: Dictionary in planned_routes:
-		if route.has("unit"): route["marks"] = _month_marks(_march_stops(route.unit, route.points.slice(1)))
-	_canvas.faction_by_id = faction_by_id
-	_canvas.legions_by_hex = legions_by_hex
-	_canvas.player_legions_by_hex = player_legions_by_hex
-	_canvas.scouts_by_hex = scouts_by_hex
-	_canvas.active_legion_ids = active_ids_dict
-	_canvas.active_scout_id = _active_scout_id
-	_canvas.reachable_move_ids = move_ids
-	_canvas.reachable_attack_ids = attack_ids
-	_canvas.scout_reachable_ids = scout_reach
-	_canvas.vision_visible = visible_hexes
 	var next_supply_zones: Dictionary = SUPPLY_OVERLAY.build_zones(_state, visible_hexes) if _map_layer == "supply" else {}
 	var next_layer_colors: Dictionary = _build_layer_colors(hexes, faction_by_id)
 	_canvas.apply_surface_inputs(str(_state.get("season", "spring")), _map_layer, next_supply_zones, next_layer_colors, world_sig)
@@ -3683,6 +3540,111 @@ func _refresh_all(fit_camera: bool) -> void:
 	_canvas.raid_target_ids = raid_targets
 	_canvas.raid_spawn_ids = raid_spawns
 	_canvas.trade_port_hex_ids = trade_port_hex_ids
+	if not is_observer:
+		_rebuild_legion_chips()
+	_refresh_selection(fit_camera)
+	if not is_observer:
+		_rebuild_world_moves()
+
+
+func _refresh_selection(fit_camera := false) -> void:
+	if _nav.is_empty() or _canvas == null:
+		return
+	var hex_by_id: Dictionary = _nav.hexById
+	var faction_by_id: Dictionary = _nav.factionById
+	var is_observer := bool(_state.get("observer", false))
+	var player_legions := _player_legions.values()
+
+	# 清理已不存在的编组 ID（不自动默认选中，须由玩家显式选中）
+	var valid_sel: Array[String] = []
+	for sid in _selected_legion_ids:
+		if _player_legions.has(sid) and not valid_sel.has(sid):
+			valid_sel.append(sid)
+	_selected_legion_ids = valid_sel
+
+	var active_legion: Dictionary = {}
+	if not _active_legion_id.is_empty() and _player_legions.has(_active_legion_id):
+		active_legion = _player_legions[_active_legion_id]
+	elif not _selected_legion_ids.is_empty():
+		_active_legion_id = _selected_legion_ids[0]
+		active_legion = _player_legions.get(_active_legion_id, {})
+	else:
+		_active_legion_id = ""
+
+	var scouts_arr: Array = _state.get("scouts", [])
+	var active_scout := GameConstants.lookup(scouts_arr, _active_scout_id)
+	if active_scout.is_empty():
+		_active_scout_id = ""
+
+	# 解析当前选中地块
+	var selected_hex: Dictionary = {}
+	if not _selected_hex_id.is_empty() and hex_by_id.has(_selected_hex_id):
+		selected_hex = hex_by_id[_selected_hex_id]
+	else:
+		selected_hex = _get_default_focus_hex()
+		_selected_hex_id = str(selected_hex.get("id", ""))
+
+	if is_observer:
+		_colonists_active = false
+		_colony_target = ""
+		_canvas.colony_marks.clear()
+		_canvas.colonist_steps.clear()
+		if is_instance_valid(_colony_button):
+			_colony_button.hide()
+	else:
+		if not active_legion.is_empty() or not active_scout.is_empty() or _state.get("colonists", {}).get("hexId") != _selected_hex_id:
+			_colonists_active = false
+		_refresh_colonies(hex_by_id)
+
+	# 计算多步可达进驻/攻占格 & 斥候可达格（看海无我方单位，直接留空）
+	var move_ids: Dictionary = {}
+	var attack_ids: Dictionary = {}
+	var scout_reach: Dictionary = {}
+	if not is_observer:
+		var reach := HexMapEngine.compute_reachable_hexes(_state, active_legion, _nav) if not active_legion.is_empty() else {"move": {}, "attack": {}}
+		move_ids = reach.get("move", {})
+		for id in _canvas.colonist_steps:
+			var step: Dictionary = _canvas.colonist_steps[id]
+			if not step.has("error") and (step.months > 0 or _state.colonists.people < TerritoryEngine.SETTLE_MIN): move_ids[id] = 1
+		attack_ids = reach.get("attack", {})
+		if not active_scout.is_empty():
+			_scout_routes = HexMapEngine.scout_routes(_state, active_scout, hex_by_id)
+			scout_reach = _scout_routes.costs
+
+	var active_ids_dict := {}
+	for sid in _selected_legion_ids:
+		active_ids_dict[sid] = true
+	var planned_routes: Array = []
+	if not is_observer:
+		if _state.has("commerce"):
+			var partner := str(selected_hex.get("ownerId",""))
+			if selected_hex.get("explored",false) and _state.commerce.posts.get(partner,{}).get("hexId") == _selected_hex_id:
+				var lane := TurnEngine.Commerce.route(_state,TurnEngine.Commerce.network(_state),partner)
+				var segment := []
+				for tile_id in lane.get("path",[]):
+					if hex_by_id.get(tile_id,{}).get("explored",false):
+						segment.append(tile_id)
+					else:
+						if segment.size() > 1: planned_routes.append({"points":segment,"color":Color("#f0c578")})
+						segment = []
+				if segment.size() > 1: planned_routes.append({"points":segment,"color":Color("#f0c578")})
+		var moving := player_legions + scouts_arr
+		if _state.has("colonists"): moving.append(_state.colonists)
+		for unit: Dictionary in moving:
+			var path: Array = unit.get("march", [])
+			if path.is_empty() and unit.get("marchTargetHexId") != null:
+				path = HexMapEngine.find_march_path(_state, unit, unit.marchTargetHexId, _nav)
+			if not path.is_empty():
+				var tint := Color("#63b3ed") if unit.has("units") else (Color("#8de1af") if unit.has("people") else Color("#5ad2e6"))
+				planned_routes.append({"points":[unit.hexId] + path, "color":tint, "unit":unit})
+
+	for route: Dictionary in planned_routes:
+		if route.has("unit"): route["marks"] = _month_marks(_march_stops(route.unit, route.points.slice(1)))
+	_canvas.active_legion_ids = active_ids_dict
+	_canvas.active_scout_id = _active_scout_id
+	_canvas.reachable_move_ids = move_ids
+	_canvas.reachable_attack_ids = attack_ids
+	_canvas.scout_reachable_ids = scout_reach
 	_canvas.planned_routes = planned_routes
 	_canvas.selected_hex_id = _selected_hex_id
 	_close_order()
@@ -3694,13 +3656,12 @@ func _refresh_all(fit_camera: bool) -> void:
 
 	if not is_observer:
 		_rebuild_legion_toolbar(player_legions, active_legion)
-		_rebuild_legion_chips(player_legions, active_legion)
+		_sync_unit_selection()
 	if _tile_hover_phase > 0:
 		_show_tile_hover_phase(_tile_hover_phase)
 	if is_observer:
 		return
-	_rebuild_drawer(selected_hex, active_legion, hex_by_id, faction_by_id, legions_by_hex, attack_ids, vision)
-	_rebuild_world_moves()
+	_rebuild_drawer(selected_hex, active_legion, hex_by_id, faction_by_id, _canvas.legions_by_hex, attack_ids, _nav.vision)
 
 
 func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -> void:
@@ -3762,33 +3723,51 @@ func _rebuild_legion_toolbar(player_legions: Array, active_legion: Dictionary) -
 		IronTheme.style_button(btn_single, "steel", true)
 		btn_single.pressed.connect(func() -> void:
 			_selected_legion_ids = [_active_legion_id] if not _active_legion_id.is_empty() else []
-			_refresh_all(false)
+			_refresh_selection()
 		)
 		_legion_box.add_child(btn_single)
 
 
-func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> void:
-	if _legion_chips_box == null:
-		return
+# 名单内容仅随游戏状态变化。选格时保留编队、改名和补员控件，只同步选中状态。
+func _register_unit_chip(button: Button, id: String, idle: String, check: CheckBox = null) -> void:
+	var selected := id == (_active_scout_id if check == null else _active_legion_id)
+	IronTheme.style_button(button, "selected" if selected else idle, true)
+	_unit_chips.append({"button":button, "check":check, "id":id, "idle":idle, "selected":selected})
+
+
+func _sync_unit_selection() -> void:
+	for entry in _unit_chips:
+		var active := _active_scout_id
+		if entry.check != null:
+			active = _active_legion_id
+			entry.check.set_pressed_no_signal(_selected_legion_ids.has(entry.id))
+		var selected: bool = entry.id == active
+		if entry.selected == selected:
+			continue
+		entry.selected = selected
+		var button: Button = entry.button
+		if not selected:
+			button.remove_theme_font_override("font")
+			button.remove_theme_color_override("font_pressed_color")
+		IronTheme.style_button(button, "selected" if selected else entry.idle, true)
+
+
+func _rebuild_legion_chips() -> void:
+	_unit_chips.clear()
 	IronTheme.clear_children(_legion_chips_box)
-	if player_legions.is_empty():
+	if _player_legions.is_empty():
 		_legion_chips_box.add_child(IronTheme.make_label("尚无军团，可用上方按钮组建。", 11, IronTheme.INK_MUTED))
-		return
-	for l_var in player_legions:
-		var l: Dictionary = l_var
-		var lid := str(l.get("id", ""))
+	for lid: String in _player_legions:
+		var l: Dictionary = _player_legions[lid]
 		var lhid := str(l.get("hexId", ""))
 		var sz := int(l.get("size", 0))
 		var mv := int(l.get("movesLeft", 0))
 		var mob := int(l.get("mobility", 0))
 		var extra_mv := maxi(0, int(l.get("domesticMovesLeft", 0))) + maxi(0, int(l.get("roadMovesLeft", 0)))
-		var is_act := lid == str(active_legion.get("id", ""))
-		var is_grouped := _selected_legion_ids.has(lid)
 		var chip := HBoxContainer.new()
 		chip.add_theme_constant_override("separation", 2)
 
 		var chk := CheckBox.new()
-		chk.button_pressed = is_grouped
 		chk.tooltip_text = "勾选加入/移出联军编组（Shift+左键点击地图部队也可编组）"
 		chk.toggled.connect(func(pressed: bool) -> void:
 			if pressed:
@@ -3800,7 +3779,7 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 				_selected_legion_ids.erase(lid)
 				if _active_legion_id == lid:
 					_active_legion_id = _selected_legion_ids[0] if not _selected_legion_ids.is_empty() else ""
-			_refresh_all(false)
+			_refresh_selection()
 		)
 		chip.add_child(chk)
 
@@ -3815,7 +3794,7 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 			tag += "»"
 		var btn := Button.new()
 		btn.text = ("%s%s %d人 (%d/%d+%d)" % [tag, str(l.get("name", "")), sz, mv, mob, extra_mv]) if extra_mv > 0 else ("%s%s %d人 (%d/%d)" % [tag, str(l.get("name", "")), sz, mv, mob])
-		IronTheme.style_button(btn, "selected" if is_act else ("moss" if (sz > 0 and mv + extra_mv > 0) else "default"), true)
+		_register_unit_chip(btn, lid, "moss" if sz > 0 and mv + extra_mv > 0 else "default", chk)
 		btn.pressed.connect(func() -> void:
 			_active_legion_id = lid
 			_active_scout_id = ""
@@ -3857,14 +3836,13 @@ func _rebuild_legion_chips(player_legions: Array, active_legion: Dictionary) -> 
 		var smv := int(sc.get("movesLeft", 0))
 		var smob := int(sc.get("mobility", 6))
 		var srest := int(sc.get("restMonthsLeft", 0))
-		var is_act_sc := scid == _active_scout_id
 		var sbtn := Button.new()
 		sbtn.text = "[斥] %s (%s)" % [str(sc.get("name", "")), ("休整%d月" % srest) if srest > 0 else ("%d/%d" % [smv, smob])]
 		if not sc.get("march", []).is_empty(): sbtn.text += " · 行军中"
 		sbtn.clip_text = true
 		sbtn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		sbtn.tooltip_text = "斥候队（无作战能力 · 不可占地 · 视野%d格）" % int(sc.get("visionRadius", 3))
-		IronTheme.style_button(sbtn, "selected" if is_act_sc else ("steel" if smv > 0 and srest == 0 else "default"), true)
+		_register_unit_chip(sbtn, scid, "steel" if smv > 0 and srest == 0 else "default")
 		sbtn.pressed.connect(func() -> void:
 			_active_legion_id = ""
 			_selected_legion_ids.clear()
@@ -4213,7 +4191,7 @@ func _rebuild_drawer(
 			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
 			var dist_steps := HexMapEngine.hex_distance(leg_hex, selected_hex) if not leg_hex.is_empty() else 99
 			var can_reach := int(active_legion.get("size", 0)) > 0 and HexMapEngine.legion_total_moves_left(active_legion) > 0 and dist_steps == 1
-			var c_prev := ActionPreview.preview_combat(_state, str(active_legion.get("id", "")), hid)
+			var c_prev := ActionPreview.preview_combat(_state, str(active_legion.get("id", "")), hid, _nav)
 			if not c_prev.is_empty():
 				_drawer_body.add_child(_build_combat_preview_box(c_prev))
 			var btn_exp_fog := Button.new()
@@ -4344,7 +4322,7 @@ func _rebuild_drawer(
 	g_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
 	var gv := VBoxContainer.new()
 	gv.add_child(IronTheme.make_label("常驻守军战力", 11, IronTheme.INK_MUTED))
-	gv.add_child(IronTheme.make_label("%d" % int(selected_hex.get("garrisonPower", 0)), 14, IronTheme.INK_PRIMARY, true))
+	gv.add_child(IronTheme.make_label("%d" % int(selected_hex.get("garrisonPower", 0)) if vis_state == "visible" else "未知", 14, IronTheme.INK_PRIMARY, true))
 	g_box.add_child(gv)
 	info_grid.add_child(g_box)
 
@@ -4369,7 +4347,9 @@ func _rebuild_drawer(
 
 	# 控制力（我方领土）/ 哨站（无主之地）
 	if is_player and terrain != "ocean":
-		var ct: Dictionary = TerritoryEngine.control_targets(_state, hex_by_id).get(hid, {})
+		if _control_targets.is_empty():
+			_control_targets = TerritoryEngine.control_targets(_state, hex_by_id)
+		var ct: Dictionary = _control_targets.get(hid, {})
 		var cur_c := TerritoryEngine.control_of(selected_hex)
 		var c_badge := IronTheme.make_badge("控制力 %d/100 · 趋向 %d" % [cur_c, int(ct.get("target", cur_c))], "moss" if cur_c >= 60 else ("amber" if cur_c >= GameConstants.CONTROL_LOW else "rust"))
 		c_badge.tooltip_text = "基准（距最近区块）%d ＋ 驻军 %d ＋ 地方长官 %d ＋ 官道 %d － 超出帝国容量 %d － 飞地 %d\n控制力折算 ×%d%%；控制力达 %d 方可开辟区块" % [
@@ -4523,9 +4503,9 @@ func _rebuild_drawer(
 						var slh: Dictionary = hex_by_id.get(str(sl.get("hexId", "")), {})
 						if not slh.is_empty() and HexMapEngine.hex_distance(slh, selected_hex) == 1:
 							adj_ids.append(str(sl.get("id", "")))
-				if adj_ids.size() >= 2 and _is_hex_hostile_for_player(selected_hex):
+				if vis_state == "visible" and adj_ids.size() >= 2 and _is_hex_hostile_for_player(selected_hex):
 					var cap_ids := adj_ids.slice(0, mini(adj_ids.size(), GameConstants.JOINT_ATTACK_MAX_LEGIONS))
-					var j_prev := ActionPreview.preview_joint_combat(_state, cap_ids, hid)
+					var j_prev := ActionPreview.preview_joint_combat(_state, cap_ids, hid, _nav)
 					if not j_prev.is_empty():
 						_drawer_body.add_child(_build_combat_preview_box(j_prev))
 					var btn_joint := Button.new()
@@ -4536,12 +4516,12 @@ func _rebuild_drawer(
 					)
 					_drawer_body.add_child(btn_joint)
 				else:
-					var c_prev := ActionPreview.preview_combat(_state, str(active_legion.get("id", "")), hid)
+					var c_prev := ActionPreview.preview_combat(_state, str(active_legion.get("id", "")), hid, _nav)
 					if not c_prev.is_empty():
 						_drawer_body.add_child(_build_combat_preview_box(c_prev))
 
 			var btn_march := Button.new()
-			btn_march.text = "%s · %s" % [str(active_legion.get("name", "")), "发起攻占" if is_attack else "行军进驻"]
+			btn_march.text = "%s · %s" % [str(active_legion.get("name", "")), "探路进军" if vis_state != "visible" else ("发起攻占" if is_attack else "行军进驻")]
 			btn_march.disabled = not can_reach
 			IronTheme.style_button(btn_march, "danger" if is_attack else "primary", false)
 			var lid := str(active_legion.get("id", ""))
@@ -4727,7 +4707,7 @@ func has_cancelable_interaction() -> bool:
 	var unit := _order_unit()
 	if not unit.get("march", []).is_empty():
 		return true
-	var act := GameConstants.lookup(_get_player_legions(), _active_legion_id)
+	var act: Dictionary = _player_legions.get(_active_legion_id, {})
 	return not act.is_empty() and act.get("marchTargetHexId", null) != null
 
 
@@ -4822,16 +4802,18 @@ func _build_combat_preview_box(prev: Dictionary) -> PanelContainer:
 			loss_txt += "（含覆灭风险）"
 		vb.add_child(IronTheme.make_label(loss_txt, 11, IronTheme.RUST_BRIGHT if bool(prev.get("wipeoutRisk", false)) else IronTheme.INK_BODY, false, true))
 
-		var tags := HFlowContainer.new()
-		tags.add_theme_constant_override("h_separation", 4)
-		tags.add_theme_constant_override("v_separation", 3)
-		for m_var in prev.get("modNotes", []):
-			tags.add_child(IronTheme.make_badge(str(m_var), "steel"))
-		for c_var in prev.get("counterNotes", []):
-			var c_str := str(c_var)
-			var is_good := c_str.begins_with("我方克制") or c_str.begins_with("我方地形优势") or c_str.begins_with("我方种族地形") or c_str.begins_with("敌方地形受阻") or c_str.begins_with("敌方种族地形不利") or c_str.begins_with("敌方急行军")
-			tags.add_child(IronTheme.make_badge(c_str, "moss" if is_good else "rust"))
-		if tags.get_child_count() > 0:
+		var mod_notes: Array = prev.get("modNotes", [])
+		var counter_notes: Array = prev.get("counterNotes", [])
+		if not mod_notes.is_empty() or not counter_notes.is_empty():
+			var tags := HFlowContainer.new()
+			tags.add_theme_constant_override("h_separation", 4)
+			tags.add_theme_constant_override("v_separation", 3)
+			for m_var in mod_notes:
+				tags.add_child(IronTheme.make_badge(str(m_var), "steel"))
+			for c_var in counter_notes:
+				var c_str := str(c_var)
+				var is_good := c_str.begins_with("我方克制") or c_str.begins_with("我方地形优势") or c_str.begins_with("我方种族地形") or c_str.begins_with("敌方地形受阻") or c_str.begins_with("敌方种族地形不利") or c_str.begins_with("敌方急行军")
+				tags.add_child(IronTheme.make_badge(c_str, "moss" if is_good else "rust"))
 			vb.add_child(tags)
 
 	var gains: Array = prev.get("gains", [])

@@ -2,6 +2,7 @@ class_name HexMapEngine
 extends RefCounted
 
 const C = preload("constants.gd")
+# 旧接口保留原值，实际尺寸以 C.WORLD_SIZE_DEFS 和存档为准。
 const MAP_COLS: int = 30
 const MAP_ROWS: int = 34
 const BLANK_LAND_RATIO: float = 0.60
@@ -22,23 +23,6 @@ const NODE_WEIGHTS: Array = [
 	["city", 1]
 ]
 
-const NODES: Array = [
-	"forest_grove",
-	"farmland",
-	"iron_mine",
-	"village",
-	"gold_mine",
-	"stone_quarry",
-	"silver_mine",
-	"mana_crystal",
-	"spice_estate",
-	"ancient_ruin",
-	"fortress",
-	"port",
-	"city"
-]
-
-const ZONES = {"N":"north_continent","C":"central_isthmus","S":"south_continent","I":"islands",".":"ocean"}
 const COVER_TERRAINS: Array = ["forest", "mountain", "swamp"]
 # Row-major order is also the tie breaker for retreat and pathfinding.
 const OFFSETS = [[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1]]
@@ -60,9 +44,19 @@ static func find_hex(hexes: Array, target_id: String) -> Variant:
 	var h = C.lookup(hexes,target_id)
 	return h if h else null
 
-static func reveal(hexes, center, radius = 2):
-	for h in hexes:
-		if hex_distance(h,center) <= radius: h.explored = true
+# 长路线和整片领土揭图时复用调用方的坐标索引，避免每走一格都扫描全图。
+static func reveal(hexes: Array, center: Dictionary, radius: int = 2, index: Dictionary = {}) -> void:
+	if index.is_empty() or radius > 32 or 1 + 3 * radius * (radius + 1) > hexes.size():
+		for h: Dictionary in hexes:
+			if hex_distance(h, center) <= radius:
+				h.explored = true
+		return
+	for dq in range(-radius, radius + 1):
+		for dr in range(maxi(-radius, -dq - radius), mini(radius, -dq + radius) + 1):
+			var tile: Variant = index.get(hex_id(center.q + dq, center.r + dr))
+			if tile != null:
+				tile.explored = true
+
 
 static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool:
 	var cmd_id = legion.get("commanderId", null)
@@ -78,7 +72,14 @@ static func is_scout_legion(legion: Dictionary, state: Dictionary) -> bool:
 	var eyes := int(units.get("griffin_rider" if C.race_lacks_unit(race, "cavalry") else "cavalry", 0))
 	return int(legion.get("size", 0)) > 0 and eyes * 10 >= total * 3
 
-static func compute_player_vision(state: Dictionary) -> Dictionary:
+static func index_hexes(hexes: Array) -> Dictionary:
+	var index := {}
+	for h in hexes:
+		if h is Dictionary:
+			index[str(h.get("id", ""))] = h
+	return index
+
+static func compute_player_vision(state: Dictionary, index: Dictionary = {}) -> Dictionary:
 	var hexes: Array = state.get("hexes", [])
 	var visible := {}
 	var pierced := {}
@@ -86,10 +87,7 @@ static func compute_player_vision(state: Dictionary) -> Dictionary:
 		for h: Dictionary in hexes:
 			visible[h.id] = true
 		return {"visible": visible, "pierced": visible}
-	var hex_by_id := {}
-	for h_var in hexes:
-		var h: Dictionary = h_var
-		hex_by_id[str(h.get("id", ""))] = h
+	var hex_by_id := index_hexes(hexes) if index.is_empty() else index
 
 	var district_by_id := {}
 	for d_var in state.get("districts", []):
@@ -216,11 +214,9 @@ static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String:
 		return "fog"
 	return "unexplored"
 
-static func _build_nav_context(state: Dictionary) -> Dictionary:
-	var hex_by_id := {}
-	for h_var in state.get("hexes", []):
-		if h_var is Dictionary:
-			hex_by_id[str((h_var as Dictionary).get("id", ""))] = h_var
+# 仅在同一份游戏状态内复用。地图接收新状态时整体替换，不写入存档。
+static func build_nav_context(state: Dictionary) -> Dictionary:
+	var hex_by_id := index_hexes(state.get("hexes", []))
 	var faction_by_id := {}
 	for f_var in state.get("factions", []):
 		if f_var is Dictionary:
@@ -231,12 +227,11 @@ static func _build_nav_context(state: Dictionary) -> Dictionary:
 			var ld: Dictionary = l_var
 			if str(ld.get("ownerId", "")) != "player" and int(ld.get("size", 0)) > 0:
 				hostile_legion_hexes[str(ld.get("hexId", ""))] = true
-	var vision := compute_player_vision(state)
 	return {
 		"hexById": hex_by_id,
 		"factionById": faction_by_id,
 		"hostileHexes": hostile_legion_hexes,
-		"visible": vision.get("visible", {}),
+		"vision": compute_player_vision(state, hex_by_id),
 	}
 
 static func _is_undeclared_faction_hex(hex: Dictionary, faction_by_id: Dictionary) -> bool:
@@ -356,20 +351,13 @@ static func get_scout_step_cost(hex: Dictionary) -> int:
 	return 2 if str(hex.get("terrain", "")) == "mountain" else 1
 
 
-static func compute_scout_reachable(state: Dictionary, scout: Dictionary) -> Dictionary:
-	var out := {}
-	var start_id := str(scout.get("hexId", ""))
-	var moves_left := int(scout.get("movesLeft", 0))
-	if start_id.is_empty() or moves_left <= 0 or int(scout.get("restMonthsLeft", 0)) > 0:
-		return out
-	var hex_by_id := {}
-	for h_var in state.get("hexes", []):
-		if h_var is Dictionary:
-			hex_by_id[str((h_var as Dictionary).get("id", ""))] = h_var
-	if not hex_by_id.has(start_id):
-		return out
+# 高亮、悬停与执行共用同一条最短路径。沿用邻格顺序和同分时先到先得的规则。
+static func _scout_search(state: Dictionary, hex_by_id: Dictionary, start_id: String, limit: int, target: String = "") -> Dictionary:
+	if not hex_by_id.has(start_id) or limit == 0:
+		return {"costs":{}, "parent":{}}
 	var best_cost := {start_id: 0}
-	var closed := {}
+	var parent := {}
+	var costs := {}
 	var open_list: Array = [start_id]
 	while not open_list.is_empty():
 		var best_idx := 0
@@ -381,97 +369,71 @@ static func compute_scout_reachable(state: Dictionary, scout: Dictionary) -> Dic
 				best_idx = i
 		var cur_id := str(open_list[best_idx])
 		open_list.remove_at(best_idx)
-		if closed.has(cur_id):
+		if costs.has(cur_id):
 			continue
-		closed[cur_id] = true
+		costs[cur_id] = best_cost[cur_id]
 		var cur_h: Dictionary = hex_by_id[cur_id]
 		var cur_c := int(best_cost[cur_id])
-		if cur_id != start_id:
-			out[cur_id] = cur_c
-		for nb_id_v in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
-			var nb_id := str(nb_id_v)
-			if closed.has(nb_id) or not hex_by_id.has(nb_id):
-				continue
-			var nb_h: Dictionary = hex_by_id[nb_id]
-			if not can_scout_enter_hex(state, nb_h):
-				continue
-			var next_c := cur_c + get_scout_step_cost(nb_h)
-			if next_c > moves_left:
-				continue
-			if not best_cost.has(nb_id) or next_c < int(best_cost[nb_id]):
-				best_cost[nb_id] = next_c
-				if not open_list.has(nb_id):
-					open_list.append(nb_id)
-	return out
-
-
-static func find_scout_path(state: Dictionary, scout: Dictionary, target_hex_id: String) -> Array:
-	var start_id := str(scout.get("hexId", ""))
-	if start_id.is_empty() or target_hex_id.is_empty() or start_id == target_hex_id:
-		return []
-	var hex_by_id := {}
-	for h_var in state.get("hexes", []):
-		if h_var is Dictionary:
-			hex_by_id[str((h_var as Dictionary).get("id", ""))] = h_var
-	if not hex_by_id.has(start_id) or not hex_by_id.has(target_hex_id):
-		return []
-	if not can_scout_enter_hex(state, hex_by_id[target_hex_id] as Dictionary):
-		return []
-	var parent := {start_id: ""}
-	var best_cost := {start_id: 0}
-	var closed := {}
-	var open_list: Array = [start_id]
-	var found := false
-	while not open_list.is_empty():
-		var best_idx := 0
-		var best_val := int(best_cost[open_list[0]])
-		for i in range(1, open_list.size()):
-			var v := int(best_cost[open_list[i]])
-			if v < best_val:
-				best_val = v
-				best_idx = i
-		var cur_id := str(open_list[best_idx])
-		open_list.remove_at(best_idx)
-		if cur_id == target_hex_id:
-			found = true
+		if cur_id == target:
 			break
-		if closed.has(cur_id):
-			continue
-		closed[cur_id] = true
-		var cur_h: Dictionary = hex_by_id[cur_id]
-		var cur_c := int(best_cost[cur_id])
 		for nb_id_v in get_neighbor_ids(int(cur_h.get("q", 0)), int(cur_h.get("r", 0))):
 			var nb_id := str(nb_id_v)
-			if closed.has(nb_id) or not hex_by_id.has(nb_id):
+			if costs.has(nb_id) or not hex_by_id.has(nb_id):
 				continue
 			var nb_h: Dictionary = hex_by_id[nb_id]
 			if not can_scout_enter_hex(state, nb_h):
 				continue
 			var next_c := cur_c + get_scout_step_cost(nb_h)
+			if limit >= 0 and next_c > limit:
+				continue
 			if not best_cost.has(nb_id) or next_c < int(best_cost[nb_id]):
 				best_cost[nb_id] = next_c
 				parent[nb_id] = cur_id
 				if not open_list.has(nb_id):
 					open_list.append(nb_id)
-	if not found:
-		return []
-	var rev: Array = []
-	var walk := target_hex_id
-	while walk != start_id and not walk.is_empty():
-		rev.append(walk)
-		walk = str(parent.get(walk, ""))
-	rev.reverse()
-	return rev
+	costs.erase(start_id)
+	return {"costs":costs, "parent":parent}
 
-static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String) -> Array:
+
+static func scout_routes(state: Dictionary, scout: Dictionary, index: Dictionary) -> Dictionary:
+	var moves := 0 if int(scout.get("restMonthsLeft", 0)) > 0 else maxi(0, int(scout.get("movesLeft", 0)))
+	return _scout_search(state, index, str(scout.get("hexId", "")), moves)
+
+
+static func scout_path(routes: Dictionary, target: String) -> Array:
+	var path := []
+	var parent: Dictionary = routes.parent
+	while parent.has(target):
+		path.append(target)
+		target = parent[target]
+	path.reverse()
+	return path
+
+
+static func compute_scout_reachable(state: Dictionary, scout: Dictionary) -> Dictionary:
+	return scout_routes(state, scout, index_hexes(state.hexes)).costs
+
+
+# 独立查询可跨月，不受本月剩余机动限制。
+static func find_scout_path(state: Dictionary, scout: Dictionary, target_hex_id: String) -> Array:
+	var start_id := str(scout.get("hexId", ""))
+	if start_id.is_empty() or target_hex_id.is_empty() or start_id == target_hex_id:
+		return []
+	var tiles := index_hexes(state.hexes)
+	if not tiles.has(target_hex_id) or not can_scout_enter_hex(state, tiles[target_hex_id]):
+		return []
+	return scout_path(_scout_search(state, tiles, start_id, -1, target_hex_id), target_hex_id)
+
+
+static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String, ctx: Dictionary = {}) -> Array:
 	var start_id := str(legion.get("hexId", ""))
 	if start_id.is_empty() or target_hex_id.is_empty() or start_id == target_hex_id:
 		return []
-	var ctx := _build_nav_context(state)
+	if ctx.is_empty(): ctx = build_nav_context(state)
 	var hex_by_id: Dictionary = ctx.hexById
 	var faction_by_id: Dictionary = ctx.factionById
 	var hostile_hexes: Dictionary = ctx.hostileHexes
-	var visible: Dictionary = ctx.visible
+	var visible: Dictionary = ctx.vision.visible
 	if not hex_by_id.has(start_id) or not hex_by_id.has(target_hex_id):
 		return []
 	var target_h: Dictionary = hex_by_id[target_hex_id]
@@ -552,7 +514,7 @@ static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id
 		trace = str(parent.get(trace, ""))
 	return path
 
-static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Dictionary:
+static func compute_reachable_hexes(state: Dictionary, legion: Dictionary, ctx: Dictionary = {}) -> Dictionary:
 	var move_ids := {}
 	var attack_ids := {}
 	if legion.is_empty() or int(legion.get("size", 0)) <= 0 or legion_total_moves_left(legion) <= 0:
@@ -565,7 +527,7 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 	var embarked := bool(legion.get("isEmbarked", false))
 	var pure_air := _is_pure_air(legion)
 	var can_ocean := embarked or pure_air
-	var ctx := _build_nav_context(state)
+	if ctx.is_empty(): ctx = build_nav_context(state)
 	var hex_by_id: Dictionary = ctx.hexById
 	var faction_by_id: Dictionary = ctx.factionById
 	var hostile_hexes: Dictionary = ctx.hostileHexes
@@ -633,7 +595,8 @@ static func compute_reachable_hexes(state: Dictionary, legion: Dictionary) -> Di
 					step_spent = 1
 				var n_spent := cur_spent + step_spent
 				var n_score := nm * 100 + nd * 10 + nr
-				if _is_hostile_hex(nb, hostile_hexes):
+				# 不可见时按探路处理，避免通过高亮颜色或后续可达范围反推伏兵。
+				if ctx.vision.visible.has(nb_id) and _is_hostile_hex(nb, hostile_hexes):
 					if not attack_ids.has(nb_id) or n_spent < int(attack_ids[nb_id]):
 						attack_ids[nb_id] = n_spent
 				else:
@@ -894,7 +857,7 @@ static func _pick_weighted_node(random: Dictionary) -> String:
 			return str(pair[0])
 	return "farmland"
 
-static func _terrain(kind: String, r: int, rows: int = MAP_ROWS) -> String:
+static func _terrain(kind: String, r: int, rows: int) -> String:
 	if r <= 0 or r >= rows - 2: return "tundra"
 	match kind:
 		"farmland": return "farmland"

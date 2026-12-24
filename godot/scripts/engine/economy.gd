@@ -22,6 +22,10 @@ static func add_resources(current: Dictionary, delta: Dictionary) -> Dictionary:
 	for k in C.RESOURCE_KEYS: current[k] = current.get(k,0)+delta.get(k,0)
 	return current
 
+static func apply_resource_delta(s: Dictionary, delta: Dictionary) -> void:
+	add_resources(s.resources,delta)
+	for k in C.RESOURCE_KEYS: s.resources[k] = maxi(0,s.resources[k])
+
 static func scaled(cost,mult):
 	var result = {}
 	for k in C.RESOURCE_KEYS: result[k] = ceili(cost.get(k,0)*mult)
@@ -1445,11 +1449,17 @@ static func compute_vassal_resource_tribute(s: Dictionary) -> Dictionary:
 	return {"total": total, "goldTotal": gold_total, "items": items}
 
 
-static func preview_auto_trades(s: Dictionary) -> Dictionary:
+# 月末按固定物资顺序成交，上一笔的收支可改变下一笔的购买能力。
+static func settle_auto_trades(s: Dictionary) -> Dictionary:
 	var orders_var: Variant = s.get("autoTrades", {})
-	var orders: Dictionary = orders_var if orders_var is Dictionary else {}
-	var items: Array = []
-	var est_gold := 0
+	if not (orders_var is Dictionary) or (orders_var as Dictionary).is_empty():
+		return {}
+	var orders: Dictionary = orders_var
+	if not (s.get("market") is Dictionary):
+		s["market"] = C.default_market()
+	var notes: Array = []
+	var orders_settled: Array = []
+	var net := {"gold": 0}
 	for res_key in C.TRADABLE_RESOURCES:
 		var order_var: Variant = orders.get(res_key, null)
 		if not (order_var is Dictionary):
@@ -1459,20 +1469,86 @@ static func preview_auto_trades(s: Dictionary) -> Dictionary:
 		var amt := int(order.get("amount", 0))
 		if mode not in ["buy", "sell"] or amt <= 0:
 			continue
+		var entry := {"resource": res_key, "mode": mode, "requested": amt, "filled": 0, "goldDelta": 0, "reason": ""}
+		orders_settled.append(entry)
 		var access := get_market_trade_access(s, res_key, mode)
+		if not bool(access.ok):
+			entry["reason"] = str(access.get("reason", ""))
+			continue
+		var exec_amt := amt
 		if mode == "buy":
-			amt = mini(amt, local_supply(s,res_key))
-			if amt == 0: access = {"ok":false,"reason":"商栈本月货源售罄"}
-		var q := quote_market_trade(s, res_key, mode, amt)
-		var gold := int(q.get("totalGold", 0)) if bool(q.get("ok", false)) else 0
-		if bool(access.get("ok", false)):
-			est_gold += (-gold if mode == "buy" else gold)
+			var left := local_supply(s,res_key)
+			exec_amt = mini(exec_amt,left)
+			if exec_amt <= 0:
+				entry["reason"] = "商栈本月货源售罄"
+				continue
+			if res_key == "magicMaterials":
+				exec_amt = mini(exec_amt, int(access.get("quotaLeft", 0)))
+			if exec_amt <= 0:
+				entry["reason"] = "当月魔材采购额度不足"
+				continue
+			var q := quote_market_trade(s, res_key, "buy", exec_amt)
+			if not bool(q.get("ok", false)):
+				entry["reason"] = "无法取得成交报价"
+				continue
+			var cost := int(q.totalGold)
+			if int(s.resources.gold) < cost:
+				entry["reason"] = "国库不足"
+				notes.append("自动购入%s略过（国库不足 %d 金）" % [res_key, cost])
+				continue
+			s.resources.gold = int(s.resources.gold) - cost
+			s.commerce.used["local-"+res_key] = 100-left+exec_amt
+			s.resources[res_key] = int(s.resources[res_key]) + exec_amt
+			s.market[res_key] = int(q.endIndex)
+			if res_key == "magicMaterials":
+				s["magicPurchasedThisMonth"] = int(s.get("magicPurchasedThisMonth", 0)) + exec_amt
+			entry["filled"] = exec_amt
+			entry["goldDelta"] = -cost
+			if exec_amt < amt:
+				entry["reason"] = "商栈余量不足" if exec_amt == left else "受当月魔材采购额度限制"
+			net["gold"] -= cost
+			net[res_key] = exec_amt
+			notes.append("自动购入 %s %d（-%d 金）" % [res_key, exec_amt, cost])
+		else:
+			var stock := int(floor(float(s.resources.get(res_key, 0))))
+			exec_amt = mini(exec_amt, stock)
+			if exec_amt <= 0:
+				entry["reason"] = "库存不足"
+				continue
+			var q := quote_market_trade(s, res_key, "sell", exec_amt)
+			if not bool(q.get("ok", false)):
+				entry["reason"] = "无法取得成交报价"
+				continue
+			var gain := int(q.totalGold)
+			s.resources[res_key] = int(s.resources[res_key]) - exec_amt
+			s.resources.gold = int(s.resources.gold) + gain
+			s.market[res_key] = int(q.endIndex)
+			entry["filled"] = exec_amt
+			entry["goldDelta"] = gain
+			if exec_amt < amt:
+				entry["reason"] = "库存不足"
+			net["gold"] += gain
+			net[res_key] = -exec_amt
+			notes.append("自动售出 %s %d（+%d 金）" % [res_key, exec_amt, gain])
+	return {"orders": orders_settled, "net": net, "notes": notes}
+
+
+static func preview_auto_trades(s: Dictionary) -> Dictionary:
+	var items := []
+	if not s.get("autoTrades") is Dictionary or s.autoTrades.is_empty():
+		return {"items":items, "estGoldDelta":0}
+	# 只复制结算会写入的分支。经营收支先于委托入账，手动采购与委托共用余量。
+	var sim := s.duplicate()
+	sim.resources = s.resources.duplicate()
+	sim.market = s.get("market", {}).duplicate()
+	sim.commerce = s.get("commerce", {}).duplicate()
+	sim.commerce.used = sim.commerce.get("used", {}).duplicate()
+	apply_resource_delta(sim, s.get("previewLedger", {}).get("net", {}))
+	var settled := settle_auto_trades(sim)
+	for entry: Dictionary in settled.orders:
 		items.append({
-			"resource": res_key,
-			"mode": mode,
-			"amount": amt,
-			"estGold": gold,
-			"ok": bool(access.get("ok", false)),
-			"reason": str(access.get("reason", "")),
+			"resource":entry.resource, "mode":entry.mode, "requested":entry.requested,
+			"amount":entry.filled, "estGold":absi(entry.goldDelta),
+			"ok":entry.filled > 0, "reason":entry.reason,
 		})
-	return {"items": items, "estGoldDelta": est_gold}
+	return {"items":items, "estGoldDelta":settled.net.gold}

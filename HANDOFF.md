@@ -56,19 +56,21 @@ black-iron-lord/
 │   │   ├── textures/                  # 256×256 无缝地形/羊皮纸/迷雾/海浪贴图与 LICENSES.txt
 │   │   └── audio/                     # bgm/、ambient/（四季）.ogg、sfx/*.wav 与 LICENSES.txt
 │   ├── scripts/
-│   │   ├── main.gd                    # 顶层场景控制器（标题页、五页签指挥台、弹窗、服务调度）
+│   │   ├── main.gd                    # 顶层场景控制器（标题页、战役指挥台、弹窗、服务调度）
 │   │   ├── engine/                    # 纯确定性规则引擎（零 SceneTree/UI 依赖）
 │   │   │   ├── constants.gd           # GameConstants：季节、资源、建筑、兵种、阶段、法令、种族常量
 │   │   │   ├── hex_map.gd             # HexMapEngine：大小六边形棋盘、地图生成、视野与寻路
 │   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
 │   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、兵种克制、步炮协同与战斗结算
 │   │   │   ├── tech.gd                # TechEngine：研究推进、研究院、识字率、学术交流与 AI 选题
-│   │   │   ├── factions.gd            # FactionsEngine：8 大 NPC 势力月度扩地、征兵与交战演化
+│   │   │   ├── march.gd               # TurnEngine.March：跨月行军、途经点与中止条件
+│   │   │   ├── commerce.gd            # 地区贸易、枢纽与共同市场
+│   │   │   ├── factions.gd            # FactionsEngine：NPC 势力月度扩地、征兵与交战演化
 │   │   │   ├── territory.gd           # TerritoryEngine：影响力、哨站占地、帝国容量、每格控制力与 NPC 打分扩张
 │   │   │   ├── npc_brain.gd           # NpcBrain：电脑国家的方略、防御同盟、国库与遣使
 │   │   │   ├── observer.gd            # ObserverEngine：看海的无玩家世界、要闻与列国榜
 │   │   │   ├── war.gd                 # WarEngine：宣称与外交博弈、占领与战争分数、和谈兑现、附庸忠诚、民怨与叛乱独立
-│   │   │   ├── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action（20 指令）、序列化
+│   │   │   ├── turn_engine.gd         # TurnEngine：create_new_game、dispatch_action、序列化
 │   │   │   └── action_preview.gd      # ActionPreview：建造/征兵/出征前纯确定性收益风险预估与月结提醒
 │   │   ├── content/                   # 世界观、事件与离线史官模板
 │   │   │   ├── world_lore.gd          # WorldLore：第四纪元世界观与各维度中文文案字典
@@ -82,7 +84,7 @@ black-iron-lord/
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
 │   │   │   ├── observer_desk.gd       # ObserverDesk：看海观战台（调速、随机看国家、要闻）
 │   │   │   ├── tutorial_guide.gd      # TutorialGuide：非阻塞交互式新手教程引导浮层
-│   │   │   ├── top_bar.gd             # TopBar：年月季节、18 项资源净值与推进下月
+│   │   │   ├── top_bar.gd             # TopBar：年月季节、资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、并行施工与槽位扩建
 │   │   │   ├── tech_panel.gd          # TechPanel：竖向科技树、研究队列、搜索与跳转
 │   │   │   ├── exchange_panel.gd      # ExchangePanel：黑铁交易所页签（股市行情、买卖与物资商栈）
@@ -163,13 +165,21 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.13.1）
+## 7. 本版技术记录（0.13.2）
+
+- **地图刷新**　收到游戏状态或切换图层时，`HexMapView._refresh_all` 重建导航索引、视野与地表。选格和编组只调用 `_refresh_selection`，复用控制力结果和军团列表，仅同步勾选与高亮。即使字典引用没变，外部修改地图后也须调用 `update_view`。
+- **迷雾与寻路**　行动范围只将当前可见的敌军与守备列为攻击目标，进入迷雾时仍按实际敌情判定伏击。斥候用一次搜索得到消耗和前驱表，悬停直接回溯。行军预览复用当前视野，沿路揭图按坐标索引查询。单军团与联军预览共用战斗推演，保留各自的编成与战损重算规则。
+- **贸易**　`EconomyEngine.settle_auto_trades` 按物资顺序执行委托。预估只复制资源、市场和商栈用量，先计入经营净额，再按相同规则试算。
+- **月结与指令**　无跨月命令时跳过自动行军及其后的重复刷新。领地、斥候、市场、股票和公司指令从 `_act` 分出，仍由 `dispatch_action` 统一复制状态、校验和刷新。
+- **兼容性**　沿用 v6 存档。教程仍读取旧配置的 `completed`，开局默认值沿用有无存档的判断。未使用的旧配置字段无需迁移。
+
+## 8. 历史技术记录
+
+### 0.13.1
 
 - **触控板**　macOS 的地图使用 `InputEventMagnifyGesture` 和 `InputEventPanGesture`。科技树接收双指平移。普通列表沿用 `ScrollContainer`，避免重复滚动。
 - **Retina**　根据窗口所在屏幕计算自动倍率，保留原生像素输出。手动档位和窗口空间限制见 [UserSettings 契约](godot/CONTRACT.md)。在 macOS 上验证时，可将 `HOME` 指向临时目录隔离用户数据。
 - **兼容性**　沿用 v6 存档和现有设置字段。Windows 导出预设只同步文件和产品版本号。
-
-## 8. 历史技术记录
 
 ### 0.13.0
 

@@ -6,7 +6,7 @@ extends Control
 # - 前 7 步走完第一个月：界面 → 建造 → 科技 → 招兵 → 行军 → 推进下月 → 战报
 # - 后 6 步为进阶内容：将领、贸易、外交、图层、殖民、第一年目标
 # - 支持目标控件高亮脉冲框、智能防遮挡定位、标题栏拖拽、收起胶囊与跳过
-# - 独立持久化于 user://tutorial_config.json（原子写入，不改动 GameState）
+# - 只保存完成标记，开局是否显示由标题页勾选项决定。
 # ============================================================================
 
 signal navigate_tab_requested(tab_id: String)
@@ -15,7 +15,7 @@ signal tutorial_dismissed()
 signal guide_state_changed(is_open: bool)
 signal overlay_changed
 
-const DEFAULT_CONFIG_PATH := "user://tutorial_config.json"
+const CONFIG_PATH := "user://tutorial_config.json"
 const CARD_WIDTH := 408.0
 const CHRONICLE_SAFE_RIGHT := 324.0
 const NAV_SAFE_LEFT := 194.0
@@ -175,13 +175,7 @@ const STEPS: Array[Dictionary] = [
 	},
 ]
 
-var _config_path: String = DEFAULT_CONFIG_PATH
-var _config: Dictionary = {
-	"completed": false,
-	"dismissed": false,
-	"autoShowOnNewGame": true,
-}
-
+var _completed := false
 var _target_provider: Callable = Callable()
 var _active: bool = false
 var _collapsed: bool = false
@@ -244,32 +238,8 @@ func _notification(what: int) -> void:
 		_queue_reposition()
 
 
-func set_config_path(path: String) -> void:
-	var trimmed := path.strip_edges()
-	if trimmed.is_empty():
-		return
-	_config_path = trimmed
-	_load_config()
-
-
 func set_target_provider(provider: Callable) -> void:
 	_target_provider = provider
-
-
-func should_auto_start() -> bool:
-	return (
-		bool(_config.get("autoShowOnNewGame", true))
-		and not bool(_config.get("completed", false))
-		and not bool(_config.get("dismissed", false))
-	)
-
-
-func is_guide_open() -> bool:
-	return _active
-
-
-func is_collapsed() -> bool:
-	return _collapsed
 
 
 func start_guide(state: Dictionary, active_tab: String, reset_progress: bool = true) -> void:
@@ -294,7 +264,7 @@ func toggle_from_toolbar(state: Dictionary, active_tab: String) -> void:
 	_state = state
 	_active_tab = active_tab
 	if not _active:
-		var should_reset := bool(_config.get("completed", false)) or _step_index >= STEPS.size() - 1
+		var should_reset := _completed or _step_index >= STEPS.size() - 1
 		start_guide(state, active_tab, should_reset)
 		return
 	if _collapsed:
@@ -367,23 +337,8 @@ func on_action_succeeded(action_type: String, state: Dictionary, active_tab: Str
 
 # ── 配置读写（原子写入 + 坏 JSON 安全回退） ─────────────────────────────────
 
-func _default_config() -> Dictionary:
-	return {
-		"completed": false,
-		"dismissed": false,
-		"autoShowOnNewGame": true,
-	}
-
-
-func _to_abs(path: String) -> String:
-	if path.begins_with("res://") or path.begins_with("user://"):
-		return ProjectSettings.globalize_path(path)
-	return path
-
-
 func _load_config() -> void:
-	_config = _default_config()
-	var abs_path := _to_abs(_config_path)
+	var abs_path := ProjectSettings.globalize_path(CONFIG_PATH)
 	if not FileAccess.file_exists(abs_path):
 		return
 	var file := FileAccess.open(abs_path, FileAccess.READ)
@@ -395,13 +350,11 @@ func _load_config() -> void:
 	if parser.parse(raw) != OK or not (parser.data is Dictionary):
 		return
 	var parsed: Dictionary = parser.data
-	_config["completed"] = bool(parsed.get("completed", false))
-	_config["dismissed"] = bool(parsed.get("dismissed", false))
-	_config["autoShowOnNewGame"] = bool(parsed.get("autoShowOnNewGame", true))
+	_completed = bool(parsed.get("completed", false))
 
 
 func _save_config() -> bool:
-	var abs_path := _to_abs(_config_path)
+	var abs_path := ProjectSettings.globalize_path(CONFIG_PATH)
 	var parent := abs_path.get_base_dir()
 	if not parent.is_empty():
 		var mk_err := DirAccess.make_dir_recursive_absolute(parent)
@@ -411,7 +364,7 @@ func _save_config() -> bool:
 	var file := FileAccess.open(tmp_path, FileAccess.WRITE)
 	if file == null:
 		return false
-	var written := file.store_string(JSON.stringify(_config, "", false, true))
+	var written := file.store_string(JSON.stringify({"completed":_completed}))
 	file.flush()
 	var write_err := file.get_error()
 	file.close()
@@ -846,8 +799,7 @@ func _on_prev_pressed() -> void:
 
 func _on_next_pressed() -> void:
 	if _step_index >= STEPS.size() - 1:
-		_config["completed"] = true
-		_config["autoShowOnNewGame"] = false
+		_completed = true
 		_save_config()
 		_active = false
 		_collapsed = false
@@ -885,9 +837,6 @@ func _on_expand_pressed() -> void:
 
 
 func _on_dismiss_pressed() -> void:
-	_config["dismissed"] = true
-	_config["autoShowOnNewGame"] = false
-	_save_config()
 	_active = false
 	_collapsed = false
 	_dragging_card = false

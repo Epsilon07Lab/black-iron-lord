@@ -79,6 +79,8 @@ func _test() -> void:
 			game._modals.hide_character()
 			print("width=",root.size.x," font=",preset," cases=",views," labels=",checked," failures=",failures)
 	print("Wrap checks: ",views," views, ",checked," labels, ",failures," failures")
+	game.queue_free()
+	await create_timer(0.15).timeout
 	quit(1 if failures else 0)
 
 func _view(tab: String, title: String) -> void:

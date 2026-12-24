@@ -9,9 +9,7 @@ signal action_requested(action: Dictionary)
 signal jump_to_territory()
 signal trade_block_requested(hex_id: String, reason: String)
 
-const TRADABLE_RESOURCES: Array[String] = [
-	"food", "wood", "stone", "ironOre", "metal", "manaCrystal", "magicMaterials", "herbs", "tools", "weapons",
-]
+const TRADABLE_RESOURCES = GameConstants.TRADABLE_RESOURCES
 
 const TOXIC_SLOGANS: Array[String] = [
 	"温馨提示：本交易所不提供晨露城草药胃药报销服务。",
@@ -944,7 +942,16 @@ func _build_market_section(gold: int) -> PanelContainer:
 	auto_hdr.add_theme_constant_override("separation", 8)
 	auto_hdr.add_child(IronTheme.make_label("每月自动贸易", 12, IronTheme.BRONZE_BRIGHT, true))
 	var badge_txt := ("预计月净金 %+d · %d 项委托" % [est_gold, auto_items.size()]) if not auto_items.is_empty() else "未设常驻委托"
-	auto_hdr.add_child(IronTheme.make_label(badge_txt, 12, IronTheme.INK_BODY if not auto_items.is_empty() else IronTheme.INK_MUTED))
+	var forecast := IronTheme.make_label(badge_txt, 12, IronTheme.INK_BODY if not auto_items.is_empty() else IronTheme.INK_MUTED)
+	var details: Array[String] = []
+	for item: Dictionary in auto_items:
+		var label := "买入" if item.mode == "buy" else "卖出"
+		var amount := -int(item.estGold) if item.mode == "buy" else int(item.estGold)
+		var reason := " · " + str(item.reason) if not item.reason.is_empty() else ""
+		details.append("%s%s %d/%d · %+d 金%s" % [label, IronTheme.res_name(item.resource), item.amount, item.requested, amount, reason])
+	forecast.mouse_filter = Control.MOUSE_FILTER_PASS
+	forecast.tooltip_text = "\n".join(details)
+	auto_hdr.add_child(forecast)
 	body.add_child(auto_hdr)
 	body.add_child(IronTheme.make_label("月末按当时市场实时行情自动执行；国库不足时跳过买入，库存不足时按现有库存卖出。", 10, IronTheme.INK_MUTED, false, true))
 

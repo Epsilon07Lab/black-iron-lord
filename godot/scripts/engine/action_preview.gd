@@ -217,49 +217,50 @@ static func _note_gun_screen(units: Dictionary, race: String, army: Dictionary, 
 		mod_notes.append("火炮缺掩护 %d%%" % pct)
 		risks.append("火炮缺少步兵掩护（战力 %d%%），每门炮宜配两名步兵、重装兵或魔像" % pct)
 
-static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target_hex: Dictionary, defenders: Array, att_roll: float, def_roll: float) -> Dictionary:
-	var bonuses: Dictionary = E.calculate_district_bonuses(state)
-	var alchemy := int(bonuses.get("alchemy", 0)) > 0
-	var sim_army: Dictionary = M.stats(legion, state, alchemy)
-	sim_army["race"] = str(state.get("race", "human"))
-	sim_army["militiaOrgPct"] = M.Tech.bonus(state, "militiaOrgPct")
-	var origin_hex := C.lookup(state.get("hexes", []), str(legion.get("hexId", "")))
-	if bool(legion.get("isEmbarked", false)) and str(origin_hex.get("terrain", "")) == "ocean":
-		sim_army["amphibious"] = true
-	var start_size := int(sim_army.get("size", 0))
-	var local := int(bonuses.defenseByHex.get(target_hex.id, 0)) if str(target_hex.get("ownerId", "")) == "player" else 0
-	var bonus := local + (60 if str(target_hex.get("nodeType", "")) == "fortress" else 0)
-	var garrison := int(target_hex.get("garrisonPower", 0))
+# 单军团与联军共用三档推演。每次预览只计算一次区块加成和守方资料。
+static func _combat_context(state: Dictionary, army: Dictionary, target: Dictionary, defenders: Array, bonuses: Dictionary, joint: bool) -> Dictionary:
+	var defenses := []
+	for enemy in defenders:
+		if enemy == null:
+			defenses.append({})
+			continue
+		var defense: Dictionary = enemy.duplicate()
+		defense["leadership"] = M.leadership(enemy, state)
+		defense["season"] = state.season
+		defense["race"] = C.lookup(state.factions, enemy.ownerId).get("race", "")
+		defenses.append(defense)
+	var local := int(bonuses.defenseByHex.get(target.id, 0)) if target.get("ownerId") == "player" else 0
+	return {
+		"army":army, "joint":joint, "alchemy":bonuses.alchemy > 0, "defenses":defenses,
+		"terrain":target.terrain, "garrison":int(target.get("garrisonPower", 0)),
+		"bonus":local + (60 if target.get("nodeType") == "fortress" else 0),
+	}
+
+static func _simulate_combat_chain(state: Dictionary, context: Dictionary, att_roll: float, def_roll: float) -> Dictionary:
+	var sim_army: Dictionary = context.army.duplicate(true)
+	var start_size := int(sim_army.size)
+	var garrison := int(context.garrison)
 	var won := true
 	var first_att_power := 0.0
 	var first_def_power := 0.0
 	var first := true
 	var org_loss := 0
 
-	for enemy_var in defenders:
-		var defense := {}
-		if enemy_var != null:
-			var enemy: Dictionary = enemy_var
-			defense = enemy.duplicate(true)
-			defense["leadership"] = M.leadership(enemy, state)
-			defense["season"] = state.get("season", "spring")
-			var def_fac := C.lookup(state.get("factions", []), str(enemy.get("ownerId", "")))
-			defense["race"] = str(def_fac.get("race", "")) if not def_fac.is_empty() else ""
-			if str(enemy.get("ownerId", "")) == "player" and int(sim_army.units.get("mage", 0)) > 0 and state.get("empire", {}).get("activeDecree") == "arcane_inquisition":
-				defense["ward"] = 1.2
+	for defense: Dictionary in context.defenses:
 		var toggle := {"idx": 0}
 		var roll_fn := func() -> float:
 			var val := att_roll if toggle["idx"] == 0 else def_roll
 			toggle["idx"] += 1
 			return val
-		var battle := M.resolve_combat(sim_army, defense, str(target_hex.get("terrain", "plains")), bonus + garrison, roll_fn)
+		var battle := M.resolve_combat(sim_army, defense, context.terrain, context.bonus + garrison, roll_fn)
 		if first:
 			first_att_power = float(battle.get("attackPower", 0.0))
 			first_def_power = float(battle.get("defensePower", 0.0))
 			first = false
 		M.apply_losses(sim_army, battle.attackerLosses, battle.attackerMoraleDelta, battle.attackerOrgLoss)
 		org_loss += int(battle.attackerOrgLoss)
-		sim_army = M.stats(sim_army, state, alchemy)
+		if not context.joint:
+			sim_army = M.stats(sim_army, state, context.alchemy)
 		garrison = 0
 		if not bool(battle.get("won", false)):
 			won = false
@@ -275,16 +276,16 @@ static func _simulate_combat_chain(state: Dictionary, legion: Dictionary, target
 		"orgLoss": org_loss,
 	}
 
-static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: String) -> Dictionary:
+static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: String, nav: Dictionary = {}) -> Dictionary:
 	var legion := C.lookup(state.get("legions", []), legion_id)
-	var target_hex := C.lookup(state.get("hexes", []), target_hex_id)
+	var target_hex: Dictionary = C.lookup(state.get("hexes", []), target_hex_id) if nav.is_empty() else nav.hexById.get(target_hex_id, {})
 	if legion.is_empty() or target_hex.is_empty() or str(target_hex.get("ownerId")).begins_with("caravan-"):
 		return {}
 
 	var owner_id = target_hex.get("ownerId", null)
-	var vision: Dictionary = H.compute_player_vision(state)
+	var vision: Dictionary = H.compute_player_vision(state) if nav.is_empty() else nav.vision
 	var vis_state := H.get_hex_visibility(target_hex, vision)
-	var enemy_faction := C.lookup(state.get("factions", []), W.controller_of(target_hex))
+	var enemy_faction := C.lookup(state.get("factions", []), W.controller_of(target_hex)) if vis_state != "unexplored" else {}
 	var needs_war := not enemy_faction.is_empty() and not W.at_war(state, "player", str(enemy_faction.get("id", "")))
 	var defenders: Array = state.get("legions", []).filter(func(l): return str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
 	var garrison := int(target_hex.get("garrisonPower", 0))
@@ -308,10 +309,10 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 					gains.append("+%d %s/月" % [yv, _resource_short(rk)])
 			if ntype == "ancient_ruin" and not bool(target_hex.get("ruinExplored", false)):
 				gains.append("探索遗迹 +1遗物 · +6魔晶原石")
-		if str(owner_id) == "raiders":
-			gains.append("清剿游匪赏金 +25 金 · 声望 +2")
-		else:
-			gains.append("声望 +%d" % (3 if not enemy_faction.is_empty() else 1))
+			if str(owner_id) == "raiders":
+				gains.append("清剿游匪赏金 +25 金 · 声望 +2")
+			else:
+				gains.append("声望 +%d" % (3 if not enemy_faction.is_empty() else 1))
 	else:
 		if str(target_hex.get("nodeType", "")) == "ancient_ruin" and not bool(target_hex.get("ruinExplored", false)):
 			gains.append("探索遗迹 +1遗物 · +6魔晶原石")
@@ -354,7 +355,8 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 
 	var mod_notes: Array[String] = []
 	var origin_hex_p := C.lookup(state.get("hexes", []), str(legion.get("hexId", "")))
-	if bool(legion.get("isEmbarked", false)) and str(origin_hex_p.get("terrain", "")) == "ocean" and not defenders.is_empty():
+	var amphibious := bool(legion.get("isEmbarked", false)) and str(origin_hex_p.get("terrain", "")) == "ocean"
+	if amphibious and not defenders.is_empty():
 		mod_notes.append("抢滩登陆 -10%")
 	var terrain := str(target_hex.get("terrain", "plains"))
 	var terrain_bonus := int(M.TERRAIN.get(terrain, 0))
@@ -454,9 +456,17 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 			"risks": risks,
 		}
 
-	var best := _simulate_combat_chain(state, legion, target_hex, defenders, 1.0, 0.0)
-	var mid := _simulate_combat_chain(state, legion, target_hex, defenders, 0.5, 0.5)
-	var worst := _simulate_combat_chain(state, legion, target_hex, defenders, 0.0, 1.0)
+	var bonuses: Dictionary = E.calculate_district_bonuses(state)
+	var alchemy := int(bonuses.get("alchemy", 0)) > 0
+	var sim_army: Dictionary = M.stats(legion, state, alchemy)
+	sim_army["race"] = str(state.get("race", "human"))
+	sim_army["militiaOrgPct"] = M.Tech.bonus(state, "militiaOrgPct")
+	if amphibious:
+		sim_army["amphibious"] = true
+	var context := _combat_context(state, sim_army, target_hex, defenders, bonuses, false)
+	var best := _simulate_combat_chain(state, context, 1.0, 0.0)
+	var mid := _simulate_combat_chain(state, context, 0.5, 0.5)
+	var worst := _simulate_combat_chain(state, context, 0.0, 1.0)
 
 	mod_notes.append("预计组织度 -%d%%" % int(mid.orgLoss))
 	var loss_min := mini(best.lossTotal, mini(mid.lossTotal, worst.lossTotal))
@@ -503,55 +513,8 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 		"risks": risks,
 	}
 
-static func _simulate_joint_chain(state: Dictionary, att_base: Dictionary, target_hex: Dictionary, defenders: Array, att_roll: float, def_roll: float) -> Dictionary:
-	var sim_army: Dictionary = att_base.duplicate(true)
-	var start_size := int(sim_army.get("size", 0))
-	var bonuses: Dictionary = E.calculate_district_bonuses(state)
-	var local := int(bonuses.defenseByHex.get(target_hex.id, 0)) if str(target_hex.get("ownerId", "")) == "player" else 0
-	var bonus := local + (60 if str(target_hex.get("nodeType", "")) == "fortress" else 0)
-	var garrison := int(target_hex.get("garrisonPower", 0))
-	var won := true
-	var first_att_power := 0.0
-	var first_def_power := 0.0
-	var first := true
-	var org_loss := 0
-	for enemy_var in defenders:
-		var defense := {}
-		if enemy_var != null:
-			var enemy: Dictionary = enemy_var
-			defense = enemy.duplicate(true)
-			defense["leadership"] = M.leadership(enemy, state)
-			defense["season"] = state.get("season", "spring")
-			var def_fac := C.lookup(state.get("factions", []), str(enemy.get("ownerId", "")))
-			defense["race"] = str(def_fac.get("race", "")) if not def_fac.is_empty() else ""
-		var toggle := {"idx": 0}
-		var roll_fn := func() -> float:
-			var val := att_roll if toggle["idx"] == 0 else def_roll
-			toggle["idx"] += 1
-			return val
-		var battle := M.resolve_combat(sim_army, defense, str(target_hex.get("terrain", "plains")), bonus + garrison, roll_fn)
-		if first:
-			first_att_power = float(battle.get("attackPower", 0.0))
-			first_def_power = float(battle.get("defensePower", 0.0))
-			first = false
-		M.apply_losses(sim_army, battle.attackerLosses, battle.attackerMoraleDelta, battle.attackerOrgLoss)
-		org_loss += int(battle.attackerOrgLoss)
-		garrison = 0
-		if not bool(battle.get("won", false)):
-			won = false
-			break
-	var loss_total := maxi(0, start_size - int(sim_army.get("size", 0)))
-	return {
-		"won": won,
-		"lossTotal": loss_total,
-		"wipeout": start_size > 0 and int(sim_army.get("size", 0)) <= 0,
-		"attackPower": roundi(first_att_power),
-		"defensePower": roundi(first_def_power),
-		"orgLoss": org_loss,
-	}
-
-static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_hex_id: String) -> Dictionary:
-	var target_hex := C.lookup(state.get("hexes", []), target_hex_id)
+static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_hex_id: String, nav: Dictionary = {}) -> Dictionary:
+	var target_hex: Dictionary = C.lookup(state.get("hexes", []), target_hex_id) if nav.is_empty() else nav.hexById.get(target_hex_id, {})
 	if target_hex.is_empty() or str(target_hex.get("ownerId")).begins_with("caravan-") or str(target_hex.get("terrain", "")) == "ocean":
 		return {}
 	var seen := {}
@@ -582,9 +545,9 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 	var flank_dirs := int(joint.get("flankDirs", 1))
 	var flank_pct := roundi(float(joint.get("flankBonus", 0.0)) * 100.0)
 	var owner_id = target_hex.get("ownerId", null)
-	var vision: Dictionary = H.compute_player_vision(state)
+	var vision: Dictionary = H.compute_player_vision(state) if nav.is_empty() else nav.vision
 	var vis_state := H.get_hex_visibility(target_hex, vision)
-	var enemy_faction := C.lookup(state.get("factions", []), W.controller_of(target_hex))
+	var enemy_faction := C.lookup(state.get("factions", []), W.controller_of(target_hex)) if vis_state != "unexplored" else {}
 	var needs_war := not enemy_faction.is_empty() and not W.at_war(state, "player", str(enemy_faction.get("id", "")))
 	var defenders: Array = state.get("legions", []).filter(func(l): return str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
 	var garrison := int(target_hex.get("garrisonPower", 0))
@@ -649,9 +612,10 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 			"gains": [],
 			"risks": risks,
 		}
-	var best := _simulate_joint_chain(state, joint, target_hex, defenders, 1.0, 0.0)
-	var mid := _simulate_joint_chain(state, joint, target_hex, defenders, 0.5, 0.5)
-	var worst := _simulate_joint_chain(state, joint, target_hex, defenders, 0.0, 1.0)
+	var context := _combat_context(state, joint, target_hex, defenders, bonuses, true)
+	var best := _simulate_combat_chain(state, context, 1.0, 0.0)
+	var mid := _simulate_combat_chain(state, context, 0.5, 0.5)
+	var worst := _simulate_combat_chain(state, context, 0.0, 1.0)
 	mod_notes.append("预计组织度 -%d%%" % int(mid.orgLoss))
 	var loss_min := mini(best.lossTotal, mini(mid.lossTotal, worst.lossTotal))
 	var loss_max := maxi(best.lossTotal, maxi(mid.lossTotal, worst.lossTotal))

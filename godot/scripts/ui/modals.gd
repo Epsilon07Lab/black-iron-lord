@@ -476,6 +476,8 @@ func _build_event_modal(ev: Dictionary, state: Dictionary) -> void:
 			req_flow.add_child(IronTheme.make_badge(block_reason, "rust"))
 		if req_flow.get_child_count() > 0:
 			cv.add_child(req_flow)
+		else:
+			req_flow.free()
 
 		cv.add_child(IronTheme.make_label(str(ch.get("hint", "")), 11, IronTheme.INK_SECONDARY, false, true))
 		choices_v.add_child(c_panel)

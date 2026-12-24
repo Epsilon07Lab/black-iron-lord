@@ -2047,11 +2047,27 @@ func _limits_fog_raids():
 	forest_hex.ownerId = null
 	var v_plain = H.compute_player_vision(fs)
 	_check(H.get_hex_visibility(forest_hex, v_plain) != "visible","forest conceals without scout")
+	forest_hex.garrisonPower = 0
+	var empty_reach := H.compute_reachable_hexes(fs, fs.legions[0])
+	_check(empty_reach.move.has(forest_hex.id), "未侦察的森林可尝试进入")
+	var hidden_foe := M.recalculate_legion(M.new_legion("hidden", "伏兵", "raiders", forest_hex.id, {"light_infantry":30}), fs)
+	fs.legions.append(hidden_foe)
+	for explored in [false, true]:
+		forest_hex.explored = explored
+		_check(H.compute_reachable_hexes(fs, fs.legions[0]) == empty_reach, "未探索与已探索迷雾的行动范围均不透露伏兵")
+	fs.legions.pop_back()
+	forest_hex.garrisonPower = 30
+	_check(H.compute_reachable_hexes(fs, fs.legions[0]) == empty_reach, "不可见的守军不改变行军提示")
 	# 编入 >= 30% 骑兵成为斥候军团即可破雾
 	fs.legions[0].units.cavalry = 20
 	fs.legions[0] = M.recalculate_legion(fs.legions[0], fs)
 	var v_scout = H.compute_player_vision(fs)
 	_check(H.get_hex_visibility(forest_hex, v_scout) == "visible","cavalry scout pierces forest")
+
+	_check(H.compute_reachable_hexes(fs, fs.legions[0]).attack.has(forest_hex.id), "破雾后恢复守军攻击提示")
+	forest_hex.garrisonPower = 0
+	fs.legions.append(hidden_foe)
+	_check(H.compute_reachable_hexes(fs, fs.legions[0]).attack.has(forest_hex.id), "破雾后恢复军团攻击提示")
 
 	# 3. 迷雾伏击惩罚与战报记录
 	var amb_s = _empire()
@@ -2892,6 +2908,7 @@ func _march_waypoints():
 	var west: String = at.call(-2, 0)
 	var before = T.serialize_game_state(s)
 	var plan := T.preview_march(s, "legion", "private", west, [east, north])
+	_check(plan == T.preview_march(s, "legion", "private", west, [east, north], H.build_nav_context(s)), "复用地图索引时，途经点、月末停驻和迷雾预警一致")
 	var path: Array = plan.get("path", [])
 	var unique := {start:true}
 	for id in path: unique[id] = true
@@ -3526,6 +3543,8 @@ func _scouts_and_envoys():
 			wild_target = str(hid_k)
 			break
 	if not wild_target.is_empty():
+		var routes := H.scout_routes(s, s.scouts[0], TR.hex_index(s))
+		_check(H.scout_path(routes, wild_target) == H.find_scout_path(s, s.scouts[0], wild_target), "斥候可达范围与独立寻路的同分路线一致")
 		s = _run(s, {"type": "MOVE_SCOUT", "scoutId": sc_id, "targetHexId": wild_target})
 		_check(H.find_hex(s.hexes, wild_target).get("ownerId", null) == null, "scout does not capture neutral land")
 	var fritz_cap := str(C.lookup(s.factions, "fritz").capitalHexId)
@@ -3690,17 +3709,32 @@ func _vassal_contract_and_auto_trade():
 	s_at.pendingEvent = null
 	var food_pre_skip := int(s_at.resources.food)
 	var led_skip := E.compute_preview_ledger(s_at)
+	var preview_skip := E.preview_auto_trades(s_at)
 	s_at = _month(s_at)
 	_check(int(s_at.resources.food) == maxi(0, food_pre_skip + int(led_skip.net.food)), "auto-trade buy skips safely when treasury lacks gold")
 	_check(int(s_at.resources.wood) == 0, "auto-trade sell caps at available stock")
 	var second_settlement: Dictionary = s_at.chronicles[0].ledger.autoTradeSettlement
 	_check(second_settlement.orders[0].filled == 0 and second_settlement.orders[0].goldDelta == 0 and not second_settlement.orders[0].reason.is_empty(), "auto-trade ledger records unaffordable buy")
 	_check(second_settlement.orders[1].filled > 0 and second_settlement.orders[1].filled < second_settlement.orders[1].requested and second_settlement.net.wood == -second_settlement.orders[1].filled, "auto-trade ledger records partial sale")
+	_check(preview_skip.estGoldDelta == second_settlement.net.gold and not preview_skip.items[0].ok and preview_skip.items[1].amount == -second_settlement.net.wood, "预估按经营收支、库存和国库依次核算委托")
 	var loaded_at: Dictionary = T.deserialize_game_state(T.serialize_game_state(s_at))
 	_check(loaded_at.chronicles[0].ledger.autoTradeSettlement == second_settlement, "auto-trade ledger survives save round trip")
 
 	s_at = _run(s_at, {"type": "SET_AUTO_TRADE", "resource": "food", "mode": "none", "amount": 0})
 	_check(not s_at.autoTrades.has("food"), "SET_AUTO_TRADE mode none clears standing order")
+
+	var magic := _rich() as Dictionary
+	_active(magic, "arcane_spire")
+	magic.districts[0].buildings.append({"id":"ex","type":"stock_exchange","level":3,"activeLevel":3,"monthsLeft":0})
+	magic = _run(magic, {"type":"SET_AUTO_TRADE","resource":"magicMaterials","mode":"buy","amount":10})
+	for bought in [0, 4, 5]:
+		magic.magicPurchasedThisMonth = bought
+		var before := T.serialize_game_state(magic)
+		var estimate := E.preview_auto_trades(magic)
+		_check(T.serialize_game_state(magic) == before, "预估不改变库存、行情或已使用额度")
+		var settled: Dictionary = _month(magic).chronicles[0].ledger.autoTradeSettlement
+		_check(estimate.items[0].amount == 5 - bought and estimate.items[0].amount == settled.orders[0].filled and estimate.estGoldDelta == settled.net.gold, "魔材自动购买按本月剩余额度预估")
+
 	return true
 
 

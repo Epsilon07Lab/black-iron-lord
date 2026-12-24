@@ -114,6 +114,8 @@ func _test() -> void:
 	if not await _verify_opening_seed(game, title, seed_edit):
 		quit(1)
 		return
+	viewport.queue_free()
+	await create_timer(0.15).timeout
 	quit(0)
 
 

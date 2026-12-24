@@ -130,4 +130,6 @@ func _test() -> void:
 	await _settle(0.4)
 	_check(title.visible and not desk.visible and desk.state.is_empty(), "应能返回标题页")
 	print("Observer UI: %s" % ("FAILED" if failed else "OK"))
+	game.queue_free()
+	await _settle(0.15)
 	quit(1 if failed else 0)

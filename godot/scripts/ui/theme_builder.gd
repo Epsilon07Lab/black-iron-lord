@@ -730,16 +730,6 @@ static func can_node_expand_district(node_type: String) -> bool:
 	return node_type != "none"
 
 
-static func get_market_buy_price(res_key: String) -> float:
-	var entry: Variant = GameConstants.RESOURCE_MARKET_PRICES.get(res_key, 2.0)
-	if typeof(entry) == TYPE_INT or typeof(entry) == TYPE_FLOAT:
-		return float(entry)
-	if typeof(entry) == TYPE_DICTIONARY:
-		var d: Dictionary = entry
-		return float(d.get("buy", 2.0))
-	return 2.0
-
-
 static func format_gold_breakdown_tooltip(ledger: Dictionary) -> String:
 	var gb: Dictionary = ledger.get("goldBreakdown", {})
 	if gb.is_empty():

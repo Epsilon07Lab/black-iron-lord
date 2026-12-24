@@ -51,10 +51,6 @@ func _month(s: Dictionary) -> Dictionary:
 	return result.state if result.ok else s
 
 
-func _hex(s: Dictionary, id: String) -> Dictionary:
-	return C.lookup(s.hexes, id)
-
-
 func _set_land(s: Dictionary, f: Dictionary, wanted: int) -> void:
 	var have := TR.owned_land_count(s, str(f.id))
 	for h in s.hexes:

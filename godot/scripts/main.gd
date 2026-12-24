@@ -80,6 +80,18 @@ func _ready() -> void:
 	_ui_scaler = UiScaler.new()
 	_ui_scaler.attach(self)
 	get_window().size_changed.connect(_queue_display_density)
+	if OS.get_name() == "macOS" and DisplayServer.get_name() != "headless":
+		get_window().dpi_changed.connect(_queue_display_density)
+		# Godot 4.7 在 Mac 上跨屏拖窗不一定改变窗口尺寸或发送 DPI 信号。
+		# 自动档低频核对当前屏幕，仅在实际倍率变化时重排。
+		var monitor := Timer.new()
+		monitor.wait_time = 0.5
+		monitor.timeout.connect(func() -> void:
+			if _settings_data.get("autoUiScale", true):
+				_queue_display_density()
+		)
+		add_child(monitor)
+		monitor.start()
 
 	_audio_manager = AudioManager.new()
 	add_child(_audio_manager)

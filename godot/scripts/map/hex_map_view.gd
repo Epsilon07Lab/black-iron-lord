@@ -249,6 +249,8 @@ class StrokeBatch2D:
 
 
 class HexCanvas extends Control:
+	const MAC_TRACKPAD = preload("res://scripts/platform/macos/trackpad.gd")
+
 	signal hex_clicked(hex_id: String)
 	signal hex_left_clicked(hex_id: String, shift_pressed: bool)
 	signal hex_right_clicked(hex_id: String, viewport_position: Vector2, shift_pressed: bool)
@@ -509,7 +511,29 @@ class HexCanvas extends Control:
 		hex_hover_changed.emit("")
 		queue_redraw()
 
+	# 仅在画布接收手势，避免滚动弹窗或侧栏时移动其下方的地图。
+	func _mac_trackpad_input(event: InputEventGesture) -> void:
+		if _dragging or not _world_bounds.has_area():
+			return
+		if event is InputEventMagnifyGesture:
+			if event.factor != 1.0:
+				clear_hover()
+				adjust_zoom(event.factor, event.position)
+		elif event is InputEventPanGesture:
+			var shift := MAC_TRACKPAD.scroll_pixels(event.delta, get_window())
+			if shift.is_zero_approx():
+				return
+			clear_hover()
+			pan_offset -= shift
+			_user_moved = true
+			view_moved.emit()
+			queue_redraw()
+
 	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventGesture and OS.get_name() == "macOS":
+			_mac_trackpad_input(event)
+			accept_event()
+			return
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
 			if mb.pressed:
@@ -2080,6 +2104,8 @@ func _shortcut_label(action: String) -> String:
 func _update_shortcut_labels() -> void:
 	if is_instance_valid(_layer_select):
 		_layer_select.tooltip_text = "切换地图图层\n滚轮或 %s/%s 缩放，向下滚动可查看全图，%s 返回本国" % [_shortcut_label("mapZoomIn"), _shortcut_label("mapZoomOut"), _shortcut_label("mapResetView")]
+		if OS.get_name() == "macOS":
+			_layer_select.tooltip_text += "\n触控板：双指捏合或张开缩放，双指滑动平移"
 	if is_instance_valid(_next_legion_button):
 		_next_legion_button.text = "下一待命 (%s)" % _shortcut_label("mapNextLegion")
 

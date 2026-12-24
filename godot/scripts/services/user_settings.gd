@@ -11,6 +11,7 @@ const CONFIG_PATH := "user://user_settings.json"
 const WINDOW_MODES: Array[String] = ["windowed", "borderless", "fullscreen"]
 const RESOLUTIONS: Array[String] = ["1280x720", "1360x860", "1600x900", "1920x1080", "2560x1440", "3840x2160"]
 const UI_SCALES: Array[float] = [0.9, 1.0, 1.1, 1.25, 1.5]
+const MACOS_UI_SCALES: Array[float] = [0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5]
 const MIN_UI_LAYOUT_PX := Vector2(960.0, 600.0)
 const FONT_SIZES: Array[String] = ["small", "normal", "large"]
 
@@ -136,6 +137,10 @@ static func default_settings() -> Dictionary:
 	}
 
 
+static func ui_scales(macos: bool = OS.get_name() == "macOS") -> Array[float]:
+	return MACOS_UI_SCALES if macos else UI_SCALES
+
+
 static func sanitize_settings(raw: Variant) -> Dictionary:
 	var out := default_settings()
 	if not (raw is Dictionary):
@@ -159,7 +164,7 @@ static func sanitize_settings(raw: Variant) -> Dictionary:
 	out["autoUiScale"] = bool(automatic) if automatic is bool else not src.has("uiScale")
 	var best_scale := float(out["uiScale"])
 	var best_diff := 999.0
-	for s in UI_SCALES:
+	for s in ui_scales():
 		var d := absf(raw_scale - s)
 		if d < best_diff:
 			best_diff = d
@@ -184,7 +189,10 @@ static func sanitize_settings(raw: Variant) -> Dictionary:
 
 func load_settings() -> Dictionary:
 	if not FileAccess.file_exists(CONFIG_PATH):
-		return default_settings()
+		var initial := default_settings()
+		if macos_screen_scale() > 1.0:
+			initial["resolution"] = "2560x1440"
+		return initial
 	var f := FileAccess.open(CONFIG_PATH, FileAccess.READ)
 	if f == null:
 		return default_settings()
@@ -243,13 +251,23 @@ static func preferred_auto_ui_scale(pixel_size: Vector2i) -> float:
 	return 1.00
 
 
-static func effective_ui_scale(settings: Dictionary, pixel_size: Vector2i) -> float:
-	var wanted := preferred_auto_ui_scale(pixel_size) if bool(settings.get("autoUiScale", false)) else float(settings.get("uiScale", 1.0))
+# 0 表示其他平台，保持原有按窗口像素选档的策略。仅查询窗口所在屏幕。
+static func macos_screen_scale(screen: int = DisplayServer.SCREEN_OF_MAIN_WINDOW) -> float:
+	if OS.get_name() != "macOS" or DisplayServer.get_name() == "headless":
+		return 0.0
+	return DisplayServer.screen_get_scale(screen)
+
+
+static func effective_ui_scale(settings: Dictionary, pixel_size: Vector2i, mac_scale: float = 0.0) -> float:
+	var maximum: float = ui_scales(mac_scale > 0.0).back()
+	var wanted := float(settings.get("uiScale", 1.0))
+	if bool(settings.get("autoUiScale", false)):
+		wanted = maxf(preferred_auto_ui_scale(pixel_size), mac_scale)
 	if pixel_size.x < 1 or pixel_size.y < 1:
-		return clampf(wanted, 0.9, 1.5)
+		return clampf(wanted, 0.9, maximum)
 	var fit := minf(float(pixel_size.x) / MIN_UI_LAYOUT_PX.x, float(pixel_size.y) / MIN_UI_LAYOUT_PX.y)
 	var limit := maxf(0.9, floorf(fit * 20.0 + 0.001) / 20.0)
-	return clampf(minf(wanted, limit), 0.9, 1.5)
+	return clampf(minf(wanted, limit), 0.9, maximum)
 
 
 # 保持窗口 1:1 输出，返回界面应使用的倍率，由 UiScaler 真实放大控件。
@@ -258,7 +276,7 @@ static func apply_display_scale(window: Window, settings: Dictionary) -> float:
 		return 1.0
 	if not is_equal_approx(window.content_scale_factor, 1.0):
 		window.content_scale_factor = 1.0
-	return effective_ui_scale(settings, window.size)
+	return effective_ui_scale(settings, window.size, macos_screen_scale(window.current_screen))
 
 
 static func apply_display_settings(window: Window, settings: Dictionary) -> void:

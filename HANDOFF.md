@@ -163,7 +163,15 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.13.0）
+## 7. 本版技术记录（0.13.1）
+
+- **触控板**　macOS 的地图使用 `InputEventMagnifyGesture` 和 `InputEventPanGesture`。科技树接收双指平移。普通列表沿用 `ScrollContainer`，避免重复滚动。
+- **Retina**　根据窗口所在屏幕计算自动倍率，保留原生像素输出。手动档位和窗口空间限制见 [UserSettings 契约](godot/CONTRACT.md)。在 macOS 上验证时，可将 `HOME` 指向临时目录隔离用户数据。
+- **兼容性**　沿用 v6 存档和现有设置字段。Windows 导出预设只同步文件和产品版本号。
+
+## 8. 历史技术记录
+
+### 0.13.0
 
 - **渡海建据点**　`TerritoryEngine.step_npc_expansion` 在陆上没有候选地时改用 `overseas_site` 选址，海路长度由 `sea_reach` 从本国海岸逐格推算。加价、工期与选址扣分见 `NPC_SEA_*` 常量。只选无守军的海岸，登陆后沿用原有的相邻扩张。
 - **外岛远征**　方略为扩张的王国与帝国每 `NPC_SEA_VENTURE_EVERY` 个月有一段远征期，期间暂停就近占地以积攒影响力，只去 `zone` 为 `islands` 且尚未立足的外岛。
@@ -171,8 +179,6 @@ node tools/check-release-notes.mjs
 - **攒钱**　`budget.saving` 是本月为据点预留的金币，和平时征兵与换装不得动用。`budget` 只在月结内传递，不进存档。
 - **未做**　宣战与边境仍只认陆地相邻，隔海不会开战。道路对电脑国家仍无作用。
 - **存档**　沿用 v6。120 个月回放校验值已随电脑国家行为更新。
-
-## 8. 历史技术记录
 
 ### 0.12.0
 

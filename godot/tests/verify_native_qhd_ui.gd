@@ -26,7 +26,9 @@ func _run() -> void:
 	# Test the native client buffer without changing the monitor or OS desktop mode.
 	root.size = qhd
 	await _settle(0.32)
-	if not _check(root.size == qhd and _density_is(1.25), "Actual 2K viewport does not use native 125%% density: %s at %.2f, output scale %.2f" % [root.size, IronTheme.ui_scale, root.content_scale_factor]): return
+	var retina := OS.get_name() == "macOS" and DisplayServer.screen_get_scale(root.current_screen) > 1.0
+	var qhd_density := 2.0 if retina else 1.25
+	if not _check(root.size == qhd and _density_is(qhd_density), "Expected QHD density %.2f, got %s at %.2f, output scale %.2f" % [qhd_density, root.size, IronTheme.ui_scale, root.content_scale_factor]): return
 	RenderingServer.force_draw()
 	var initial_pixels := root.get_texture().get_image()
 	if not _check(initial_pixels != null, "No pixels from the game renderer."): return
@@ -78,7 +80,7 @@ func _run() -> void:
 	event.global_position = event.position
 	root.push_input(event, false)
 	await _settle()
-	if not _check(str(canvas.get("hovered_hex_id")) == str(start.id), "Cursor no longer selects the right map hex at 125%."): return
+	if not _check(str(canvas.get("hovered_hex_id")) == str(start.id), "Cursor no longer selects the right map hex at QHD."): return
 	if not _capture("黑铁领主_2K战役界面.png"): return
 
 	game.call("_open_settings", "display")
@@ -87,10 +89,23 @@ func _run() -> void:
 	var resolution := modal.find_child("DisplayResolution", true, false) as OptionButton
 	var scale := modal.find_child("DisplayUIScale", true, false) as OptionButton
 	if not _check(resolution != null and scale != null and "2560" in resolution.get_item_text(resolution.selected) and "1440" in resolution.get_item_text(resolution.selected) and "自动" in scale.get_item_text(scale.selected), "QHD or automatic sizing is missing from the real display panel."): return
+	var largest := "250%" if OS.get_name() == "macOS" else "150%"
+	if not _check(scale.get_item_text(scale.item_count - 1) == largest, "Incorrect maximum UI scale for this platform."): return
 	if not _capture("黑铁领主_2K显示设置.png"): return
+	var pinch := InputEventMagnifyGesture.new()
+	pinch.position = cursor
+	pinch.factor = 1.12
+	var zoom := float(canvas.get("zoom_level"))
+	if OS.get_name() == "macOS":
+		root.push_input(pinch, true)
+		if not _check(is_equal_approx(canvas.get("zoom_level"), zoom), "Settings leaked a pinch to the campaign."): return
 	modal.call("hide_settings")
+	if OS.get_name() == "macOS":
+		await _settle()
+		root.push_input(pinch, true)
+		if not _check(is_equal_approx(canvas.get("zoom_level"), zoom * pinch.factor), "Campaign did not receive pinch at QHD."): return
 	# 反复刷新、切页和改窗口大小后，同一控件的字号、最小尺寸和边距都不能叠加放大。
-	if not _check(_wrong_fonts(game).is_empty(), "Text is not at its native 125%% size: %s" % [_wrong_fonts(game)]): return
+	if not _check(_wrong_fonts(game).is_empty(), "Text is not at its native QHD size: %s" % [_wrong_fonts(game)]): return
 	var first := _measure(game)
 	for page in ["territory", "exchange", "military", "map"]:
 		game.call("_set_active_tab", page)
@@ -101,10 +116,18 @@ func _run() -> void:
 	if not _check(_wrong_fonts(game).is_empty() and _measure(game) == first, "Rebuilt controls were magnified again: %s -> %s, %s" % [first, _measure(game), _wrong_fonts(game)]): return
 	root.size = Vector2i(1920, 1080)
 	await _settle(0.25)
-	if not _check(_density_is(1.0) and _wrong_fonts(game).is_empty(), "Density did not follow a viewport resize to 1080p."): return
+	if not _check(_density_is(1.8 if retina else 1.0) and _wrong_fonts(game).is_empty(), "Density did not follow a viewport resize to 1080p."): return
 	root.size = qhd
 	await _settle(0.20)
-	if not _check(_density_is(1.25) and _wrong_fonts(game).is_empty() and _measure(game) == first, "Density did not return when resized back to 2K: %s -> %s" % [first, _measure(game)]): return
+	if not _check(_density_is(qhd_density) and _wrong_fonts(game).is_empty() and _measure(game) == first, "Density did not return when resized back to 2K: %s -> %s" % [first, _measure(game)]): return
+	if OS.get_name() == "macOS":
+		var large := prefs.merged({"autoUiScale": false, "uiScale": 2.5}, true)
+		game.call("_on_user_settings_saved", large)
+		game.call("_open_settings", "display")
+		await _settle(0.35)
+		var host := modal.get("_host_box") as Control
+		if not _check(_density_is(2.4) and service.load_settings().uiScale == 2.5 and root.get_visible_rect().encloses(host.get_global_rect()), "Large Mac preference was lost or clipped the settings dialog."): return
+		modal.call("hide_settings")
 	# 等音频线程释放战役音乐与季节环境音后再退出。
 	game.queue_free()
 	await _settle(0.35)

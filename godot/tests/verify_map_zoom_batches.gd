@@ -62,12 +62,16 @@ func _same(a: Image, b: Image, label: String) -> void:
 func _case(canvas: Control, label: String, move: Callable) -> void:
 	var before := await _fresh(canvas)
 	move.call()
-	# 正式战役可能跨过沙盘阈值，等俯角与退场倍率收敛后再比较相同镜头。
-	if canvas.campaign:
+	# 看海与战役共用沙盘，等俯角与退场倍率收敛后再比较相同镜头。
+	if not canvas.lens.settled():
 		await create_timer(0.65).timeout
+	# 同一镜头的两次采样使用同一着色器时刻，避免把风车转动、旗帜飘动当作缓存偏差。
+	var speed := Engine.time_scale
+	Engine.time_scale = 0.0
 	var actual := await _grab(canvas)
 	_check(_diff_ratio(before, actual) > 0.01, "%s：镜头没有移动，用例无效" % label)
 	_same(actual, await _fresh(canvas), label)
+	Engine.time_scale = speed
 
 
 func _zoom_to(canvas: Control, zoom: float) -> void:

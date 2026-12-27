@@ -150,8 +150,8 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 # 3. 校验主场景无错加载
 & $godot --headless --path godot --quit
 
-# 4. 发版前校验 CHANGELOG 与版本号同步
-node tools/check-release-notes.mjs
+# 4. 本地校验时传入本轮第一次进位的版本，正式推送到 GitHub 前保持不变
+node tools/check-release-notes.mjs 0.15.0
 ```
 
 ---
@@ -165,14 +165,25 @@ node tools/check-release-notes.mjs
 
 ---
 
-## 7. 本版技术记录（0.14.1）
+## 7. 本版技术记录（0.15.0）
+
+- **图集与海岸**　`assets/illuminated/` 的山岭、林木、聚落、海图、兵模、农田、行旅、庄园与四季插画由 OpenAI 图像生成工具制作，采用 4 × 4 透明图集，角花为 2 × 2。`greyfir_atlas.gd` 分别以 11、12 编码海洋和未知格。海岸与浪线随世界移动，角花固定在地图边缘。`illuminated_sea.gd` 只在周围一圈均为已知且无可见驻军的水域布置大图案。
+- **田野与乡径**　地形纹理的 B、A 通道记录耕地权重和邻近已知聚落的农田。`greyfir_ground.gdshader` 按世界坐标绘制条田、垄线与木栏。`country_lanes.gd` 在已知陆地上搜索最多三步，去重后绘制小径和村舍，沿用官道的通行与补给规则。
+- **四季布景**　`greyfir_landscape.gd` 缓存相邻地形，沿山脊和林缘布置岩峰、草坡和林木。轴坐标和种子按模 13 分配十二种田景和一个建筑组，揭雾和换季保持田景位置。官道和可见单位所在格缩小主景，秋季按田景分配收割人物。两种视角共用山林与田景落点。
+- **军团与行旅**　`illuminated_company.gd` 优先展示已选军团，同优先级取人数最多者，主力兵种按人数和 `UNIT_TYPES` 顺序判定。沙盘与插画共用兵种选择，沙盘分开摆放同格军团，按种族和所属阵营选择造型和旗色。斥候、行商与殖民队在远景和专题层保留原标记。
+- **立体模型**　`assets/greyfir/gilded.glb` 收录 Blender 制作的军团、行旅、聚落、区块建筑、山林与农田模型。网格名对应 `relief_layout.gd` 的布景键。顶点色保存颜料，UV 两个分量分别编码材质类别与动态权重，`gilded_pigment.gdshader` 读取实例旗色和季节。`relief_stage.gd` 按实时视野缓存落点，同类网格合并为 MultiMesh。布景不消耗战役随机数，不写入存档。
+- **看海视角**　`ObserverDesk` 和战役共用 `HexMapView` 的舆图、兵模与沙盘。看海用 Shift+1/2 切换视角，1–5 调速，Home 返回全图。近景换国保持沙盘并对准首都。全视野跳过雾图，沙盘完全展开后隐藏平面山林。地表、插画和立体模型共用 `relief_lens.gd` 的渐变半径。
+- **战争迷雾与国色**　`war_fog.gd` 按探索和视野变化缓存世界坐标雾图，只向着色器传入格子存在、已探索与清晰三个标志。已知行商据点沿用常亮规则。地表仅对已知格混合地形、岸线与政治着色。专题图保留格心色，三格在共享顶点混色。雾层位于地表与行动提示之间，不参与视野计算。
+- **验证**　窗口运行 `verify_campaign_relief.gd` 检查模型覆盖、雾层过渡、海图、田界、季节、兵模与视角切换。`verify_observer_mode.gd` 覆盖全视野、调速、近景换国和存读档。`verify_map_zoom_batches.gd`、`verify_regional_closeup_and_units.gd` 与 `verify_map_controls_and_roster.gd` 覆盖缩放、图层和军团操作。官道规则另见 `run_road_network_tests.gd`。
+
+## 8. 历史技术记录
+
+### 0.14.1
 
 - **战役布景**　`greyfir_landscape.gd` 以战役种子和轴坐标初始化局部随机序列，连续噪声控制疏密。山脊走向只依赖已探索的相邻山地与丘陵。镜头变换复用布景，视野变化时更新缓存。
 - **彩绘插画**　`assets/greyfir/` 下的 woodland、heights、meadow 是使用 OpenAI 图像生成工具制作的透明图集，每张 6 列 4 行。底图保留相邻地表混合，插画按图集合批，随云缘淡出。雾中的已探索地块保留插画。
 - **立体沙盘**　`relief_stage.gd` 按视口和实时视野组织 MultiMesh，复用山林落点，并从山峰派生岩峰和草坡。磨坊网格排除了远处的孤立树干。视角和装饰均不写入 v6 存档。
 - **验证**　用有窗口的 Godot 运行 `res://tests/verify_campaign_relief.gd` 与 `res://tests/verify_map_zoom_batches.gd`，检查视野、山林一致性、图层、军团和缩放。
-
-## 8. 历史技术记录
 
 ### 0.14.0
 

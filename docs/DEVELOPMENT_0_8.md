@@ -6,7 +6,7 @@
 
 black-iron-lord 只留最新版。
 
-每次完成一轮游戏开发后，同步更新版本号。以 `godot/project.godot` 的 `config/version` 为准，同步 README、CHANGELOG、HANDOFF 和 Windows 导出预设中的文件版本、产品版本（末尾补 `.0`）。运行 `node tools/check-release-notes.mjs`，重新导出并分别验证源码和 EXE，确认无误后只保留 `exports/BlackIronLord.exe`。保留玩家存档与历史更新记录。
+首次开发进位一次，正式推送到 GitHub 前的所有本地改动沿用这个版本，合并写入同一节更新日志和本版技术记录。推送成功后的下一轮开发才可再次进位。版本校验与导出见 [HANDOFF.md](../HANDOFF.md)。
 
 ## 当前可玩范围
 

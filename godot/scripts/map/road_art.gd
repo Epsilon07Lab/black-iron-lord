@@ -69,11 +69,11 @@ class Ribbon:
 	var own: PackedFloat32Array
 
 
-static func paint(net: Dictionary, season: String, detailed: bool, tri: HexMapView.TriBatch2D, strokes: HexMapView.StrokeBatch2D) -> void:
+static func paint(net: Dictionary, season: String, detailed: bool, tri: HexMapView.TriBatch2D, strokes: HexMapView.StrokeBatch2D, illuminated := false) -> void:
 	if not detailed:
 		_paint_atlas(net, strokes)
 		return
-	var tones := _season_tones(season)
+	var tones := _season_tones(season, illuminated)
 	var winter := season == "winter"
 	# 支路在下、汇入路口的主路居中、贯通主路在上；只有后者两端都落在格边
 	var branches: Array[Ribbon] = []
@@ -160,17 +160,19 @@ static func _noise(key: int, salt: int) -> float:
 	return float((h ^ (h >> 16)) & 0xffff) / 65535.0
 
 
-static func _season_tones(season: String) -> Dictionary:
+static func _season_tones(season: String, illuminated: bool) -> Dictionary:
 	var out := {}
 	var wash: Color = SEASON_TONE.get(season, Color(0, 0, 0, 0))
 	for terrain: String in STONE:
 		var stone: Color = STONE[terrain][0]
+		if illuminated:
+			stone = stone.lerp(Color("efc57d"), 0.84)
 		stone = stone.lerp(Color(wash, 1.0), wash.a)
 		var tone := Tone.new()
 		tone.crown = stone.lightened(0.02)
 		tone.rut = stone.darkened(0.09)
 		tone.edge = stone.lightened(0.05)
-		tone.casing = STONE[terrain][1]
+		tone.casing = Color("80512d") if illuminated else STONE[terrain][1]
 		if season == "winter":
 			var snow: float = SNOW_AMOUNT.get(terrain, 0.8)
 			# 冬天反过来：路肩积雪发白，车辙压出石色

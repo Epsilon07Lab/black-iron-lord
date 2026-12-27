@@ -29,14 +29,44 @@ func _shot(label: String) -> void:
 	root.get_texture().get_image().save_png("%s/%s.png" % [args[0], label])
 
 
-func _key(code: Key) -> void:
+func _key(code: Key, shifted := false) -> void:
 	for down in [true, false]:
 		var event := InputEventKey.new()
 		event.keycode = code
 		event.physical_keycode = code
+		event.shift_pressed = shifted
 		event.pressed = down
 		Input.parse_input_event(event)
 	await _settle(0.1)
+
+
+func _check_views(desk: Control) -> void:
+	var map: HexMapView = desk._map
+	var canvas := map._canvas
+	_check(canvas.art != null and canvas.art.visible and not canvas._fog_active and canvas.fog == null, "看海应使用全视野舆图，不生成战役雾层")
+	_check(map._view_menu.is_visible_in_tree() and map._layer_select.item_count == 4, "看海应显示视角菜单和四个适用图层")
+	await _key(KEY_1)
+	_check(desk.speed == 0, "看海的 1 键应保留调速")
+	await _key(KEY_2)
+	_check(desk.speed == 1 and not canvas.lens.near_mode, "看海的 2 键不应切入沙盘")
+	await _key(KEY_2, true)
+	await _settle(0.7)
+	var capital: String = GameConstants.lookup(desk.state.factions, desk.followed).capitalHexId
+	_check(desk.speed == 1 and canvas.lens.blend == 1.0 and not canvas.company.visible, "Shift+2 应切入沙盘，不调速、不叠画平面兵模")
+	_check(canvas.relief != null and canvas.relief._tiles.has(capital) and canvas._pick_hex_at(canvas.focus_rect().get_center()) == capital, "从全图切入沙盘应对准所看国家的首都")
+	var previous: String = desk.followed
+	await _key(KEY_R)
+	capital = GameConstants.lookup(desk.state.factions, desk.followed).capitalHexId
+	_check(desk.followed != previous and canvas.lens.blend == 1.0 and canvas._pick_hex_at(canvas.focus_rect().get_center()) == capital, "沙盘随机换国后应保持近景并对准新首都")
+	await _shot("4_relief")
+	await _key(KEY_F)
+	_check(canvas.lens.flat_only and canvas.lens.blend == 0.0 and canvas.company.visible, "看海应能在近景切回平面兵模")
+	await _key(KEY_F)
+	await _key(KEY_1, true)
+	await _settle(0.7)
+	_check(desk.speed == 1 and not canvas.lens.near_mode and canvas.lens.blend == 0.0, "Shift+1 应回到舆图并保持速度")
+	await _key(KEY_HOME)
+	_check(is_equal_approx(canvas.zoom_level, canvas._world_zoom), "看海复位应回到世界全景")
 
 
 func _test() -> void:
@@ -89,6 +119,8 @@ func _test() -> void:
 	desk._step.pressed.emit()
 	await _settle(0.8)
 	_check(int(desk.state.turn) == from + 1, "单步应只推进一个月")
+	if DisplayServer.get_name() != "headless":
+		await _check_views(desk)
 
 	var seen := {}
 	desk._bag.clear()

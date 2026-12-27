@@ -26,6 +26,13 @@ func vertical_scale() -> float:
 	return sin(deg_to_rad(pitch_deg()))
 
 
+# 底图、山林、兵模和沙盘共用同一圈椭圆渐变。返回外沿半径和过渡带宽度（像素）。
+func reveal_edge(win: Vector2) -> Vector2:
+	var farthest := pivot.abs().max((win - pivot).abs()) / Vector2(1.0, 0.72)
+	var soft := maxf(1.0, minf(win.x, win.y) * 0.16)
+	return Vector2(blend * (farthest.length() + soft + 1.0), soft)
+
+
 func reset(near := false) -> void:
 	near_mode = near
 	_progress = 1.0 if near and not flat_only else 0.0

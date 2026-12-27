@@ -52,8 +52,16 @@ func _test() -> void:
 	var names: Array[String] = []
 	for node in buttons.find_children("*", "Button", true, false):
 		names.append((node as Button).text)
-	if "/".join(names) != "政治" or buttons.size.x > 120.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
-		_fail("Only the compact layer selector should remain beside world activity: " + str(names) + " / " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
+	var mode := buttons.find_child("CampaignView", true, false) as MenuButton
+	if "/".join(names) != "政治/视角 ▾" or not mode or not mode.is_visible_in_tree():
+		_fail("Expected the layer selector and campaign view menu: " + str(names))
+		return
+	var popup := mode.get_popup()
+	if popup.item_count != 5 or not popup.get_item_text(1).begins_with("沙盘") or not popup.get_item_text(2).begins_with("纯 2D"):
+		_fail("The campaign view menu must offer the 3D table and 2D mode.")
+		return
+	if buttons.size.x - mode.size.x > 120.0 or mode.size.x > 80.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
+		_fail("Keep both selectors compact and leave space before world activity: " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
 		return
 	right.current_tab = 1
 	await _settle()

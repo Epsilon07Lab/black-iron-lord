@@ -17,6 +17,7 @@ function fail(errors) {
 const projectGodotPath = path.join(ROOT_DIR, 'godot', 'project.godot');
 const readmePath = path.join(ROOT_DIR, 'README.md');
 const changelogPath = path.join(ROOT_DIR, 'CHANGELOG.md');
+const handoffPath = path.join(ROOT_DIR, 'HANDOFF.md');
 
 if (!fs.existsSync(projectGodotPath)) {
   fail(['缺少 godot/project.godot']);
@@ -71,6 +72,12 @@ if (!fs.existsSync(changelogPath)) {
   if (startIdx === -1) {
     errors.push(`CHANGELOG.md 中未找到 "## ${targetVersion} — <标题>" 章节`);
   } else {
+    if (startIdx !== lines.findIndex((line) => /^##\s+\d+\.\d+\.\d+\s/.test(line.trim()))) {
+      errors.push(`CHANGELOG.md 的首个版本应为 ${targetVersion}，请合并尚未推送的开发记录`);
+    }
+    if (lines.slice(startIdx + 1).some((line) => headingRegex.test(line.trim()))) {
+      errors.push(`CHANGELOG.md 中版本 ${targetVersion} 只能保留一节`);
+    }
     const sectionLines = [];
     for (let i = startIdx + 1; i < lines.length; i++) {
       const line = lines[i];
@@ -103,6 +110,16 @@ if (!fs.existsSync(changelogPath)) {
     if (bullets.length < 3 || bullets.length > 6) {
       errors.push(`版本 ${targetVersion} 的发版说明必须包含 3–6 条，当前为 ${bullets.length} 条`);
     }
+  }
+}
+
+if (!fs.existsSync(handoffPath)) {
+  errors.push('缺少 HANDOFF.md');
+} else {
+  const handoff = fs.readFileSync(handoffPath, 'utf-8');
+  const current = handoff.split(/\r?\n/).filter((line) => /^##\s+(?:\d+\.\s*)?本版技术记录/.test(line));
+  if (current.length !== 1 || !current[0].trim().endsWith(`（${targetVersion}）`)) {
+    errors.push(`HANDOFF.md 应只保留一节本版技术记录（${targetVersion}）`);
   }
 }
 

@@ -2,7 +2,7 @@ class_name HexMapView
 extends Control
 
 # ============================================================================
-# 《黑铁领主》V0.3.0 原生交互式 2D 蜂窝六边形双大陆地图视图
+# 《黑铁领主》战役舆图与微缩沙盘
 # - Pointy-top 六边形网格自定义 _draw() 渲染
 # - 左键点选格子、右键/中键拖拽平移、滚轮连续缩放、复位至本国庄园
 # - 侧边地块详情栏：开辟领地区块 / 跳转领地建设 / 军团行军攻城
@@ -312,6 +312,16 @@ class HexCanvas extends Control:
 	var claim_marks: Dictionary = {}
 
 	var camera_center: Vector2 = Vector2.ZERO
+	const RELIEF_STAGE = preload("res://scripts/map/relief_stage.gd")
+	var lens = preload("res://scripts/map/relief_lens.gd").new()
+	var relief: RELIEF_STAGE
+	const GREYFIR_ATLAS = preload("res://scripts/map/greyfir_atlas.gd")
+	var art: GREYFIR_ATLAS
+	var map_seed := 0
+	var campaign := false
+	var grid_on := false
+	var revision := 0
+	var _army_badges := {}
 	var pan_offset: Vector2 = Vector2.ZERO
 	var zoom_level: float = 1.0
 	var focus_insets := Vector4.ZERO
@@ -383,11 +393,71 @@ class HexCanvas extends Control:
 			pts[i] = center + HEX_CORNERS[i] * radius
 		return pts
 
+	func _projection() -> Transform2D:
+		var scale_xy := Vector2(zoom_level, zoom_level * lens.vertical_scale())
+		var origin := focus_rect().get_center() + pan_offset - camera_center * scale_xy
+		return Transform2D(0.0, scale_xy, 0.0, origin)
+
 	func world_to_screen(world_pt: Vector2) -> Vector2:
-		return (world_pt - camera_center) * zoom_level + focus_rect().get_center() + pan_offset
+		return _projection() * world_pt
 
 	func screen_to_world(screen_pt: Vector2) -> Vector2:
-		return (screen_pt - focus_rect().get_center() - pan_offset) / zoom_level + camera_center
+		return _projection().affine_inverse() * screen_pt
+
+	func _screen_hex(center: Vector2, radius: float) -> PackedVector2Array:
+		var pts := build_hex_polygon(center, radius)
+		if lens.blend > 0.0:
+			var sy: float = lens.vertical_scale()
+			for i in 6:
+				pts[i].y = center.y + (pts[i].y - center.y) * sy
+		return pts
+
+	func _reference_zoom() -> float:
+		# 复用开局近景和原有最大倍率，初始仍为舆图。
+		return _close_zoom(focus_rect().size) * 1.65 / lens.RELIEF_ZOOM
+
+	func _ensure_stage() -> void:
+		if relief == null and campaign and lens.near_mode and not lens.flat_only:
+			relief = RELIEF_STAGE.new()
+			add_child(relief)
+
+	func _process(delta: float) -> void:
+		if not campaign or not is_visible_in_tree():
+			return
+		if lens.settled():
+			return
+		var old_blend: float = lens.blend
+		var old_cloud: float = lens.cloud_alpha
+		var point := screen_to_world(lens.pivot)
+		zoom_level = lens.tick(delta, zoom_level)
+		if old_blend != lens.blend:
+			pan_offset += lens.pivot - world_to_screen(point)
+			if is_equal_approx(zoom_level, _world_zoom):
+				_center_world()
+			view_moved.emit()
+			queue_redraw()
+		elif old_cloud != lens.cloud_alpha:
+			queue_redraw()
+
+	func set_view_mode(mode: String) -> void:
+		clear_hover()
+		match mode:
+			"grid":
+				grid_on = not grid_on
+				invalidate_batches()
+				queue_redraw()
+			"flat":
+				lens.flat_only = not lens.flat_only
+				_ensure_stage()
+				_process(0.0)
+			"cloud":
+				lens.cloud_enabled = not lens.cloud_enabled
+				_process(0.0)
+			"overview", "relief":
+				if mode == "relief":
+					lens.flat_only = false
+				var target: float = _reference_zoom() * (lens.RELIEF_ZOOM if mode == "relief" else 1.0)
+				_zoom_to(target, focus_rect().get_center())
 
 	func reset_camera(home: Dictionary) -> void:
 		if home.is_empty():
@@ -395,6 +465,7 @@ class HexCanvas extends Control:
 		camera_center = hex_to_world(int(home.q), int(home.r))
 		pan_offset = Vector2.ZERO
 		_user_moved = false
+		lens.reset()
 		# 从实际地块计算边界，兼容没有 worldRadius 的旧棋盘。
 		_world_bounds = Rect2(camera_center, Vector2.ZERO)
 		for h: Dictionary in world_hexes:
@@ -416,6 +487,7 @@ class HexCanvas extends Control:
 		queue_redraw()
 
 	func _center_world() -> void:
+		lens.reset()
 		camera_center = _world_bounds.get_center()
 		pan_offset = Vector2.ZERO
 		zoom_level = _world_zoom
@@ -427,9 +499,11 @@ class HexCanvas extends Control:
 		queue_redraw()
 
 	func capture_view() -> Dictionary:
-		return {"center": camera_center, "pan": pan_offset, "zoom": zoom_level, "moved": _user_moved, "overview": is_equal_approx(zoom_level, _world_zoom)}
+		return {"near": lens.near_mode, "center": camera_center, "pan": pan_offset, "zoom": zoom_level, "moved": _user_moved, "overview": is_equal_approx(zoom_level, _world_zoom)}
 
 	func restore_view(view: Dictionary) -> void:
+		lens.reset(view.get("near", false))
+		_ensure_stage()
 		camera_center = view.center
 		pan_offset = view.pan
 		zoom_level = maxf(float(view.zoom), _world_zoom)
@@ -449,6 +523,7 @@ class HexCanvas extends Control:
 		bounds = bounds.grow(HEX_SIZE * 4.0)
 		var usable := focus_rect().size
 		var fit := usable / bounds.size
+		lens.reset()
 		camera_center = bounds.get_center()
 		pan_offset = Vector2.ZERO
 		zoom_level = clampf(minf(fit.x, fit.y), _world_zoom, maxf(_world_zoom, _close_zoom(usable)))
@@ -464,17 +539,26 @@ class HexCanvas extends Control:
 		return clampf(minf(width_zoom, height_zoom), 0.25, 16.0)
 
 	func adjust_zoom(factor: float, pivot_screen: Vector2 = Vector2(-1, -1)) -> void:
+		var pivot := pivot_screen if pivot_screen.x >= 0.0 else focus_rect().get_center()
+		_zoom_to(lens.zoom_base(zoom_level, factor < 1.0) * factor, pivot)
+
+	func _zoom_to(requested: float, pivot: Vector2) -> void:
 		var usable := focus_rect()
-		var pivot := pivot_screen if pivot_screen.x >= 0.0 else usable.get_center()
 		var world_before := screen_to_world(pivot)
 		var max_zoom := maxf(4.5, maxf(zoom_level, _close_zoom(usable.size) * 1.65))
-		zoom_level = clampf(zoom_level * factor, _world_zoom, max_zoom)
+		var target := clampf(requested, _world_zoom, max_zoom)
+		var shrinking := target < zoom_level
+		if campaign and target > _world_zoom:
+			zoom_level = lens.aim(zoom_level, target, _reference_zoom(), pivot)
+			_ensure_stage()
+		else:
+			zoom_level = target
 		if zoom_level <= _world_zoom:
 			_center_world()
 		else:
 			# 平时围绕鼠标缩放，接近全图时逐步收拢偏移，避免最后一步突然跳转。
 			pan_offset += pivot - world_to_screen(world_before)
-			if factor < 1.0:
+			if shrinking:
 				var offset := world_to_screen(_world_bounds.get_center()) - usable.get_center()
 				var limit := _world_bounds.size * (zoom_level - _world_zoom) * 0.5
 				pan_offset += offset.clamp(-limit, limit) - offset
@@ -486,6 +570,7 @@ class HexCanvas extends Control:
 		if hex.is_empty():
 			return
 		var world_pt := hex_to_world(int(hex.get("q", 0)), int(hex.get("r", 0)))
+		lens.reset(lens.near_mode)
 		camera_center = world_pt
 		zoom_level = maxf(zoom_level, _close_zoom(focus_rect().size))
 		pan_offset = Vector2.ZERO
@@ -494,6 +579,9 @@ class HexCanvas extends Control:
 		queue_redraw()
 
 	func _pick_hex_at(screen_pos: Vector2) -> String:
+		for rect: Rect2 in _army_badges:
+			if rect.has_point(screen_pos):
+				return _army_badges[rect]
 		var world_pt := screen_to_world(screen_pos)
 		# 尖顶六边形在同一行内紧密相接，只需检查上下两行各自最近的格子。
 		var row := floori(world_pt.y / (HEX_SIZE * 1.5))
@@ -602,14 +690,17 @@ class HexCanvas extends Control:
 				queue_redraw()
 
 	func _draw() -> void:
-		var background := PackedColorArray([Color("#101d2a"), Color("#111c28"), Color("#0a1119"), Color("#0c1620")])
-		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), size, Vector2(0.0, size.y)]), background)
+		var painted := campaign and layer_mode in ["political", "terrain"] and not world_hexes.is_empty()
+		if art != null:
+			art.visible = painted
+		if not painted:
+			var background := PackedColorArray([Color("#101d2a"), Color("#111c28"), Color("#0a1119"), Color("#0c1620")])
+			draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), size, Vector2(0.0, size.y)]), background)
 		if world_hexes.is_empty():
 			return
 
 		var global_edge := _world_board_outline()
-		if not global_edge.is_empty():
-			# 海图底板只作衬色，不裁去任何地块，也不显示迷雾里的地形。
+		if not painted and not global_edge.is_empty():
 			draw_colored_polygon(global_edge, Color("#183042"))
 		var font_reg := IronTheme.get_font(false)
 		var font_bold := IronTheme.get_font(true)
@@ -619,6 +710,7 @@ class HexCanvas extends Control:
 		var r_dist := (HEX_SIZE - 6.6) * z
 		var detailed := z >= ATLAS_DETAIL_ZOOM
 
+		_army_badges.clear()
 		var highlight_queue: Array = []
 		var player_flag_queue: Array = []
 		# 袭警标记画在迷雾之上
@@ -626,10 +718,12 @@ class HexCanvas extends Control:
 		# 专题图层自带着色，只保留国界线，不再叠加势力色块。
 		var owner_tint := layer_mode == "political" or layer_mode == "supply"
 
-		var frame_center := focus_rect().get_center() + pan_offset - camera_center * z
-
+		var xform := _projection()
+		if campaign and (painted or lens.blend > 0.0):
+			art.landscape.sync(self, xform, HEX_SIZE)
+		if painted:
+			art.sync(self, xform, HEX_SIZE)
 		var cache := _ensure_batches()
-		var xform := Transform2D(0.0, Vector2(z, z), 0.0, frame_center)
 		_draw_tri(cache["fill"], xform)
 		if detailed:
 			if _tex_ocean != null:
@@ -647,6 +741,10 @@ class HexCanvas extends Control:
 			_draw_strokes(cache["stroke_atlas"], xform)
 		_draw_tri(cache["snowcaps"], xform)
 		_draw_strokes(cache["stroke_crease"], xform)
+		if painted:
+			art.fade_ink(cache.ink, lens, xform)
+			_draw_tri(cache.ink, xform, art.plate)
+			_draw_tri(cache.fog_ink, xform, art.plate)
 		_draw_tri(cache["tint"], xform)
 		_draw_strokes(cache["stroke_tint"], xform)
 		_draw_strokes(cache["stroke_hex_det"] if detailed else cache["stroke_hex_atlas"], xform)
@@ -656,13 +754,17 @@ class HexCanvas extends Control:
 		# 官道贴着地形，画在迷雾、国界、地名和军队之下
 		_draw_tri(cache["roads"], xform)
 		_draw_strokes(cache["stroke_roads"], xform)
+		var in_relief: bool = relief != null and lens.blend > 0.0
+		if in_relief:
+			relief.render(self, lens, xform, revision, HEX_SIZE)
+			draw_texture_rect(relief.get_texture(), Rect2(Vector2.ZERO, size), false)
 
 		for h_var in world_hexes:
 			var hex: Dictionary = h_var
 			var q := int(hex.get("q", 0))
 			var r := int(hex.get("r", 0))
 			var world_c := hex_to_world(q, r)
-			var sc := world_c * z + frame_center
+			var sc := xform * world_c
 			if sc.x < -r_outer * 1.5 or sc.x > size.x + r_outer * 1.5 or sc.y < -r_outer * 1.5 or sc.y > size.y + r_outer * 1.5:
 				continue
 
@@ -673,7 +775,7 @@ class HexCanvas extends Control:
 			var is_explored := bool(hex.get("explored", false)) or is_visible_now
 			var vis_state := "visible" if is_visible_now else ("fog" if is_explored else "unexplored")
 
-			var poly := build_hex_polygon(sc, r_outer)
+			var poly := _screen_hex(sc, r_outer)
 			if vis_state == "unexplored":
 				var is_sel_u := hid == selected_hex_id
 				var is_hov_u := hid == hovered_hex_id
@@ -700,7 +802,7 @@ class HexCanvas extends Control:
 
 			# 已建领地区块内框
 			if hex.get("districtId", null) != null and str(hex.get("districtId", "")) != "":
-				var dist_poly := build_hex_polygon(sc, r_dist)
+				var dist_poly := _screen_hex(sc, r_dist)
 				var dist_loop := dist_poly.duplicate()
 				dist_loop.append(dist_poly[0])
 				draw_polyline(dist_loop, IronTheme.BRONZE_BRIGHT, 1.25, true)
@@ -723,8 +825,15 @@ class HexCanvas extends Control:
 					"scout": is_sc,
 				})
 
+			var colored := painted and not is_ocean
+			var show_figures: bool = is_visible_now and (lens.blend >= 0.5 or (colored and z >= PLACE_NAME_ZOOM)) and legions_by_hex.has(hid)
+			if show_figures:
+				var badge_center := sc - Vector2(0, r_outer * 0.88 * lens.vertical_scale())
+				var badge_scale := minf(IronTheme.ui_scale, maxf(0.70, r_outer / 66.0))
+				var badge_size := Vector2(96 if legions_by_hex[hid].size() > 1 else 64, 25) * badge_scale
+				_army_badges[Rect2(badge_center - badge_size * 0.5, badge_size)] = hid
 			if is_ocean:
-				if is_visible_now:
+				if is_visible_now and not show_figures:
 					var sea_mines: Array = player_legions_by_hex.get(hid, [])
 					if not sea_mines.is_empty():
 						_draw_player_unit_token(font_bold, sc, r_outer, sea_mines, true, hex)
@@ -763,10 +872,23 @@ class HexCanvas extends Control:
 				# 驻军底座会遮住格子中心，文字和徽记依次排在底座上方。
 				var has_unit := not my_all.is_empty() or not enemy_unit.is_empty()
 				var ny := sc.y - (14.0 if has_unit else 1.0) * z
-				if z >= 0.68 * IronTheme.ui_scale and (not has_unit or close_labels):
+				if (in_relief and is_visible_now) or (colored and z >= PLACE_NAME_ZOOM):
+					ny = sc.y + r_outer * 0.68 * lens.vertical_scale()
+					if show_figures and lens.blend >= 0.5:
+						ny = sc.y + r_outer * 0.94
+					if (colored or lens.blend >= 0.5) and not has_unit and z >= PLACE_NAME_ZOOM * IronTheme.ui_scale:
+						var guards := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
+						var detail := ("守%d" % guards) if guards > 0 else str(hex.get("name", "")).substr(0, 4)
+						if not detail.is_empty() and detail != node_tag:
+							node_tag += " · " + detail
+						label_sz = mini(label_sz, _text_px(r_outer * 0.13, 10, 17))
+				if not colored and z >= 0.68 * IronTheme.ui_scale and (not has_unit or close_labels) and lens.blend < 0.5:
 					_draw_node_emblem(ntype, Vector2(sc.x, ny - (9.0 if has_unit else 11.5) * z), z, is_visible_now)
 				var f_use := font_bold if landmark else font_reg
-				_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
+				if colored:
+					_draw_ink(f_use, Vector2(sc.x, ny), node_tag, label_sz)
+				else:
+					_draw_centered_text(f_use, Vector2(sc.x, ny), node_tag, label_sz, IronTheme.INK_PRIMARY if is_visible_now else IronTheme.INK_SECONDARY)
 			elif landmark and not detailed and my_all.is_empty() and enemy_unit.is_empty():
 				var radius := _mark_px(9.0 * z, 2.0, 5.0)
 				var pin := PackedVector2Array([sc + Vector2(0, -radius), sc + Vector2(radius, 0), sc + Vector2(0, radius), sc + Vector2(-radius, 0)])
@@ -776,18 +898,23 @@ class HexCanvas extends Control:
 				draw_polyline(pin, Color("#281e17"), 1.0, true)
 
 			# 放大后显示地名和守军。
-			if my_all.is_empty() and enemy_unit.is_empty() and z >= PLACE_NAME_ZOOM * IronTheme.ui_scale:
+			if my_all.is_empty() and enemy_unit.is_empty() and z >= PLACE_NAME_ZOOM * IronTheme.ui_scale and not ((colored or (is_visible_now and lens.blend >= 0.5)) and not node_tag.is_empty()):
 				var garrison := int(hex.get("garrisonPower", 0)) if is_visible_now else 0
 				var sub_text := ("守%d" % garrison) if garrison > 0 else str(hex.get("name", "")).substr(0, 4)
 				var sy := sc.y + (11.5 * z if not node_tag.is_empty() else 3.0 * z)
+				if colored or (in_relief and is_visible_now):
+					sy = sc.y + r_outer * 0.64 * lens.vertical_scale()
 				# 石路底色偏亮，路上的地名用主文字色才看得清
 				var sub_col := IronTheme.AMBER if garrison > 0 else (IronTheme.INK_PRIMARY if cache["road_links"].has(str(hex.get("id", ""))) else IronTheme.INK_SECONDARY)
-				_draw_centered_text(font_reg, Vector2(sc.x, sy), sub_text, sub_sz, sub_col)
+				if colored:
+					_draw_ink(font_reg, Vector2(sc.x, sy), sub_text, sub_sz)
+				else:
+					_draw_centered_text(font_reg, Vector2(sc.x, sy), sub_text, sub_sz, sub_col)
 
 			# 军团棋子（我方始终高亮显示，敌方仅实时视野内绘制）
-			if not my_all.is_empty():
+			if not show_figures and not my_all.is_empty():
 				_draw_player_unit_token(font_bold, sc, r_outer, my_all, false, hex)
-			elif not enemy_unit.is_empty():
+			elif not show_figures and not enemy_unit.is_empty():
 				var pill_w := _mark_px(38.0 * maxf(0.72 * IronTheme.ui_scale, z), 26.0, 52.0)
 				var pill_h := _mark_px(16.0 * maxf(0.72 * IronTheme.ui_scale, z), 12.0, 22.0)
 				var pill_rect := Rect2(sc.x - pill_w * 0.5, sc.y + 1.5 * z, pill_w, pill_h)
@@ -867,7 +994,7 @@ class HexCanvas extends Control:
 			if bool(hl["move"]) or bool(hl["attack"]) or bool(hl.get("scout", false)):
 				# 行动提示画在格子内侧，避免与国界线混淆
 				var c := (lp[0] + lp[3]) * 0.5
-				var inset := build_hex_polygon(c, maxf(4.0, lp[0].distance_to(c) - 6.0 * z))
+				var inset := _screen_hex(c, maxf(4.0, r_outer - 6.0 * z))
 				inset.append(inset[0])
 				var hcol := Color("#5ad2e6") if bool(hl.get("scout", false)) else (Color("#7cb386") if bool(hl["move"]) else Color("#d46250"))
 				draw_polyline(inset, hcol, 2.0, true)
@@ -904,13 +1031,15 @@ class HexCanvas extends Control:
 		if hex_by_id.has(trade_block):
 			var blocked: Dictionary = hex_by_id[trade_block]
 			var point := world_to_screen(hex_to_world(blocked.q, blocked.r))
-			var outline := build_hex_polygon(point, r_outer * 0.86)
+			var outline := _screen_hex(point, r_outer * 0.86)
 			outline.append(outline[0])
 			draw_polyline(outline, Color("#ff9169"), 3.5, true)
 			var pin := point - Vector2(0, r_outer * 0.78)
 			draw_circle(pin, IronTheme.px(11), Color("#952f1a"))
 			_draw_centered_text(font_bold, pin + Vector2(0, 5) * IronTheme.ui_scale, "!", int(IronTheme.px(15)), Color.WHITE, false)
 		_draw_routes(hover_routes, true)
+		for rect: Rect2 in _army_badges:
+			_draw_army_badge(rect, legions_by_hex[_army_badges[rect]], font_bold)
 		if not hover_badge_text.is_empty() and not hovered_hex_id.is_empty() and hex_by_id.has(hovered_hex_id):
 			var hh: Dictionary = hex_by_id[hovered_hex_id]
 			var hsc := world_to_screen(hex_to_world(int(hh.get("q", 0)), int(hh.get("r", 0))))
@@ -920,6 +1049,19 @@ class HexCanvas extends Control:
 			draw_rect(brect, Color(0.08, 0.10, 0.13, 0.92), true)
 			draw_rect(brect, hover_badge_color, false, 1.4)
 			_draw_centered_text(font_bold, Vector2(hsc.x, brect.position.y + IronTheme.px(14.0)), hover_badge_text, int(IronTheme.px(11)), hover_badge_color, false)
+
+	func _draw_army_badge(rect: Rect2, units: Array, font: Font) -> void:
+		var total := 0
+		var active := false
+		for unit: Dictionary in units:
+			total += int(unit.size)
+			active = active or active_legion_ids.has(unit.id)
+		var label := str(total) if units.size() == 1 else "%d · %d 队" % [total, units.size()]
+		var owner := str(units[0].ownerId)
+		var color := Color("#164843") if owner == "player" else Color(str(faction_by_id.get(owner, {}).get("color", "#7b2922"))).darkened(0.3)
+		draw_rect(rect, color, true)
+		draw_rect(rect, IronTheme.AMBER if active else IronTheme.BRONZE_BRIGHT, false, 2.0 if active else 1.0)
+		_draw_centered_text(font, rect.get_center() + Vector2(0, rect.size.y * 0.2), label, _text_px(13.0 * IronTheme.ui_scale, 10, 18), Color.WHITE)
 
 	func _ensure_batches() -> Dictionary:
 		var detailed := zoom_level >= ATLAS_DETAIL_ZOOM
@@ -1184,7 +1326,7 @@ class HexCanvas extends Control:
 		var cache := {}
 		for n in ["fill", "tint", "detail", "atlas", "snowcaps", "roads", "fog_fill"]:
 			cache[n] = TriBatch2D.new()
-		for n in ["tex_ocean", "tex_terrain", "tex_parchment", "tex_fog_early", "tex_fog_late"]:
+		for n in ["ink", "fog_ink", "tex_ocean", "tex_terrain", "tex_parchment", "tex_fog_early", "tex_fog_late"]:
 			var tb := TriBatch2D.new()
 			tb.has_uv = true
 			cache[n] = tb
@@ -1216,7 +1358,8 @@ class HexCanvas extends Control:
 		var stroke_hex_atlas: StrokeBatch2D = cache["stroke_hex_atlas"]
 		var stroke_fog_hatch: StrokeBatch2D = cache["stroke_fog_hatch"]
 
-		var w_r_outer := HEX_SIZE - 1.0
+		var painted := campaign and art != null and layer_mode in ["political", "terrain"]
+		var w_r_outer := HEX_SIZE if painted else HEX_SIZE - 1.0
 		var w_r_tint := HEX_SIZE - 3.6
 		var owner_tint := layer_mode == "political" or layer_mode == "supply"
 		var hex_strokes := stroke_hex_det if detailed else stroke_hex_atlas
@@ -1255,15 +1398,20 @@ class HexCanvas extends Control:
 						stroke_hex_det.add_closed("px:1.4", build_hex_polygon(world_c, w_r_outer * 0.88), Color(0.22, 0.28, 0.36, 0.35))
 				continue
 
+			if painted and not is_ocean:
+				art.landmark(cache.ink if is_visible_now else cache.fog_ink, hex.nodeType, world_c, HEX_SIZE)
 			var shades := _surface_shades(hid, q, r, terrain)
 			var center_col := Color(
 				(shades[0].r + shades[1].r + shades[2].r + shades[3].r + shades[4].r + shades[5].r) / 6.0,
 				(shades[0].g + shades[1].g + shades[2].g + shades[3].g + shades[4].g + shades[5].g) / 6.0,
 				(shades[0].b + shades[1].b + shades[2].b + shades[3].b + shades[4].b + shades[5].b) / 6.0,
 				(shades[0].a + shades[1].a + shades[2].a + shades[3].a + shades[4].a + shades[5].a) / 6.0)
-			fill.add_hex_fan(world_c, poly, center_col, shades)
+			if painted and is_ocean:
+				fill.add_poly(poly, Color("#366c77"))
+			elif not painted:
+				fill.add_hex_fan(world_c, poly, center_col, shades)
 
-			if detailed:
+			if detailed and (is_ocean or not painted):
 				if is_ocean:
 					if _tex_ocean != null:
 						_batch_textured_hex(tex_ocean, world_c, w_r_outer, Color(0.39, 0.57, 0.72, 0.36), 132.0)
@@ -1273,12 +1421,12 @@ class HexCanvas extends Control:
 					if _tex_parchment != null:
 						_batch_textured_hex(tex_parchment, world_c, w_r_outer, Color(0.64, 0.70, 0.75, 0.07), 175.0)
 				_batch_terrain_detail(hex, q, r, terrain, world_c, is_visible_now, detail, stroke_detail)
-			if terrain == "mountain" or terrain == "plains":
+			if not painted and terrain in ["mountain", "plains"]:
 				var road_shift := Vector2.ZERO
 				if detailed and roads.links.has(hid):
 					road_shift = _landmark_road_shift(q, r, roads.links[hid])
 				_batch_landmark(terrain, world_c, is_visible_now, detailed, road_shift, terrain_tri, terrain_strokes, snowcaps, stroke_crease)
-			elif not detailed and not is_ocean:
+			elif not painted and not detailed and not is_ocean:
 				_batch_atlas_glyph(terrain, world_c, is_visible_now, atlas, stroke_atlas)
 
 			var owner_id: Variant = hex.get("ownerId", null)
@@ -1319,10 +1467,12 @@ class HexCanvas extends Control:
 			if is_raider_camp and is_visible_now:
 				stroke_col = IronTheme.RUST_BRIGHT
 				stroke_style = "px:2.0"
-			if detailed or not is_ocean:
+			elif painted:
+				stroke_col = Color(0.30, 0.21, 0.11, 0.23) if not is_ocean else Color(0.67, 0.82, 0.84, 0.18)
+			if (detailed or not is_ocean) and (not painted or grid_on or is_raider_camp and is_visible_now):
 				hex_strokes.add_closed(stroke_style, poly, stroke_col)
 			if not is_ocean:
-				if detailed:
+				if detailed and not painted:
 					stroke_bevel.add_polyline("px:1.05", PackedVector2Array([poly[4], poly[5], poly[0]]), Color(0.78, 0.88, 0.94, 0.19))
 					stroke_bevel.add_polyline("px:1.4", PackedVector2Array([poly[1], poly[2], poly[3]]), Color(0.04, 0.08, 0.11, 0.47))
 				for edge in _coast_edges_for(hid, q, r):
@@ -1357,7 +1507,7 @@ class HexCanvas extends Control:
 	# 我方宣称画金色斜纹（筹备中只画虚线边），被敌方索要画红色斜纹，放大后附「宣」「索」字样。
 	func _draw_claim_mark(kind: String, sc: Vector2, r_tint: float, font: Font) -> void:
 		var col := Color("#e0604c") if kind == "threat" else Color("#e8c45a")
-		var inner := build_hex_polygon(sc, r_tint * 0.92)
+		var inner := _screen_hex(sc, r_tint * 0.92)
 		var width := _mark_px(2.0 * zoom_level, 1.2, 3.0)
 		if kind == "preparing":
 			for i in inner.size():
@@ -1383,6 +1533,11 @@ class HexCanvas extends Control:
 
 	func _text_px(value: float, low: float, high: float) -> int:
 		return roundi(_mark_px(value, low, high))
+
+	func _draw_ink(font: Font, point: Vector2, text: String, px: int) -> void:
+		var pos := point - Vector2(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x * 0.5, 0)
+		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 4, Color("#f2e6c7"))
+		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, Color("#342718"))
 
 	func _draw_centered_text(font: Font, center_baseline: Vector2, text: String, font_size: int, color: Color, with_shadow: bool = true) -> void:
 		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
@@ -1573,7 +1728,7 @@ class HexCanvas extends Control:
 	# 我方领土角标：六边形左上角的小金旗
 	func _draw_owner_flag(sc: Vector2, r_outer: float) -> void:
 		var z := _mark_px(zoom_level, 0.6, 2.0)
-		var base := sc + Vector2(-r_outer * 0.50, -r_outer * 0.58)
+		var base := sc + Vector2(-r_outer * 0.50, -r_outer * 0.58 * lens.vertical_scale())
 		var top := base + Vector2(0, -11.0 * z)
 		draw_line(base, top, Color("#2a2010"), 2.2 * z, true)
 		draw_line(base, top, IronTheme.BRONZE_BRIGHT, 1.2 * z, true)
@@ -1596,7 +1751,7 @@ class HexCanvas extends Control:
 					has_explored_nb = true
 					break
 		if has_explored_nb:
-			var inner := build_hex_polygon(sc, r_outer * 0.88)
+			var inner := _screen_hex(sc, r_outer * 0.88)
 			var iloop := inner.duplicate()
 			iloop.append(inner[0])
 			draw_polyline(iloop, Color(0.22, 0.28, 0.36, 0.35), 1.4, true)
@@ -1844,7 +1999,7 @@ class HexCanvas extends Control:
 
 		if any_active:
 			var ring_col := Color("#74c7ec") if active_legion_ids.size() > 1 else Color("#f8d98c")
-			var ring_pts := build_hex_polygon(sc, maxf(10.0, r_outer - 2.5 * z))
+			var ring_pts := _screen_hex(sc, maxf(10.0, r_outer - 2.5 * z))
 			var ring_loop := ring_pts.duplicate()
 			ring_loop.append(ring_pts[0])
 			draw_polyline(ring_loop, ring_col, 2.4, true)
@@ -2225,7 +2380,29 @@ func _build_ui() -> void:
 		_layer_select.set_item_tooltip(i, str(layer_def[2]))
 	_layer_select.item_selected.connect(func(index: int) -> void: _set_map_layer(str((MAP_LAYERS[_layer_select.get_item_id(index)] as Array)[0])))
 	IronTheme.style_button(_layer_select, "default", true)
-	toolbar_panel.add_child(_layer_select)
+	var selectors := HBoxContainer.new()
+	toolbar_panel.add_child(selectors)
+	selectors.add_child(_layer_select)
+	var mode := MenuButton.new()
+	mode.name = "CampaignView"
+	mode.text = "视角 ▾"
+	mode.tooltip_text = "滚轮拉近进入沙盘，拉远返回舆图"
+	IronTheme.style_button(mode, "default", true)
+	selectors.add_child(mode)
+	var popup := mode.get_popup()
+	popup.add_item("舆图    1", 0)
+	popup.add_item("沙盘    2", 1)
+	popup.add_check_item("纯 2D    F", 2)
+	popup.add_check_item("过渡云    C", 3)
+	popup.add_check_item("彩绘格线    G", 4)
+	popup.about_to_popup.connect(func() -> void:
+		popup.set_item_checked(2, _canvas.lens.flat_only)
+		popup.set_item_checked(3, _canvas.lens.cloud_enabled)
+		popup.set_item_checked(4, _canvas.grid_on)
+	)
+	popup.id_pressed.connect(func(id: int) -> void:
+		_canvas.set_view_mode(["overview", "relief", "flat", "cloud", "grid"][id])
+	)
 
 	_colony_button = Button.new()
 	_colony_button.name = "LocateColonists"
@@ -2613,6 +2790,7 @@ func get_layer_selector() -> Control:
 
 # 看海时没有我方，撤掉只对玩家有意义的图层和地块详情栏（悬停提示够用）；世界要闻由观战台显示。
 func use_observer_layout() -> void:
+	_layer_select.get_node("../CampaignView").hide()
 	for i in range(MAP_LAYERS.size()):
 		if str((MAP_LAYERS[i] as Array)[0]) in ["control", "diplomacy", "supply"]:
 			_layer_select.remove_item(_layer_select.get_item_index(i))
@@ -3476,6 +3654,13 @@ func _refresh_all(fit_camera: bool) -> void:
 	var faction_by_id: Dictionary = _nav.factionById
 	var is_observer := bool(_state.get("observer", false))
 	var visible_hexes: Dictionary = _nav.vision.visible
+	_canvas.campaign = not is_observer and DisplayServer.get_name() != "headless"
+	if _canvas.campaign and _canvas.art == null:
+		_canvas.art = HexCanvas.GREYFIR_ATLAS.new()
+		_canvas.add_child(_canvas.art)
+		_canvas.art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_canvas.map_seed = int(_state.get("seed", 0))
+	_canvas.revision += 1
 	_canvas.world_hexes = hexes
 	_canvas.world_board_radius = int(_state.get("worldRadius", 0))
 	_canvas.hex_by_id = _nav.hexById
@@ -4758,6 +4943,12 @@ func _input(event: InputEvent) -> void:
 				cycle_ready_legion()
 				get_viewport().set_input_as_handled()
 				return
+			if _canvas.campaign:
+				var modes := {KEY_1:"overview", KEY_KP_1:"overview", KEY_2:"relief", KEY_KP_2:"relief", KEY_F:"flat", KEY_C:"cloud", KEY_G:"grid"}
+				if modes.has(event.keycode):
+					_canvas.set_view_mode(modes[event.keycode])
+					get_viewport().set_input_as_handled()
+					return
 	if _map_moves == null or not _map_moves.is_visible_in_tree():
 		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:

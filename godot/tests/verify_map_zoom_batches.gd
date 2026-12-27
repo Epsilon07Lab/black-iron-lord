@@ -62,6 +62,9 @@ func _same(a: Image, b: Image, label: String) -> void:
 func _case(canvas: Control, label: String, move: Callable) -> void:
 	var before := await _fresh(canvas)
 	move.call()
+	# 正式战役可能跨过沙盘阈值，等俯角与退场倍率收敛后再比较相同镜头。
+	if canvas.campaign:
+		await create_timer(0.65).timeout
 	var actual := await _grab(canvas)
 	_check(_diff_ratio(before, actual) > 0.01, "%s：镜头没有移动，用例无效" % label)
 	_same(actual, await _fresh(canvas), label)

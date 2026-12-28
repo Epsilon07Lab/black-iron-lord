@@ -38,6 +38,7 @@ var _heir_title_draft: String = "领地继承人"
 var _heir_initialized: bool = false
 var _is_narrow: bool = false
 var _sub_view: String = "legions"
+var _batch_size := 1
 
 var _content: VBoxContainer
 
@@ -78,6 +79,50 @@ func update_view(state: Dictionary) -> void:
 		_heir_title_draft = t if not t.is_empty() else "领地继承人"
 		_heir_initialized = true
 	_rebuild()
+
+
+func manual_topic() -> String:
+	if _sub_view == "navy": return "navy"
+	return "muster" if _sub_view == "legions" else "heir"
+
+
+func reset_section() -> void:
+	_batch_size = 1
+	_sub_view = "legions"
+	_expanded_legions.clear()
+	_open_groups.clear()
+	_goal_mode.clear()
+	_heir_initialized = false
+
+
+func focus_section(section: String) -> void:
+	_sub_view = "legions" if section == "muster" else section
+	if section == "muster":
+		for legion: Dictionary in _state.legions:
+			if legion.ownerId != "player" or legion.isEmbarked: continue
+			_expanded_legions[legion.id] = true
+			_goal_mode[legion.id] = false
+			_open_groups[str(legion.id) + "|infantry"] = true
+			break
+	_rebuild()
+	var scroll := _content.get_parent() as ScrollContainer
+	scroll.scroll_vertical = 0
+	if section != "muster": return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var target := recruit_target()
+	if target != null: scroll.ensure_control_visible(target)
+
+
+func lesson_recruit_target() -> Control:
+	if _batch_size < 5:
+		return _content.find_child("RecruitBatch5", true, false) as Control
+	return recruit_target()
+
+
+func recruit_target() -> Control:
+	var unit := _content.find_child("Unit_light_infantry", true, false)
+	return unit.find_child("Add", true, false) as Control if unit != null else null
 
 
 func _unit_display_name(unit_type: String) -> String:
@@ -183,6 +228,25 @@ func _rebuild() -> void:
 	_content.add_child(sub_bar)
 
 	if _sub_view == "legions":
+		var toolbar := HBoxContainer.new()
+		toolbar.add_theme_constant_override("separation", 5)
+		_content.add_child(toolbar)
+		toolbar.add_child(IronTheme.make_label("单次招募", 12, IronTheme.INK_SECONDARY, true))
+		for amount: int in [1, 5, 10]:
+			var batch := Button.new()
+			batch.name = "RecruitBatch%d" % amount
+			batch.text = "%d 人" % amount
+			batch.tooltip_text = "仅影响招募加号，按住 Ctrl 或 Shift 可临时调整。"
+			IronTheme.style_button(batch, "selected" if amount == _batch_size else "default", true)
+			batch.pressed.connect(func() -> void:
+				_batch_size = amount
+				_rebuild()
+			)
+			toolbar.add_child(batch)
+		var note := "悬停「＋」查看开支。当月新兵可全额退回，老兵遣散不退钱。"
+		var hint := IronTheme.make_label(note, 12, IronTheme.INK_SECONDARY, false, true)
+		hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		toolbar.add_child(hint)
 		# 现役军团卡片列表
 		if player_legions.is_empty():
 			var empty := PanelContainer.new()
@@ -559,6 +623,12 @@ func _build_roster_section(roster: Array) -> PanelContainer:
 		top.add_child(IronTheme.make_badge("%s %d" % [str(bond["label"]), aff], str(bond["variant"])))
 		if inj > 0:
 			top.add_child(IronTheme.make_badge("负伤 %d 月" % inj, "rust"))
+		elif cid == CharacterInteractions.FOUR_SPIRITS:
+			var spirits := CharacterInteractions.four_spirit_status(c, turn)
+			if spirits.overloadLeft > 0:
+				top.add_child(IronTheme.make_badge("魔能过载 %d 月" % spirits.overloadLeft, "rust"))
+			else:
+				top.add_child(IronTheme.make_badge("可点名 %d/4" % spirits.ready, "arcane"))
 		elif cd_left > 0:
 			top.add_child(IronTheme.make_badge("差事冷却 %d 月" % cd_left, "amber"))
 		var btn_talk := Button.new()
@@ -870,7 +940,8 @@ func _make_muster_box(leg: Dictionary) -> VBoxContainer:
 				_rebuild())
 			modes.add_child(btn)
 		top.add_child(modes)
-	var hint := IronTheme.make_label("点击 ±1，按住 Ctrl ±5，按住 Shift ±10，两键同按%s" % ("设到上限" if goals else "招满"), 11, IronTheme.INK_BODY)
+	var step_text := "调整目标 ±1" if goals else "招募 +%d · 遣散 −1" % _batch_size
+	var hint := IronTheme.make_label("%s　Ctrl ±5 · Shift ±10 · 同按%s" % [step_text, "设到上限" if goals else "招满"], 11, IronTheme.INK_BODY)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -989,17 +1060,21 @@ func _make_group_head(leg: Dictionary, category: String, total: int, open: bool,
 	return line
 
 
+func _recruit_step() -> int:
+	var step := _held_step()
+	return _batch_size if step == 1 else (100000 if step < 0 else step)
+
+
 func _recruit_button(leg: Dictionary, kind: String) -> Button:
 	var u := GameConstants.unit_def(kind, str(_state.race))
 	var issue := TurnEngine._recruit_issue(_state, leg, u, 1)
 	return _step_button("＋", "Add", issue.is_empty(),
 		func() -> String:
 			if not issue.is_empty(): return issue
-			var n := TurnEngine.max_recruit(_state, leg, u, 100000 if _held_step() < 0 else _held_step())
+			var n := TurnEngine.max_recruit(_state, leg, u, _recruit_step())
 			return "%s（按住 Ctrl 招 5 人，Shift 招 10 人，两键同按招满）\n%s" % [_unit_display_name(kind), _format_recruit_tooltip(n, u.recruitCost, ActionPreview.preview_recruit(_state, str(leg.id), kind, n))],
 		func() -> void:
-			var step := _held_step()
-			var n := TurnEngine.max_recruit(_state, leg, u, 100000 if step < 0 else step)
+			var n := TurnEngine.max_recruit(_state, leg, u, _recruit_step())
 			if n > 0: action_requested.emit({"type":"RECRUIT_UNITS", "legionId":str(leg.id), "unitType":kind, "count":n}))
 
 

@@ -2981,7 +2981,7 @@
           "cost": {
             "gold": 20
           },
-          "hint": "花 20 金设哨，招揽 suethekitten（木/药+25%；统兵机动+1、无视严冬减速、视野3格）",
+          "hint": "花 20 金设哨，招揽 Suethekitten（木/药+25%；统兵机动+1、无视严冬减速、视野3格）",
           "id": "recruit_suethekitten_feast",
           "label": "颁布护狐林令并备足烤鱼干，聘为雪野斥候长",
           "outcome": {
@@ -2992,7 +2992,7 @@
               "hireCostGold": 110,
               "id": "egg_char_suethekitten",
               "injuredMonthsLeft": 0,
-              "name": "suethekitten",
+              "name": "Suethekitten",
               "race": "human",
               "role": "general",
               "stewardship": 7,
@@ -3005,11 +3005,11 @@
               "herbs": 6
             },
             "storyFlag": "flag:egg_suethekitten",
-            "summaryText": "护狐手谕盖下印章，suethekitten 心满意足地领了烤鱼干，三只白狐也跟着溜进了军营。"
+            "summaryText": "护狐手谕盖下印章，Suethekitten 心满意足地领了烤鱼干，三只白狐也跟着溜进了军营。"
           }
         },
         {
-          "hint": "不费金库，招揽 suethekitten 入幕",
+          "hint": "不费金库，招揽 Suethekitten 入幕",
           "id": "recruit_suethekitten_free",
           "label": "许他在林间自由寻狐，邀他兼领边哨",
           "outcome": {
@@ -3020,7 +3020,7 @@
               "hireCostGold": 110,
               "id": "egg_char_suethekitten",
               "injuredMonthsLeft": 0,
-              "name": "suethekitten",
+              "name": "Suethekitten",
               "race": "human",
               "role": "general",
               "stewardship": 7,
@@ -3029,7 +3029,7 @@
               "upkeepGold": 8
             },
             "storyFlag": "flag:egg_suethekitten",
-            "summaryText": "suethekitten 听闻领地林深雪静，当即签下斥候文书，兴冲冲地往树冠最密处去了。"
+            "summaryText": "Suethekitten 听闻领地林深雪静，当即签下斥候文书，兴冲冲地往树冠最密处去了。"
           }
         },
         {
@@ -3043,11 +3043,11 @@
               "wood": 15
             },
             "storyFlag": "flag:egg_suethekitten_met",
-            "summaryText": "林边多了一座放着干鱼的小木棚，suethekitten 留下详尽的密林草图，继续追着雪地脚印北行。"
+            "summaryText": "林边多了一座放着干鱼的小木棚，Suethekitten 留下详尽的密林草图，继续追着雪地脚印北行。"
           }
         }
       ],
-      "description": "薄雪初歇，巡林卒在密林古树下遇见一位蹲着用烤鱼干和银梳哄着三只圆滚滚雪白狐狸的旅人 suethekitten。他怀里揣着画满蓬松白尾的《北陆雪狐图鉴》，为追一只传说中的九尾白狐一路循脚印来到庄园外，顺手画下整片林区的斥候暗道，只求一张在林里合法投喂白狐的手谕。",
+      "description": "薄雪初歇，巡林卒在密林古树下遇见一位蹲着用烤鱼干和银梳哄着三只圆滚滚雪白狐狸的旅人 Suethekitten。他怀里揣着画满蓬松白尾的《北陆雪狐图鉴》，为追一只传说中的九尾白狐一路循脚印来到庄园外，顺手画下整片林区的斥候暗道，只求一张在林里合法投喂白狐的手谕。",
       "id": "egg_suethekitten_white_fox",
       "seasonTag": "雪踪",
       "title": "寻访雪狐的林间行者"
@@ -3073,6 +3073,226 @@
         }
       ],
       "minTurn": 6
+    },
+    "pool": "easter_egg"
+  },
+  {
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "cost": {
+            "gold": 15
+          },
+          "hint": "添炭火备热茶，邀小凛入幕（草药+20%、严冬治安+2、伤员恢复加速）",
+          "id": "recruit_xiaolin_hearth",
+          "label": "添一盆炭火备上热茶，邀小凛留驻内庭",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "Suethekitten 在北陆暴雪夜从旧林神龛捡回来的养女，生着一对雪白狐耳与蓬松白尾，常穿绣着淡蓝绣球花的素白短袍。嘴上总嫌养父满脑子烤鱼干和画本，背地里却替他补斗篷、管着营地里几只被喂胖的白狐。",
+              "command": 4,
+              "diplomacy": 9,
+              "hireCostGold": 105,
+              "id": "egg_char_xiaolin",
+              "injuredMonthsLeft": 0,
+              "name": "小凛",
+              "race": "human",
+              "role": "priest",
+              "stewardship": 9,
+              "title": "霜花雪狐巫女",
+              "trait": "霜花祝祷：在册时草药采集+20%、严冬治安+2、全体伤员每月额外-1月伤期；与 Suethekitten 同在时《雪狐图鉴》绘录提速",
+              "upkeepGold": 7
+            },
+            "orderDelta": 2,
+            "resourceDelta": {
+              "herbs": 6
+            },
+            "storyFlag": "flag:egg_xiaolin",
+            "summaryText": "炭盆刚端进内庭，小凛便盘腿在暖炉边坐了下来，身后的白尾卷到膝头。她说这里比漏风的猎屋暖和多了，决定先住下帮领地照看草药和伤员。"
+          }
+        },
+        {
+          "hint": "不费金库，邀小凛入幕留任",
+          "id": "recruit_xiaolin_free",
+          "label": "许她在屋檐下晒太阳打盹，兼领祈福司药",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "Suethekitten 在北陆暴雪夜从旧林神龛捡回来的养女，生着一对雪白狐耳与蓬松白尾，常穿绣着淡蓝绣球花的素白短袍。嘴上总嫌养父满脑子烤鱼干和画本，背地里却替他补斗篷、管着营地里几只被喂胖的白狐。",
+              "command": 4,
+              "diplomacy": 9,
+              "hireCostGold": 105,
+              "id": "egg_char_xiaolin",
+              "injuredMonthsLeft": 0,
+              "name": "小凛",
+              "race": "human",
+              "role": "priest",
+              "stewardship": 9,
+              "title": "霜花雪狐巫女",
+              "trait": "霜花祝祷：在册时草药采集+20%、严冬治安+2、全体伤员每月额外-1月伤期；与 Suethekitten 同在时《雪狐图鉴》绘录提速",
+              "upkeepGold": 7
+            },
+            "storyFlag": "flag:egg_xiaolin",
+            "summaryText": "小凛听说内庭清静、鱼干也管够，点点头接过了药房钥匙。只是她再三叮嘱，往后别学 Suethekitten 拿鱼干到处逗狐狸。"
+          }
+        },
+        {
+          "hint": "不强留，换草药、金币、治安与声望",
+          "id": "gift_xiaolin_cloak",
+          "label": "赠她一壶热麦茶与干粮，目送她继续寻父",
+          "outcome": {
+            "orderDelta": 2,
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "gold": 20,
+              "herbs": 4
+            },
+            "storyFlag": "flag:egg_xiaolin_met",
+            "summaryText": "小凛道了谢，临走前留下几捆晒好的冻原草药。刚走出半里地，那只白狐又回头冲庄门晃了晃尾巴。"
+          }
+        }
+      ],
+      "description": "落雪刚停，庄门外蹲了只团成球的白狐，后头站着位穿淡蓝绣球短袍、顶着一对雪白狐耳的姑娘。她自称小凛，是林间行者 Suethekitten 去年冬天从北陆旧龛收养的闺女，一路顺着烤鱼干味和白狐脚印找来，想问问自家养父是不是又躲到这儿偷懒画狐狸了。",
+      "id": "egg_xiaolin_snow_shrine",
+      "seasonTag": "雪客",
+      "title": "雪龛来的狐耳姑娘"
+    },
+    "nameTriggers": [
+      "小凛",
+      "xiaolin"
+    ],
+    "naturalConditions": {
+      "anyConditionGroup": [
+        {
+          "requiresAnyRosterId": [
+            "egg_char_suethekitten"
+          ]
+        },
+        {
+          "minTurn": 7,
+          "requiresAnyBuilding": [
+            "lumber_camp",
+            "alchemy_lab",
+            "tavern"
+          ],
+          "requiresAnySeason": [
+            "winter"
+          ]
+        },
+        {
+          "minTurn": 8,
+          "requiresMinHerbs": 8
+        }
+      ],
+      "minTurn": 6
+    },
+    "pool": "easter_egg"
+  },
+  {
+    "event": {
+      "category": "world",
+      "choices": [
+        {
+          "cost": {
+            "gold": 25
+          },
+          "hint": "备茶点与席位，邀四小只共入内庭（科研+15%、商栈交易冲击-15%）",
+          "id": "recruit_four_spirits_tea",
+          "label": "添四张小矮凳备上魔晶茶点，聘为魔导并行智库",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "四位智灵共用一个内庭席位。大肥鱼管账，连半截蜡烛都要折价入账。小克校公文，哈基米推演星图，龙娘负责统筹，也负责把另外三只从茶点盘边叫回来。",
+              "command": 6,
+              "diplomacy": 9,
+              "hireCostGold": 140,
+              "id": "egg_char_four_spirits",
+              "injuredMonthsLeft": 0,
+              "name": "魔导并行智库",
+              "race": "human",
+              "role": "merchant",
+              "stewardship": 10,
+              "title": "四灵参谋团",
+              "trait": "四灵并行：在册时每月科研点数+15%、物资商栈交易价格冲击-15%；内庭可点名派四只分头领差",
+              "upkeepGold": 10
+            },
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "magicMaterials": 2
+            },
+            "storyFlag": "flag:egg_four_spirits",
+            "summaryText": "四张小矮凳在案头一字排开。大肥鱼立刻把茶钱记进了省费账本，小克接过了公文印，哈基米抱着星图跑去了研究院，龙娘则稳稳坐下开始列本月待办。"
+          }
+        },
+        {
+          "hint": "不费金库，邀魔导并行智库入幕",
+          "id": "recruit_four_spirits_free",
+          "label": "腾出半张书桌，请四小只先住下试试手",
+          "outcome": {
+            "grantCharacter": {
+              "bio": "四位智灵共用一个内庭席位。大肥鱼管账，连半截蜡烛都要折价入账。小克校公文，哈基米推演星图，龙娘负责统筹，也负责把另外三只从茶点盘边叫回来。",
+              "command": 6,
+              "diplomacy": 9,
+              "hireCostGold": 140,
+              "id": "egg_char_four_spirits",
+              "injuredMonthsLeft": 0,
+              "name": "魔导并行智库",
+              "race": "human",
+              "role": "merchant",
+              "stewardship": 10,
+              "title": "四灵参谋团",
+              "trait": "四灵并行：在册时每月科研点数+15%、物资商栈交易价格冲击-15%；内庭可点名派四只分头领差",
+              "upkeepGold": 10
+            },
+            "storyFlag": "flag:egg_four_spirits",
+            "summaryText": "四小只叽叽喳喳瓜分了书桌四角，不到半盏茶工夫，就把积压了半个月的杂务和账目理出了头绪。"
+          }
+        },
+        {
+          "hint": "不强留，换金币、魔材与声望",
+          "id": "consult_four_spirits",
+          "label": "请教一轮治国策论后礼送四小只继续云游",
+          "outcome": {
+            "reputationDelta": 3,
+            "resourceDelta": {
+              "gold": 30,
+              "magicMaterials": 3
+            },
+            "storyFlag": "flag:egg_four_spirits_met",
+            "summaryText": "四小只你一言我一语留下一沓写得密密麻麻的批注，临走时龙娘还顺手帮你在卷尾补了份摘要。"
+          }
+        }
+      ],
+      "description": "深夜，案头的墨水瓶咕嘟一响，飘出四只巴掌大的智灵。大肥鱼晃着蓝鲸尾，掐指算起一晚要烧掉几枚铜子的蜡烛。橙发的小克抱着厚书，腾出一只手把奏折摆正。哈基米的紫猫耳从星图后头冒了出来。龙娘收起翅膀，指了指空椅子：「我们叫魔导并行智库。一个席位就够了，茶杯得给四个，可以吗？」",
+      "id": "egg_four_spirits_council",
+      "seasonTag": "智灵",
+      "title": "书房里钻出的四尊智灵"
+    },
+    "nameTriggers": [
+      "deepseek",
+      "claude",
+      "gemini",
+      "gpt",
+      "魔导并行智库",
+      "四小只"
+    ],
+    "naturalConditions": {
+      "anyConditionGroup": [
+        {
+          "requiresAnyBuilding": [
+            "institute",
+            "arcane_spire",
+            "alchemy_lab"
+          ]
+        },
+        {
+          "requiresAnyRosterId": [
+            "egg_char_yusang"
+          ]
+        },
+        {
+          "requiresMinRelics": 1
+        }
+      ],
+      "minTurn": 7
     },
     "pool": "easter_egg"
   },

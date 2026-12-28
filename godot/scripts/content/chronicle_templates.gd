@@ -639,7 +639,14 @@ static func _build_hidden_marginalia(state: Dictionary, _ledger: Dictionary) -> 
 	if _has_roster_id(state, "egg_char_yusang"):
 		notes.append("工坊夜半灯火通明，御桑天陌上端着冷麦酒批阅蓝图，反重力、克劳德与法典机三尊构装体正为一段城防铭文的缩进争执不休，只盼魔能额度撑到天明")
 	if _has_roster_id(state, "egg_char_suethekitten"):
-		notes.append("哨塔外今晨又多了两只被烤鱼干拐来的蓬松白狐，suethekitten 郑重将其编入斥候名册，并严禁任何人打扰它们午睡")
+		notes.append("哨塔外今晨又多了两只被烤鱼干拐来的蓬松白狐，Suethekitten 郑重将其编入斥候名册，并严禁任何人打扰它们午睡")
+	if _has_roster_id(state, "egg_char_xiaolin"):
+		if _has_roster_id(state, "egg_char_suethekitten"):
+			notes.append("药房檐下，小凛替 Suethekitten 补好了被树枝挂破的斗篷，顺手把偷吃咸鱼的胖白狐拎出了伙房")
+		else:
+			notes.append("冬日暖阳洒在药房檐下，小凛盘腿给草药翻面，身后的雪白狐尾跟着风轻轻晃了两下")
+	if _has_roster_id(state, "egg_char_four_spirits"):
+		notes.append("书房案头四张小凳彻夜热闹：大肥鱼算着柴米，小克校着公文，哈基米在星图上画圈，龙娘则不紧不慢替大家写完了会议纪要")
 
 	if notes.is_empty():
 		return ""
@@ -686,7 +693,11 @@ static func _build_hidden_epilogue_addendum(state: Dictionary) -> String:
 	if _has_roster_id(state, "egg_char_yusang") or seen_ids.has("flag:egg_yusang") or seen_ids.has("flag:egg_yusang_met"):
 		egg_guests.append("驱策三尊自律构装体的御桑天陌上")
 	if _has_roster_id(state, "egg_char_suethekitten") or seen_ids.has("flag:egg_suethekitten") or seen_ids.has("flag:egg_suethekitten_met"):
-		egg_guests.append("携雪狐同行的 suethekitten")
+		egg_guests.append("携雪狐同行的 Suethekitten")
+	if _has_roster_id(state, "egg_char_xiaolin") or seen_ids.has("flag:egg_xiaolin") or seen_ids.has("flag:egg_xiaolin_met"):
+		egg_guests.append("雪狐巫女小凛")
+	if _has_roster_id(state, "egg_char_four_spirits") or seen_ids.has("flag:egg_four_spirits") or seen_ids.has("flag:egg_four_spirits_met"):
+		egg_guests.append("魔导并行智库四小只")
 	if not egg_guests.is_empty():
 		parts.append("另有%s曾在此邦留下足迹，成为史册边栏最令人会心的一笔" % "、".join(egg_guests))
 

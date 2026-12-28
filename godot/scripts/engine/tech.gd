@@ -147,14 +147,19 @@ static func _collect_missing(s: Dictionary, id: String, out: Array, seen: Dictio
 static func available(s: Dictionary) -> Array:
 	return C.TECH_DEFS.keys().filter(func(id): return research_lock(s, id).is_empty())
 
+static func _has_active_officer(s: Dictionary, char_id: String) -> bool:
+	var c := C.lookup(s.get("roster", []), char_id)
+	return not c.is_empty() and int(c.get("injuredMonthsLeft", 0)) == 0
+
 # 每月研究点及构成；种族系数取决于科技类别，故须指定科技。
 static func points(s: Dictionary, id: String) -> Dictionary:
 	var institute := C.RESEARCH_INSTITUTE_BONUS[mini(institute_level(s), C.RESEARCH_INSTITUTE_BONUS.size() - 1)]
 	var literacy := average_literacy(s)
 	var literacy_pct := literacy * C.RESEARCH_LITERACY_PCT / 100.0
 	var race_mult := float(C.RACE_RESEARCH.get(s.race, {}).get(C.TECH_DEFS.get(id, {}).get("tag", ""), 1.0))
-	return {"base":C.RESEARCH_BASE, "institute":institute, "literacy":literacy, "literacyPct":literacy_pct, "raceMult":race_mult,
-		"total":maxi(1, roundi((C.RESEARCH_BASE + institute) * (1.0 + literacy_pct / 100.0) * race_mult))}
+	var four_mult := 1.15 if _has_active_officer(s, "egg_char_four_spirits") else 1.0
+	return {"base":C.RESEARCH_BASE, "institute":institute, "literacy":literacy, "literacyPct":literacy_pct, "raceMult":race_mult, "fourSpiritsMult":four_mult,
+		"total":maxi(1, roundi((C.RESEARCH_BASE + institute) * (1.0 + literacy_pct / 100.0) * race_mult * four_mult))}
 
 # 学术交流：学会学术圈后，友好国家已掌握的科技更便宜。返回降幅百分比。
 static func exchange_pct(s: Dictionary, id: String) -> int:

@@ -96,10 +96,12 @@ func save_game(slot_id: String, state: Dictionary) -> Dictionary:
 	return { "ok": true, "slotId": slot_id, "savedAt": saved_at }
 
 
+func load_snapshot(slot_id: String) -> Dictionary:
+	return _read_save(_slot_path(slot_id)) if is_valid_slot(slot_id) else {}
+
+
 func load_game(slot_id: String) -> Variant:
-	if not is_valid_slot(slot_id):
-		return null
-	return _read_save(_slot_path(slot_id)).get("state")
+	return load_snapshot(slot_id).get("state")
 
 
 func is_outdated(slot_id: String) -> bool:

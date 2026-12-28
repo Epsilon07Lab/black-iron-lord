@@ -3202,6 +3202,17 @@ func is_navy_selected() -> bool:
 			or _canvas.merchants_by_hex.has(_selected_hex_id) or _canvas.sea_sites.has(_selected_hex_id)
 
 
+func manual_topic() -> String:
+	if not _active_fleet_id.is_empty(): return "navy"
+	if _colonists_active: return "colony"
+	if not _active_legion_id.is_empty() or not _canvas.vision_visible.has(_selected_hex_id): return "march"
+	var tile: Dictionary = _canvas.hex_by_id[_selected_hex_id]
+	if tile.terrain == "ocean": return "navy"
+	if tile.ownerId == null or tile.get("outpost") is Dictionary: return "frontier"
+	if tile.ownerId != "player": return "battle" if tile.ownerId == "raiders" else "diplomacy"
+	return "start" if _state.turn == 1 else "march"
+
+
 func is_sea_selected() -> bool:
 	var tile: Dictionary = _canvas.hex_by_id.get(_selected_hex_id, {})
 	return tile.get("terrain") == "ocean" and (tile.get("explored", false) or _canvas.vision_visible.has(_selected_hex_id))
@@ -3989,6 +4000,31 @@ func _update_hover_preview() -> void:
 		else:
 			_canvas.hover_badge_text = "行军 · %d月" % max_months if selected.size() == 1 else "联军集结 · %d月" % max_months
 			_canvas.hover_badge_color = Color("#9ae6b4")
+
+
+# 引导高亮复用舆图与沙盘当前投影，只在己方军团或可见的安全相邻地块上绘制。
+func lesson_hex_rect(id: String) -> Rect2:
+	if not is_visible_in_tree() or not _canvas.hex_by_id.has(id): return Rect2()
+	var tile: Dictionary = _canvas.hex_by_id[id]
+	var center := _canvas.world_to_screen(HexCanvas.hex_to_world(tile.q, tile.r))
+	var radius := clampf(HEX_SIZE * _canvas.zoom_level * 0.78, IronTheme.px(16), IronTheme.px(68))
+	var rect := Rect2(center - Vector2.ONE * radius, Vector2.ONE * radius * 2).intersection(_canvas.focus_rect())
+	rect.position += _canvas.global_position
+	return rect
+
+
+func lesson_move_rect() -> Rect2:
+	var active: Dictionary = _player_legions.get(_active_legion_id, {})
+	if active.is_empty():
+		for army: Dictionary in _player_legions.values():
+			if ActionPreview.is_ready_legion(army): return lesson_hex_rect(army.hexId)
+		return Rect2()
+	var start: Dictionary = _canvas.hex_by_id[active.hexId]
+	for id: String in HexMapEngine.get_neighbor_ids(start.q, start.r):
+		var tile: Dictionary = _canvas.hex_by_id.get(id, {})
+		if tile.get("ownerId") == "player" and tile.get("occupierId") == null and tile.terrain != "ocean":
+			return lesson_hex_rect(id)
+	return Rect2()
 
 
 func cycle_ready_legion() -> void:
@@ -4944,7 +4980,9 @@ func _add_district_stats(selected_hex: Dictionary, dist_id: String, vis_state: S
 	d_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
 	var dv := VBoxContainer.new()
 	dv.add_child(IronTheme.make_label("领地区块", 11, IronTheme.INK_MUTED))
-	dv.add_child(IronTheme.make_label("已建 · 6槽" if not dist_id.is_empty() else "未开辟", 13, IronTheme.BRONZE_BRIGHT if not dist_id.is_empty() else IronTheme.INK_SECONDARY, true))
+	var district: Dictionary = GameConstants.lookup(_state.districts, dist_id) if selected_hex.ownerId == "player" else {}
+	var built := "已建 · %d槽" % district.maxBuildings if not district.is_empty() else "已建"
+	dv.add_child(IronTheme.make_label(built if not dist_id.is_empty() else "未开辟", 13, IronTheme.BRONZE_BRIGHT if not dist_id.is_empty() else IronTheme.INK_SECONDARY, true))
 	d_box.add_child(dv)
 	info_grid.add_child(d_box)
 	_drawer_body.add_child(info_grid)
@@ -5021,6 +5059,17 @@ func _rebuild_drawer(
 	head.add_child(title_lbl)
 	head.add_child(IronTheme.make_badge("(%d,%d)" % [int(selected_hex.get("q", 0)), int(selected_hex.get("r", 0))]))
 	_drawer_body.add_child(head)
+	var primary := VBoxContainer.new()
+	primary.add_theme_constant_override("separation", 4)
+	_drawer_body.add_child(primary)
+	if not owner_fac.is_empty() and owner_fac.get("discovered", false):
+		var inspect := Button.new()
+		inspect.text = "查看国家与外交 ›"
+		IronTheme.style_button(inspect, "steel", true)
+		inspect.pressed.connect(func() -> void: country_inspect_requested.emit(str(owner_id)))
+		primary.add_child(inspect)
+		if active_legion.is_empty():
+			primary.add_child(IronTheme.make_label("取消队伍选择，右键此地查看宣称选项。", 11, IronTheme.INK_SECONDARY, false, true))
 	if vis_state == "visible" and (is_navy_selected() or _canvas.fleets_by_hex.has(hid) or _colonists_active or _state.get("shipOrders", []).any(func(order: Dictionary) -> bool: return order.ownerId == "player" and order.hexId == hid)):
 		_harbor_controls(selected_hex, active_legion)
 	_colony_controls(selected_hex, hex_by_id)
@@ -5035,7 +5084,7 @@ func _rebuild_drawer(
 		return
 	var deposit := HexMapEngine.strategic_resource(selected_hex)
 	if deposit == "coal":
-		_drawer_body.add_child(IronTheme.make_badge("煤矿场 · 研究采煤后可在此设区建矿", "moss"))
+		_drawer_body.add_child(IronTheme.make_label("煤矿场 · 设区并研究采煤后可建矿", 12, IronTheme.MOSS_BRIGHT, false, true))
 	elif deposit != "": _drawer_body.add_child(IronTheme.make_badge("当地资源 · "+IronTheme.res_name(deposit),"moss"))
 
 	# 标签流
@@ -5156,7 +5205,7 @@ func _rebuild_drawer(
 		if op is Dictionary:
 			var op_owner := str((op as Dictionary).get("ownerId", ""))
 			var op_name := "我方" if op_owner == "player" else str((faction_by_id.get(op_owner, {}) as Dictionary).get("name", "他国"))
-			_drawer_body.add_child(IronTheme.make_badge("%s哨站筹建中 · %d 月后落成" % [op_name, int((op as Dictionary).get("monthsLeft", 1))], "amber" if op_owner != "player" else "moss"))
+			primary.add_child(IronTheme.make_badge("%s哨站筹建中 · %d 月后落成" % [op_name, int((op as Dictionary).get("monthsLeft", 1))], "amber" if op_owner != "player" else "moss"))
 		else:
 			var chk := TerritoryEngine.check_outpost(_state, hid, "player", hex_by_id)
 			var op_cost: Dictionary = chk.get("cost", {})
@@ -5164,11 +5213,14 @@ func _rebuild_drawer(
 			btn_op.text = "建立哨站（%d 金 · %d 影响力）" % [int(op_cost.get("gold", 0)), int(op_cost.get("influence", 0))]
 			btn_op.disabled = not bool(chk.get("ok", false))
 			btn_op.tooltip_text = "花费金币与影响力，下月将此无主地块纳入版图（初始控制力 %d）" % GameConstants.CONTROL_START_OUTPOST
-			IronTheme.style_button(btn_op, "moss", false)
+			btn_op.name = "BuildOutpost"
+			btn_op.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			IronTheme.style_button(btn_op, "primary", false)
 			btn_op.pressed.connect(func() -> void: action_requested.emit({"type": "BUILD_OUTPOST", "hexId": hid}))
-			_drawer_body.add_child(btn_op)
-			if not bool(chk.get("ok", false)):
-				_drawer_body.add_child(IronTheme.make_label(str(chk.get("reason", "")), 11, IronTheme.INK_MUTED, false, true))
+			primary.add_child(btn_op)
+			var status := "并入后可巩固控制力，开辟区块。" if IronTheme.can_node_expand_district(ntype) else "只能扩张领土，荒野无法开辟区块。"
+			if not chk.ok: status = str(chk.reason) + "。" + status
+			primary.add_child(IronTheme.make_label(status, 12, IronTheme.INK_SECONDARY if chk.ok else IronTheme.AMBER_BRIGHT, false, true))
 
 	# 驻扎军团（迷雾下隐藏敌军细节）
 	var stationed: Array = legions_by_hex.get(hid, []) if vis_state == "visible" else []
@@ -5334,7 +5386,8 @@ func _rebuild_drawer(
 			btn_jump.text = "前往建设此领地区块"
 			IronTheme.style_button(btn_jump, "steel", false)
 			btn_jump.pressed.connect(func() -> void: jump_to_district.emit(dist_id))
-			_drawer_body.add_child(btn_jump)
+			btn_jump.name = "GoConstruction"
+			primary.add_child(btn_jump)
 
 		var stage_key := str(_state.get("stage", "manor_lord"))
 		var max_districts := int((GameConstants.STAGE_DEFS.get(stage_key, {}) as Dictionary).get("maxDistricts", 3))
@@ -5345,13 +5398,15 @@ func _rebuild_drawer(
 			name_input.text = _custom_district_name
 			name_input.max_length = 18
 			name_input.text_changed.connect(func(t: String) -> void: _custom_district_name = t)
-			_drawer_body.add_child(name_input)
+			primary.add_child(name_input)
 
 			var btn_exp := Button.new()
+			btn_exp.name = "FoundDistrict"
 			btn_exp.text = "开辟为新领地区块 (%d/%d)" % [cur_districts, max_districts]
 			var low_ctrl := TerritoryEngine.control_of(selected_hex) < GameConstants.CONTROL_MIN_FOR_DISTRICT
-			btn_exp.disabled = cur_districts >= max_districts or low_ctrl
-			IronTheme.style_button(btn_exp, "moss", false)
+			btn_exp.disabled = cur_districts >= max_districts or low_ctrl or not EconomyEngine.has_resources(_state.resources, TurnEngine.DISTRICT_COST)
+			btn_exp.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			IronTheme.style_button(btn_exp, "primary", false)
 			btn_exp.pressed.connect(func() -> void:
 				var act := { "type": "EXPAND_DISTRICT", "hexId": hid }
 				var trimmed := _custom_district_name.strip_edges()
@@ -5360,11 +5415,12 @@ func _rebuild_drawer(
 				_custom_district_name = ""
 				action_requested.emit(act)
 			)
-			_drawer_body.add_child(btn_exp)
-			if cur_districts >= max_districts:
-				_drawer_body.add_child(IronTheme.make_label("已达当前爵位区块上限，晋升下一阶段可解锁更多区块。", 11, IronTheme.AMBER, false, true))
-			elif low_ctrl:
-				_drawer_body.add_child(IronTheme.make_label("控制力须达 %d 方可开辟区块：驻军或委派地方长官可加快巩固。" % GameConstants.CONTROL_MIN_FOR_DISTRICT, 11, IronTheme.AMBER, false, true))
+			primary.add_child(btn_exp)
+			var hint := "已达当前爵位区块上限。" if cur_districts >= max_districts else LordPath.district_hint(_state, selected_hex)
+			primary.add_child(IronTheme.make_label(hint, 12, IronTheme.AMBER if btn_exp.disabled else IronTheme.INK_BODY, false, true))
+		elif is_player and dist_id.is_empty():
+			primary.add_child(IronTheme.make_label("此地无法设区，优先选择良田、林地或矿场。", 12, IronTheme.INK_SECONDARY, false, true))
+	primary.visible = primary.get_child_count() > 0
 
 
 func _set_world_moves_open(open: bool) -> void:

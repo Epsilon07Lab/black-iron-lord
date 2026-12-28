@@ -902,6 +902,7 @@ func _build_market_section(gold: int) -> PanelContainer:
 		var m_idx := int(market_map.get(res_key, 100))
 		var stock := int(floor(float(resources.get(res_key, 0.0))))
 		var nl := IronTheme.make_label(IronTheme.res_name(res_key), 12, IronTheme.INK_PRIMARY, true)
+		nl.name = "Market_" + str(res_key)
 		nl.custom_minimum_size = Vector2(56 if _is_narrow else 72, 0)
 		grid.add_child(nl)
 		var idx_col := IronTheme.MOSS_BRIGHT if m_idx >= 112 else (IronTheme.RUST_BRIGHT if m_idx <= 88 else IronTheme.INK_SECONDARY)
@@ -996,6 +997,17 @@ func _build_market_section(gold: int) -> PanelContainer:
 		pick.item_selected.connect(func(at: int) -> void: action_requested.emit({"type": "SET_AUTO_TRADE", "resource": res_key, "mode": choices[at][0], "amount": choices[at][1]}))
 		auto_grid.add_child(pick)
 	return sec["panel"]
+
+func focus_resource(key: String) -> void:
+	_regional = key not in TRADABLE_RESOURCES
+	if _regional and key in Trade.GOODS: _goods = key
+	var scroll := get_child(0) as ScrollContainer
+	scroll.scroll_vertical = 0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var target := find_child("Market_" + key, true, false) as Control
+	if target != null: scroll.ensure_control_visible(target)
+
 
 func open_market(partner: String) -> void:
 	_partner = partner
@@ -1095,6 +1107,7 @@ func _goods_view(lane: Dictionary) -> void:
 		var b := _market_button(IronTheme.res_name(k)+"  "+str(p.stock[k]),func():
 			_goods = k
 			_rebuild(),"bronze" if k == _goods else "default")
+		b.name = "Market_" + str(k)
 		items.add_child(b)
 	var k := _goods
 	var buy := Trade.quote(_state,_partner,k,"buy",lane)

@@ -4,6 +4,7 @@ extends VBoxContainer
 # 科技与研究：顶部为当前研究、分页与搜索，中部为竖向科技树，底部为选中科技的详情。
 
 signal action_requested(action: Dictionary)
+signal institute_requested
 
 const PAGE_LABELS := TechEngine.PAGE_LABELS
 const Art = preload("res://scripts/ui/court_art.gd")
@@ -21,6 +22,17 @@ const END_MARGIN := 20.0
 var _state: Dictionary = {}
 var _page := "social"
 var _selected := ""
+# 方向只推荐路线。点击研究或规划按钮后才会改变真实队列。
+const PATHS := {
+	"自主研究":[],
+	"农业与人口":["crop_rotation","homestead_plots","public_health","seasonal_runes"],
+	"工业冶炼":["coal_mining","ore_sorting","blast_furnace","steam_power"],
+	"军事扩张":["militia_drill","conscription","standing_army","general_staff"],
+	"贸易经济":["trade_contracts","market_stalls","customs_union","clearing_house"],
+	"海上发展":["harbor_pilotage","black_iron_armor","steam_power"],
+}
+var _direction: OptionButton
+var _path: Array[String] = []
 var _query := ""
 var _hits: Array = []
 var _layouts: Dictionary = {}
@@ -84,6 +96,12 @@ func _ready() -> void:
 	_search.text_changed.connect(_on_search_changed)
 	_search.text_submitted.connect(func(_text: String) -> void: _next_hit())
 	finder.add_child(_search)
+	_direction = OptionButton.new()
+	_direction.name = "DevelopmentPath"
+	for caption: String in PATHS: _direction.add_item(caption)
+	_direction.tooltip_text = "选择发展方向，蓝色标出推荐科技与前置。不会替你开始或取消研究。"
+	_direction.item_selected.connect(_choose_direction)
+	bar.add_child(_direction)
 
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -208,10 +226,43 @@ func update_view(state: Dictionary) -> void:
 # 翻到并选中某项科技，供建筑与兵种的锁定提示跳转
 func focus_tech(id: String) -> void:
 	if not is_node_ready() or _state.is_empty() or not TechEngine.ids_for(str(_state.race)).has(id): return
+	if not _query.is_empty() and not _hits.has(id):
+		_search.clear()
+		_query = ""
 	_selected = id
 	_page = GameConstants.TECH_DEFS[id].page
 	_rebuild()
 	_reveal_selection(true)
+
+
+func _prepare_path() -> void:
+	_path.clear()
+	var ids: Array = PATHS[_direction.get_item_text(_direction.selected)]
+	for id: String in ids:
+		if not TechEngine.applies(id, _state.race): continue
+		if int(GameConstants.TECH_DEFS[id].tier) > TechEngine.institute_level(_state):
+			for step: String in TechEngine.missing_path(_state, "academia"):
+				if not _path.has(step): _path.append(step)
+		for step: String in TechEngine.missing_path(_state, id):
+			if not _path.has(step): _path.append(step)
+
+
+func _choose_direction(index: int) -> void:
+	_direction.select(index)
+	_search.clear()
+	_query = ""
+	_prepare_path()
+	var next := _path.filter(func(id: String) -> bool: return not TechEngine.planned(_state.tech, id))
+	if next.is_empty(): _rebuild()
+	else: focus_tech(next[0])
+
+
+func reset_direction() -> void:
+	_direction.select(0)
+	_path.clear()
+	_search.clear()
+	_query = ""
+	_selected = ""
 
 
 func _on_tree_resized() -> void:
@@ -245,6 +296,7 @@ func _rebuild() -> void:
 		var ready := TechEngine.available(_state)
 		_selected = str(_state.tech.current) if ids.has(_state.tech.current) else (str(ready[0]) if not ready.is_empty() else str(ids[0]))
 		_page = GameConstants.TECH_DEFS[_selected].page
+	_prepare_path()
 	_hits = search(_query, str(_state.race))
 	_rebuild_summary()
 	_rebuild_tabs(ids)
@@ -389,48 +441,56 @@ func _rebuild_summary() -> void:
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", 10)
 	_summary.add_child(line)
-	if current.is_empty():
-		var all_done := TechEngine.ids_for(str(_state.race)).all(func(id): return TechEngine.has_tech(_state, id))
-		var notice := "社会、生产、军事可各研究一项，每科可预排 %d 项。" % TechEngine.QUEUE_LIMIT
-		if tech.has("queues"): notice = "研究计划正在等待前置科技或研究院，点击队列查看条件。"
-		if all_done: notice = "全部科技均已掌握。"
-		var prompt := IronTheme.make_label(notice, 14, IronTheme.BRONZE_BRIGHT, true, true)
-		prompt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		line.add_child(prompt)
-	elif active.size() > 1:
-		for id: String in active:
+	var available := TechEngine.available(_state)
+	for page: String in GameConstants.TECH_PAGES:
+		var in_progress := active.filter(func(id): return GameConstants.TECH_DEFS[id].page == page)
+		var queue := TechEngine.queue_for(tech, page)
+		var id := ""
+		var status := ""
+		var note := ""
+		var tone := IronTheme.INK_PRIMARY
+		if not in_progress.is_empty():
+			id = in_progress[0]
 			var paused := TechEngine.research_lock(_state, id)
-			var status := "余%d月" % TechEngine.months_left(_state, id) if paused.is_empty() else "暂停"
-			var page: String = GameConstants.TECH_DEFS[id].page
-			var link := _tech_link(id, "%s　%s · %s" % [PAGE_LABELS[page], TechEngine.tech_name(id), status])
-			link.clip_text = true
-			link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			link.tooltip_text = "%s · %d/%d · %s" % [TechEngine.tech_name(id), tech.progress.get(id, 0), TechEngine.cost(_state, id), paused if not paused.is_empty() else "每月%d点" % TechEngine.points(_state, id).total]
-			link.add_theme_color_override("font_color", IronTheme.INK_PRIMARY if paused.is_empty() else IronTheme.RUST_BRIGHT)
-			line.add_child(link)
-	else:
-		var reason := TechEngine.research_lock(_state, current)
-		var link := _tech_link(current, "正在研究：%s（%s）" % [TechEngine.tech_name(current), "约 %d 个月" % TechEngine.months_left(_state, current) if reason.is_empty() else "暂停，" + reason])
-		link.name = "Current"
-		link.add_theme_color_override("font_color", IronTheme.INK_PRIMARY if reason.is_empty() else IronTheme.RUST_BRIGHT)
+			var eta := "%d月" % TechEngine.months_left(_state, id) if paused.is_empty() else "暂停"
+			status = "%s · %s" % [TechEngine.tech_name(id), eta]
+			note = "%s · %d/%d · %s" % [TechEngine.tech_name(id), tech.progress.get(id, 0), TechEngine.cost(_state, id), paused if not paused.is_empty() else "每月%d点" % TechEngine.points(_state, id).total]
+			if not paused.is_empty(): tone = IronTheme.RUST_BRIGHT
+		elif not queue.is_empty():
+			id = queue[0]
+			status = "等待条件 ›"
+			note = TechEngine.tech_name(id) + " · " + TechEngine.research_lock(_state, id)
+			tone = IronTheme.AMBER_BRIGHT
+		else:
+			for candidate: String in _path + available:
+				if GameConstants.TECH_DEFS[candidate].page == page and candidate in available:
+					id = candidate
+					break
+			status = "可选研究 ›" if not id.is_empty() else "暂无可研"
+			note = "定位「%s」，点击研究才会开工。" % TechEngine.tech_name(id) if not id.is_empty() else "查看前置与研究院条件"
+			tone = IronTheme.BRONZE_BRIGHT if not id.is_empty() else IronTheme.INK_MUTED
+		var link := _tech_link(id, "%s　%s" % [PAGE_LABELS[page], status])
+		link.name = "Study_" + page
+		link.clip_text = true
+		link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		link.tooltip_text = note
+		link.disabled = id.is_empty()
+		link.add_theme_color_override("font_color", tone)
 		line.add_child(link)
-		var price := TechEngine.cost(_state, current)
-		var spent := int(tech.progress.get(current, 0))
-		var bar := ProgressBar.new()
-		bar.custom_minimum_size = Vector2(80, 10)
-		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bar.max_value = float(price)
-		bar.value = float(spent)
-		bar.show_percentage = false
-		line.add_child(bar)
-		line.add_child(IronTheme.make_label("%d / %d" % [spent, price], 11, IronTheme.INK_SECONDARY))
 	var speed := TechEngine.points(_state, current)
 	var level := TechEngine.institute_level(_state)
 	var hint := "研究院 %d 级" % level
 	if level == 0: hint = "尚无研究院，" + ("可在首都区块兴建" if TechEngine.has_tech(_state, "academia") else "先研究「学术圈」")
 	elif level < 3: hint += "，升到 %d 级开放下一层" % (level + 1)
 	var rate := "每月 %d 点" % speed.total if active.size() <= 1 else "各项独立计点"
+	if _direction.selected > 0:
+		var titles := _path.map(func(id: String) -> String: return TechEngine.tech_name(id))
+		var route := " → ".join(titles)
+		var hint_text := "该方向已掌握" if route.is_empty() else "蓝框为推荐路线 · " + route
+		var path_label := IronTheme.make_label(hint_text, 12, IronTheme.STEEL_BRIGHT)
+		path_label.tooltip_text = hint_text
+		_clip(path_label)
+		_summary.add_child(path_label)
 	var controls := "双指滑动或左键拖动画布" if OS.get_name() == "macOS" else "左键拖动画布 · 滚轮上下滚动"
 	var info := IronTheme.make_label("并行 %d/3 · %s · 识字率 %d%% · %s　　%s" % [active.size(), rate, roundi(speed.literacy), hint, controls], 11, IronTheme.INK_SECONDARY, false, true)
 	info.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -545,6 +605,9 @@ func _make_card(id: String) -> Button:
 	var fill := IronTheme.BRONZE_SUBTLE.blend(Color(IronTheme.BG_ELEVATED, 0.6)) if active else IronTheme.BG_ELEVATED if done or ready else IronTheme.BG_INSET
 	if id == _selected: fill = fill.blend(IronTheme.BRONZE_SUBTLE)
 	var edge := IronTheme.BRONZE_BRIGHT if id == _selected else IronTheme.MOSS_BORDER if done else IronTheme.BRONZE_BORDER if ready else IronTheme.BORDER_STRONG
+	if id in _path:
+		card.tooltip_text = "推荐路线 · " + card.tooltip_text
+		if id != _selected: edge = IronTheme.STEEL_BRIGHT
 	card.add_theme_stylebox_override("normal", IronTheme.make_box(fill, edge, 5, 2 if id == _selected else 1, 0, 0))
 	card.add_theme_stylebox_override("hover", IronTheme.make_box(IronTheme.BG_HOVER, IronTheme.BRONZE, 5, 2 if id == _selected else 1, 0, 0))
 	card.add_theme_stylebox_override("pressed", card.get_theme_stylebox("hover"))
@@ -743,6 +806,17 @@ func _rebuild_detail() -> void:
 	links.add_theme_constant_override("h_separation", 10)
 	box.add_child(links)
 	var needs := TechEngine.requires_for(id, race)
+	if not done and int(info.tier) > TechEngine.institute_level(_state):
+		if TechEngine.has_tech(_state, "academia"):
+			var facility := Button.new()
+			facility.name = "LocateInstitute"
+			facility.text = "首都研究院 ›"
+			facility.tooltip_text = "定位首都已有的研究院，尚未开工时查看蓝图"
+			IronTheme.style_button(facility, "steel", true)
+			facility.pressed.connect(institute_requested.emit)
+			links.add_child(facility)
+		elif not needs.has("academia"):
+			links.add_child(_tech_link("academia", "开办研究院 · 学术圈 ›"))
 	_add_links(links, "前置", needs)
 	_add_links(links, "后续", TechEngine.ids_for(race).filter(func(k): return TechEngine.requires_for(k, race).has(id)))
 

@@ -8,6 +8,7 @@ extends PanelContainer
 # ============================================================================
 
 signal polish_entry_requested(entry: Dictionary)
+signal report_requested
 
 var _preview_box: VBoxContainer
 var _feed_count_lbl: Label
@@ -72,6 +73,13 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 	plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ph.add_child(plbl)
 	ph.add_child(IronTheme.make_label("第 %d 月" % int(state.get("turn", 1)), 11, IronTheme.INK_MUTED))
+	if not chronicles.is_empty():
+		var report := Button.new()
+		report.name = "MonthReport"
+		report.text = "上月报告"
+		IronTheme.style_button(report, "steel", true)
+		report.pressed.connect(report_requested.emit)
+		ph.add_child(report)
 	_preview_box.add_child(ph)
 	# 资源净额已在顶栏显示，这里只补顶栏没有的治安变动
 	var od := float(ledger.get("orderDelta", 0))

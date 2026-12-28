@@ -12,6 +12,8 @@ const Art = preload("res://scripts/ui/court_art.gd")
 signal end_month_requested()
 signal open_menu_requested()
 signal tutorial_requested()
+signal council_requested(page: String, key: String)
+signal overview_requested(tab: String)
 signal toggle_left_rail_requested()
 signal toggle_right_rail_requested()
 
@@ -20,6 +22,7 @@ const SECONDARY_RESOURCES: Array[String] = ["wood", "stone", "metal", "ironOre",
 
 var _show_secondary: bool = true
 var _compact_mode: bool = false
+var _last_state: Dictionary = {}
 var _left_rail_open: bool = true
 var _right_rail_open: bool = true
 var _last_ai_enabled: bool = false
@@ -64,7 +67,7 @@ func _ready() -> void:
 	_primary_row.add_child(scroll_metrics)
 
 	_metrics_box = HBoxContainer.new()
-	_metrics_box.add_theme_constant_override("separation", 18)
+	_metrics_box.add_theme_constant_override("separation", 13)
 	scroll_metrics.add_child(_metrics_box)
 
 	var right_box := HBoxContainer.new()
@@ -87,6 +90,13 @@ func _ready() -> void:
 	IronTheme.style_button(_btn_tutorial, "ghost", true)
 	_btn_tutorial.pressed.connect(func() -> void: tutorial_requested.emit())
 	right_box.add_child(_btn_tutorial)
+	var book := Button.new()
+	book.name = "Handbook"
+	book.text = "手册"
+	book.tooltip_text = "查阅领主手册、顾问和上月报告"
+	IronTheme.style_button(book, "ghost", true)
+	book.pressed.connect(func() -> void: council_requested.emit("manual", ""))
+	right_box.add_child(book)
 
 	_btn_menu = Button.new()
 	_btn_menu.text = "菜单 (Esc)"
@@ -121,9 +131,10 @@ func _ready() -> void:
 	root.add_child(_secondary_row)
 
 
-func update_view(state: Dictionary, ai_enabled: bool) -> void:
+func update_view(state: Dictionary, ai_enabled: bool, suggestions: Variant = null) -> void:
 	if _realm_box == null:
 		return
+	_last_state = state
 	_rebuild_calendar(state)
 	_rebuild_essentials(state)
 	_rebuild_stock_row(state, ai_enabled)
@@ -140,7 +151,7 @@ func update_view(state: Dictionary, ai_enabled: bool) -> void:
 		_last_rem_cnt = 0
 		_btn_end_month.tooltip_text = "请先处理当前弹出的月度事件"
 	else:
-		var reminders := MonthBrief.advice(state)
+		var reminders: Array = suggestions if suggestions is Array else MonthBrief.advice(state)
 		var danger_cnt := 0
 		var warn_cnt := 0
 		var tip_lines: Array[String] = []
@@ -212,13 +223,18 @@ func _rebuild_essentials(state: Dictionary) -> void:
 		var severity := "danger" if left < 1 else ("warning" if left <= MonthBrief.SCARCE_MONTHS else "")
 		if key == "food" and str(state.get("race", "")) != "undead" and bool(ledger.get("foodShortage", false)):
 			severity = "danger"
-		_metrics_box.add_child(_make_metric(key, str(floori(stock)), IronTheme.fmt_signed(net), IronTheme.delta_color(net), MonthBrief.resource_tooltip(state, key), severity))
+		var note := IronTheme.fmt_signed(net) + "/月"
+		if left <= MonthBrief.SCARCE_MONTHS: note += " · 余%d月" % left
+		_metrics_box.add_child(_make_metric(key, str(floori(stock)), note, IronTheme.delta_color(net), MonthBrief.resource_tooltip(state, key), severity))
 
 	var people := int(pop.get("civilians", 0)) + int(pop.get("military", 0))
 	var growth := float(ledger.get("populationGrowth", 0))
-	_metrics_box.add_child(_make_metric("population", str(people), "%s / 上限 %d" % [IronTheme.fmt_signed(growth), int(pop.get("capacity", 0))], IronTheme.delta_color(growth),
+	var population_note := ("%s / %d" if _compact_mode else "%s / 上限 %d") % [IronTheme.fmt_signed(growth), int(pop.get("capacity", 0))]
+	_metrics_box.add_child(_make_metric("population", str(people), population_note, IronTheme.delta_color(growth),
 		"总人口 %d，上限 %d\n平民 %d，军人 %d\n预计下月 %s" % [people, int(pop.get("capacity", 0)), int(pop.get("civilians", 0)), int(pop.get("military", 0)), IronTheme.fmt_signed(growth)]))
 
+	var army := MilitaryEngine.get_total_army_size(state)
+	_metrics_box.add_child(_make_metric("army", str(army), "军力", IronTheme.INK_SECONDARY, "现役士兵 %d 人，点击管理军团" % army))
 	var scarce := MonthBrief.shortages(state)
 	if scarce.is_empty():
 		return
@@ -262,7 +278,26 @@ func _make_metric(icon_key: String, value: String, note: String, note_color: Col
 	under.add_child(IronTheme.make_number(note, IronTheme.TYPE_SECONDARY, note_color))
 	stack.add_child(under)
 	row.add_child(stack)
+	_make_interactive(row, icon_key)
 	return row
+
+
+func _make_interactive(row: HBoxContainer, key: String) -> void:
+	row.name = "Inspect_" + key
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	row.tooltip_text += "\n点击查看详情"
+	row.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			row.accept_event()
+			match key:
+				"population", "order": overview_requested.emit("territory")
+				"army": overview_requested.emit("military")
+				"prestige", "decree": overview_requested.emit("empire")
+				"influence", "territory": council_requested.emit("path", "")
+				"construction": council_requested.emit("manual", "build")
+				_: council_requested.emit("resource", key)
+	)
 
 
 func _rebuild_stock_row(state: Dictionary, ai_enabled: bool) -> void:
@@ -322,6 +357,7 @@ func _add_stock(caption: String, icon_key: String, value: String, tip: String, a
 	var icon := Art.metric(icon_key) if icon_key in Art.METRICS else IronTheme.make_icon_rect(icon_key, 16)
 	item.add_child(icon if icon != null else IronTheme.make_label(caption, IronTheme.TYPE_NOTE, IronTheme.INK_MUTED))
 	item.add_child(IronTheme.make_label(value, IronTheme.TYPE_SECONDARY, IronTheme.AMBER_BRIGHT if alarming else IronTheme.INK_BODY))
+	_make_interactive(item, icon_key)
 	_secondary_row.add_child(item)
 
 
@@ -331,6 +367,10 @@ func set_compact_mode(compact: bool) -> void:
 	_compact_mode = compact
 	if _primary_row != null:
 		var gap := 8 if compact else 14
+		UiScaler.set_separation(_metrics_box, 8 if compact else 13)
+		if not _last_state.is_empty():
+			_rebuild_essentials(_last_state)
+			_rebuild_stock_row(_last_state, _last_ai_enabled)
 		if OS.get_name() == "macOS":
 			UiScaler.set_separation(_primary_row, gap)
 		else:

@@ -86,7 +86,7 @@ func _check_chart(canvas) -> void:
 	var at: Vector2i = original.keys()[0]
 	var id: String = water[at]
 	var mock := {"map_seed": canvas.map_seed, "vision_visible": canvas.vision_visible.duplicate(),
-		"legions_by_hex": canvas.legions_by_hex.duplicate()}
+		"legions_by_hex": canvas.legions_by_hex.duplicate(), "merchants_by_hex": canvas.merchants_by_hex}
 	mock.vision_visible.erase(id)
 	mock.legions_by_hex[id] = ["test"]
 	sea.update_chart(mock, water)

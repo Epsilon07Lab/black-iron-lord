@@ -27,6 +27,10 @@
 | **独立单文件 `.exe`** | 双击 `exports/BlackIronLord.exe` 或运行 `启动黑铁领主.bat --export` | 玩家直接分发、零依赖游玩 | `user://saves/<slotId>.json` | Godot 原生 `HTTPRequest`（无 CORS 限制，35 秒超时） |
 | **源码直跑 / 编辑器调试** | 双击 `启动黑铁领主.bat`，或在 Godot 4.7.2 编辑器打开 `godot/project.godot` 按 `F5` | 日常开发、修改场景与 GDScript | `user://saves/<slotId>.json` | Godot 原生 `HTTPRequest`（无 CORS 限制，35 秒超时） |
 
+### macOS 本地验证
+
+在仓库根目录创建 `exports/` 后，可用 `"$HOME/Applications/Godot.app/Contents/MacOS/Godot" --headless --path godot --export-pack macOS ../exports/BlackIronLord.pck` 生成资源包，再用同一引擎加 `--main-pack exports/BlackIronLord.pck` 运行。独立应用需另备 4.7.2 对应的 macOS 模板。预设选择通用架构和高清显示，关闭签名和公证。资源包通过验证不代表独立应用可以直接分发。
+
 ### 导出独立 Windows 单文件 `.exe`
 
 安装 `Godot_v4.7.2-stable_export_templates.tpz` 中的 Windows 导出模板到 `%APPDATA%\Godot\export_templates\4.7.2.stable\` 后执行：
@@ -47,7 +51,7 @@
 black-iron-lord/
 ├── godot/
 │   ├── project.godot                  # Godot 4.7.2-stable 工程配置与应用版本号（config/version）
-│   ├── export_presets.cfg             # Windows Desktop 独立单文件（embed_pck=true）导出预设
+│   ├── export_presets.cfg             # Windows 单文件和 macOS 通用应用导出预设
 │   ├── CONTRACT.md                    # 跨模块 class_name、静态方法签名与 JSON 键名契约
 │   ├── icon.svg                       # 应用图标
 │   ├── scenes/
@@ -167,7 +171,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 & $godot --headless --path godot --quit
 
 # 4. 本地校验时传入本轮第一次进位的版本，正式推送到 GitHub 前保持不变
-node tools/check-release-notes.mjs 0.16.0
+node tools/check-release-notes.mjs 0.16.2
 ```
 
 ---
@@ -181,7 +185,22 @@ node tools/check-release-notes.mjs 0.16.0
 
 ---
 
-## 7. 本版技术记录（0.16.0）
+## 7. 本版技术记录（0.16.2）
+
+- **海图排版**　`sea_chart_layout.gd` 仅从世界种子、海陆形状、纬度和群岛标记分配图样。`illuminated_sea.gd` 缓存落点，再按已探索水域、实时船位和航线决定可见范围。海图不消耗 `rngState`，不改海军规则或存档。
+- **图集与动效**　`sea_chart_art.gd` 和 `sea_chart_lore.gd` 共用图样编号。四张 `tide_*.png` 用于新增海兽、生灵和海景，旧图从 `maritime.png` 取。近景动效由 `sea_chart_motion.gd` 单独重绘，开关随地图界面保留。
+- **见闻**　`sea_chart_book.gd` 从已探明海格按图样去重，复用兵种图鉴弹窗。定位只移动镜头，沿用返回原视角按钮。独立画布层显式指定中文字体，Mac 加入简体后备字形。
+- **验证**　实窗运行 `verify_sea_chart.gd`，在 `--` 后可传截图目录。设 `BLACK_IRON_CHART_RETINA=1` 检查 2560 × 1440、200% 的布局。用种子 75 的小型战役检查海马和迷雾，超大看海检查传说、航线避让和定位。
+
+## 8. 历史技术记录
+
+### 0.16.1
+
+- **高清屏**　造船厂插画、建筑图标和兵种头像按基准尺寸交给 UiScaler。图鉴弹窗复用时通过 UiScaler.set_minimum 更新宽度。
+- **海图**　同格船只纵向排列时，间距跟随旗标实际倍率。Mac 舰队说明提供点选与辅助点按两条路径。
+- **验证**　用隔离的 HOME 运行 verify_native_qhd_ui.gd 和 verify_regional_closeup_and_units.gd，目录名分别包含 black-iron-qhd-test- 和 black-iron-regional-test-。实窗运行 verify_naval_map.gd 时设置 BLACK_IRON_NAVAL_RETINA=1 可在 2560 × 1440、200% 下检查船厂和远景护航旗标。
+
+### 0.16.0
 
 - **官道与地貌**　`RoadNetwork.build` 仍负责选线。政治图和地形图在乡径与山林之间绘制 `RoadArt`，`road_ink.gdshader` 按世界坐标采样纸纹、路肩、车辙和栈板。专题层另画细线。山林、田景与驿站按格内曲线留出通道，沙盘沿用这些落点。远近景共用路网，缩放和平移验证见 `verify_map_zoom_batches.gd`。
 - **领地与沙盘**　`illuminated_districts.gd` 为舆图区块、建筑槽和蓝图共用取图区域，`district_levels` 与 `district_models` 按地块和槽位对齐。沙盘从 Blender 导出的 `admiralty.glb` 读取常规舰船和海防设施，`provinces.glb` 提供族群建筑、聚落、矿藏、马场、哨站及升级饰件。按当前归属和已投产等级布景，普通哨站与殖民队分开显示。
@@ -197,8 +216,6 @@ node tools/check-release-notes.mjs 0.16.0
 - **电脑国家**　沿用国库预算抽象建材支出，船期、维护、载荷和行动与玩家共用规则。远程任务优先补给，封锁和突围可预备火攻，商路只单独拆出常规战舰。看海选中舰队可查看舰种、将领和补给。小地图种子 110、高扩张意愿可观察海战，种子 17 同一配置可观察破浪舰和幽灵舰。
 - **存读档**　沿用 v6。缺少海军字段的旧档补空舰队、订单和将领名册，海上旧军团保留一次靠岸机会，旧民船继续原航次。早期存档补空商路，按地形布置海盗巢穴，保留在途部队与随机数状态。读档同时检查货单、战报、任务互斥、商路、将领归属、火攻编队和补给余量。
 - **验证**　完整回归见第 5 节。海军可运行 `run_navy_tests.gd`、`run_naval_ops_tests.gd`、`run_npc_navy_tests.gd`、`run_sea_control_tests.gd`、`run_piracy_tests.gd`、`run_sea_trade_tests.gd`、`run_dreadnought_tests.gd`、`run_dreadnought_battle_tests.gd` 和 `run_npc_dreadnought_tests.gd`。实窗运行 `verify_naval_map.gd`、`verify_sea_control_map.gd` 与 `verify_dreadnought_map.gd`，可在 `--` 后传入截图目录。科技树用 `verify_tech_tree.gd` 验证。固定种子回放包含舰队、将领与商路。正常开局试用步骤见 [README](README.md#试用黑铁巨舰)。
-
-## 8. 历史技术记录
 
 ### 0.15.0
 

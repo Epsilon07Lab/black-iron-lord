@@ -127,7 +127,14 @@ vec3 sea_color(vec2 world, vec2 wash, float pixel) {
 	float pen = min(abs(y), second);
 	float stroke = (1.0 - smoothstep(0.006, 0.033 + pixel, pen)) * (1.0 - smoothstep(0.21, 0.36, abs(x)));
 	stroke *= smoothstep(0.06, 0.33, v.x) * (1.0 - smoothstep(0.02, 0.085, pixel));
-	vec3 sea = vec3(0.50, 0.593, 0.55) + wash.x * 0.043 + wash.y * 0.029;
+	// 在旧纸底色上薄染寒海的石青和暖海的孔雀绿。纬度只取棋盘坐标。
+	float latitude = world.y / max(1.0, board_apothem) + wash.x * 0.12;
+	vec3 sea = vec3(0.445, 0.572, 0.558);
+	if (board_apothem > 0.0) {
+		sea = mix(sea, vec3(0.52, 0.633, 0.686), smoothstep(0.22, 0.88, -latitude));
+		sea = mix(sea, vec3(0.426, 0.646, 0.566), smoothstep(0.22, 0.88, latitude));
+	}
+	sea += wash.x * 0.06 + wash.y * 0.044;
 	return mix(sea, vec3(0.946, 0.877, 0.706), stroke * 0.75);
 }
 
@@ -196,6 +203,7 @@ void fragment() {
 		}
 		if (water > 0.0) {
 			vec3 sea = mix(sea_color(world, noise, pixel), vec3(0.218, 0.493, 0.534), 0.45 * blend);
+			sea += vec3(0.116, 0.092, 0.045) * (1.0 - smoothstep(0.0, 1.0, shore));
 			result = mix(result, sea, smoothstep(-0.30, 0.19, shore));
 		}
 		// 两侧都是已知地形时，沿混合场等值线描岸，水侧添一道象牙白浪边。

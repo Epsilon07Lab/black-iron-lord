@@ -102,12 +102,37 @@ func _capture(file_name: String) -> void:
 	_check(root.get_texture().get_image().save_png(output) == OK, "截图保存失败 " + output)
 
 
+func _check_escort_flags() -> void:
+	var canvas := view._canvas
+	var original := canvas.capture_view()
+	var distant := original.duplicate()
+	distant.zoom = 1.25
+	distant.near = false
+	distant.overview = false
+	canvas.restore_view(distant)
+	await _capture("escort-distance.png")
+	var flags := {}
+	for rect: Rect2 in canvas.naval_badges:
+		var badge: Dictionary = canvas.naval_badges[rect]
+		if badge.hexId == sea:
+			flags[badge.unitId] = rect
+			_check(canvas._pick_hex_at(rect.get_center()) == sea, "同格旗标点击偏离舰队")
+	if _check(flags.has("远征舰队") and flags.has("colonists"), "缺少护航舰队或民船旗标"):
+		var fleet: Rect2 = flags["远征舰队"]
+		var boat: Rect2 = flags.colonists
+		_check(not fleet.intersects(boat) and fleet.merge(boat).size.y <= canvas.zoom_level * HexMapView.HEX_SIZE, "远景旗标重叠或超出海格中心区域")
+	canvas.restore_view(original)
+
+
 func _test_controls() -> void:
 	view._on_left_clicked(port, false)
 	if not _check(_button("BoardFleet") != null and _button("BoardFleet").disabled, "空位不能跨舰队相加"): return
 	_check("需 150 运力" in _text() and "还差 140" in _text() and "舰队尚在港外" in _text(), "缺少运力或入港提示")
 	_check(not view._canvas.fleets_by_hex.has(hidden_sea), "迷雾泄漏外国舰队")
 	if not _press("Shipyard"): return
+	await _capture("shipyard.png")
+	var art := view.find_child("ShipIllustration", true, false) as Control
+	_check(art != null and art.custom_minimum_size.y == IronTheme.px(88), "舰船插画应只缩放一次")
 	if not _press("Build_sloop"): return
 	_check(state.shipOrders.size() == 1 and "还需 1 月" in _text(), "造船订单未显示")
 	if not _press("DockFleet"): return
@@ -147,6 +172,7 @@ func _test_controls() -> void:
 		_check(figures.any(func(figure: Array) -> bool: return figure[0] == kind), "沙盘缺少船模 " + kind)
 	await _capture("escort.png")
 	if DisplayServer.get_name() != "headless":
+		if IronTheme.ui_scale == 2.0: await _check_escort_flags()
 		view._switch_view("relief")
 		await create_timer(0.85).timeout
 		await _capture("fleet-relief.png")
@@ -258,11 +284,17 @@ func _test_civilian() -> void:
 
 
 func _run() -> void:
-	root.size = Vector2i(1360, 860)
+	var retina := OS.get_environment("BLACK_IRON_NAVAL_RETINA") == "1"
+	root.size = Vector2i(2560, 1440) if retina else Vector2i(1360, 860)
 	root.position = Vector2i(-30000, -30000)
 	view = HexMapView.new()
 	view.theme = IronTheme.build_theme()
 	root.add_child(view)
+	if retina:
+		IronTheme.ui_scale = 2.0
+		var scaler := UiScaler.new()
+		scaler.attach(view)
+		scaler.refresh()
 	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	view.action_requested.connect(_apply)
 	_fixture()

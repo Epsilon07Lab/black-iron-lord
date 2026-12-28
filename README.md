@@ -6,11 +6,12 @@
 ![GDScript](https://img.shields.io/badge/GDScript-478cbf)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 
-> 当前版本：`0.16.2` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
+> 当前版本：`0.16.3` · 更新日志见 [CHANGELOG.md](./CHANGELOG.md)
 
 ## 核心特性
 
 - **原生桌面体验**：基于 Godot 4.7.2-stable（GDScript）构建，支持导出单文件 Windows `.exe`，零浏览器与运行环境依赖。
+- **动态配乐**　七首曲子随族群、季节、战事与海上探索切换。看海时跟随所选国家或船只。可在「设置 → 显示与视听」单独调整配乐音量，在「配乐署名」查看正在播放的曲目和原作链接。
 - **自动行军**　选中一支军团、斥候或殖民队，点击「规划路线」后选终点，查看抵达时间和损失，点击「确认行军」、再次右键目的地或按回车确认。左键点击别处会退出预览。确认后队伍每月自动前进，遇敌或受阻时停止并提示。选中队伍可以更改路线或停止行军。
 - **快速定位**　在「本月建议」或月末弹窗点击待命军团、空闲区块可依次定位处理。在交易所点击「在地图上定位断点」，查看商路受阻的位置和原因。
 - **造船与编队**　在沿海区块建成贸易港或殖民港，再建造船厂。点选地图上的港口即可造船、编队和修理。「军团与人物」中的「舰队与港口」可查看耐久、维护费和乘员，点击「指挥舰队」返回地图。
@@ -140,4 +141,6 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 
 本项目采用 [MIT + NO CLAUDE License（MITNC-1.0）](./LICENSE)。独立第三方可按条款使用、修改、分发和商用。第 2 条排除 Anthropic, PBC 及其中列明的关联方、代表和系统。再分发和衍生作品须保留该限制。
 
-项目源码可查阅。该许可不符合 [OSI 开源定义第 5 条](https://opensource.org/osd)。此前按 MIT 许可发布的版本及另有许可的内容见[历史许可与第三方声明](./NOTICE.md)。
+Kevin MacLeod 的[七首配乐](./godot/assets/audio/LICENSES.txt)单独按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 分发，不受上述附加限制。
+
+项目源码可查阅。MITNC-1.0 不符合 [OSI 开源定义第 5 条](https://opensource.org/osd)。此前按 MIT 许可发布的版本及另有许可的内容见[历史许可与第三方声明](./NOTICE.md)。

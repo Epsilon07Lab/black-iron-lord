@@ -1,6 +1,12 @@
 # 历史许可与第三方声明
 
-项目当前的许可条款见 [LICENSE](./LICENSE)。本文件保留此前的 MIT 许可声明，适用于按该许可取得的版本和沿用该许可的贡献。第三方素材按其各自的许可分发，详见[贴图来源说明](./godot/assets/textures/LICENSES.txt)。
+项目当前的许可条款见 [LICENSE](./LICENSE)。本文件保留此前的 MIT 许可声明，适用于按该许可取得的版本和沿用该许可的贡献。第三方素材按其各自的许可分发，详见[音频来源说明](./godot/assets/audio/LICENSES.txt)和[贴图来源说明](./godot/assets/textures/LICENSES.txt)。
+
+## Kevin MacLeod 配乐
+
+《Angevin》《Lord of the Land》《Teller of the Tales》《Skye Cuillin》《Five Armies》《Moorland》《Master of the Feast》由 [Kevin MacLeod（Incompetech）](https://incompetech.com/music/royalty-free/music.html) 创作，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 分发。项目的 MITNC-1.0 附加限制不适用于这七首录音。
+
+仓库保留原始 MP3 内容，游戏播放时按场景选段、调节音量并交叉淡化。逐曲链接、文件名和许可见[音频清单](./godot/assets/audio/LICENSES.txt)，游戏内可从「设置 → 配乐署名」查阅。
 
 ## 历史 MIT 声明
 

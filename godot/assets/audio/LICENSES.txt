@@ -1,12 +1,46 @@
 《黑铁领主》音频素材与覆盖说明
 ================================
 
-本目录下的全部音频素材均为《黑铁领主》项目原创程序化合成，按仓库根目录 LICENSE 中的 MITNC-1.0 条款分发。
+一、第三方配乐 · bgm/*.mp3
+
+以下七首作品及录音 © Kevin MacLeod (incompetech.com)
+Creative Commons Attribution 4.0 International（CC BY 4.0，知识共享署名 4.0 国际）
+https://creativecommons.org/licenses/by/4.0/
+许可全文及免责声明见 https://creativecommons.org/licenses/by/4.0/legalcode
+
+Angevin — Kevin MacLeod (incompetech.com)
+  bgm/angevin.mp3
+  https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1200110
+Lord of the Land — Kevin MacLeod (incompetech.com)
+  bgm/lord_of_the_land.mp3
+  https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1400022
+Teller of the Tales — Kevin MacLeod (incompetech.com)
+  bgm/teller_of_the_tales.mp3
+  https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1400020
+Skye Cuillin — Kevin MacLeod (incompetech.com)
+  bgm/skye_cuillin.mp3
+  https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100346
+Five Armies — Kevin MacLeod (incompetech.com)
+  bgm/five_armies.mp3
+  https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100875
+Moorland — Kevin MacLeod (incompetech.com)
+  bgm/moorland.mp3
+  https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1200106
+Master of the Feast — Kevin MacLeod (incompetech.com)
+  bgm/master_of_the_feast.mp3
+  https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1400019
+
+原始 MP3 仅重命名，未剪辑或重新编码。游戏播放时根据场景切换、节选、调节增益并交叉淡化。
+以上七首录音独立适用 CC BY 4.0，不受本项目 MITNC-1.0 的附加限制。署名不表示作者认可或赞助本游戏。
+
+二、项目原创音频
+
+下列 OGG 与 WAV 由《黑铁领主》项目程序化合成，按仓库根目录 LICENSE 中的 MITNC-1.0 条款分发。
 
 目录结构：
 - bgm/
-  - theme_title.ogg      （标题大厅主题曲，无缝循环）
-  - theme_campaign.ogg   （领地战略指挥台主题曲，无缝循环）
+  - theme_title.ogg      （原版标题大厅主题曲，备用）
+  - theme_campaign.ogg   （原版领地战略指挥台主题曲，备用）
 - ambient/
   - spring.ogg           （春 · 微风林鸟环境音，无缝循环）
   - summer.ogg           （夏 · 暖风虫鸣环境音，无缝循环）
@@ -26,5 +60,9 @@
   - event.wav            （月度事件/外交/法令）
   - fanfare.wav          （爵位晋升/称帝庆典）
 
-玩家/Mod 自定义热替换：
-在用户数据目录 `user://audio/` 下放置同相对路径文件（如 `user://audio/bgm/theme_title.ogg`），游戏启动或切换曲目时将优先加载外部文件。
+三、玩家与 Mod 自定义替换
+
+在 user://audio/ 下按上方目录和文件名放置替换音频，重启游戏后优先使用。
+例如 user://audio/bgm/angevin.mp3 只替换一首曲子。原有的 bgm/theme_title.ogg
+和 bgm/theme_campaign.ogg 仍可分别覆盖整个标题或战役（含看海）的配乐，优先于单曲替换。
+四季环境音和音效可独立替换。上述第三方署名只适用于随游戏分发的原录音。

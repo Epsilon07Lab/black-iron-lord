@@ -72,7 +72,7 @@ func _test() -> void:
 	if not _check(bool(modals.get("_system_menu_open")), "Top bar menu button did not open the same system menu."):
 		return
 
-	# System settings contains display/shortcuts/AI only, and Esc returns to the menu.
+	# Music attribution shares the settings dialog. Esc still returns to the menu.
 	(modals.find_child("SystemMenuSettings", true, false) as Button).pressed.emit()
 	await _settle()
 	if not _check(bool(modals.get("_settings_open")) and modals.find_child("DisplayResolution", true, false) != null and modals.find_child("ShortcutSettingsTab", true, false) != null, "System settings did not open display and shortcut tabs."):
@@ -80,6 +80,20 @@ func _test() -> void:
 	if not _check(not _has_button_containing(modals, "本地存档管理"), "Save management must not remain mixed into the settings modal."):
 		return
 	_snapshot("system_settings.png")
+	var music := _find_button(modals, "配乐署名")
+	if not _check(music != null, "系统设置缺少配乐署名入口"):
+		return
+	music.pressed.emit()
+	await _settle()
+	var links := {}
+	for link: LinkButton in modals.find_children("*", "LinkButton", true, false):
+		links[link.text] = link.uri
+	for track: Dictionary in DynamicScore.TRACKS.values():
+		if not _check(links.get(track.title, "").ends_with(track.isrc), "缺少曲目来源 " + track.title):
+			return
+	if not _check("https://creativecommons.org/licenses/by/4.0/" in links.values(), "配乐署名缺少许可链接"):
+		return
+	_snapshot("music_credits.png")
 	_key(KEY_ESCAPE)
 	await _settle()
 	if not _check(bool(modals.get("_system_menu_open")) and not bool(modals.get("_settings_open")), "Esc from system settings should return to the system menu."):

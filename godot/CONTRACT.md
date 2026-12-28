@@ -325,9 +325,12 @@
 ### 4.5 `res://scripts/services/audio_manager.gd` -> `class_name AudioManager extends Node`
 - 总线结构：`Master` 下动态挂载 `BGM`、`Ambient`、`SFX` 三条总线
 - 资源加载优先级：`user://audio/<rel_path>`（外部热替换优先） -> `res://assets/audio/<rel_path>`（内置资源） -> 极轻量内存 PCM 兜底（短 SFX）
-- 公开方法：`apply_settings(settings: Dictionary) -> void`、`set_music_context(context: String) -> void`（`"title"` | `"campaign"` | `""`）、`set_season(season: String) -> void`（`"spring"` | `"summer"` | `"autumn"` | `"winter"` | `""`）、`play_sfx(sfx_id: String) -> void`
+- 公开方法沿用 `apply_settings(settings: Dictionary)`、`set_season(season: String)`（四季键或空串）、`play_sfx(sfx_id: String)`。
+- `set_music_context(context: String, cue := "", reset := false)` 接受 `DynamicScore.PLAYLISTS` 的场景键，兼容 `title`、`campaign` 和空串停播。`cue` 为短时插曲，`reset` 用于开局、读档时取消旧插曲。`music_changed(title: String)` 通知 `GameModals.set_now_playing` 更新署名页。
+- `DynamicScore.context_for(state, faction_id, at_sea, reading)` 判定持续场景，`action_cue(before, after, action)` 只在战役操作成功后调用。选曲不改游戏状态或 `rngState`。
 
 ### 4.6 `res://scripts/main.gd`
+- 战役从 `HexMapView.is_sea_selected()` 判断已知海格，看海从 `ObserverDesk.followed` 与 `watching_ship()` 读取视角。换月和 `focus_changed` 都会更新配乐。季节环境音由 `set_season` 独立更新。
 - 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 看海 / 设置 / 模组** 等选项；点击「看海」只选世界与势力规则，开局或读取看海存档后进入 `ObserverDesk`（`open(state)`、`close()`、`watch(fid)`、`watch_random()`、`set_speed(index)`），此时不写自动档案；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
   - 顶部 `TopBar`（首行为年月季节、国库、粮食、人口与紧缺物资，第二行为其余物资，明细见悬停提示；另有 Esc 系统菜单与「推进下月」按钮）
@@ -335,4 +338,4 @@
   - 中央工作区：`HexMapView`（默认聚焦本国，支持拖拽平移、滚轮连续缩放至整张世界地图、彩绘舆图与正交沙盘共用选格投影，保留海岸、资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
   - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化、有效战力对比与含兵种克制在内的实际生效修正）
-  - 弹窗：`EventModal`、`EndMonthConfirmModal`（推进下月前未处理事项与风险确认）、`SettingsModal`（本地存档管理 + 显示与视听 + AI 史官配置与联通测试）、`EndingModal`
+  - 弹窗：`EventModal`、`EndMonthConfirmModal`（推进下月前未处理事项与风险确认）、`SettingsModal`（显示与视听、按键、AI 史官、配乐署名）、`EndingModal`

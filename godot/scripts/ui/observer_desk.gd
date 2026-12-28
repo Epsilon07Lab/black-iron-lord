@@ -5,6 +5,7 @@ extends Control
 # 月结在工作线程计算，大地图上也不卡住镜头；同一时刻最多一个任务。
 
 signal state_changed(state: Dictionary)
+signal focus_changed()
 signal menu_requested()
 signal notice_requested(message: String)
 
@@ -369,6 +370,7 @@ func watch(faction_id: String) -> void:
 	_toured = 0.0
 	_map.frame_country(faction_id)
 	_refresh_panels()
+	focus_changed.emit()
 
 
 func _set_tour(on: bool) -> void:
@@ -389,13 +391,20 @@ func _on_hex_selected(hex_id: String) -> void:
 		_bag.erase(owner_id)
 		_toured = 0.0
 		_refresh_panels()
+		focus_changed.emit()
+
+
+func watching_ship() -> bool:
+	return not _watched_fleet.is_empty()
 
 
 func _follow_ship(id: String) -> void:
 	var changed := _watched_fleet != id
 	_watched_fleet = id
 	_watched_hex = ""
-	if changed: _refresh_country()
+	if changed:
+		_refresh_country()
+		focus_changed.emit()
 	if id.is_empty():
 		if _fleet_choice.item_count > 0: _fleet_choice.select(0)
 		return

@@ -3202,6 +3202,11 @@ func is_navy_selected() -> bool:
 			or _canvas.merchants_by_hex.has(_selected_hex_id) or _canvas.sea_sites.has(_selected_hex_id)
 
 
+func is_sea_selected() -> bool:
+	var tile: Dictionary = _canvas.hex_by_id.get(_selected_hex_id, {})
+	return tile.get("terrain") == "ocean" and (tile.get("explored", false) or _canvas.vision_visible.has(_selected_hex_id))
+
+
 func _active_fleet() -> Dictionary:
 	if _active_fleet_id.is_empty(): return {}
 	var fleet := GameConstants.lookup(_state.get("fleets", []), _active_fleet_id)

@@ -171,7 +171,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 & $godot --headless --path godot --quit
 
 # 4. 本地校验时传入本轮第一次进位的版本，正式推送到 GitHub 前保持不变
-node tools/check-release-notes.mjs 0.16.2
+node tools/check-release-notes.mjs 0.16.3
 ```
 
 ---
@@ -185,14 +185,21 @@ node tools/check-release-notes.mjs 0.16.2
 
 ---
 
-## 7. 本版技术记录（0.16.2）
+## 7. 本版技术记录（0.16.3）
+
+- **场景判定**　`dynamic_score.gd` 只读战役状态。终局和特定事件优先，其后依次看本国交战、远航、编年史、寒冬和族群。看海按正在关注的国家和船只选曲。战役只检查本次成功操作新增的战报。配乐使用独立随机数，不写入存档。
+- **播放与替换**　`audio_manager.gd` 按需载入 MP3，双播放器交叉淡化，淡出后释放录音。首次进入场景先播代表曲，余曲随机轮播。经营、阅读和探索能接续被打断的进度，切档时清空。加冕、设宴和战后插曲结束后按最新场景选曲。原主题曲、四季环境音和短音效保留，覆盖规则见[音频清单](godot/assets/audio/LICENSES.txt)。
+- **署名与打包**　「设置 → 配乐署名」从曲目表读取曲名和来源，监听 `music_changed` 更新当前曲目。Windows 和 macOS 预设随包带上音频清单。MP3 采用独立的 CC BY 4.0 许可。
+- **验证**　用 `--headless --path godot --script res://tests/run_dynamic_score_tests.gd` 检查场景优先级、随机轮播和音频资源。隔离目录实窗运行 `verify_system_menu.gd` 检查署名入口与链接，`verify_observer_mode.gd` 检查看海、换国和读档。
+
+## 8. 历史技术记录
+
+### 0.16.2
 
 - **海图排版**　`sea_chart_layout.gd` 仅从世界种子、海陆形状、纬度和群岛标记分配图样。`illuminated_sea.gd` 缓存落点，再按已探索水域、实时船位和航线决定可见范围。海图不消耗 `rngState`，不改海军规则或存档。
 - **图集与动效**　`sea_chart_art.gd` 和 `sea_chart_lore.gd` 共用图样编号。四张 `tide_*.png` 用于新增海兽、生灵和海景，旧图从 `maritime.png` 取。近景动效由 `sea_chart_motion.gd` 单独重绘，开关随地图界面保留。
 - **见闻**　`sea_chart_book.gd` 从已探明海格按图样去重，复用兵种图鉴弹窗。定位只移动镜头，沿用返回原视角按钮。独立画布层显式指定中文字体，Mac 加入简体后备字形。
 - **验证**　实窗运行 `verify_sea_chart.gd`，在 `--` 后可传截图目录。设 `BLACK_IRON_CHART_RETINA=1` 检查 2560 × 1440、200% 的布局。用种子 75 的小型战役检查海马和迷雾，超大看海检查传说、航线避让和定位。
-
-## 8. 历史技术记录
 
 ### 0.16.1
 

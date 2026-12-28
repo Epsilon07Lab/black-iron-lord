@@ -64,6 +64,8 @@ var _battle_expanded: bool = false
 var _ending_state: Variant = null
 var _settings_open: bool = false
 var _settings_tab: String = "display"
+var _now_playing := ""
+var _music_label: Label
 var _settings_game: Variant = null
 var _settings_return_to_menu: bool = false
 var _system_menu_open: bool = false
@@ -233,7 +235,7 @@ func show_settings(initial_tab: String, current_game: Variant, saves: Array, ai_
 	_exit_confirm_mode = ""
 	_settings_game = current_game if current_game is Dictionary and not current_game.is_empty() else null
 	_settings_return_to_menu = return_to_menu and _settings_game != null
-	_settings_tab = initial_tab if initial_tab in ["display", "shortcuts", "ai"] else "display"
+	_settings_tab = initial_tab if initial_tab in ["display", "shortcuts", "ai", "music"] else "display"
 	_saves = saves
 	_saves_page = 0
 	_ai_draft = ai_config.duplicate(true)
@@ -933,6 +935,15 @@ func _build_settings_modal() -> void:
 		_render_active.call_deferred()
 	)
 	tabs.add_child(b_ai)
+
+	var b_music := Button.new()
+	b_music.text = "配乐署名"
+	IronTheme.style_button(b_music, "selected" if _settings_tab == "music" else "ghost", false)
+	b_music.pressed.connect(func() -> void:
+		_settings_tab = "music"
+		_render_active.call_deferred()
+	)
+	tabs.add_child(b_music)
 	root.add_child(tabs)
 	root.add_child(HSeparator.new())
 
@@ -951,8 +962,55 @@ func _build_settings_modal() -> void:
 		_build_display_audio_tab(body)
 	elif _settings_tab == "shortcuts":
 		_build_shortcuts_tab(body)
+	elif _settings_tab == "music":
+		_build_music_credits(body)
 	else:
 		_build_ai_tab(body)
+
+
+func set_now_playing(title: String) -> void:
+	_now_playing = title
+	if is_instance_valid(_music_label):
+		_music_label.text = "正在播放  ·  " + title if not title.is_empty() else ""
+
+
+func _music_link(caption: String, url: String) -> LinkButton:
+	var link := LinkButton.new()
+	link.text = caption
+	link.uri = url
+	link.tooltip_text = "在浏览器中打开 " + url
+	link.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	link.add_theme_font_override("font", IronTheme.get_font())
+	link.set_meta("_iron_base_font_size", 13)
+	link.add_theme_font_size_override("font_size", IronTheme.scaled_font_size(13))
+	link.add_theme_color_override("font_color", IronTheme.BRONZE_BRIGHT)
+	link.add_theme_color_override("font_hover_color", IronTheme.INK_PRIMARY)
+	return link
+
+
+func _build_music_credits(body: VBoxContainer) -> void:
+	_music_label = IronTheme.make_label("", 12, IronTheme.MOSS_BRIGHT, true)
+	set_now_playing(_now_playing)
+	var credits := IronTheme.make_section("© Kevin MacLeod  ·  incompetech.com", _music_label)
+	body.add_child(credits.panel)
+	var list := GridContainer.new()
+	list.columns = 3
+	list.add_theme_constant_override("h_separation", 20)
+	list.add_theme_constant_override("v_separation", 10)
+	credits.body.add_child(list)
+	var number := 1
+	for track: Dictionary in DynamicScore.TRACKS.values():
+		list.add_child(IronTheme.make_number("%02d" % number, 12, IronTheme.INK_SECONDARY))
+		var title := _music_link(track.title, "https://incompetech.com/music/royalty-free/index.html?isrc=" + track.isrc)
+		title.size_flags_horizontal = Control.SIZE_EXPAND
+		list.add_child(title)
+		var scene := IronTheme.make_label(track.scene, 12, IronTheme.INK_BODY)
+		scene.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		list.add_child(scene)
+		number += 1
+	credits.body.add_child(HSeparator.new())
+	credits.body.add_child(_music_link("Creative Commons 署名 4.0 国际（CC BY 4.0）", "https://creativecommons.org/licenses/by/4.0/"))
+	credits.body.add_child(IronTheme.make_label("点击曲名可查看原作。七首录音均保留原文件，游戏播放时按场景选段、调节音量并交叉淡化。", 12, IronTheme.INK_SECONDARY, false, true))
 
 
 func _back_to_system_menu() -> void:
@@ -1476,7 +1534,7 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 	body.add_child(aud_sec["panel"])
 
 	var mute_chk := CheckBox.new()
-	mute_chk.text = "全局静音（关闭全部主题曲、四季环境音与音效）"
+	mute_chk.text = "全局静音（关闭全部配乐、四季环境音与音效）"
 	mute_chk.button_pressed = bool(_user_settings_draft.get("muted", false))
 	mute_chk.toggled.connect(func(pressed: bool) -> void:
 		_user_settings_draft["muted"] = pressed
@@ -1486,7 +1544,7 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 
 	var sliders_spec := [
 		{ "key": "masterVolume", "label": "主音量" },
-		{ "key": "bgmVolume", "label": "主题曲（BGM）" },
+		{ "key": "bgmVolume", "label": "动态配乐（BGM）" },
 		{ "key": "ambientVolume", "label": "四季环境音" },
 		{ "key": "sfxVolume", "label": "界面与战斗音效" },
 	]
@@ -1521,7 +1579,7 @@ func _build_display_audio_tab(body: VBoxContainer) -> void:
 		)
 		aud_body.add_child(row)
 
-	var audio_hint := IronTheme.make_label("提示：可在 user://audio/ 放置同名 .ogg / .wav 文件替换内置曲目与音效。", 11, IronTheme.INK_MUTED, false, true)
+	var audio_hint := IronTheme.make_label("在 user://audio/ 下按原目录放置同名 .mp3、.ogg 或 .wav 文件即可替换内置音频。", 11, IronTheme.INK_MUTED, false, true)
 	aud_body.add_child(audio_hint)
 
 	# 底部操作行

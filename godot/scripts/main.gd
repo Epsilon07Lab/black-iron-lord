@@ -112,8 +112,6 @@ func _ready() -> void:
 	_modals.set_mod_apply_summary(_active_mod_summary)
 	_refresh_saves()
 	_sync_screen_visibility()
-	_audio_manager.set_music_context("title")
-	_audio_manager.set_season("")
 
 
 func _build_root_layout() -> void:
@@ -330,6 +328,7 @@ func _build_root_layout() -> void:
 	_right_reports.add_child(_intel_panel)
 
 	_chronicle_panel = ChroniclePanel.new()
+	_chronicle_panel.visibility_changed.connect(_sync_music, CONNECT_DEFERRED)
 	_chronicle_panel.polish_entry_requested.connect(_on_manual_polish_entry)
 	_right_reports.add_child(_chronicle_panel)
 	_right_reports_empty = IronTheme.make_label("军情与编年史已隐藏，可用右栏「设置」恢复。", 12, IronTheme.INK_SECONDARY, false, true)
@@ -344,6 +343,7 @@ func _build_root_layout() -> void:
 
 	_observer_desk = ObserverDesk.new()
 	_observer_desk.state_changed.connect(_on_observer_month)
+	_observer_desk.focus_changed.connect(_sync_music)
 	_observer_desk.menu_requested.connect(_open_system_menu)
 	_observer_desk.notice_requested.connect(func(message: String) -> void: _push_toast("info", message))
 	add_child(_observer_desk)
@@ -366,6 +366,7 @@ func _build_root_layout() -> void:
 
 	# 4. 弹窗浮层
 	_modals = GameModals.new()
+	_audio_manager.music_changed.connect(_modals.set_now_playing)
 	_modals.event_choice_selected.connect(func(cid: String) -> void:
 		_dispatch_player_action({ "type": "RESOLVE_EVENT", "choiceId": cid })
 	)
@@ -521,14 +522,27 @@ func _enter_observer() -> void:
 	_title_screen.hide()
 	_desk_root.hide()
 	_set_map_hud_visible(false)
-	_audio_manager.set_music_context("campaign")
-	_audio_manager.set_season(str(_game_state.season))
 	_observer_desk.open(_game_state)
+	_audio_manager.set_season(str(_game_state.season))
+	_sync_music("", true)
 
 
 func _on_observer_month(state: Dictionary) -> void:
 	_game_state = state
 	_audio_manager.set_season(str(state.season))
+	_sync_music()
+
+
+func _sync_music(cue := "", reset := false) -> void:
+	if _game_state == null:
+		_audio_manager.set_music_context("title")
+		return
+	var observing := _is_observing()
+	var faction_id := _observer_desk.followed if observing else "player"
+	var at_sea := _observer_desk.watching_ship() if observing else _active_tab == "map" and _hex_map_view.is_sea_selected()
+	var reading := not observing and _active_tab == "map" and _chronicle_panel.is_visible_in_tree()
+	var context := DynamicScore.context_for(_game_state, faction_id, at_sea, reading)
+	_audio_manager.set_music_context(context, cue, reset)
 
 
 func _sync_screen_visibility() -> void:
@@ -543,17 +557,16 @@ func _sync_screen_visibility() -> void:
 		_set_map_hud_visible(false)
 	if in_game:
 		_refresh_desk(true)
-		if _audio_manager != null and _game_state is Dictionary:
-			_audio_manager.set_music_context("campaign")
-			_audio_manager.set_season(str((_game_state as Dictionary).get("season", "spring")))
-	elif _audio_manager != null:
-		_audio_manager.set_music_context("title")
+		_audio_manager.set_season(str(_game_state.season))
+	else:
 		_audio_manager.set_season("")
+	_sync_music("", true)
 
 
 func _set_active_tab(tab: String) -> void:
 	_active_tab = tab
 	_refresh_desk(false)
+	_sync_music()
 	if _tutorial_guide != null and _game_state != null:
 		_tutorial_guide.on_tab_changed(tab, _game_state as Dictionary)
 
@@ -654,6 +667,7 @@ func _on_map_hex_selected(hid: String) -> void:
 	# 在编队时定位军团或选图格不抢走编队页，方便连续调度。
 	if _active_tab == "map" and (_right_map_tab != RIGHT_TAB_ARMIES or _hex_map_view.is_colony_selected() or _hex_map_view.is_navy_selected()) and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
 		_right_rail.current_tab = RIGHT_TAB_DETAILS
+	_sync_music()
 
 
 func _on_country_inspect_requested(faction_id: String) -> void:
@@ -1168,6 +1182,7 @@ func _dispatch_player_action(action: Dictionary) -> void:
 		_autosave()
 
 	_refresh_desk(false)
+	_sync_music(DynamicScore.action_cue(current, next_state, action))
 	if _tutorial_guide != null:
 		_tutorial_guide.on_action_succeeded(act_type, next_state, _active_tab, int(action.get("count", 0)))
 

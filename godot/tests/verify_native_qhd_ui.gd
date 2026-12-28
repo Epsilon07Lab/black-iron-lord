@@ -110,6 +110,9 @@ func _run() -> void:
 	for page in ["territory", "exchange", "military", "map"]:
 		game.call("_set_active_tab", page)
 		await _settle()
+		if page == "territory":
+			var portrait := game.find_child("BuildingPortrait", true, false) as TextureRect
+			if not _check(portrait != null and portrait.custom_minimum_size == Vector2.ONE * IronTheme.px(48), "Building portrait did not scale once."): return
 	for again in 3:
 		game.call("_refresh_desk", false)
 		await _settle()

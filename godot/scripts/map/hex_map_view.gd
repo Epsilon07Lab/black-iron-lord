@@ -28,6 +28,7 @@ const Ops = preload("res://scripts/engine/naval_ops.gd")
 const Sea = preload("res://scripts/engine/sea_control.gd")
 const NavalControls = preload("res://scripts/map/naval_controls.gd")
 const NavalMarkers = preload("res://scripts/map/naval_markers.gd")
+const SeaBook = preload("res://scripts/map/sea_chart_book.gd")
 const TILE_HOVER_HELP = preload("res://scripts/map/tile_hover_help.gd")
 const UNIT_REFERENCE = preload("res://scripts/map/unit_reference.gd")
 const HOVER_PROGRESS_RING = preload("res://scripts/map/hover_progress_ring.gd")
@@ -2382,12 +2383,22 @@ func _build_ui() -> void:
 	popup.add_check_item("纯 2D    F", 2)
 	popup.add_check_item("过渡云    C", 3)
 	popup.add_check_item("地图格线    G", 4)
+	popup.add_check_item("海图动效", 5)
+	popup.add_item("海图见闻", 6)
 	popup.about_to_popup.connect(func() -> void:
 		popup.set_item_checked(2, _canvas.lens.flat_only)
 		popup.set_item_checked(3, _canvas.lens.cloud_enabled)
 		popup.set_item_checked(4, _canvas.grid_on)
+		popup.set_item_checked(5, _canvas.art != null and _canvas.art.sea.motion_enabled)
 	)
 	popup.id_pressed.connect(func(id: int) -> void:
+		if id == 5:
+			if _canvas.art != null:
+				_canvas.art.sea.motion_enabled = not _canvas.art.sea.motion_enabled
+			return
+		if id == 6:
+			_show_sea_book({}, null)
+			return
 		_switch_view(["overview", "relief", "flat", "cloud", "grid"][id])
 	)
 
@@ -3302,6 +3313,7 @@ func update_view(state: Dictionary, selected_hex_id: String, force_fit: bool = f
 				follow = current.hexId
 	_state = state
 	if campaign_changed or force_fit:
+		_hide_unit_reference()
 		_clear_return_view()
 		_colonists_active = false
 		_active_fleet_id = ""
@@ -3353,6 +3365,10 @@ func locate_hex(hex_id: String) -> void:
 		return
 	var origin := _canvas.capture_view() if _return_view.is_empty() else _return_view
 	focus_hex(hex_id)
+	_remember_view(origin, hex_id)
+
+
+func _remember_view(origin: Dictionary, hex_id: String) -> void:
 	_return_view = origin
 	_return_target = hex_id
 	_return_button.show()
@@ -3705,6 +3721,7 @@ func _on_foreign_hex_menu_item(id: int) -> void:
 
 func _build_tile_hover() -> void:
 	_tile_hover_panel = PanelContainer.new()
+	UiScaler.keep_minimum(_tile_hover_panel)
 	_tile_hover_panel.name = "TileHoverPopup"
 	_tile_hover_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tile_hover_panel.add_theme_stylebox_override("panel", IronTheme.make_box(Color(0.04, 0.071, 0.10, 0.96), Color(0.36, 0.55, 0.60, 0.93), 5, 1, 10, 7))
@@ -3717,6 +3734,7 @@ func _build_tile_hover() -> void:
 	heading.add_theme_constant_override("separation", 7)
 	body.add_child(heading)
 	_tile_hover_title = IronTheme.make_label("", 13, IronTheme.INK_PRIMARY, true)
+	UiScaler.keep_minimum(_tile_hover_title)
 	_tile_hover_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tile_hover_title.clip_text = true
 	_tile_hover_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -3727,6 +3745,7 @@ func _build_tile_hover() -> void:
 	_tile_hover_summary = IronTheme.make_label("", 12, Color("#acc8d1"), false, true)
 	_tile_hover_detail = IronTheme.make_label("", 11, IronTheme.INK_SECONDARY, false, true)
 	for label: Label in [_tile_hover_summary, _tile_hover_detail]:
+		UiScaler.keep_minimum(label)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		body.add_child(label)
 	add_child(_tile_hover_panel)
@@ -3778,6 +3797,11 @@ func _show_tile_hover_phase(phase: int) -> void:
 	_tile_hover_title.text = str(info.title)
 	_tile_hover_summary.text = str(info.summary)
 	_tile_hover_detail.text = str(info.detail)
+	var note := _sea_note(_tile_hover_id)
+	if not note.is_empty() and _canvas.lens.blend < 0.5 and not _planning and _canvas.art.sea.has_illustration(hex):
+		var entry: Dictionary = SeaBook.Lore.ENTRIES[note.sprite]
+		_tile_hover_summary.text = "%s · %s" % [note.region, entry.name]
+		_tile_hover_detail.text = entry.story + "\n\n" + _tile_hover_detail.text
 	if _canvas.vision_visible.has(_tile_hover_id) or _canvas.merchants_by_hex.has(_tile_hover_id):
 		var marks := NavalMarkers.describe(_canvas, _tile_hover_id)
 		if not marks.is_empty():
@@ -3785,16 +3809,16 @@ func _show_tile_hover_phase(phase: int) -> void:
 	_tile_hover_summary.visible = phase >= 2 and not _tile_hover_summary.text.is_empty()
 	_tile_hover_detail.visible = phase >= 3 and not _tile_hover_detail.text.is_empty()
 	var width_limit := maxf(110.0, _canvas.focus_rect().size.x - 12.0)
-	var want := 218.0 if phase == 2 else 304.0
+	var want := IronTheme.px(218.0 if phase == 2 else 304.0)
 	var width := minf(want, width_limit)
 	_tile_hover_panel.custom_minimum_size.x = width
 	var font := _tile_hover_title.get_theme_font("font")
 	var title_width := font.get_string_size(_tile_hover_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _tile_hover_title.get_theme_font_size("font_size")).x + 2.0
-	_tile_hover_title.custom_minimum_size.x = minf(title_width, width - 45.0)
+	_tile_hover_title.custom_minimum_size.x = minf(title_width, width - IronTheme.px(45.0))
 	# 先给自动换行的子标签正确宽度，再量高度；否则控件会按零宽换行。
 	for line: Label in [_tile_hover_summary, _tile_hover_detail]:
-		line.custom_minimum_size.x = width - 20.0
-		line.size.x = width - 20.0
+		line.custom_minimum_size.x = width - IronTheme.px(20.0)
+		line.size.x = line.custom_minimum_size.x
 	_tile_hover_panel.size = Vector2(width, 0.0)
 	_tile_hover_panel.show()
 	_place_tile_hover.call_deferred()
@@ -4062,11 +4086,17 @@ func _refresh_all(fit_camera: bool) -> void:
 		for site in TurnEngine.Commerce.centers(_state): _canvas.hub_ids[site.id] = true
 
 	var world_sig: int = (17 ^ hexes.size()) & 0x7fffffff
+	var charted_water := {}
 	for h in hexes:
 		var hd: Dictionary = h
 		var hid := str(hd.get("id", ""))
 		world_sig = ((world_sig ^ (hash(hid) & 0x7fffffff)) * 16777619) & 0x7fffffff
 		world_sig = ((world_sig ^ (hash(str(hd.get("terrain", ""))) & 0x7fffffff)) * 16777619) & 0x7fffffff
+		if hd.terrain == "ocean":
+			if hd.get("explored", false) or visible_hexes.has(hid):
+				charted_water[Vector2i(hd.q, hd.r)] = hid
+		elif hd.get("zone") == "islands":
+			world_sig ^= hash("islands") & 0x7fffffff
 
 	var coast_sig := world_sig
 	if not is_observer:
@@ -4130,6 +4160,8 @@ func _refresh_all(fit_camera: bool) -> void:
 		if "lighthouse" in buildings: _canvas.sea_sites.get_or_add(id, {})["beacon"] = true
 		if "naval_academy" in buildings: _canvas.sea_sites.get_or_add(id, {})["academy"] = true
 
+	if _canvas.art != null:
+		_canvas.art.sea.prepare(_canvas, world_sig, charted_water)
 	var next_supply_zones: Dictionary = SUPPLY_OVERLAY.build_zones(_state, visible_hexes) if _map_layer == "supply" else {}
 	var next_layer_colors: Dictionary = _build_layer_colors(hexes, faction_by_id)
 	_canvas.apply_surface_inputs(str(_state.get("season", "spring")), _map_layer, next_supply_zones, next_layer_colors, world_sig)
@@ -4534,6 +4566,9 @@ func _build_unit_reference_popup() -> void:
 	add_child(layer)
 	_unit_reference_overlay = Control.new()
 	_unit_reference_overlay.name = "UnitReferenceOverlay"
+	# CanvasLayer 会隔断主界面的主题继承，正文也要用项目的中文字体与后备字形。
+	_unit_reference_overlay.theme = Theme.new()
+	_unit_reference_overlay.theme.default_font = IronTheme.get_font()
 	_unit_reference_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	layer.add_child(_unit_reference_overlay)
 	_unit_reference_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -4560,16 +4595,48 @@ func _build_unit_reference_popup() -> void:
 	_unit_reference_overlay.hide()
 
 
-func _show_unit_reference(legion: Dictionary, unit_type: String, source: Button) -> void:
-	var info: Dictionary = UNIT_REFERENCE.describe(_state, legion, unit_type)
-	if info.is_empty():
-		return
+func _sea_note(id: String) -> Dictionary:
+	if _canvas.art == null or _map_layer not in ["political", "terrain"]: return {}
+	return _canvas.art.sea.entry(id)
+
+
+func _show_sea_book(item: Dictionary, source: Button) -> void:
+	if _canvas.art == null: return
+	var pages := _canvas.art.sea.discoveries()
+	if not item.is_empty():
+		pages[item.sprite] = item
+	_prepare_reference(source, SeaBook.page_width(pages.size()))
+	var book := SeaBook.new()
+	_unit_reference_body.add_child(book)
+	_unit_reference_overlay.show()
+	book.open(pages, item, _hide_unit_reference, _locate_sea_note if _map_layer in ["political", "terrain"] else Callable())
+
+
+func _locate_sea_note(id: String) -> void:
+	if _sea_note(id).is_empty(): return
+	_hide_unit_reference()
+	var origin := _canvas.capture_view() if _return_view.is_empty() else _return_view
+	# 只取景，不触发选格、下令或看海模式的国家切换。
+	_canvas.frame_hexes([_canvas.hex_by_id[id]])
+	_remember_view(origin, id)
+
+
+func _prepare_reference(source: Button, width: float) -> void:
 	_unit_reference_source = source
 	_clear_tile_hover()
 	_canvas.clear_hover()
 	_set_world_moves_open(false)
 	IronTheme.clear_children(_unit_reference_body)
-	_unit_reference_panel.custom_minimum_size.x = minf(444.0, get_viewport_rect().size.x - 28.0)
+	var available := get_viewport_rect().size / IronTheme.ui_scale
+	UiScaler.set_minimum(_unit_reference_panel, Vector2(minf(width, available.x - 28.0), 0))
+
+
+func _show_unit_reference(legion: Dictionary, unit_type: String, source: Button) -> void:
+	var info: Dictionary = UNIT_REFERENCE.describe(_state, legion, unit_type)
+	if info.is_empty():
+		return
+	_prepare_reference(source, 444.0)
+	var available := get_viewport_rect().size / IronTheme.ui_scale
 
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
@@ -4580,7 +4647,7 @@ func _show_unit_reference(legion: Dictionary, unit_type: String, source: Button)
 	image.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	image.custom_minimum_size = Vector2.ONE * minf(IronTheme.px(82), get_viewport_rect().size.y * 0.11)
+	image.custom_minimum_size = Vector2.ONE * minf(82.0, available.y * 0.11)
 	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.add_child(image)
 	var heading := IronTheme.make_label(str(info.name), 20, IronTheme.BRONZE_BRIGHT, true)
@@ -4821,6 +4888,63 @@ func _harbor_controls(tile: Dictionary, active_legion: Dictionary) -> void:
 	controls.present(_state, tile, _canvas.hex_by_id, _canvas.fleets_by_hex, active_legion, _active_fleet(), _colonists_active, _canvas.vision_visible, _route_id, _office_prefs)
 
 
+func _add_resource_card(selected_hex: Dictionary, ntype: String) -> void:
+	var nlore: Dictionary = WorldLore.NODE_LORE.get(ntype, {})
+	var nyields := IronTheme.get_node_yields(ntype)
+	var node_box := PanelContainer.new()
+	node_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+	var nv := VBoxContainer.new()
+	nv.add_theme_constant_override("separation", 4)
+	node_box.add_child(nv)
+	nv.add_child(IronTheme.make_label("资源点特性", 11, IronTheme.INK_MUTED))
+	nv.add_child(IronTheme.make_label(str(nlore.get("name", ntype)), 13, IronTheme.BRONZE_BRIGHT, true))
+	if ntype == "none" and (_colonists_active or (selected_hex.get("outpost") is Dictionary and selected_hex.outpost.has("colony"))):
+		nv.add_child(IronTheme.make_label("在荒野建成殖民据点后，这里会成为村庄。渡海登陆后就地建点则会成为港口。", 11, IronTheme.INK_SECONDARY, false, true))
+	elif nlore.has("flavor"):
+		nv.add_child(IronTheme.make_label(str(nlore["flavor"]), 11, IronTheme.INK_SECONDARY, false, true))
+
+	var yield_flow := HFlowContainer.new()
+	yield_flow.add_theme_constant_override("h_separation", 4)
+	yield_flow.add_theme_constant_override("v_separation", 4)
+	for yk in nyields.keys():
+		var yv := float(nyields[yk])
+		if yv > 0.0:
+			yield_flow.add_child(IronTheme.make_badge("+%d %s/月" % [int(round(yv)), IronTheme.res_short(str(yk))], "moss"))
+	if ntype == "ancient_ruin":
+		var ruin_txt := "遗迹已探索" if bool(selected_hex.get("ruinExplored", false)) else "进驻可探索遗物"
+		yield_flow.add_child(IronTheme.make_badge(ruin_txt, "arcane"))
+	if yield_flow.get_child_count() > 0:
+		nv.add_child(yield_flow)
+	else:
+		yield_flow.free()
+	_drawer_body.add_child(node_box)
+
+
+func _add_district_stats(selected_hex: Dictionary, dist_id: String, vis_state: String) -> void:
+	# 守军 & 领地区块双格
+	var info_grid := GridContainer.new()
+	info_grid.columns = 2
+	info_grid.add_theme_constant_override("h_separation", 6)
+	var g_box := PanelContainer.new()
+	g_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+	var gv := VBoxContainer.new()
+	gv.add_child(IronTheme.make_label("守军战力", 11, IronTheme.INK_MUTED))
+	gv.add_child(IronTheme.make_label("%d" % int(selected_hex.get("garrisonPower", 0)) if vis_state == "visible" else "未知", 14, IronTheme.INK_PRIMARY, true))
+	g_box.add_child(gv)
+	info_grid.add_child(g_box)
+
+	var d_box := PanelContainer.new()
+	d_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	d_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
+	var dv := VBoxContainer.new()
+	dv.add_child(IronTheme.make_label("领地区块", 11, IronTheme.INK_MUTED))
+	dv.add_child(IronTheme.make_label("已建 · 6槽" if not dist_id.is_empty() else "未开辟", 13, IronTheme.BRONZE_BRIGHT if not dist_id.is_empty() else IronTheme.INK_SECONDARY, true))
+	d_box.add_child(dv)
+	info_grid.add_child(d_box)
+	_drawer_body.add_child(info_grid)
+
+
 func _rebuild_drawer(
 	selected_hex: Dictionary,
 	active_legion: Dictionary,
@@ -4958,70 +5082,26 @@ func _rebuild_drawer(
 		tags.add_child(IronTheme.make_badge("补给 · " + _supply_label(supply), "default", supply.color))
 	_drawer_body.add_child(tags)
 
+	var sea_note := _sea_note(hid)
+	if not sea_note.is_empty():
+		_drawer_body.add_child(SeaBook.card(sea_note, _show_sea_book))
 	var t_sum := str(WorldLore.TERRAIN_SUMMARY.get(terrain, ""))
 	if not t_sum.is_empty():
 		_drawer_body.add_child(IronTheme.make_label(t_sum, 11, IronTheme.INK_SECONDARY, false, true))
 
-	# 资源点卡片
+	# 海上没有陆地的「无主荒野」与未开辟区块，仍保留真实资源点和军情。
 	var ntype := str(selected_hex.get("nodeType", "none"))
-	var nlore: Dictionary = WorldLore.NODE_LORE.get(ntype, {})
-	var nyields := IronTheme.get_node_yields(ntype)
-	var node_box := PanelContainer.new()
-	node_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
-	var nv := VBoxContainer.new()
-	nv.add_theme_constant_override("separation", 4)
-	node_box.add_child(nv)
-	nv.add_child(IronTheme.make_label("资源点特性", 11, IronTheme.INK_MUTED))
-	nv.add_child(IronTheme.make_label(str(nlore.get("name", ntype)), 13, IronTheme.BRONZE_BRIGHT, true))
-	if ntype == "none" and terrain != "ocean" and (_colonists_active or (selected_hex.get("outpost") is Dictionary and selected_hex.outpost.has("colony"))):
-		nv.add_child(IronTheme.make_label("在荒野建成殖民据点后，这里会成为村庄。渡海登陆后就地建点则会成为港口。", 11, IronTheme.INK_SECONDARY, false, true))
-	elif nlore.has("flavor"):
-		nv.add_child(IronTheme.make_label(str(nlore["flavor"]), 11, IronTheme.INK_SECONDARY, false, true))
-
-	var yield_flow := HFlowContainer.new()
-	yield_flow.add_theme_constant_override("h_separation", 4)
-	yield_flow.add_theme_constant_override("v_separation", 4)
-	for yk in nyields.keys():
-		var yv := float(nyields[yk])
-		if yv > 0.0:
-			yield_flow.add_child(IronTheme.make_badge("+%d %s/月" % [int(round(yv)), IronTheme.res_short(str(yk))], "moss"))
-	if ntype == "ancient_ruin":
-		var ruin_txt := "遗迹已探索" if bool(selected_hex.get("ruinExplored", false)) else "进驻可探索遗物"
-		yield_flow.add_child(IronTheme.make_badge(ruin_txt, "arcane"))
-	if yield_flow.get_child_count() > 0:
-		nv.add_child(yield_flow)
-	else:
-		yield_flow.free()
-	_drawer_body.add_child(node_box)
+	if terrain != "ocean" or ntype != "none":
+		_add_resource_card(selected_hex, ntype)
 
 	if not owner_fac.is_empty() and str(owner_fac.get("capitalHexId", "")) == hid:
 		var fac_id := str(owner_id)
 		if WorldLore.FACTION_LORE.has(fac_id):
 			_drawer_body.add_child(IronTheme.make_label(str(WorldLore.FACTION_LORE[fac_id]), 11, IronTheme.INK_SECONDARY, false, true))
 
-	# 守军 & 领地区块双格
-	var info_grid := GridContainer.new()
-	info_grid.columns = 2
-	info_grid.add_theme_constant_override("h_separation", 6)
-	var g_box := PanelContainer.new()
-	g_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	g_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
-	var gv := VBoxContainer.new()
-	gv.add_child(IronTheme.make_label("守军战力", 11, IronTheme.INK_MUTED))
-	gv.add_child(IronTheme.make_label("%d" % int(selected_hex.get("garrisonPower", 0)) if vis_state == "visible" else "未知", 14, IronTheme.INK_PRIMARY, true))
-	g_box.add_child(gv)
-	info_grid.add_child(g_box)
-
-	var d_box := PanelContainer.new()
-	d_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	d_box.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_INSET, IronTheme.BORDER, 4, 1, 8, 6))
-	var dv := VBoxContainer.new()
-	dv.add_child(IronTheme.make_label("领地区块", 11, IronTheme.INK_MUTED))
 	var dist_id := str(selected_hex.get("districtId", "")) if selected_hex.get("districtId", null) != null else ""
-	dv.add_child(IronTheme.make_label("已建 · 6槽" if not dist_id.is_empty() else "未开辟", 13, IronTheme.BRONZE_BRIGHT if not dist_id.is_empty() else IronTheme.INK_SECONDARY, true))
-	d_box.add_child(dv)
-	info_grid.add_child(d_box)
-	_drawer_body.add_child(info_grid)
+	if terrain != "ocean" or not dist_id.is_empty() or (vis_state == "visible" and int(selected_hex.get("garrisonPower", 0)) > 0):
+		_add_district_stats(selected_hex, dist_id, vis_state)
 
 	# 战时占领
 	var occ_v: Variant = selected_hex.get("occupierId", null)

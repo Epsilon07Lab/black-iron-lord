@@ -170,6 +170,12 @@ static func apply_font_clarity(f: SystemFont) -> void:
 	f.hinting = TextServer.HINTING_NORMAL
 	f.disable_embedded_bitmaps = true
 	f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+	# 部分 Mac 的 PingFang SC 会解析到 HK 字面，海图中的「远」「迟」缺字。
+	if OS.get_name() == "macOS":
+		var fallback := SystemFont.new()
+		fallback.font_names = PackedStringArray(["Hiragino Sans GB", "STHeiti"])
+		fallback.font_weight = f.font_weight
+		f.fallbacks = [fallback]
 
 
 static func get_font(bold: bool = false) -> SystemFont:

@@ -45,7 +45,6 @@ func sync(canvas, xform: Transform2D, radius: float) -> void:
 		cells.fill(Color.BLACK)
 		var allegiances := Image.create(cells.get_width(), cells.get_height(), false, Image.FORMAT_RGBA8)
 		allegiances.fill(Color.TRANSPARENT)
-		var water := {}
 		for h: Dictionary in canvas.world_hexes:
 			var seen: bool = canvas.vision_visible.has(h.id)
 			var qr := Vector2i(h.q, h.r)
@@ -54,7 +53,6 @@ func sync(canvas, xform: Transform2D, radius: float) -> void:
 			if seen or h.get("explored", false):
 				if h.terrain == "ocean":
 					kind = SEA
-					water[qr] = h.id
 				else:
 					kind = maxi(TERRAINS.find(h.terrain), 1)
 					if canvas.layer_mode == "political" and h.ownerId != null:
@@ -74,10 +72,6 @@ func sync(canvas, xform: Transform2D, radius: float) -> void:
 			cells.set_pixelv(qr - bounds.position, Color8(kind, 255 if seen else 0, crop, 255 if crop == 255 and landscape.beside_village(h.id) else 0))
 		var salt := hash([canvas.map_seed, "furrows"])
 		_mat.set_shader_parameter("field_shift", Vector2(salt % 139, (salt >> 9) % 173))
-		var occupied: Dictionary = canvas.fleets_by_hex.merged(canvas.boats_by_hex)
-		occupied.merge(canvas.merchants_by_hex)
-		occupied.merge(canvas.sea_sites)
-		sea.update_chart(canvas, water, occupied)
 		_mat.set_shader_parameter("cells", ImageTexture.create_from_image(cells))
 		_mat.set_shader_parameter("allegiances", ImageTexture.create_from_image(allegiances))
 		_mat.set_shader_parameter("political", canvas.layer_mode == "political")
@@ -91,8 +85,7 @@ func sync(canvas, xform: Transform2D, radius: float) -> void:
 	districts.visible = canvas.zoom_level >= HexMapView.PLACE_NAME_ZOOM and canvas.lens.blend < 1.0
 	if districts.visible:
 		districts.sync(canvas, xform, radius)
-	sea.transform = xform.scaled_local(Vector2.ONE * radius)
-	sea.modulate.a = 1.0 - canvas.lens.blend
+	sea.sync_view(canvas, xform, radius)
 	var inverse := xform.affine_inverse()
 	_mat.set_shader_parameter("origin", inverse.origin / radius)
 	_mat.set_shader_parameter("span", inverse.basis_xform(canvas.size) / radius)

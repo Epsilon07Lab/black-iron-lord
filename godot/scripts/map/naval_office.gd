@@ -71,7 +71,7 @@ func _show_ship(card: Container, kind: String) -> void:
 	var art := Illustration.new()
 	art.name = "ShipIllustration"
 	art.kind = kind
-	art.custom_minimum_size.y = IronTheme.px(88)
+	art.custom_minimum_size.y = 88.0
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(art)
 	_text(card, "运力 %d · 火力 %d\n防护 %d · 航速 %d" % [ship.capacity, ship.fire, ship.armor, ship.speed], IronTheme.INK_BODY, true)

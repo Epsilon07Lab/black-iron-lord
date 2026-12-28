@@ -351,7 +351,11 @@ func _fleet_controls(fleet: Dictionary) -> void:
 	if fleet.get("unpaid", false):
 		_text(self, "军费欠付，战备降低，暂不能维修。", IronTheme.AMBER)
 	if not _escorting(fleet) and _besiegers.is_empty():
-		_text(self, "右键海格或己方港口规划航线。")
+		if OS.get_name() == "macOS":
+			var plan := "规划航线" if fleet.get("march", []).is_empty() else "更改航线"
+			_text(self, "点「%s」后选择海格或己方港口，也可用触控板双指点按目标（右键）。" % plan)
+		else:
+			_text(self, "右键海格或己方港口规划航线。")
 	if not _at_port and not _escorting(fleet):
 		for h: Dictionary in _adjacent():
 			if Navy.port(_state, h.id, "player", _tiles):

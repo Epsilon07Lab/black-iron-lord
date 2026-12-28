@@ -107,6 +107,12 @@ func run() -> void:
 	root.size = Vector2i(2048, 1152)
 	await frames()
 	key(KEY_HOME)
+	# Retina 自动倍率下，侧栏可能正在收起。先等动画结束，再从边缘按钮展开。
+	await create_timer(0.3).timeout
+	var edge: Button = game.get("_right_edge_button")
+	if edge.is_visible_in_tree():
+		click(edge.get_global_rect().get_center())
+		await create_timer(0.3).timeout
 	var rail: TabContainer = game.get("_right_rail")
 	var roster: Control = game.get("_right_armies")
 	rail.current_tab = rail.get_tab_idx_from_control(roster)
@@ -118,6 +124,8 @@ func run() -> void:
 	await frames()
 	var popup := find(view, "UnitReferencePopup")
 	if not check(valid_reference(popup), "Infantry click did not open its unit reference"): return
+	var portrait := find(popup, "UnitReferencePortrait") as TextureRect
+	if not check(portrait.custom_minimum_size.y <= IronTheme.px(82) and portrait.custom_minimum_size.y <= root.size.y * 0.11 + 1, "Unit portrait scaled twice"): return
 	var infantry_name := (find(popup, "UnitReferenceName") as Label).text
 	if not shot("黑铁领主_兵种图鉴.png"): return
 	var close := find(popup, "UnitReferenceClose") as Button

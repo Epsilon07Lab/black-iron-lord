@@ -21,7 +21,9 @@ func _test() -> void:
 		return
 	root.add_child(game)
 	root.position = Vector2i(-30000, -30000)
-	root.size = Vector2i(1360, 860)
+	# 保持两组窗口的逻辑尺寸，使第一组展开侧栏，第二组进入紧凑布局。
+	var scale := maxi(1, roundi(UserSettings.macos_screen_scale())) if game.get("_settings_data").autoUiScale else 1
+	root.size = Vector2i(1360, 860) * scale
 	await _settle(0.32)
 	var title: Control = game.get("_title_screen")
 	title.call("_switch_page", true)
@@ -57,10 +59,14 @@ func _test() -> void:
 		_fail("Expected the layer selector and campaign view menu: " + str(names))
 		return
 	var popup := mode.get_popup()
-	if popup.item_count != 5 or not popup.get_item_text(1).begins_with("沙盘") or not popup.get_item_text(2).begins_with("纯 2D"):
+	if popup.item_count != 7 or not popup.get_item_text(1).begins_with("沙盘") or not popup.get_item_text(2).begins_with("纯 2D"):
 		_fail("The campaign view menu must offer the 3D table and 2D mode.")
 		return
-	if buttons.size.x - mode.size.x > 120.0 or mode.size.x > 80.0 or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + 100.0:
+	if popup.get_item_text(5) != "海图动效" or popup.get_item_text(6) != "海图见闻":
+		_fail("Missing sea chart controls in the view menu.")
+		return
+	# 以逻辑像素约束工具栏，Retina 自动倍率也要保留同样的操作间距。
+	if buttons.size.x - mode.size.x > IronTheme.px(120) or mode.size.x > IronTheme.px(80) or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + IronTheme.px(100):
 		_fail("Keep both selectors compact and leave space before world activity: " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
 		return
 	right.current_tab = 1
@@ -171,7 +177,7 @@ func _test() -> void:
 	if down >= base or up <= down:
 		_fail("PgDn/PgUp did not zoom in opposite directions.")
 		return
-	var test_cursor := Vector2(590, 515)
+	var test_cursor := Vector2(590, 515) * scale
 	_mouse_button(test_cursor, MOUSE_BUTTON_WHEEL_DOWN, true)
 	if float(canvas.get("zoom_level")) >= up:
 		_fail("Map scroll wheel no longer changes the zoom.")
@@ -236,7 +242,7 @@ func _test() -> void:
 		_fail("The visible composition did not update after replenishment.")
 		return
 	# Compact sidebar with large text still fits without horizontal overflow.
-	root.size = Vector2i(1040, 700)
+	root.size = Vector2i(1040, 700) * scale
 	game.call("_on_toggle_right_rail")
 	prefs = game.get("_sidebar_prefs")
 	prefs["rightCompact"] = true
@@ -244,7 +250,7 @@ func _test() -> void:
 	await _settle(0.4)
 	var stack: Control = game.get("_right_stack")
 	apply_limit = roster.find_child("ApplyLegionReplenishLimit", true, false) as Button
-	if right.current_tab != 1 or not roster.is_visible_in_tree() or roster.get_global_rect().end.x > float(root.size.x) or stack.size.x > 239.0 or not roster.get_global_rect().has_point(apply_limit.get_global_rect().get_center()):
+	if right.current_tab != 1 or not roster.is_visible_in_tree() or roster.get_global_rect().end.x > float(root.size.x) or stack.size.x > IronTheme.px(239) or not roster.get_global_rect().has_point(apply_limit.get_global_rect().get_center()):
 		_fail("Compact sidebar lost or clipped the roster: " + str(stack.get_global_rect()))
 		return
 	game.call("_on_sidebar_menu_item", 5, false)

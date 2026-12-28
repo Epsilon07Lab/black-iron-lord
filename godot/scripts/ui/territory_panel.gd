@@ -552,7 +552,7 @@ func _building_portrait(kind: String, locked := false) -> TextureRect:
 	image.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	image.custom_minimum_size = Vector2.ONE * IronTheme.px(48.0)
+	image.custom_minimum_size = Vector2.ONE * 48.0
 	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if locked:
 		image.modulate = Color(0.76, 0.78, 0.82, 0.78)

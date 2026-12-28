@@ -117,10 +117,13 @@ static func _draw_ships(canvas, center: Vector2, radius: float, ships: Array) ->
 		Illustration.paint(canvas, appearance(ship), point, span)
 
 
-static func _pennant(canvas, font: Font, point: Vector2, radius: float, id: String, unit_id: String, label: String, field: Color, active: bool) -> void:
+static func _flag_scale(radius: float) -> float:
 	var k := minf(IronTheme.ui_scale, maxf(0.68, radius / 48.0))
-	if radius < IronTheme.px(9.0):
-		k *= 0.77
+	return k * 0.77 if radius < IronTheme.px(9.0) else k
+
+
+static func _pennant(canvas, font: Font, point: Vector2, radius: float, id: String, unit_id: String, label: String, field: Color, active: bool) -> void:
+	var k := _flag_scale(radius)
 	var px := maxi(8, roundi(13 * k))
 	var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
 	var size := Vector2(w + 14.0 * k, 19.0 * k)
@@ -241,7 +244,7 @@ static func _draw_at(canvas, font: Font, radius: float, relief: bool, id: String
 	elif nearby: badge.y += (0.69 if relief else 0.57) * vertical
 	var gap := Vector2(minf(radius * 0.84, IronTheme.px(51.0)), 0)
 	if docked or radius < IronTheme.px(36 if flags.size() <= 2 else 58):
-		gap = Vector2(0, minf(21.0, maxf(15.0, radius * 0.50)) * IronTheme.ui_scale)
+		gap = Vector2(0, ceilf(21.0 * _flag_scale(radius)))
 		if not docked and flags.size() > 1: badge.y = center.y
 	for i in flags.size():
 		var parts: Array = flags[i]

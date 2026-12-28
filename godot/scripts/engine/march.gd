@@ -6,6 +6,8 @@ const H = preload("hex_map.gd")
 const M = preload("military.gd")
 const TR = preload("territory.gd")
 const W = preload("war.gd")
+const Navy = preload("navy.gd")
+const ControlSea = preload("sea_control.gd")
 
 
 static func unit(s: Dictionary, kind: String, id: String) -> Dictionary:
@@ -21,6 +23,7 @@ static func unit(s: Dictionary, kind: String, id: String) -> Dictionary:
 
 static func clear(u: Dictionary) -> void:
 	u.erase("march")
+	u.erase("seaPlan")
 	if u.has("marchTargetHexId"): u.marchTargetHexId = null
 
 
@@ -43,7 +46,7 @@ static func valid(u: Dictionary, tiles: Dictionary) -> bool:
 static func blocked(s: Dictionary, kind: String, u: Dictionary, h: Dictionary, visible := true) -> String:
 	if h.terrain == "ocean":
 		if kind == "scout": return "斥候不能渡海"
-		if kind == "legion" and not u.isEmbarked and not M.is_pure_air_legion(u): return "陆军须先在港口组建舰队"
+		if kind == "legion" and not u.isEmbarked and not M.is_pure_air_legion(u): return "陆军须在港口登上同港舰队"
 	if not visible: return ""
 	if TR._has_foreign_legion(s, h.id, "player") or (h.ownerId == null and h.garrisonPower > 0) or h.ownerId == "raiders":
 		return "前方有外军或守军"
@@ -60,7 +63,7 @@ static func blocked(s: Dictionary, kind: String, u: Dictionary, h: Dictionary, v
 
 static func danger(s: Dictionary, here: Dictionary, tiles: Dictionary, visible: Dictionary = {}) -> String:
 	for army: Dictionary in s.legions:
-		if army.ownerId == "player" or army.size <= 0: continue
+		if army.ownerId == "player" or army.has("fleetId") or army.size <= 0: continue
 		if army.hexId == here.id: return "所在格出现外军"
 		if H.hex_distance(tiles[army.hexId], here) != 1: continue
 		if army.ownerId == "raiders" or C.lookup(s.factions, army.ownerId).get("atWarWithPlayer", false) or W.at_war(s, "player", army.ownerId):
@@ -80,6 +83,7 @@ static func _cost(kind: String, u: Dictionary, h: Dictionary) -> int:
 static func preview(s: Dictionary, kind: String, id: String, target: String, via: Array = [], ctx: Dictionary = {}) -> Dictionary:
 	var u := unit(s, kind, id)
 	if u.is_empty() or u.get("size", 1) <= 0: return {"error":"未找到可行军的队伍"}
+	if u.has("fleetId"): return {"error":"军团已登船，请指挥承运舰队"}
 	if u.get("restMonthsLeft", 0) > 0: return {"error":"斥候正在休整"}
 	var tiles: Dictionary = TR.hex_index(s) if ctx.is_empty() else ctx.hexById
 	var goals: Array = via + [target]
@@ -101,11 +105,15 @@ static func preview(s: Dictionary, kind: String, id: String, target: String, via
 		var goal: String = goals[i]
 		var leg := "" if via.is_empty() else "第 %d 段（%s → %s）" % [i + 1, _label(tiles[from]), _label(tiles[goal])]
 		var reason := blocked(s, kind, walker, tiles[goal], visible.has(goal))
+		if not reason.is_empty() and kind == "legion" and tiles[goal].terrain == "ocean":
+			reason += "。" + TR.port_hint(s, tiles[from], tiles)
 		if not reason.is_empty(): return {"error":leg + reason}
 		var part := _route(s, kind, walker, from, goal, tiles, visible, used)
 		if part.is_empty():
 			if not via.is_empty() and not _route(s, kind, walker, from, goal, tiles, visible, {}).is_empty():
 				return {"error":leg + "只能重复经过路线上的格子，请调整途经点"}
+			if kind == "colonists" and tiles[from].terrain != "ocean":
+				return {"error":leg + "没有可通行路线。出海须经过己方有效港口。" + TR.port_hint(s, tiles[from], tiles)}
 			return {"error":leg + "没有可通行路线，请调整目标"}
 		for step in part: used[step] = true
 		path.append_array(part)
@@ -113,13 +121,26 @@ static func preview(s: Dictionary, kind: String, id: String, target: String, via
 		if walker.get("isEmbarked", false) and tiles[goal].terrain != "ocean": walker.isEmbarked = false
 		from = goal
 	var people := 0
+	var ports: Array[String] = []
+	var sea_risk := ""
 	if kind == "colonists":
 		people = int(u.people)
-		for step in path: people -= TR.colony_loss(tiles[step])
-		if people < TR.SETTLE_MIN: return {"error":"沿途损耗后不足 %d 人，请缩短路线" % TR.SETTLE_MIN}
+		var prev: Dictionary = tiles[start]
+		for step in path:
+			var next: Dictionary = tiles[step]
+			people -= TR.colony_loss(next)
+			if prev.terrain != "ocean" and next.terrain == "ocean": ports.append(prev.name)
+			prev = next
+		if people < TR.SETTLE_MIN: return {"error":"预计剩余 %d 人，不足 %d 人建点，请缩短路线或分段手动返回" % [maxi(0, people), TR.SETTLE_MIN]}
+		var threats := ControlSea.dangers(s, path, "player", {"hexById":tiles, "vision":{"visible":visible}})
+		if not threats.danger.is_empty(): sea_risk = threats.risk + "，建议派战舰同格护航"
 	var halts := stops(s, kind, u, path, tiles)
-	return {"path":path, "months":halts.back().months, "stops":halts, "people":people,
+	var plan := {"path":path, "months":halts.back().months, "stops":halts, "people":people,
 		"uncertain":path.any(func(step): return not visible.has(step))}
+	if not ports.is_empty():
+		plan.merge({"portName":"、".join(ports), "fare":TR.SEA_FARE * ports.size()})
+	if not sea_risk.is_empty(): plan["seaRisk"] = sea_risk
+	return plan
 
 
 static func _label(h: Dictionary) -> String:
@@ -156,6 +177,9 @@ static func _route(s: Dictionary, kind: String, u: Dictionary, start: String, ta
 		for next in H.get_neighbor_ids(here.q, here.r):
 			if visited.has(next) or not tiles.has(next) or (avoid.has(next) and next != target): continue
 			var h: Dictionary = tiles[next]
+			if kind == "colonists":
+				if h.terrain == "ocean" and here.terrain != "ocean" and (not Navy.port(s, current, "player", tiles) or ControlSea.blocked(s, current)): continue
+				if here.terrain == "ocean" and h.terrain != "ocean" and ControlSea.blocked(s, h.id): continue
 			if fleet and h.terrain != "ocean" and next != target: continue
 			var total := int(cost[current]) + _cost(kind, u, h)
 			if cost.has(next) and cost[next] <= total: continue
@@ -212,7 +236,11 @@ static func stops(s: Dictionary, kind: String, u: Dictionary, path: Array, tiles
 		d = step.d
 		r = step.r
 		army.hexId = id
-		if army.isEmbarked and tiles[id].terrain != "ocean": army.isEmbarked = false
+		if army.isEmbarked and tiles[id].terrain != "ocean":
+			army.isEmbarked = false
+			m = 0
+			d = 0
+			r = 0
 		at = id
 	out.append({"hexId":at, "months":months})
 	return out

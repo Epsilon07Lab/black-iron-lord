@@ -9,6 +9,8 @@ const TR = preload("territory.gd")
 const W = preload("war.gd")
 const Tech = preload("tech.gd")
 const DIFFICULTY = preload("game_difficulty.gd")
+const NavalAI = preload("npc_navy.gd")
+const ControlSea = preload("sea_control.gd")
 
 static func create_initial_factions(faction_capitals: Dictionary, player_race: String = "human") -> Array:
 	var factions = []
@@ -111,18 +113,26 @@ static func _ctrl(h):
 	var c := W.controller_of(h)
 	return null if c.is_empty() else c
 
-static func _retreat(s,enemy,target):
-	var fallback = null
-	for tile in s.hexes:
-		if tile.ownerId != enemy.ownerId or tile.id == target.id: continue
-		if H.hex_distance(tile,target) == 1:
+# 先退往相邻实控地，其次是无守军的荒野。岛上败军不能凭空退回隔海的本土。
+static func _retreat(s: Dictionary, enemy: Dictionary, target: Dictionary, reports: Array) -> void:
+	if enemy.size <= 0: return
+	var fallback := {}
+	var air := M.is_pure_air_legion(enemy)
+	for tile: Dictionary in s.hexes:
+		if H.hex_distance(tile, target) != 1 or (tile.terrain == "ocean" and not air): continue
+		if TR._has_foreign_legion(s, tile.id, enemy.ownerId): continue
+		if W.controller_of(tile) == enemy.ownerId:
 			fallback = tile
 			break
-		if not fallback: fallback = tile
-	if fallback:
-		enemy.hexId = fallback.id
-		enemy.merge(M.recalculate_legion(enemy,s),true)
-	else: enemy.size = 0
+		if enemy.ownerId != "raiders" and fallback.is_empty() and tile.ownerId == null and tile.garrisonPower == 0 and tile.get("outpost") == null:
+			fallback = tile
+	if fallback.is_empty():
+		reports.append("%s无路可退，余部%d人覆没" % [enemy.name, enemy.size])
+		enemy.units = C.empty_units()
+		enemy.size = 0
+		return
+	enemy.hexId = fallback.id
+	enemy.merge(M.recalculate_legion(enemy, s), true)
 
 static func _owner_race(s, owner_id: String) -> String:
 	if owner_id == "player": return str(s.get("race", "human"))
@@ -211,6 +221,8 @@ static func _battle_modifiers(target,local,ward_applied,att_units: Dictionary = 
 		mods.append({"key":"airshipSiegeBreak","value":int(battle.get("airshipSiegeBreakPct", 0))})
 	if int(battle.get("amphibiousPenaltyPct", 0)) > 0:
 		mods.append({"key":"amphibious","value":int(battle.get("amphibiousPenaltyPct", 10))})
+	if int(battle.get("navalSupportPct", 0)) > 0:
+		mods.append({"key":"naval_support","value":int(battle.navalSupportPct)})
 	if ambushed:
 		var amb_pct := int(battle.get("ambushPenaltyPct", 15))
 		var amb_mod := {"key":"ambush","value":amb_pct}
@@ -291,16 +303,24 @@ static func _append_report(s,report):
 	if not s.get("battleReports",[]) is Array: s["battleReports"] = []
 	s.battleReports.append(report)
 
+static func _defenders(s: Dictionary, target: Dictionary, owner_id: String) -> Array:
+	return s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != owner_id and l.size and not l.get("isEmbarked", false))
+
+
 static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = false):
-	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != army.ownerId and l.size)
+	var defenders := _defenders(s, target, army.ownerId)
 	var def_id := W.controller_of(target)
 	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id,0) if def_id == "player" else 0
 	var bonus = local + (60 if target.nodeType == "fortress" else 0)
 	var reports = []
 	if not defenders and (target.garrisonPower or local): defenders.append(null)
 	var fought: bool = not defenders.is_empty()
-	var tracked = army.ownerId == "player" or target.ownerId == "player" or def_id == "player"
+	var involved = army.ownerId == "player" or target.ownerId == "player" or def_id == "player"
+	var tracked = involved or (amphibious and s.get("observer", false))
 	var report = _new_report(s,army,target) if tracked else null
+	if tracked:
+		report.playerInvolved = involved
+		if amphibious: report["amphibious"] = true
 	for enemy in defenders:
 		var defense = {}
 		if enemy:
@@ -317,8 +337,9 @@ static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = 
 		var att_ctx = army.duplicate()
 		att_ctx["race"] = _owner_race(s, str(army.ownerId))
 		if army.ownerId == "player": att_ctx["militiaOrgPct"] = M.Tech.bonus(s, "militiaOrgPct")
-		if amphibious and army.ownerId == "player":
+		if amphibious:
 			att_ctx["amphibious"] = true
+			att_ctx["navalSupportPct"] = ControlSea.support(s, C.lookup(s.get("fleets", []), army.get("fleetId")))
 		var att_units_before = _units_copy(army.units) if tracked else {}
 		var def_units_before = _units_copy(enemy.units) if (tracked and enemy) else {}
 		var entry = _new_defender_entry(s,target,enemy) if tracked else null
@@ -328,7 +349,7 @@ static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = 
 		M.apply_losses(army,battle.attackerLosses,battle.attackerMoraleDelta,battle.attackerOrgLoss)
 		if enemy:
 			M.apply_losses(enemy,battle.defenderLosses,battle.defenderMoraleDelta,battle.defenderOrgLoss)
-			if battle.won: _retreat(s,enemy,target)
+			if battle.won: _retreat(s,enemy,target,reports)
 			else: enemy.merge(M.recalculate_legion(enemy,s),true)
 			if not enemy.size: s.legions.erase(enemy)
 		if not army.size: s.legions.erase(army)
@@ -355,7 +376,7 @@ static func invade(s,army,target,roll,ambushed: bool = false,amphibious: bool = 
 		_append_report(s,report)
 	return {"won":true,"summary":"；".join(reports)}
 
-static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, roll: Callable, ambushed: bool = false) -> Dictionary:
+static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, roll: Callable, ambushed: bool = false, amphibious: bool = false) -> Dictionary:
 	var alchemy: bool = E.calculate_district_bonuses(s).alchemy > 0
 	var joint_init := M.build_joint_attacker(attackers, s, alchemy, target)
 	var lead_id := str(joint_init.get("id", ""))
@@ -374,7 +395,7 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 			"startSize": M.size_of(l.units),
 			"moraleBefore": int(l.morale),
 		})
-	var defenders = s.legions.filter(func(l): return l.hexId == target.id and l.ownerId != "player" and l.size)
+	var defenders := _defenders(s, target, "player")
 	var def_id := W.controller_of(target)
 	var local = E.calculate_district_bonuses(s).defenseByHex.get(target.id, 0) if def_id == "player" else 0
 	var bonus = local + (60 if target.nodeType == "fortress" else 0)
@@ -421,6 +442,7 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 		"ownerAfterName": _owner_name(s, _ctrl(target)),
 	}
 
+	if amphibious: report["amphibious"] = true
 	var alive_attackers: Array = attackers.duplicate()
 	var won_all := true
 	for enemy in defenders:
@@ -428,6 +450,9 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 			won_all = false
 			break
 		var att_ctx := M.build_joint_attacker(alive_attackers, s, alchemy, target)
+		if amphibious:
+			att_ctx["amphibious"] = true
+			att_ctx["navalSupportPct"] = ControlSea.support(s, C.lookup(s.get("fleets", []), lead_ref.get("fleetId")))
 		att_ctx["race"] = _owner_race(s, str((alive_attackers[0] as Dictionary).get("ownerId", "player")))
 		var defense := {}
 		if enemy:
@@ -456,7 +481,7 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 		alive_attackers = next_alive
 		if enemy:
 			M.apply_losses(enemy, battle.defenderLosses, battle.defenderMoraleDelta, battle.defenderOrgLoss)
-			if battle.won: _retreat(s, enemy, target)
+			if battle.won: _retreat(s, enemy, target, reports)
 			else: enemy.merge(M.recalculate_legion(enemy, s), true)
 			if not enemy.size: s.legions.erase(enemy)
 		report.defenders.append(entry)
@@ -478,8 +503,10 @@ static func invade_joint(s: Dictionary, attackers: Array, target: Dictionary, ro
 				if int(al.size) > best_sz:
 					best_sz = int(al.size)
 					advance_legion = al
-		advance_legion.hexId = target.id
-		advance_legion["isEmbarked"] = false
+		# 抢滩后由海运模块按实际参战者逐军团卸载并清除对应船舱。
+		if not amphibious:
+			advance_legion.hexId = target.id
+			advance_legion["isEmbarked"] = false
 		if not report.defenders.is_empty(): W.record_battle(s, "player", def_id, true)
 		var verb := W.on_capture(s, "player", target)
 		target.garrisonPower = 0
@@ -540,66 +567,6 @@ static func _near(graph: Dictionary, id) -> Array:
 	near[id] = out
 	return out
 
-# 每片海域编号 {海格: 编号}，用来排除只通内湖的岸边。海陆不变，整月共用
-static func _seas(graph: Dictionary) -> Dictionary:
-	if graph.has("seas"): return graph.seas
-	var seas := {}
-	var label := 0
-	for start in graph.index:
-		if seas.has(start) or graph.index[start].terrain != "ocean": continue
-		label += 1
-		seas[start] = label
-		var queue := [start]
-		var i := 0
-		while i < queue.size():
-			var here: Dictionary = graph.index[queue[i]]
-			i += 1
-			for nid in H.get_neighbor_ids(here.q, here.r):
-				if not seas.has(nid) and graph.index.get(nid, {}).get("terrain", "") == "ocean":
-					seas[nid] = label
-					queue.append(nid)
-	graph["seas"] = seas
-	return seas
-
-# 领土被海水或他国隔开时，各片之间的渡海航线 {岸边地块: [对岸本国登陆点]}；领土连成一片则为空
-static func _ferries(graph: Dictionary, land: Array, fid: String) -> Dictionary:
-	var part := {}
-	var parts := 0
-	for h in land:
-		if part.has(h.id) or W.controller_of(h) != fid or h.terrain == "ocean": continue
-		parts += 1
-		part[h.id] = parts
-		var queue := [h.id]
-		var i := 0
-		while i < queue.size():
-			for n in _near(graph, queue[i]):
-				if not part.has(n.id) and W.controller_of(n) == fid:
-					part[n.id] = parts
-					queue.append(n.id)
-			i += 1
-	if parts < 2: return {}
-	var seas := _seas(graph)
-	var coasts := {}
-	var landings := {}
-	for id in part:
-		var h: Dictionary = graph.index[id]
-		for nid in H.get_neighbor_ids(h.q, h.r):
-			if not seas.has(nid): continue
-			var sea: int = seas[nid]
-			if not coasts.has(id): coasts[id] = {}
-			coasts[id][sea] = true
-			if not landings.has(sea): landings[sea] = {}
-			# 每片领土在每片海域取一处登陆点，优先港口
-			var at: Dictionary = landings[sea].get(part[id], {})
-			if at.is_empty() or (h.nodeType == "port" and at.nodeType != "port"): landings[sea][part[id]] = h
-	var out := {}
-	for id in coasts:
-		var over := []
-		for sea in coasts[id]:
-			for p in landings[sea]:
-				if p != part[id]: over.append(landings[sea][p])
-		if not over.is_empty(): out[id] = over
-	return out
 
 # 地块按所有者分组，保持地图次序。各国行动期间只有无主与游匪地块会易主，整月可共用
 static func _lands_by_owner(s: Dictionary) -> Dictionary:
@@ -614,7 +581,8 @@ static func _lands_by_owner(s: Dictionary) -> Dictionary:
 static func _foreign_strength(s: Dictionary, owner_id: String) -> Dictionary:
 	var out := {}
 	for l in s.get("legions", []):
-		if str(l.ownerId) != owner_id: out[l.hexId] = int(out.get(l.hexId, 0)) + int(l.size)
+		if str(l.ownerId) != owner_id and not l.get("isEmbarked", false):
+			out[l.hexId] = int(out.get(l.hexId, 0)) + int(l.size)
 	return out
 
 # Breadth-first search through own or neutral land. Each visited cell remembers the first move on its path.
@@ -623,12 +591,11 @@ static func _seek(graph: Dictionary, army: Dictionary, goal: Callable, foes: Dic
 	var limit := reach if reach >= 0 else int(army.size) * 2
 	var queue = [army.hexId]
 	var first = {army.hexId:null}
-	var ferries: Dictionary = graph.get("ferries", {})
 	var i = 0
 	while i < queue.size():
 		var id = queue[i]
 		i += 1
-		for h in _near(graph, id) + ferries[id] if ferries.has(id) else _near(graph, id):
+		for h in _near(graph, id):
 			if first.has(h.id): continue
 			var ctrl := W.controller_of(h)
 			if ctrl != army.ownerId and int(foes.get(h.id, 0)) > limit: continue
@@ -677,14 +644,15 @@ static func _step(graph: Dictionary, f: Dictionary, army: Dictionary, roll: Call
 	var reach := int(army.size) * 2
 	var group := 0
 	for l in s.legions:
-		if l.ownerId == fid and H.hex_distance(graph.index[l.hexId], here) <= 2: group += int(l.size)
+		if l.ownerId == fid and not l.get("isEmbarked", false) and H.hex_distance(graph.index[l.hexId], here) <= 2:
+			group += int(l.size)
 	reach = maxi(reach, group)
 	var dest = null
 	if not enemies.is_empty():
 		if enemies.has("player") and str(army.id).begins_with("flank-"):
 			var guarded := {}
 			for l in s.legions:
-				if l.ownerId == "player" and int(l.size) > 0: guarded[l.hexId] = true
+				if l.ownerId == "player" and int(l.size) > 0 and not l.get("isEmbarked", false): guarded[l.hexId] = true
 			dest = _seek(graph, army, func(h, ctrl): return ctrl == "player" and not guarded.has(h.id), foes)
 		var is_enemy := func(_h, ctrl): return enemies.has(ctrl)
 		# 先收复失地、夺取战争目标，各军团因此汇向同一处；途中不绕过身旁打得过的敌人
@@ -754,9 +722,9 @@ static func _muster(f: Dictionary, units: Dictionary) -> Dictionary:
 const NPC_REEQUIP := [["light_infantry","volley_infantry",1.0], ["volley_infantry","trench_grenadier",0.3], ["volley_infantry","jager",0.15],
 	["cavalry","lancer",0.4], ["field_gun","artillery",0.4], ["field_gun","canister_gun",0.4], ["field_gun","horse_gun",0.5]]
 
-static func _npc_reequip(f: Dictionary, army: Dictionary, on_home_soil: bool) -> void:
+static func _npc_reequip(f: Dictionary, army: Dictionary, on_home_soil: bool, reserve := 0) -> void:
 	if not on_home_soil: return
-	var left := mini(C.NPC_REEQUIP_PER_MONTH, maxi(0, int(f.treasury)) / 2)
+	var left := mini(C.NPC_REEQUIP_PER_MONTH, maxi(0, int(f.treasury) - reserve) / 2)
 	for row in NPC_REEQUIP:
 		if left <= 0: return
 		if not Tech.npc_can_field(f, row[1]): continue
@@ -839,7 +807,7 @@ static func _record_raid_report(s: Dictionary, attacker_id: String, attacker_nam
 
 static func _has_player_legion_at(s: Dictionary, hex_id: String) -> bool:
 	for l in s.legions:
-		if str(l.get("ownerId","")) == "player" and str(l.get("hexId","")) == hex_id and int(l.get("size",0)) > 0:
+		if str(l.get("ownerId","")) == "player" and str(l.get("hexId","")) == hex_id and int(l.get("size",0)) > 0 and not l.get("isEmbarked", false):
 			return true
 	return false
 
@@ -1031,7 +999,8 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 		var count := 0
 		for h in land:
 			if h.get("occupierId", null) == null: count += 1
-		var treasury_income: int = 12 + count * 4
+		# 电脑国家每块实控领地贡献 4 金。封锁只减半相关港口的这笔收入。
+		var treasury_income: int = 12 + count * 4 - 2 * ControlSea.embargoes(s, f.id, index).size()
 		var development := int(f.get("development", 0))
 		treasury_income = roundi(treasury_income * (1.0 + C.NPC_DEVELOPMENT_INCOME * development))
 		if not bool(f.isVassalOfPlayer) and income_multiplier != 1.0:
@@ -1075,15 +1044,19 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 		var staging: Dictionary = {plan.target: true} if enemies.is_empty() and rivals.is_empty() and plan.get("goal", "") in ["conquer", "defend"] else {}
 		var goals := _war_goals(s, str(f.id), land) if not enemies.is_empty() else {}
 		var posts := _border_posts(graph, land, str(f.id), rivals if not rivals.is_empty() else staging)
-		# 平时先凑够建据点的钱，余款才征兵，免得小国的收入全被养兵耗尽
-		var saving := int(budget.get("saving", 0)) if enemies.is_empty() else 0
-		graph["ferries"] = _ferries(graph, land, str(f.id)) if int(f.treasury) >= C.PORT_TRANSFER_GOLD_COST else {}
+		# 民用据点、造船与舰队维护的钱优先留出，避免小国的收入全被征兵耗尽。
+		if not enemies.is_empty(): budget.erase("saving")
+		var action := NavalAI.step(s, f, index, land, f_legions, enemies, goals, budget)
+		var saving := int(budget.get("saving", 0))
+		f.lastMoveNote = ""
 		for army in f_legions:
+			# 已出航、刚登陆或已向出发港行军的军团本月不再征兵、换装或行动。
+			if army.get("isEmbarked", false) or action.acted.has(army.id): continue
 			var recruits = maxi(0,min(4+floori(roll_fn.call()*6),floori((f.treasury-saving)/2.0),cap_per_legion-army.size))
 			var unit_pick = _npc_pick_unit(f, army, int(s.turn), roll_fn)
 			army.units[unit_pick] += recruits
 			f.treasury -= recruits*2
-			if saving == 0: _npc_reequip(f, army, W.controller_of(index.get(army.hexId, {})) == f.id)
+			_npc_reequip(f, army, W.controller_of(index.get(army.hexId, {})) == f.id, saving)
 			army.merge(M.recalculate_legion(army,s),true)
 			fresh[army.id] = fresh.get(army.id, true)
 			var dest = _step(graph,f,army,roll_fn,s,enemies,staging if rivals.is_empty() and not str(army.id).begins_with("army-") else rivals,goals,posts)
@@ -1094,11 +1067,12 @@ static func step_factions_month(state: Dictionary, roll_fn: Callable) -> Array:
 				f.lastMoveNote = ("与"+rival.shortName+"交锋，" if rival else "")+result.summary
 			elif dest and dest.id == army.hexId: f.lastMoveNote = "在%s集结备战" % dest.name
 			elif dest:
-				var by_sea := H.hex_distance(index[army.hexId], dest) > 1
-				if by_sea: f.treasury -= mini(int(f.treasury), C.PORT_TRANSFER_GOLD_COST)
 				army.hexId = dest.id
-				f.lastMoveNote = ("渡海调防至" if by_sea else "向")+dest.name+("" if by_sea else "调防")
+				f.lastMoveNote = "向"+dest.name+"调防"
 			else: f.lastMoveNote = "在首府补充%d名士兵" % recruits
+		if not action.notes.is_empty():
+			f.lastMoveNote = "；".join(action.notes) + ("；" + f.lastMoveNote if not f.lastMoveNote.is_empty() else "")
+		if f.lastMoveNote.is_empty(): f.lastMoveNote = "舰队整备"
 		if not expand_note.is_empty(): f.lastMoveNote += "，" + expand_note
 		if not learned.is_empty(): f.lastMoveNote += "，学会" + Tech.tech_name(learned)
 		if not f.atWarWithPlayer and f.opinion >= 20 and roll_fn.call() < 0.5:

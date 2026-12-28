@@ -284,8 +284,6 @@ const ROAD_CONTROL_BONUS: int = 12
 const DOMESTIC_MOVE_BONUS: int = 1
 const ROAD_MOVE_BONUS: int = 2
 
-const FLEET_EMBARK_COST: Dictionary = {"gold": 20, "wood": 12}
-const PORT_TRANSFER_GOLD_COST: int = 10
 const AMPHIBIOUS_ATTACK_PENALTY: float = 0.10
 const JOINT_ATTACK_MAX_LEGIONS: int = 3
 const JOINT_FLANK_BONUS_PER_DIR: float = 0.10
@@ -323,7 +321,11 @@ const _BASE_BUILDING_DEFS: Dictionary = {
 	"market": {"type":"market","category":"civic","name":"市场","cost":{"gold":35,"wood":12,"stone":10},"produces":{"gold":16},"shortEffect":"每级征收16金商业税，开放基础物资交易","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord"},
 	"stock_exchange": {"type":"stock_exchange","category":"civic","name":"黑铁交易所","cost":{"gold":90,"wood":24,"stone":24,"metal":8},"produces":{"gold":12},"shortEffect":"解锁股市交易，升级降印花税并增印花收益","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":4,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredTech":"securities","requiredBuilding":"market","uniquePerDistrict":true},
 	"institute": {"type":"institute","category":"civic","name":"研究院","cost":{"gold":100,"wood":20,"stone":30,"tools":2},"produces":{},"shortEffect":"首都限建一座。提高研究速度，每升一级开放一层科技","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":5,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiredTech":"academia","uniquePerDistrict":true},
-	"trade_port": {"type":"trade_port","category":"civic","name":"贸易港","cost":{"gold":45,"wood":26,"stone":16},"produces":{"gold":38},"shortEffect":"仅沿海可建：海贸增收、深化商栈并可组建舰队出海","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":3,"popCapBonus":20,"popGrowthPerMonth":0,"defenseBonus":12,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
+	"trade_port": {"type":"trade_port","category":"civic","name":"贸易港","cost":{"gold":45,"wood":26,"stone":16},"produces":{"gold":38},"shortEffect":"沿海开港，增加海贸收入，可停靠军舰、登船和租用民船","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":3,"popCapBonus":20,"popGrowthPerMonth":0,"defenseBonus":12,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
+	"shipyard": {"type":"shipyard","category":"military","name":"造船厂","cost":{"gold":60,"wood":35,"stone":15},"produces":{},"shortEffect":"本港建造、修理军舰。二级解锁弩炮战舰，三级解锁重型战舰","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":0,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
+	"naval_academy": {"type":"naval_academy","category":"military","name":"海军学院","cost":{"gold":80,"wood":24,"stone":18},"produces":{},"shortEffect":"需本港船厂。每级可培养一位将领，解锁火攻船、大型运输舰和本族战舰","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
+	"coastal_battery": {"type":"coastal_battery","category":"military","name":"海岸炮台","cost":{"gold":60,"wood":18,"stone":30,"metal":8},"produces":{},"shortEffect":"每月炮击一艘相邻海格的敌船，按等级造成 14、22、30 点耐久损伤","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
+	"lighthouse": {"type":"lighthouse","category":"civic","name":"灯塔","cost":{"gold":35,"wood":16,"stone":18},"produces":{},"shortEffect":"照亮周围 3、4、5 格海域。灯光范围内的己方舰队免受浓雾减速","upgradeMult2":1.5,"upgradeMult3":2,"months":2,"upkeepGold":1,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","requiresCoastal":true,"uniquePerDistrict":true},
 	"barracks": {"type":"barracks","category":"military","name":"兵营","cost":{"gold":30,"wood":16,"stone":8},"produces":{},"shortEffect":"训练步兵、枪兵与重装兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":8,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"archery_range": {"type":"archery_range","category":"military","name":"靶场","cost":{"gold":26,"wood":18,"stone":6},"produces":{},"shortEffect":"训练弓弩兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
 	"stable": {"type":"stable","category":"military","name":"马厩","cost":{"gold":36,"wood":18,"stone":6},"produces":{},"shortEffect":"训练骠骑兵、龙骑兵和胸甲骑兵","upgradeMult2":1.5,"upgradeMult3":2,"months":1,"upkeepGold":2,"popCapBonus":0,"popGrowthPerMonth":0,"defenseBonus":0,"requiredStage":"manor_lord","uniquePerDistrict":true},
@@ -521,11 +523,9 @@ const NPC_OUTPOST_CONCURRENT: Dictionary = {"tribe": 1, "lord": 1, "duchy": 1, "
 # 扩张时偏向最近的他国领土，每近一格加分；超出范围不加分
 const NPC_FRONTIER_PULL: Dictionary = {"expansionist": 2.5, "zealot": 2.0, "mercantile": 1.0, "diplomatic": 0.8, "defensive": 0.4}
 const NPC_FRONTIER_RANGE: int = 10
-# 跨海建据点：海路每多一格加收的金币与影响力，以及选址时的扣分。工期按舰队每月 4 格折算
-const NPC_SEA_GOLD_PER_HEX: int = 6
+# 跨海建据点：距离影响选址和影响力消耗，民船按航次收租、每月一格。
 const NPC_SEA_INFLUENCE_PER_HEX: int = 2
 const NPC_SEA_SCORE_PER_HEX: float = 2.0
-const NPC_SEA_HEXES_PER_MONTH: int = 4
 # 家门口仍有空地的王国与帝国，每隔这些月才考虑一次外岛，并在随后几个月专心攒影响力，太远的不去
 const NPC_SEA_VENTURE_EVERY: int = 24
 const NPC_SEA_VENTURE_WINDOW: int = 6
@@ -918,6 +918,7 @@ const _BASE_TECH_DEFS: Dictionary = {
 	"beast_taming": {"name":"魔能驯化","page":"production","tier":2,"cost":150,"requires":["arcane_studies"],"effects":{},"tag":"magic","desc":"以魔力共鸣取代锁链，与天空的猛兽结盟。"},
 	"heat_recovery": {"name":"余热冶炼","page":"production","tier":2,"cost":130,"requires":["ore_sorting","blast_furnace"],"effects":{"smelterMetal":1},"tag":"steam","desc":"把炉气引回进风口，趁炉温未散多炼一锭。"},
 	"crystal_recovery": {"name":"残晶回收","page":"production","tier":2,"cost":120,"requires":["mithril_smelting"],"effects":{"refineryCrystal":-1},"tag":"magic","desc":"将精炼留下的碎晶重新聚合，送回下一炉。"},
+	"black_iron_armor": {"name":"黑铁装甲","page":"production","tier":2,"cost":145,"requires":["blast_furnace"],"effects":{},"tag":"steam","desc":"将高炉钢锻成弧形装甲带，沿水线铆接成重甲，保护铁甲舰抵御敌炮。"},
 	"steam_power": {"name":"蒸汽动力","page":"production","tier":3,"cost":260,"requires":["mechanics"],"effects":{},"tag":"steam","desc":"一座锅炉带动整片田野与矿坑。"},
 	"arcane_aviation": {"name":"魔导航空","page":"production","tier":3,"cost":300,"requires":["mechanics","rune_carving"],"effects":{},"tag":"","desc":"齿轮负责推进，符文负责不坠落。"},
 	"pit_drainage": {"name":"深井排水","page":"production","tier":3,"cost":240,"requires":["heat_recovery"],"effects":{"coalYieldPct":20},"tag":"steam","desc":"往复水泵昼夜不停，旧矿井露出更深的煤层。"},

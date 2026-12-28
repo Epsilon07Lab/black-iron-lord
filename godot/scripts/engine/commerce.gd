@@ -6,6 +6,7 @@ const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const W = preload("war.gd")
 const T = preload("territory.gd")
+const ControlSea = preload("sea_control.gd")
 const GOODS = ["coal","horses","steel","parts","mithril","cores","food","wood","stone","ironOre","metal","tools","weapons","manaCrystal","herbs"]
 const NAMES = ["驼铃集","银帆埠","白鹿驿","星砂市","青松栈","赤岩集"]
 const BUNDLE = {"coal":16,"horses":4,"steel":5,"parts":3,"mithril":2,"cores":1,"food":25,"wood":12,"stone":10,"ironOre":15,"metal":8,"tools":6,"weapons":4,"manaCrystal":5,"herbs":8}
@@ -151,7 +152,8 @@ static func network(s: Dictionary) -> Dictionary:
 		if H.is_coastal_hex(tiles[p.hexId],tiles): ports[p.hexId] = true
 	var sites := centers(s)
 	for site in sites: hubs[site.id] = site.cap
-	return {"regions":T.enclaves(s),"tiles":tiles,"ports":ports,"hubs":hubs,"sites":sites,"neighbors":{},"paths":{}}
+	return {"regions":T.enclaves(s),"tiles":tiles,"ports":ports,"hubs":hubs,"sites":sites,"neighbors":{},"paths":{},
+		"embargoes":ControlSea.embargoes(s, "", tiles)}
 
 static func _capacity(net: Dictionary, h: Dictionary) -> int:
 	if net.hubs.has(h.id): return int(net.hubs[h.id])
@@ -161,8 +163,10 @@ static func _capacity(net: Dictionary, h: Dictionary) -> int:
 static func _barrier(s: Dictionary, net: Dictionary, here: Dictionary, h: Dictionary, buyer: String, seller: String, blocked: Dictionary) -> String:
 	if h.get("occupierId") != null: return "occupied"
 	if h.ownerId == "raiders": return "raiders"
-	if (here.terrain == "ocean") != (h.terrain == "ocean") and not net.ports.has(here.id if h.terrain == "ocean" else h.id):
-		return "port"
+	if (here.terrain == "ocean") != (h.terrain == "ocean"):
+		var port: String = here.id if h.terrain == "ocean" else h.id
+		if net.embargoes.has(port): return "blockade"
+		if not net.ports.has(port): return "port"
 	if h.ownerId != null and h.ownerId not in [buyer,seller] and not str(h.ownerId).begins_with("caravan-"):
 		if h.ownerId == "player" or blocked.has(h.ownerId): return "war"
 	if s.commerce.used.has(h.id) and int(s.commerce.used[h.id]) >= _capacity(net,h): return "capacity"
@@ -207,6 +211,7 @@ static func _report_block(s: Dictionary, net: Dictionary, issue: Dictionary) -> 
 		"occupied": reason = "地块被占领，解除占领后才能恢复通行。"
 		"raiders": reason = "劫掠者封锁道路，须先清剿。"
 		"war": reason = "途经交战方领土，商队无法借道。"
+		"blockade": reason = "港口遭到封锁，须先解围或换用其他通航港口。"
 		"port":
 			reason = "沿岸缺少可用港口。"
 			reason += "请在当地建成贸易港。" if h.ownerId == "player" else "请接通设有港口的海岸。"
@@ -252,7 +257,7 @@ static func _diagnose(s: Dictionary, net: Dictionary, sites: Array, seller: Stri
 					todo.append(hid)
 				elif not pending.has(hid):
 					var issue := {"id":hid,"kind":kind}
-					if kind == "port":
+					if kind in ["port", "blockade"]:
 						issue.id = here.id if h.terrain == "ocean" else hid
 						issue["sea"] = hid if h.terrain == "ocean" else here.id
 					pending[hid] = issue if first.is_empty() else first

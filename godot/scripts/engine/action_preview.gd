@@ -287,7 +287,7 @@ static func preview_combat(state: Dictionary, legion_id: String, target_hex_id: 
 	var vis_state := H.get_hex_visibility(target_hex, vision)
 	var enemy_faction := C.lookup(state.get("factions", []), W.controller_of(target_hex)) if vis_state != "unexplored" else {}
 	var needs_war := not enemy_faction.is_empty() and not W.at_war(state, "player", str(enemy_faction.get("id", "")))
-	var defenders: Array = state.get("legions", []).filter(func(l): return str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
+	var defenders: Array = state.get("legions", []).filter(func(l): return not l.has("fleetId") and str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
 	var garrison := int(target_hex.get("garrisonPower", 0))
 	if defenders.is_empty() and garrison > 0:
 		defenders = [null]
@@ -526,7 +526,7 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 			continue
 		seen[lid] = true
 		var l := C.lookup(state.get("legions", []), lid)
-		if l.is_empty() or str(l.get("ownerId", "")) != "player":
+		if l.is_empty() or str(l.get("ownerId", "")) != "player" or l.isEmbarked:
 			continue
 		if int(l.get("size", 0)) <= 0 or int(l.get("movesLeft", 0)) <= 0:
 			continue
@@ -549,7 +549,7 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 	var vis_state := H.get_hex_visibility(target_hex, vision)
 	var enemy_faction := C.lookup(state.get("factions", []), W.controller_of(target_hex)) if vis_state != "unexplored" else {}
 	var needs_war := not enemy_faction.is_empty() and not W.at_war(state, "player", str(enemy_faction.get("id", "")))
-	var defenders: Array = state.get("legions", []).filter(func(l): return str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
+	var defenders: Array = state.get("legions", []).filter(func(l): return not l.has("fleetId") and str(l.get("hexId", "")) == target_hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0)
 	var garrison := int(target_hex.get("garrisonPower", 0))
 	if defenders.is_empty() and garrison > 0:
 		defenders = [null]
@@ -646,7 +646,7 @@ static func preview_joint_combat(state: Dictionary, legion_ids: Array, target_he
 	}
 
 static func is_ready_legion(legion: Dictionary) -> bool:
-	return legion.get("ownerId") == "player" and int(legion.get("size", 0)) > 0 \
+	return legion.get("ownerId") == "player" and not legion.has("fleetId") and int(legion.get("size", 0)) > 0 \
 		and legion.get("march", []).is_empty() and not legion.get("marchTargetHexId") \
 		and H.legion_total_moves_left(legion) > 0
 
@@ -797,7 +797,22 @@ static func collect_end_month_reminders(state: Dictionary) -> Array:
 			"tab": "research",
 		})
 
+	var team: Dictionary = state.get("colonists", {})
+	var fleets: Array = state.get("fleets", [])
+	for port_id: String in T.ControlSea.embargoes(state, "player"):
+		var port := C.lookup(state.hexes, port_id)
+		out.append({"id":"blockaded_port", "severity":"warning", "title":"%s遭到封锁" % port.name,
+			"detail":"港口贸易减半，租船和常规运输暂停。港内仍可造船、维修和登船，派战舰突围或从外海解围。", "tab":"map", "hexId":port_id})
+	if not team.is_empty() and C.lookup(state.hexes, team.hexId).terrain == "ocean" and not fleets.any(func(f): return f.get("escorting", false)):
+		out.append({"id":"unescorted", "severity":"warning", "title":"殖民队在海上，尚无护航",
+			"detail":"与战舰同格时可指定护航。遭遇敌舰可能损失人员或全队覆没。", "tab":"map", "hexId":team.hexId})
 	# 3. info 级常规待办
+	for f: Dictionary in fleets:
+		if f.ownerId != "player" or f.movesLeft <= 0 or not f.march.is_empty() or f.get("escorting", false): continue
+		if f.get("patrolling", false) or f.has("blockadeHexId") or f.has("escortRouteId"): continue
+		if not f.ships.any(func(ship): return ship.type in ["transport", "large_transport"]) or not T.Navy.passengers(state, f).is_empty(): continue
+		out.append({"id":"idle_transport", "severity":"info", "title":"%s有闲置运输舰" % f.name,
+			"detail":"空余 %d 运力，机动 %d 格。可回港接运陆军。" % [T.Navy.capacity(f), f.movesLeft], "tab":"map", "fleetId":f.id})
 	var ready_legions: Array[String] = []
 	for l_var in state.get("legions", []):
 		var l: Dictionary = l_var

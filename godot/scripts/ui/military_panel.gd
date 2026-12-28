@@ -1,6 +1,8 @@
 class_name MilitaryPanel
 extends VBoxContainer
 
+const Art = preload("res://scripts/ui/court_art.gd")
+
 # ============================================================================
 # 《黑铁领主》军团编制、兵种招募与人物册封面板
 # - 军团列表与六维属性（人数/攻/防/机动/士气/维护）
@@ -10,6 +12,8 @@ extends VBoxContainer
 
 signal action_requested(action: Dictionary)
 signal locate_hex_requested(hex_id: String)
+signal locate_fleet_requested(fleet_id: String)
+signal locate_sea_route_requested(route_id: String)
 signal character_interact_requested(character_id: String)
 signal tech_requested(tech_id: String)
 
@@ -127,7 +131,7 @@ func _rebuild() -> void:
 	for h_var in hexes:
 		var h: Dictionary = h_var
 		hex_by_id[str(h.get("id", ""))] = h
-		if str(h.get("ownerId", "")) == "player" and str(h.get("terrain", "")) != "ocean":
+		if HexMapEngine.is_domestic_hex(h):
 			owned_land_hexes.append(h)
 
 	var built_buildings: Dictionary = {}
@@ -156,12 +160,13 @@ func _rebuild() -> void:
 	header.add_child(IronTheme.make_label("军团 %d / %d" % [player_legions.size(), max_legions], 13, IronTheme.BRONZE_BRIGHT, true))
 	_content.add_child(header)
 
-	# 视图筛选栏：军团编制 / 在任封臣 / 酒馆与继承
+	var fleets: Array = _state.get("fleets", []).filter(func(f): return f.ownerId == "player")
 	var sub_bar := HFlowContainer.new()
 	sub_bar.add_theme_constant_override("h_separation", 6)
 	sub_bar.add_theme_constant_override("v_separation", 4)
 	var sub_items := [
 		{ "id": "legions", "label": "军团编制 (%d)" % player_legions.size() },
+		{ "id": "navy", "label": "舰队与港口 (%d)" % fleets.size() },
 		{ "id": "roster", "label": "在任封臣 (%d)" % roster.size() },
 		{ "id": "tavern", "label": "酒馆与继承 (%d)" % candidates.size() },
 	]
@@ -216,6 +221,8 @@ func _rebuild() -> void:
 		if owned_land_hexes.size() > 0:
 			rally_opt.select(rally_idx)
 			_rally_hex_id = str((owned_land_hexes[rally_idx] as Dictionary).get("id", ""))
+		else:
+			_rally_hex_id = ""
 		rally_opt.item_selected.connect(func(idx: int) -> void:
 			if idx >= 0 and idx < owned_land_hexes.size():
 				_rally_hex_id = str((owned_land_hexes[idx] as Dictionary).get("id", ""))
@@ -257,6 +264,9 @@ func _rebuild() -> void:
 		_content.add_child(create_sec["panel"])
 		_content.add_child(_build_scout_section(built_buildings, owned_land_hexes, float(resources.get("gold", 0.0)), hex_by_id))
 
+	if _sub_view == "navy":
+		_build_navy(fleets, hex_by_id, owned_land_hexes)
+
 	if _sub_view == "roster":
 		_content.add_child(_build_roster_section(roster))
 
@@ -289,6 +299,8 @@ func _rebuild() -> void:
 				crow.add_child(cv)
 
 				var ch := HBoxContainer.new()
+				ch.add_theme_constant_override("separation", 8)
+				ch.add_child(Art.character(cand, 42))
 				var cl := IronTheme.make_label("%s · %s" % [str(cand.get("name", "")), str(cand.get("title", ""))], 12, IronTheme.INK_PRIMARY, true, true)
 				cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				ch.add_child(cl)
@@ -370,6 +382,142 @@ func _rebuild() -> void:
 		lower.add_child(heir_panel)
 
 
+func _build_navy(fleets: Array, tiles: Dictionary, land: Array) -> void:
+	var closed := SeaControl.embargoes(_state, "player", tiles)
+	var ports := IronTheme.make_section("港口与船厂", IronTheme.make_label("舰队维护 %d 金/月" % Navy.upkeep(_state), 12, IronTheme.BRONZE_BRIGHT))
+	_content.add_child(ports.panel)
+	for h: Dictionary in land:
+		if not Navy.port(_state, h.id, "player", tiles): continue
+		var level := Navy.yard(_state, h.id, "player", tiles)
+		var work := "造船厂 %d 级 · 空闲" % level if level else "可停泊、租民船"
+		for order in _state.shipOrders:
+			if order.ownerId == "player" and order.hexId == h.id:
+				work = "%s · 余 %d 月" % [Navy.SHIPS[order.type].name, order.monthsLeft]
+		var academy := NavalAcademy.level(_state, h.id, "player", tiles)
+		if academy > 0: work += " · 学院 %d 级" % academy
+		var port := Button.new()
+		port.clip_text = true
+		if closed.has(h.id):
+			work = "遭封锁 · " + (work if level else "可登船突围")
+		port.text = "%s  ·  %s  ›" % [h.name, work]
+		port.tooltip_text = "由港内战舰突围或调外海舰队解围，造船与维修仍可进行" if closed.has(h.id) else "在地图打开港口，查看造船、商路、驻军、舰队和殖民队"
+		IronTheme.style_button(port, "steel", true)
+		if closed.has(h.id): port.add_theme_color_override("font_color", IronTheme.RUST_BRIGHT)
+		port.pressed.connect(locate_hex_requested.emit.bind(h.id))
+		ports.body.add_child(port)
+	if ports.body.get_child_count() == 0:
+		ports.body.add_child(IronTheme.make_label("先在沿海区块建贸易港，或在海岸登陆后就地建成殖民港。港口区块可加建造船厂。", 12, IronTheme.INK_BODY, false, true))
+	for order in _state.shipOrders:
+		if order.ownerId == "player" and not Navy.port(_state, order.hexId, "player", tiles):
+			ports.body.add_child(IronTheme.make_alert("%s失去控制，%s停工" % [tiles[order.hexId].name, Navy.SHIPS[order.type].name], "warning"))
+	_build_naval_academy()
+	_build_sea_routes(tiles)
+	for f: Dictionary in fleets:
+		var loc := Button.new()
+		loc.text = "指挥舰队 ›"
+		IronTheme.style_button(loc, "moss", true)
+		loc.pressed.connect(locate_fleet_requested.emit.bind(f.id))
+		var section := IronTheme.make_section(f.name, loc)
+		_content.add_child(section.panel)
+		var capacity := Navy.capacity(f)
+		var task := "护航殖民队" if f.get("escorting", false) else ("停泊" if tiles[f.hexId].terrain != "ocean" else "待命")
+		if not f.march.is_empty(): task = "航线余 %d 格" % f.march.size()
+		elif f.has("blockadeHexId"): task = "封锁" + tiles[f.blockadeHexId].name
+		elif f.has("escortRouteId"): task = "护送商船"
+		elif f.get("patrolling", false): task = "巡逻 · 本月已拦截" if f.get("interceptTurn") == _state.turn else "巡逻 · 可拦截"
+		section.body.add_child(IronTheme.make_label("%s · %s · %s · 机动 %d/%d · 空余运力 %d/%d" % [
+			tiles[f.hexId].name, task, NavalOps.TACTICS[f.tactic], f.movesLeft, Navy.speed(f), capacity - Navy.used(_state, f), capacity
+		], 12, IronTheme.INK_BODY, true, true))
+		var officer := NavalAcademy.current(_state, f)
+		if not officer.is_empty():
+			section.body.add_child(IronTheme.make_label(NavalAcademy.describe(officer), 12, IronTheme.BRONZE_BRIGHT, true, true))
+		var stores := Navy.supply_status(f)
+		if not stores.is_empty():
+			section.body.add_child(IronTheme.make_label(stores, 12, IronTheme.MOSS_BRIGHT, false, true))
+		if f.get("unpaid", false):
+			section.body.add_child(IronTheme.make_alert("欠付维护费，火力降低 25%，暂不能维修", "warning"))
+		var ships: Array[String] = []
+		for ship: Dictionary in f.ships:
+			var people := 0
+			for units: Dictionary in ship.cargo.values(): people += MilitaryEngine.size_of(units)
+			ships.append("%s  耐久 %d  ·  载兵 %d 人" % [Navy.SHIPS[ship.type].name, ship.hp, people])
+		section.body.add_child(IronTheme.make_label("\n".join(ships), 12, IronTheme.INK_SECONDARY, false, true))
+	_content.add_child(IronTheme.make_label("从地图的港口详情造船、改编和装载。沉船时该船乘员全部阵亡，请为运输舰配备护卫。殖民队在港口集结入海，每航次租金 5 金。", 12, IronTheme.INK_SECONDARY, false, true))
+
+
+func _build_naval_academy() -> void:
+	var officers := NavalAcademy.roster(_state)
+	var seats := NavalAcademy.capacity(_state)
+	var quota := IronTheme.make_label("将领 %d 人 · 可培养 %d 人" % [officers.size(), maxi(0, seats - officers.size())], 12, IronTheme.BRONZE_BRIGHT)
+	var academy := IronTheme.make_section("海军学院", quota)
+	_content.add_child(academy.panel)
+	var hint := "点击上方港口，在海军学院花 %d 金培养将领。舰队停在己方港口时可任免。" % NavalAcademy.TRAIN_COST
+	if seats == 0:
+		hint = "在有造船厂的区块建海军学院。每级增加一名将领的培养名额，学院还可解锁火攻船、大型运输舰和本族战舰。"
+	elif seats <= officers.size():
+		hint = "将领名额已满，升级或增建海军学院可继续培养。舰队停在己方港口时可任免。"
+	academy.body.add_child(IronTheme.make_label(hint, 12, IronTheme.INK_BODY, false, true))
+	for officer: Dictionary in officers:
+		var fleet := NavalAcademy.fleet_of(_state, officer.id)
+		var row := Art.admiral_row(academy.body, str(_state.race), officer.specialty)
+		if fleet.is_empty():
+			var idle := IronTheme.make_label("待命 · " + NavalAcademy.describe(officer), 12, IronTheme.MOSS_BRIGHT, false, true)
+			idle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(idle)
+			continue
+		var locate := Button.new()
+		locate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		locate.text = "%s · %s  ›" % [officer.name, fleet.name]
+		locate.clip_text = true
+		locate.tooltip_text = NavalAcademy.describe(officer)
+		IronTheme.style_button(locate, "steel", true)
+		locate.pressed.connect(locate_fleet_requested.emit.bind(fleet.id))
+		row.add_child(locate)
+	var industry := HFlowContainer.new()
+	academy.body.add_child(industry)
+	industry.add_child(IronTheme.make_label("三级船厂 · 无需学院", 12, IronTheme.INK_SECONDARY))
+	for kind in ["ironclad", "steam_gunboat"]:
+		var ship: Dictionary = Navy.SHIPS[kind]
+		var tech: String = ship.requiredTech
+		var link := Button.new()
+		link.text = "%s · %s  ›" % [ship.name, "已掌握" if TechEngine.has_tech(_state, tech) else TechEngine.tech_name(tech)]
+		link.tooltip_text = "%s · 需三级造船厂和%s\n%s" % [ship.name, TechEngine.tech_name(tech), ship.desc]
+		link.pressed.connect(tech_requested.emit.bind(tech))
+		IronTheme.style_button(link, "steel", true)
+		industry.add_child(link)
+
+
+func _build_sea_routes(tiles: Dictionary) -> void:
+	var section := IronTheme.make_section("海上商路")
+	_content.add_child(section.panel)
+	var vision := HexMapEngine.compute_player_vision(_state, tiles)
+	for r: Dictionary in _state.get("seaRoutes", []):
+		if r.ownerId != "player": continue
+		var risk := SeaControl.dangers(_state, r.path, "player", {"hexById":tiles, "vision":vision})
+		var route := Button.new()
+		route.text = "%s ↔ %s · 单程 %d 金  ›" % [tiles[r.fromHexId].name, tiles[r.toHexId].name, r.value]
+		route.tooltip_text = "定位商船，查看整条航线并安排护航"
+		route.pressed.connect(locate_sea_route_requested.emit.bind(r.id))
+		IronTheme.style_button(route, "steel", true)
+		section.body.add_child(route)
+		var status := "%s · %s" % [tiles[r.hexId].name, SeaTrade.status(_state, r)]
+		if not risk.danger.is_empty(): status += " · %d 格有威胁" % risk.danger.size()
+		var detail := IronTheme.make_label(status, 12, IronTheme.INK_BODY if risk.danger.is_empty() else IronTheme.RUST_BRIGHT, false, true)
+		detail.mouse_filter = Control.MOUSE_FILTER_PASS
+		detail.tooltip_text = risk.risk
+		section.body.add_child(detail)
+	if section.body.get_child_count() == 0:
+		section.body.add_child(IronTheme.make_label("从港口开辟通往己方或通商国港口的航线。商船每月航行一格，到港才收款。", 12, IronTheme.INK_SECONDARY, false, true))
+	for h: Dictionary in _state.hexes:
+		if not h.has("pirateLair") or not vision.visible.has(h.id): continue
+		var lair := Button.new()
+		lair.text = "海盗巢穴 · %s  ›" % h.name
+		lair.tooltip_text = "战舰抵达并击退敌船后，可摧毁巢穴"
+		IronTheme.style_button(lair, "steel", true)
+		lair.pressed.connect(locate_hex_requested.emit.bind(h.id))
+		section.body.add_child(lair)
+
+
 func _build_roster_section(roster: Array) -> PanelContainer:
 	var sec := IronTheme.make_section("在任封臣与内庭名录", IronTheme.make_label("在册 %d 人" % roster.size(), 12, IronTheme.INK_SECONDARY))
 	var body: VBoxContainer = sec["body"]
@@ -401,6 +549,7 @@ func _build_roster_section(roster: Array) -> PanelContainer:
 		var top := HFlowContainer.new()
 		top.add_theme_constant_override("h_separation", 6)
 		top.add_theme_constant_override("v_separation", 4)
+		top.add_child(Art.character(c, 44))
 		var name_lbl := IronTheme.make_label("%s · %s" % [str(c.get("name", "")), str(c.get("title", ""))], 13, IronTheme.BRONZE_BRIGHT if is_egg else IronTheme.INK_PRIMARY, true, true)
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(name_lbl)
@@ -500,6 +649,7 @@ func _make_legion_card(
 ) -> PanelContainer:
 	var lid := str(leg.get("id", ""))
 	var lhex_id := str(leg.get("hexId", ""))
+	var carrier := GameConstants.lookup(_state.get("fleets", []), leg.get("fleetId"))
 	var is_imp := bool(leg.get("isImperial", false))
 	var expanded: bool = bool(_expanded_legions.get(lid, idx == 0))
 
@@ -557,10 +707,13 @@ func _make_legion_card(
 	head_actions.add_theme_constant_override("separation", 6)
 	var loc_name := str((hex_by_id.get(lhex_id, {}) as Dictionary).get("name", lhex_id))
 	var btn_loc := Button.new()
-	btn_loc.text = "驻地：%s ›" % loc_name
-	btn_loc.tooltip_text = "在地图上查看"
+	btn_loc.text = "驻地：%s ›" % loc_name if carrier.is_empty() else "搭乘%s ›" % carrier.name
+	btn_loc.tooltip_text = "在地图上查看" if carrier.is_empty() else "定位承运舰队 · %s" % loc_name
+	btn_loc.clip_text = not carrier.is_empty()
+	if not carrier.is_empty(): btn_loc.custom_minimum_size.x = 128
 	IronTheme.style_button(btn_loc, "ghost", true)
-	btn_loc.pressed.connect(func() -> void: locate_hex_requested.emit(lhex_id))
+	if carrier.is_empty(): btn_loc.pressed.connect(locate_hex_requested.emit.bind(lhex_id))
+	else: btn_loc.pressed.connect(locate_fleet_requested.emit.bind(carrier.id))
 	head_actions.add_child(btn_loc)
 
 	# 将领委任下拉
@@ -587,7 +740,11 @@ func _make_legion_card(
 		char_ids.append(ch_id)
 		if ch_id == cur_cmd:
 			sel_cmd_idx = i + 1
+			var portrait := Art.character(ch, 32)
+			badges_flow.add_child(portrait)
+			badges_flow.move_child(portrait, 0)
 	cmd_opt.select(sel_cmd_idx)
+	cmd_opt.disabled = leg.isEmbarked
 	cmd_opt.item_selected.connect(func(sel_i: int) -> void:
 		var chosen := char_ids[sel_i] if sel_i >= 0 and sel_i < char_ids.size() else ""
 		action_requested.emit({
@@ -599,7 +756,7 @@ func _make_legion_card(
 	head_actions.add_child(cmd_opt)
 
 	var btn_exp := Button.new()
-	btn_exp.text = "收起 ▲" if expanded else "征募 ▼"
+	btn_exp.text = "收起 ▲" if expanded else ("乘员 ▼" if leg.isEmbarked else "征募 ▼")
 	IronTheme.style_button(btn_exp, "ghost" if expanded else "moss", true)
 	btn_exp.pressed.connect(func() -> void:
 		_expanded_legions[lid] = not expanded
@@ -634,7 +791,15 @@ func _make_legion_card(
 	stats_grid.add_child(_make_stat_cell("月维护", upkeep_str))
 	vb.add_child(stats_grid)
 
-	if expanded: vb.add_child(_make_muster_box(leg))
+	if expanded and leg.isEmbarked:
+		var units: Array[String] = []
+		for key in GameConstants.UNIT_TYPES:
+			if leg.units[key] > 0: units.append("%s %d × %d" % [_unit_display_name(key), leg.units[key], Navy.weight(key, _state.race)])
+		var status := "占用 %d 运力，随舰队行动。登陆前暂停征募、补员和换装。" % Navy.load_cost(_state, leg)
+		if carrier.is_empty(): status = "旧航次仍可继续航行，靠岸后须在港口登上己方舰队。"
+		vb.add_child(IronTheme.make_label(status + "\n" + "  ·  ".join(units), 12, IronTheme.INK_BODY, false, true))
+	elif expanded:
+		vb.add_child(_make_muster_box(leg))
 
 	return card
 

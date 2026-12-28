@@ -741,6 +741,7 @@ static func format_gold_breakdown_tooltip(ledger: Dictionary) -> String:
 	if int(inc.get("territory", 0)) > 0: inc_parts.append("地块产出 +%d" % int(inc.get("territory", 0)))
 	if int(inc.get("buildings", 0)) > 0: inc_parts.append("建筑税收 +%d" % int(inc.get("buildings", 0)))
 	if int(inc.get("industry", 0)) > 0: inc_parts.append("商栈炼金 +%d" % int(inc.get("industry", 0)))
+	if int(inc.get("seaTrade", 0)) > 0: inc_parts.append("海运实收 +%d" % int(inc.seaTrade))
 	var tp_g := int(inc.get("tradePacts", 0))
 	if tp_g > 0:
 		var tp_items: Array = gb.get("tradePactItems", [])
@@ -761,11 +762,17 @@ static func format_gold_breakdown_tooltip(ledger: Dictionary) -> String:
 	if int(exp.get("army", 0)) > 0:
 		var fl_pct := int(gb.get("forceLimitMultPct", 100))
 		exp_parts.append("军团军饷 -%d%s" % [int(exp.get("army", 0)), ("(超编×%.2f)" % (float(fl_pct) / 100.0)) if fl_pct > 100 else ""])
+	if int(exp.get("navy", 0)) > 0: exp_parts.append("舰队维护 -%d" % int(exp.navy))
 	if int(exp.get("admin", 0)) > 0: exp_parts.append("疆域行政 -%d" % int(exp.get("admin", 0)))
 	if int(exp.get("interest", 0)) > 0: exp_parts.append("融资利息 -%d" % int(exp.get("interest", 0)))
 	lines.append("支出：" + (" · ".join(exp_parts) if not exp_parts.is_empty() else "0"))
 	var net_g := int((ledger.get("net", {}) as Dictionary).get("gold", 0))
 	lines.append("月净变动：%s" % fmt_signed(float(net_g)))
+	lines.append_array(EconomyEngine.sea_supply_lines(ledger))
+	if int(ledger.get("seaTrade", {}).get("lost", 0)) > 0:
+		lines.append("本月被劫货值 %d 金，未从国库扣款" % ledger.seaTrade.lost)
+	if int(ledger.get("seaTrade", {}).get("shortfall", 0)) > 0:
+		lines.append("本月有 %d 金未能支付，海运货款在维护费结算后到账" % ledger.seaTrade.shortfall)
 	return "\n".join(lines)
 
 
@@ -780,6 +787,7 @@ static func format_gold_breakdown_compact(ledger: Dictionary) -> String:
 	if int(inc.get("buildings", 0)) > 0: ip.append("建+%d" % int(inc.get("buildings", 0)))
 	if int(inc.get("industry", 0)) > 0: ip.append("市+%d" % int(inc.get("industry", 0)))
 	if int(inc.get("tradePacts", 0)) > 0: ip.append("商+%d" % int(inc.get("tradePacts", 0)))
+	if int(inc.get("seaTrade", 0)) > 0: ip.append("海运+%d" % int(inc.seaTrade))
 	if int(inc.get("tribute", 0)) > 0: ip.append("贡+%d" % int(inc.get("tribute", 0)))
 	if int(inc.get("warTax", 0)) > 0: ip.append("战税+%d" % int(inc.get("warTax", 0)))
 	if int(inc.get("dividends", 0)) > 0: ip.append("股息+%d" % int(inc.get("dividends", 0)))
@@ -788,6 +796,7 @@ static func format_gold_breakdown_compact(ledger: Dictionary) -> String:
 	if int(exp.get("buildings", 0)) > 0: ep.append("建-%d" % int(exp.get("buildings", 0)))
 	if int(exp.get("officers", 0)) > 0: ep.append("俸-%d" % int(exp.get("officers", 0)))
 	if int(exp.get("army", 0)) > 0: ep.append("军-%d" % int(exp.get("army", 0)))
+	if int(exp.get("navy", 0)) > 0: ep.append("舰-%d" % int(exp.navy))
 	if int(exp.get("admin", 0)) > 0: ep.append("政-%d" % int(exp.get("admin", 0)))
 	if int(exp.get("interest", 0)) > 0: ep.append("息-%d" % int(exp.get("interest", 0)))
 	return "金收：%s ｜ 支：%s" % [" ".join(ip) if not ip.is_empty() else "0", " ".join(ep) if not ep.is_empty() else "0"]

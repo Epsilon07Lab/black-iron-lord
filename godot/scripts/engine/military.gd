@@ -223,13 +223,15 @@ static func stats(army,state,alchemy):
 	var embarked := bool(army.get("isEmbarked", false))
 	result["isEmbarked"] = embarked
 	result["marchTargetHexId"] = army.get("marchTargetHexId", null)
-	if embarked:
+	if army.has("fleetId"):
+		result.mobility = 0
+	elif embarked:
 		result.mobility = (3 if state.season == "winter" else 4) if result.size else 0
 	else:
 		result.mobility = (maxi(1,speed-mob_pen) + (1 if sue_cmd else 0)) if result.size else 0
 	result["organization"] = clampi(int(army.get("organization", 100)), 0, 100)
 	result["forcedMarch"] = bool(army.get("forcedMarch", false))
-	var max_moves: int = result.mobility + (C.FORCED_MARCH_BONUS_MOVES if result["forcedMarch"] else 0)
+	var max_moves: int = result.mobility + (C.FORCED_MARCH_BONUS_MOVES if result["forcedMarch"] and not embarked else 0)
 	result.movesLeft = mini(int(army.get("movesLeft", 0)), max_moves)
 	result["domesticMovesLeft"] = clampi(int(army.get("domesticMovesLeft", 0)), 0, C.DOMESTIC_MOVE_BONUS) if result.size > 0 else 0
 	result["roadMovesLeft"] = clampi(int(army.get("roadMovesLeft", 0)), 0, C.ROAD_MOVE_BONUS) if result.size > 0 else 0
@@ -523,6 +525,8 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	var att_air_sup := att_has_air and not def_has_air
 	var def_air_sup := def_has_air and not att_has_air
 	var amphibious := bool(attacker.get("amphibious", false)) and not att_pure_air and (size_of(b) > 0 or defender_bonus > 0.0)
+	var base_penalty := roundi(C.AMPHIBIOUS_ATTACK_PENALTY * 100.0) if amphibious else 0
+	var support := clampi(int(attacker.get("navalSupportPct", 0)), 0, base_penalty)
 	var flank_bonus := clampf(float(attacker.get("flankBonus", 0.0)), 0.0, C.JOINT_FLANK_BONUS_MAX)
 	var ambushed = bool(defender.get("ambush",false))
 	var ambush_penalty := (C.FORCED_MARCH_AMBUSH_PENALTY if att_forced else 0.15) if ambushed else 0.0
@@ -536,7 +540,7 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 	if flank_bonus > 0.0:
 		attack *= (1.0 + flank_bonus)
 	if amphibious:
-		attack *= (1.0 - C.AMPHIBIOUS_ATTACK_PENALTY)
+		attack *= 1.0 - float(base_penalty - support) * 0.01
 	if ambushed:
 		attack *= (1.0 - ambush_penalty)
 	attack *= 0.92+0.16*roll_fn.call()
@@ -592,7 +596,7 @@ static func resolve_combat(attacker: Dictionary, defender: Dictionary, terrain: 
 		"defenderAirSuperiorityPct":roundi(C.AIR_SUPERIORITY_BONUS * 100.0) if def_air_sup else 0,
 		"airshipSiegeBreakPct":siege_break_pct,
 		"flankBonusPct":roundi(flank_bonus * 100.0),"flankDirs":int(attacker.get("flankDirs", 1)),
-		"amphibiousPenaltyPct":roundi(C.AMPHIBIOUS_ATTACK_PENALTY * 100.0) if amphibious else 0,
+		"amphibiousPenaltyPct":base_penalty - support, "navalSupportPct":support,
 		"ambushPenaltyPct":roundi(ambush_penalty * 100.0),"defenderForcedMarch":def_forced,
 		"attackerPursuit":att_pursuit,"defenderPursuit":def_pursuit,"ambush":ambushed,
 		"attackerMoraleDelta":8 if won else -18,"defenderMoraleDelta":-18 if won else 8,"summary":report}

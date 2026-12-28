@@ -12,6 +12,13 @@ const H = preload("hex_map.gd")
 const E = preload("economy.gd")
 const M = preload("military.gd")
 const March = preload("march.gd")
+const Navy = preload("navy.gd")
+const Academy = preload("naval_academy.gd")
+const Sea = preload("naval_ops.gd")
+const NavalSave = preload("naval_save.gd")
+const ControlSea = preload("sea_control.gd")
+const Piracy = preload("piracy.gd")
+const SeaTrade = preload("sea_trade.gd")
 const Commerce = preload("commerce.gd")
 const F = preload("factions.gd")
 const TR = preload("territory.gd")
@@ -138,8 +145,11 @@ static func _sync_faction_discoveries(s: Dictionary, tiles: Dictionary = {}) -> 
 				if str(oid).begins_with("caravan-"): h.explored = true
 	var leg_owners := {}
 	for l in s.legions:
-		if str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0 and seen_hexes.has(str(l.get("hexId", ""))):
-			leg_owners[str(l.get("ownerId", ""))] = true
+		if not l.has("fleetId") and l.ownerId != "player" and l.size > 0 and seen_hexes.has(l.hexId):
+			leg_owners[l.ownerId] = true
+	for fleet: Dictionary in s.get("fleets", []):
+		if fleet.ownerId != "player" and visible_map.has(fleet.hexId):
+			leg_owners[fleet.ownerId] = true
 	for f in s.factions:
 		if not bool(f.get("alive", false)):
 			continue
@@ -152,8 +162,8 @@ static func _sync_faction_discoveries(s: Dictionary, tiles: Dictionary = {}) -> 
 	return newly
 
 
-static func _refresh(s,reset=false):
-	var tiles := TR.hex_index(s)
+static func _refresh(s,reset=false,tiles: Dictionary = {}):
+	if tiles.is_empty(): tiles = TR.hex_index(s)
 	s.districts = s.districts.filter(func(d): return tiles.get(d.hexId, {}).get("ownerId") == "player")
 	s.empire.governors = s.empire.governors.filter(func(g): return not C.lookup(s.districts,g.districtId).is_empty())
 	s.empire.hasPrivyCouncil = E.has_building(s,"imperial_senate")
@@ -290,7 +300,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 		"population":{"civilians":40 if race=="giant" else 120,"military":40,"capacity":200,"lastGrowth":0,
 			"order":75,"consecutiveShortageMonths":0,"consecutiveDeficitMonths":0},
 		"roster":[],"tavernCandidates":[],"scouts":[],"pendingEnvoys":[],"pendingEvent":null,"turnActions":[],"lastWorldMoves":[],"magicPurchasedThisMonth":0,
-		"wars":[],"claims":[],"seenEventIds":[],"chronicles":[],"ending":null,"battleReports":[],"raidWarnings":[]}
+		"fleets":[],"shipOrders":[],"navySerial":0,"admirals":[],"seaRoutes":[],"wars":[],"claims":[],"seenEventIds":[],"chronicles":[],"ending":null,"battleReports":[],"raidWarnings":[]}
 	_store_start_options(s, config, world_size)
 	var world = H.generate_seeded(race,manor,s,world_size,_initial_ai_cap(config.get("aiFactionCap"),world_size))
 	s.hexes = world.hexes
@@ -304,6 +314,7 @@ static func create_new_game(config: Dictionary) -> Dictionary:
 	s.factions = F.create_initial_factions(world.factionCapitals, race)
 	s.legions = [M.new_legion("private","庄园卫队","player",start,{"light_infantry":30,"archer":10})]
 	s.legions.append_array(F.create_initial_npc_legions(s.factions,s.hexes))
+	Piracy.setup(s)
 	Commerce.setup(s)
 	_tavern(s)
 	_refresh(s,true)
@@ -382,7 +393,8 @@ const CONSTRUCTION_COST := {
 	"barracks":3, "archery_range":3, "stable":3,
 	"smelter":4, "forge":4, "workshop":4, "alchemy_lab":4, "mana_refinery":4,
 	"city_wall":4, "arcane_spire":4, "harvest_circle":4, "manor_hall":4,
-	"institute":6, "academy":6, "trade_port":6, "trade_center":6, "stock_exchange":6,
+	"institute":6, "academy":6, "trade_port":6, "shipyard":6, "trade_center":6, "stock_exchange":6,
+	"coastal_battery":6, "lighthouse":4, "naval_academy":6,
 	"steelworks":6, "machine_works":6, "griffin_aerie":6, "council_hall":6,
 	"steam_plant":8, "mithril_foundry":8, "rune_works":8, "royal_palace":8, "imperial_senate":8,
 }
@@ -479,6 +491,8 @@ static func building_lock(s: Dictionary, d: Dictionary, kind: String) -> String:
 		return b.shortEffect
 	if b.get("requiresCoastal") and not H.is_coastal_hex(C.lookup(s.hexes, d.hexId), s.hexes):
 		return "须建在沿海区块"
+	if kind == "shipyard" and not Navy.port(s, d.hexId): return "本区块须有已投产的贸易港或殖民港"
+	if kind == "naval_academy" and Navy.yard(s, d.hexId) < 1: return "本港须有已投产的造船厂"
 	if b.get("requiredBuilding") and not E.has_building(s,b.requiredBuilding): return "前置建筑尚未投产"
 	var national := national_building_lock(s, b)
 	if not national.is_empty(): return national
@@ -520,6 +534,15 @@ static func _alter(s,a,d):
 		b.level += 1
 		b.monthsLeft = info.months+b.level-2
 		return "升级"+info.name
+	if b.type == "trade_port" and C.lookup(s.hexes, d.hexId).get("colony") != "sea":
+		if C.lookup(d.buildings, "shipyard", "type"): return _error("须先拆除本港造船厂")
+		if s.fleets.any(func(f): return f.hexId == d.hexId): return _error("请先让停泊舰队离港")
+	if b.type == "shipyard":
+		if C.lookup(d.buildings, "naval_academy", "type"): return _error("须先拆除本港海军学院")
+		if s.shipOrders.any(func(o): return o.hexId == d.hexId and o.ownerId == "player"):
+			return _error("船厂有未完成的订单")
+	if b.type == "naval_academy" and s.shipOrders.any(func(o): return o.hexId == d.hexId and o.ownerId == "player" and Navy.SHIPS[o.type].has("academy")):
+		return _error("本港仍在建造需要海军学院的舰船")
 	d.buildings.erase(b)
 	if b.type=="manor_hall" and b.activeLevel and not E.has_building(s,b.type): return _error("须保留最后一座已投产府邸")
 	var invested = E.add_resources(C.empty_resources(),info.cost)
@@ -572,7 +595,7 @@ static func _count(n):
 
 static func _has_hostile_legion(s: Dictionary, hex_id: String) -> bool:
 	for l in s.legions:
-		if str(l.get("hexId", "")) == hex_id and str(l.get("ownerId", "")) != "player" and int(l.get("size", 0)) > 0:
+		if not l.has("fleetId") and l.hexId == hex_id and l.ownerId != "player" and l.size > 0:
 			return true
 	return false
 
@@ -598,74 +621,8 @@ static func _war_gate(s: Dictionary, h: Dictionary) -> String:
 		return "须先对该势力制造宣称并经外交博弈开战"
 	return ""
 
-static func _has_active_trade_port(s: Dictionary, hex_id: String) -> bool:
-	var h := C.lookup(s.get("hexes", []), hex_id)
-	if h.is_empty() or str(h.get("ownerId", "")) != "player":
-		return false
-	if h.get("colony") == "sea" and h.get("occupierId") == null:
-		return true
-	var did = h.get("districtId", null)
-	if did == null or str(did).is_empty():
-		return false
-	var d := C.lookup(s.get("districts", []), str(did))
-	if d.is_empty():
-		return false
-	for b_var in d.get("buildings", []):
-		if b_var is Dictionary:
-			var b: Dictionary = b_var
-			if str(b.get("type", "")) == "trade_port" and int(b.get("activeLevel", 0)) > 0:
-				return true
-	return false
-
-static func _roll_sea_event(s: Dictionary, l: Dictionary, is_port_transfer: bool) -> String:
-	var port_lv := E.get_total_trade_port_levels(s)
-	var base_chance := (0.36 if is_port_transfer else 0.32) if str(s.get("season", "")) == "winter" else (0.25 if is_port_transfer else 0.22)
-	var chance := maxf(0.08, base_chance - minf(0.12, float(port_lv) * 0.04))
-	if C.roll(s) >= chance:
-		return ""
-	var kind_roll := C.roll(s)
-	if kind_roll < 0.35:
-		var rate := 0.05 + C.roll(s) * 0.07
-		var losses: Dictionary = M._losses(l.units, rate)
-		if M.size_of(losses) <= 0 and int(l.size) > 0:
-			for k in C.UNIT_TYPES:
-				if int(l.units.get(k, 0)) > 0:
-					losses[k] = 1
-					break
-		var lost_cnt: int = M.size_of(losses)
-		M.apply_losses(l, losses, -6)
-		if int(l.size) <= 0:
-			s.legions.erase(l)
-			return "海上遭遇狂风暗礁，%s损失 %d 人后全军沉没" % [l.name, lost_cnt]
-		return "海上遭遇狂风暗礁，损兵 %d 人（士气 -6）" % lost_cnt
-	if kind_roll < 0.60:
-		var rate := 0.04 + C.roll(s) * 0.06
-		var repelled := int(l.size) >= 80 or int(l.units.get("archer", 0)) > 0 or int(l.units.get("mage", 0)) > 0
-		if repelled:
-			rate *= 0.5
-		var losses: Dictionary = M._losses(l.units, rate)
-		var lost_cnt: int = M.size_of(losses)
-		M.apply_losses(l, losses, 2 if repelled else -4)
-		if int(l.size) <= 0:
-			s.legions.erase(l)
-			return "五海海盗袭船，%s力战覆没（损兵 %d 人）" % [l.name, lost_cnt]
-		if repelled:
-			s.resources.gold += 20
-			return "击退五海海盗袭船（损兵 %d 人），缴获 20 金" % lost_cnt
-		return "遭五海海盗劫掠袭扰，损兵 %d 人（士气 -4）" % lost_cnt
-	if kind_roll < 0.75:
-		l.movesLeft = maxi(0, int(l.movesLeft) - 1)
-		l["organization"] = maxi(0, int(l.get("organization", 100)) - 10)
-		return "海域突降浓雾迷航（机动 -1、组织度 -10%）"
-	if kind_roll < 0.90:
-		if not is_port_transfer:
-			l.movesLeft = int(l.movesLeft) + 1
-		l.morale = clampi(int(l.morale) + 4, 0, 100)
-		return "巧遇顺风洋流疾航（%s士气 +4）" % ("航程顺利、" if is_port_transfer else "机动 +1、")
-	s.resources.gold += 59
-	return "打捞古商船残骸，获 59 金"
-
 static func _move(s, l, id, tiles: Dictionary):
+	if l.has("fleetId"): return _error("军团已登船，请指挥承运舰队")
 	var origin: Dictionary = tiles.get(l.hexId, {})
 	var h: Dictionary = tiles.get(id, {})
 	if not l.size or H.legion_total_moves_left(l)<=0: return _error("军团无人或机动不足")
@@ -682,13 +639,12 @@ static func _move(s, l, id, tiles: Dictionary):
 			l.hexId = h.id
 			H.reveal(s.hexes, h, 2, tiles)
 			return "空军编队飞越%s" % h.name
-		if not embarked:
-			return _error("需先在贸易港组建舰队方可出海")
+		if not l.get("legacyVoyage", false):
+			return _error("陆军须在港口登上同港舰队。" + TR.port_hint(s, origin, tiles))
 		l.movesLeft -= 1
 		l.hexId = h.id
 		H.reveal(s.hexes, h, 2, tiles)
-		var sea_note := _roll_sea_event(s, l, false)
-		return ("舰队航行至%s" % h.name) + (("；" + sea_note) if not sea_note.is_empty() else "")
+		return "旧航次续航至%s，靠岸后须另行登船" % h.name
 	var gate := _war_gate(s, h)
 	if not gate.is_empty(): return _error(gate)
 	var enemy = C.lookup(s.factions,W.controller_of(h))
@@ -724,6 +680,9 @@ static func _move(s, l, id, tiles: Dictionary):
 	else: l.hexId = h.id
 	if embarked:
 		l["isEmbarked"] = false
+		l.erase("legacyVoyage")
+		l.movesLeft = 0
+		l["landedTurn"] = s.turn
 	l["marchTargetHexId"] = null
 	if h.nodeType=="ancient_ruin" and not h.get("ruinExplored"):
 		h.ruinExplored = true
@@ -775,7 +734,7 @@ static func _cancel_march(s: Dictionary, a: Dictionary) -> Variant:
 	var cleared := 0
 	for id in ids:
 		var u := March.unit(s, kind, str(id))
-		if u.has("march") or u.get("marchTargetHexId") != null:
+		if u.has("march") or u.has("seaPlan") or u.get("marchTargetHexId") != null:
 			March.clear(u)
 			cleared += 1
 	if cleared <= 0: return _error("所选队伍没有行军计划")
@@ -805,6 +764,8 @@ static func _joint_attack(s: Dictionary, a: Dictionary) -> Variant:
 		var l := C.lookup(_armies(s), lid)
 		if l.is_empty():
 			return _error("参战军团不存在")
+		if l.has("fleetId"): return _error("已登船军团只能随舰队发起登陆")
+		if l.get("legacyVoyage", false): return _error("旧航次请单独靠岸，无法参加陆上总攻")
 		var lh: Dictionary = tiles.get(l.hexId, {})
 		if int(l.get("size", 0)) <= 0 or int(l.get("movesLeft", 0)) <= 0:
 			return _error("%s兵力或机动不足，无法参战" % str(l.get("name", lid)))
@@ -854,6 +815,14 @@ static func _advance_march(s: Dictionary, kind: String, u: Dictionary, tiles: Di
 		if not danger.is_empty(): return "行军中止 · %s停在%s，%s" % [name, here.name, danger]
 		if route.is_empty(): return "行军抵达 · %s已抵达%s" % [name, here.name]
 		var h: Dictionary = tiles[route[0]]
+		if kind == "colonists" and here.terrain != "ocean" and h.terrain == "ocean":
+			if not Navy.port(s, here.id, "player", tiles):
+				return "行军中止 · 港口已不可用。" + TR.port_hint(s, here, tiles)
+			if ControlSea.blocked(s, here.id):
+				return "行军中止 · %s正被封锁，请先解围" % here.name
+			# 抵港即停，留下规划好的后续航线，等待玩家亲自确认出海首格。
+			u["seaPlan"] = route
+			return "殖民队抵达%s。请点「集结入海」，确认首格后支付 %d 金" % [here.name, TR.SEA_FARE]
 		# 机动耗尽时不再试探视野外的下一格。
 		var ready := false
 		match kind:
@@ -877,6 +846,7 @@ static func _advance_march(s: Dictionary, kind: String, u: Dictionary, tiles: Di
 			"colonists":
 				result = _act(s, {"type":"MOVE_COLONISTS", "targetHexId":h.id})
 		if result is Dictionary: return "行军中止 · %s停在%s，%s" % [name, here.name, result.error]
+		if kind == "colonists" and (not s.has("colonists") or u.hexId != h.id): return "行军中止 · " + str(result)
 		route.pop_front()
 	u["march"] = route
 	if kind == "legion": u.marchTargetHexId = route.back()
@@ -928,6 +898,54 @@ static func _step_auto_marches(s: Dictionary, orders: Array, ledger: Dictionary)
 		ledger.actionsTaken.append_array(notices)
 
 
+static func split_issue(s: Dictionary, source: Dictionary, kind: String, count: int, id: String) -> String:
+	if source.is_empty() or source.ownerId != "player" or source.isEmbarked: return "请选择己方尚未登船的军团"
+	if not Navy.port(s, source.hexId): return "请先到己方有效港口分兵"
+	if kind not in C.UNIT_TYPES or count <= 0: return "请选择兵种和分兵人数"
+	if source.units[kind] < count or source.size <= count: return "该兵种人数不足或原军团无人留守"
+	var target := C.lookup(_armies(s), id)
+	if id.is_empty():
+		if _armies(s).size() >= C.STAGE_DEFS[s.stage].maxLegions + s.empire.imperialLegionCapBonus: return "军团数量已满，可调入同港军团"
+	elif not target or target.id == source.id or target.isEmbarked or target.hexId != source.hexId:
+		return "请选择同港另一支尚未登船的陆军"
+	if int(target.get("size", 0)) + count > M.get_legion_capacity(target, s): return "调入后超出目标军团编制"
+	return ""
+
+
+static func _split_at_port(s: Dictionary, a: Dictionary, source: Dictionary) -> Variant:
+	if not _count(a.get("count")): return _error("分兵人数须为正整数")
+	var kind := str(a.get("unitType", ""))
+	var count := int(a.count)
+	var id := str(a.get("targetLegionId", ""))
+	var reason := split_issue(s, source, kind, count, id)
+	if not reason.is_empty(): return _error(reason)
+	var target := C.lookup(_armies(s), id)
+	if id.is_empty():
+		target = M.new_legion(_next_id("legion-", s.legions), source.name.left(22) + "分队", "player", source.hexId, {})
+		s.legions.append(target)
+	# 舰船不自动拆军。手动调入时继承最少机动，不能借换队刷新急行军。
+	for key in Navy.MOVE_KEYS:
+		target[key] = source[key] if target.size == 0 else mini(target[key], source[key])
+	for key in ["morale", "organization"]:
+		target[key] = roundi(float(target[key] * target.size + source[key] * count) / (target.size + count))
+	if source.forcedMarch: target.forcedMarch = true
+	if source.get("landedTurn") == s.turn: target["landedTurn"] = s.turn
+	source.units[kind] -= count
+	target.units[kind] += count
+	March.clear(source)
+	March.clear(target)
+	if source.get("autoReplenish", false):
+		source.autoReplenishTarget[kind] = maxi(source.units[kind], int(source.autoReplenishTarget.get(kind, 0)) - count)
+	if target.get("autoReplenish", false):
+		target.autoReplenishTarget[kind] = maxi(target.units[kind], int(target.autoReplenishTarget.get(kind, 0)))
+	var fresh := mini(count, int(s.get("muster", {}).get("%s|%s" % [source.id, kind], {}).get("fresh", 0)))
+	if fresh > 0:
+		var unit := C.unit_def(kind, s.race)
+		_note_muster(s, source, unit, -fresh)
+		_note_muster(s, target, unit, fresh)
+	return "%s调出 %d 名%s至%s" % [source.name, count, C.unit_def(kind, s.race).name, target.name]
+
+
 static func _army_action(s,a):
 	var l = C.lookup(_armies(s),a.get("legionId"))
 	if not l: return _error("军团不存在")
@@ -944,6 +962,9 @@ static func _army_action(s,a):
 		var old_name: String = l.name
 		l.name = new_name
 		return "%s改名为「%s」" % [old_name, new_name]
+	if l.has("fleetId"): return _error("军团已登船，须先卸载才能独立行动或调整编制")
+	if l.get("legacyVoyage", false) and a.type != "MOVE_OR_ATTACK_LEGION": return _error("旧航次请先靠岸")
+	if a.type == "SPLIT_AT_PORT": return _split_at_port(s, a, l)
 	if a.type=="SET_LEGION_REPLENISH_LIMIT":
 		var limit: Variant = a.get("limit")
 		if not _valid_auto_replenish_limit(limit): return _error("月度补员上限必须为 %d–%d 之间的整数" % [1, AUTO_REPLENISH_MAX_LIMIT])
@@ -981,50 +1002,11 @@ static func _army_action(s,a):
 			if error: return _error(error)
 		l.commanderId = id
 		return l.name+"调整指挥官"
-	if a.type in ["MOVE_OR_ATTACK_LEGION", "EMBARK_FLEET", "PORT_TRANSFER"]: March.clear(l)
-	if a.type=="MOVE_OR_ATTACK_LEGION": return _move(s, l, a.get("targetHexId"), TR.hex_index(s))
-	if a.type=="EMBARK_FLEET":
-		var cur_h := C.lookup(s.hexes, str(l.get("hexId", "")))
-		if bool(l.get("isEmbarked", false)):
-			if cur_h.is_empty() or str(cur_h.get("terrain", "")) == "ocean":
-				return _error("舰队仍在海上，须先登陆或停靠陆地")
-			l["isEmbarked"] = false
-			return l.name + "靠岸解散舰队"
-		if int(l.size) <= 0:
-			return _error("军团尚无兵员")
-		if not _has_active_trade_port(s, str(l.get("hexId", ""))):
-			return _error("须驻扎在已投产「贸易港」的沿海领地")
-		if not _pay(s, C.FLEET_EMBARK_COST):
-			return _error("资源不足（需 20 金、12 木）")
-		l["isEmbarked"] = true
-		l["domesticMovesLeft"] = 0
-		l["roadMovesLeft"] = 0
-		var sea_mob := 3 if str(s.season) == "winter" else 4
-		if int(l.movesLeft) > 0:
-			l.movesLeft = maxi(int(l.movesLeft), sea_mob)
-		return "%s在贸易港组建舰队（耗 20 金、12 木）" % l.name
-	if a.type=="PORT_TRANSFER":
-		if int(l.size) <= 0 or int(l.movesLeft) <= 0:
-			return _error("军团无人或机动不足")
-		var target_id := str(a.get("targetHexId", ""))
-		if target_id == str(l.get("hexId", "")):
-			return _error("请选择另一座贸易港")
-		if not _has_active_trade_port(s, str(l.get("hexId", ""))) or not _has_active_trade_port(s, target_id):
-			return _error("起点与终点均须建有已投产「贸易港」")
-		if not H.has_sea_route(s.hexes, str(l.get("hexId", "")), target_id):
-			return _error("两座贸易港之间无连通航道")
-		if not _pay(s, {"gold": C.PORT_TRANSFER_GOLD_COST}):
-			return _error("国库金币不足（需 10 金）")
-		var target_h := C.lookup(s.hexes, target_id)
-		l.hexId = target_id
-		l["isEmbarked"] = false
-		l.movesLeft = 0
-		l["domesticMovesLeft"] = 0
-		l["roadMovesLeft"] = 0
-		H.reveal(s.hexes, target_h, 2)
-		var sea_note := _roll_sea_event(s, l, true)
-		return ("%s跨海直航调防至%s" % [l.name, str(target_h.get("name", target_id))]) + (("；" + sea_note) if not sea_note.is_empty() else "")
+	if a.type=="MOVE_OR_ATTACK_LEGION":
+		March.clear(l)
+		return _move(s, l, a.get("targetHexId"), TR.hex_index(s))
 	if a.type=="FORCED_MARCH":
+		if l.get("landedTurn") == s.turn: return _error("本月刚刚登陆，须休整至下月")
 		if not l.size: return _error("军团尚无兵员")
 		if bool(l.get("forcedMarch", false)): return _error("该军团本月已执行过急行军")
 		if int(l.get("organization", 100)) < C.FORCED_MARCH_MIN_ORG:
@@ -1170,6 +1152,8 @@ static func _reequip(s: Dictionary, l: Dictionary, from: Dictionary, to_type: St
 
 
 static func _recruit_issue(s: Dictionary, l: Dictionary, u: Dictionary, n: int) -> String:
+	if l.get("isEmbarked", false) or (M.is_pure_air_legion(l) and C.lookup(s.hexes, l.hexId).terrain == "ocean"):
+		return "请先返回陆地再征募"
 	if s.population.civilians<n or M.size_of(l.units)+n>_capacity(l, s): return "人口不足或超出编制"
 	var fl = M.get_force_limit(s)
 	if fl.current+n>fl.hardCap: return "超出全军最大动员极限（%d/%d）" % [fl.current+n, fl.hardCap]
@@ -1277,7 +1261,7 @@ static func _diplomacy(s,a):
 				var min_loy := int(mil_def.levyMinLoyalty)
 				var loy_cost := int(mil_def.levyLoyaltyCost)
 				for l in _armies(s):
-					if l.size + levy_n <= _capacity(l, s) and int(f.vassalLoyalty) >= min_loy:
+					if not l.isEmbarked and C.lookup(s.hexes, l.hexId).terrain != "ocean" and l.size + levy_n <= _capacity(l, s) and int(f.vassalLoyalty) >= min_loy:
 						l.units.light_infantry += levy_n
 						f.vassalLoyalty = maxi(0, int(f.vassalLoyalty) - loy_cost)
 						return "%s征调 %d 名%s入伍（忠诚 -%d）" % [str(f.name), levy_n, C.unit_def("light_infantry", s.race).name, loy_cost]
@@ -1490,11 +1474,24 @@ static func _act(s,a):
 				if C.lookup(district.buildings,"royal_palace","type"): return _build(s,district,"imperial_senate")
 			return _build(s,available[0],"imperial_senate")
 		"UPGRADE_BUILDING","DEMOLISH_BUILDING": return _alter(s,a,d)
-		"EXPAND_DISTRICT", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS", "BUILD_OUTPOST", "BUILD_ROAD":
+		"TRAIN_ADMIRAL", "ASSIGN_ADMIRAL", "RELIEVE_ADMIRAL":
+			return Academy.act(s, a)
+		"BUILD_SHIP", "REPAIR_FLEET", "RENAME_FLEET", "TRANSFER_SHIPS", "BOARD_FLEET", "CANCEL_BOARD":
+			return Navy.act(s, a)
+		"SPLIT_AT_PORT": return _army_action(s, a)
+		"SAIL_FLEET", "CANCEL_SAIL", "LAND_FLEET", "FLEET_TACTIC", "ESCORT_COLONISTS":
+			return Sea.act(s, a)
+		"BLOCKADE_PORT", "LIFT_BLOCKADE", "BREAK_BLOCKADE", "PATROL_FLEET":
+			return ControlSea.act(s, a)
+		"OPEN_SEA_ROUTE", "CLOSE_SEA_ROUTE", "ESCORT_MERCHANT":
+			return SeaTrade.act(s, a)
+		"RAID_PIRATE_BASE": return Piracy.act(s, a)
+		"EMBARK_FLEET", "PORT_TRANSFER": return _error("请在己方港口登上同港舰队，沿海路逐格航行")
+		"EXPAND_DISTRICT", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "EMBARK_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS", "BUILD_OUTPOST", "BUILD_ROAD":
 			return _territory_action(s, a)
 		"CREATE_LEGION":
 			var h := C.lookup(s.hexes, a.get("hexId"))
-			if not h or h.ownerId!="player": return _error("须在己方领地组建军团")
+			if not H.is_domestic_hex(h): return _error("须在己方实际控制的陆地组建军团")
 			if a.get("isImperial") and not s.empire.established: return _error("尚未建立帝国")
 			if _armies(s).size()>=C.STAGE_DEFS[s.stage].maxLegions+s.empire.imperialLegionCapBonus: return _error("军团数量已满")
 			var label = _name(a.get("name",""),"新军")
@@ -1510,7 +1507,7 @@ static func _act(s,a):
 			if not locked.is_empty(): return _error(locked)
 			s.get_or_add("defaultUnits", {})[category] = kind
 			return "默认招募兵种设为%s" % C.unit_def(kind, s.race).name
-		"RECRUIT_UNITS","DISBAND_UNITS","REEQUIP_UNITS","SET_REPLENISH_TARGET","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH","EMBARK_FLEET","PORT_TRANSFER": return _army_action(s,a)
+		"RECRUIT_UNITS","DISBAND_UNITS","REEQUIP_UNITS","SET_REPLENISH_TARGET","SET_LEGION_AUTO_REPLENISH","SET_LEGION_REPLENISH_LIMIT","RENAME_LEGION","ASSIGN_COMMANDER","MOVE_OR_ATTACK_LEGION","FORCED_MARCH": return _army_action(s,a)
 		"PLAN_MARCH": return _plan_march(s, str(a.get("unitKind", "")), str(a.get("unitId", "")), str(a.get("targetHexId", "")), a.get("viaHexIds", []))
 		"MARCH_LEGIONS": return _march_legions(s,a)
 		"CANCEL_MARCH": return _cancel_march(s,a)
@@ -1625,23 +1622,23 @@ static func _territory_action(s: Dictionary, a: Dictionary):
 			s["colonists"] = {"hexId":h.id, "people":TR.SETTLERS, "movesLeft":1, "landed":false}
 			H.reveal(s.hexes, h, 1)
 			return "殖民队在%s集结，右键相邻地块出发" % h.name
-		"MOVE_COLONISTS":
+		"MOVE_COLONISTS", "EMBARK_COLONISTS":
 			var tiles := TR.hex_index(s)
 			var target: Dictionary = tiles.get(a.get("targetHexId"), {})
-			var step := TR.colony_move(s, target, tiles)
-			if step.has("error"): return _error(step.error)
-			March.clear(s.colonists)
-			s.colonists.hexId = target.id
-			s.colonists.people = step.people
-			s.colonists.movesLeft = 0
-			s.colonists.landed = step.landed
-			H.reveal(s.hexes, target, 1, tiles)
-			return "殖民队抵达%s，损失 %d 人，余 %d 人%s" % [target.name, step.loss, step.people, "，已不足以建点" if step.months == 0 else ""]
+			var team: Dictionary = s.get("colonists", {})
+			var plan: Array = team.get("seaPlan", [])
+			var moved: Variant = Sea.move_colonists(s, target, tiles, a.type == "EMBARK_COLONISTS")
+			if moved is Dictionary: return moved
+			team.erase("seaPlan")
+			if s.has("colonists") and plan.size() > 1 and target.id == plan[0] and team.hexId == target.id:
+				team["march"] = plan.slice(1)
+			return moved
 		"FOUND_COLONY":
 			var site := TR.colony_site(s, TR.hex_index(s))
 			if site.has("error"): return _error(site.error)
 			var tile := C.lookup(s.hexes, s.colonists.hexId)
 			tile["outpost"] = {"ownerId":"player", "monthsLeft":site.months, "colony":site.kind, "people":s.colonists.people}
+			Sea.release_escort(s)
 			s.erase("colonists")
 			return "%s开始筹建殖民据点，%d 个月后落成%s" % [tile.name, site.months, "并开港" if site.kind == "sea" else ""]
 		"DISBAND_COLONISTS":
@@ -1649,6 +1646,7 @@ static func _territory_action(s: Dictionary, a: Dictionary):
 			var tile := C.lookup(s.hexes, s.colonists.hexId)
 			var returned := int(s.colonists.people) if tile.ownerId == "player" and tile.get("occupierId") == null else 0
 			s.population.civilians += returned
+			Sea.release_escort(s)
 			s.erase("colonists")
 			return "殖民队已解散，%d 人返回领地" % returned
 		"BUILD_OUTPOST":
@@ -2363,7 +2361,7 @@ static func _resolve_pending_envoys(s: Dictionary) -> Array:
 			reports.append("%s已覆灭，使团无功而返" % str(ev.get("factionName", "外邦")))
 			continue
 		var kind := str(ev.get("kind", ""))
-		if not W.player_war_with(s, str(f.id)).is_empty():
+		if not W.player_war_with(s, str(f.id)).is_empty() or not W.ally_war_with(s, str(f.id)).is_empty():
 			reports.append("%s已与我方兵戎相见，使团撤回" % str(f.name))
 			continue
 		var envoy_race := str(ev.get("envoyRace", s.get("race", "human")))
@@ -2471,15 +2469,41 @@ static func _refresh_observer(s: Dictionary) -> void:
 	for f in s.factions:
 		F.update_relation(f)
 
+# 军港易手和外交关系变动时立即复核，防止失效的封锁或撤销的商路多占用一个月。
+static func _sea_changes(s: Dictionary, tiles: Dictionary = {}) -> Array:
+	if tiles.is_empty(): tiles = TR.hex_index(s)
+	var notes := Sea.check_ports(s, tiles)
+	notes.append_array(ControlSea.reconcile(s, tiles))
+	notes.append_array(SeaTrade.check_routes(s, tiles))
+	return notes
+
+
+static func _shipping_month(s: Dictionary) -> Array:
+	var notes := _sea_changes(s)
+	notes.append_array(Piracy.month(s))
+	notes.append_array(SeaTrade.month(s))
+	return notes
+
+
 # 看海月结：只推演各国，次序与 _month 一致
 static func _observer_month(s: Dictionary) -> void:
 	var before := Observer.snapshot(s)
 	Commerce.step(s)
+	var naval_news := ControlSea.defend_coasts(s)
+	naval_news.append_array(Navy.month(s))
+	naval_news.append_array(Sea.advance_routes(s))
 	var pact_news := Brain.step_month(s,C.roll.bind(s))
 	var moves := F.step_factions_month(s,C.roll.bind(s))
+	naval_news.append_array(_shipping_month(s))
 	TR.step_outposts_month(s)
 	var war_notes := W.step_wars_month(s,C.roll.bind(s))
+	naval_news.append_array(_sea_changes(s))
+	naval_news.append_array(Sea.resolve_contacts(s))
+	naval_news.append_array(ControlSea.reconcile(s))
 	var news := Observer.headlines(s, before, pact_news, war_notes)
+	# 战报已覆盖海战，避免与同一条航行通知重复。
+	for note: String in naval_news:
+		if not news.any(func(item): return note.begins_with(str(item))): news.append(note)
 	s.lastWorldMoves = (news + moves).slice(0, 6)
 	_recover_organization(s)
 	Observer.record(s, news)
@@ -2498,6 +2522,7 @@ static func _month(s):
 	TR.apply_influence_month(s)
 	var treasury_before := int(s.resources.gold)
 	E.apply_resource_delta(s,ledger.net)
+	Navy.set_paid(s, "player", not deficit)
 	M.step_gear(s, ledger.gear.paidPct)
 	var trade_settlement := E.settle_auto_trades(s)
 	if not trade_settlement.is_empty():
@@ -2524,14 +2549,21 @@ static func _month(s):
 			f["nonAggressionMonths"] = maxi(0, int(f.get("nonAggressionMonths", 0)) - 1)
 	for er in envoy_reports:
 		ledger.actionsTaken.append(str(er))
+	ledger.actionsTaken.append_array(ControlSea.defend_coasts(s))
+	ledger.actionsTaken.append_array(Navy.month(s))
+	ledger.actionsTaken.append_array(Sea.advance_routes(s))
 	var pact_news := Brain.step_month(s,C.roll.bind(s))
 	var world_moves := F.step_factions_month(s,C.roll.bind(s))
+	ledger.actionsTaken.append_array(_shipping_month(s))
 	for note in TR.step_outposts_month(s):
 		ledger.actionsTaken.append(str(note))
 	ledger.populationEnd = p.civilians
 	TR.step_control_month(s)
 	var war_notes := W.step_wars_month(s,C.roll.bind(s))
 	var crisis: Array = W.step_vassals_month(s) + W.step_unrest_month(s,C.roll.bind(s)) + war_notes.urgent
+	crisis.append_array(_sea_changes(s))
+	crisis.append_array(Sea.resolve_contacts(s))
+	crisis.append_array(ControlSea.reconcile(s))
 	W.sync_flags(s)
 	for note in crisis:
 		ledger.actionsTaken.append(str(note))
@@ -2546,6 +2578,15 @@ static func _month(s):
 			s.taxPolicy["warTax"] = false
 	_recover_organization(s)
 	ledger.worldChanges = s.lastWorldMoves.duplicate()
+	# 货物送达和截获时已入库。月报只归集当期实收，劫失的预期货值不再从国库扣除。
+	if s.get("seaTradeLedger", {}).get("turn") == s.turn:
+		ledger["seaTrade"] = s.seaTradeLedger.duplicate()
+		var received := int(ledger.seaTrade.earned) + int(ledger.seaTrade.plunder)
+		if deficit and ledger.seaTrade.earned > 0:
+			ledger.seaTrade["shortfall"] = -treasury_before - ledger.net.gold
+		ledger.goldBreakdown.income["seaTrade"] = received
+		ledger.income.gold += received
+		ledger.net.gold += received
 	for note in Tech.step_month(s): ledger.actionsTaken.append(note)
 	var yusang_speed = 1 if _has_active_officer(s, "egg_char_yusang") else 0
 	for d in s.districts:
@@ -2557,6 +2598,10 @@ static func _month(s):
 			b.monthsLeft = maxi(0,b.monthsLeft-1-C.SEASON_EFFECTS[s.season].buildSpeedBonus-yusang_speed)
 			if not b.monthsLeft:
 				b.activeLevel = b.level
+				if b.type == "lighthouse":
+					var beacon := C.lookup(s.hexes, d.hexId)
+					for h: Dictionary in s.hexes:
+						if h.terrain == "ocean" and H.hex_distance(h, beacon) <= 2 + b.activeLevel: h.explored = true
 				ledger.actionsTaken.append(d.name+"的"+C.BUILDING_DEFS[b.type].name+"竣工")
 	_refresh(s)
 	if not trade_settlement.is_empty():
@@ -2575,9 +2620,16 @@ static func _month(s):
 	_advance_calendar(s)
 	_tavern(s)
 	_refresh(s,true)
-	# 没有跨月行军时，重置机动后的视野、军团与账本已经是最终状态。
+	var sail_notices := Sea.advance_routes(s, true)
 	if not marches.is_empty():
 		_step_auto_marches(s, marches, ledger)
+	sail_notices.append_array(ControlSea.reconcile(s))
+	if not sail_notices.is_empty():
+		for i in sail_notices.size():
+			sail_notices[i] = "新月续航 · " + str(sail_notices[i])
+		ledger.get_or_add("marchNotices", []).append_array(sail_notices)
+		ledger.actionsTaken.append_array(sail_notices)
+	if not marches.is_empty() or not sail_notices.is_empty():
 		_refresh(s)
 	s.pendingEvent = Events.pick_month_event(s,C.roll.bind(s))
 	if not _eligible(s): s.pendingEvent = null
@@ -2601,11 +2653,17 @@ static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary
 	else:
 		notice = _act(s,action)
 		if notice is Dictionary: return _reject(state,notice.error)
+		var tiles := TR.hex_index(s)
+		var evictions := _sea_changes(s, tiles)
+		var changed_sides: bool = action.type == "VASSAL_ACTION" and W.enemies_of(s, action.factionId) != W.enemies_of(state, action.factionId)
+		if changed_sides or s.wars != state.wars: evictions.append_array(Sea.resolve_contacts(s, tiles))
+		evictions.append_array(ControlSea.reconcile(s, tiles))
+		if not evictions.is_empty(): notice += "；" + "；".join(evictions)
 		if not _eligible(s): return _reject(state,"请保留至少一个可用的事件选项")
 		# 征募与遣散已在 _note_muster 里合并记录；界面偏好不算政令
 		if action.type not in ["RECRUIT_UNITS", "DISBAND_UNITS", "SET_DEFAULT_UNIT", "SET_REPLENISH_TARGET"]: s.turnActions.append(notice)
 		_trim_muster(s)
-		_refresh(s)
+		_refresh(s, false, tiles)
 		if not s.ending and _lost(s): _finish(s,"nameless_defeat")
 	return {"ok":true,"state":s,"error":"","notice":s.ending.title if s.ending else notice}
 
@@ -2843,6 +2901,8 @@ static func deserialize_save(raw_json: String) -> Dictionary:
 							normalized_target[uk] = int(value)
 					l["autoReplenishTarget"] = normalized_target
 	if not _valid_state(s): return {}
+	if not NavalSave.restore(s): return {}
+	if not ControlSea.valid(s, TR.hex_index(s)) or not SeaTrade.restore(s) or not Piracy.restore(s): return {}
 	# 旧存档按当前爵位补一个月额度，保留在建工程，移除旧的区块开工锁。
 	if not s.has("constructionPower"): s["constructionPower"] = CONSTRUCTION_MONTHLY[s.stage]
 	for d in s.districts: d.erase("startedTurn")
@@ -2892,6 +2952,7 @@ static func _valid_state(s) -> bool:
 		if not r is Dictionary or not r.has_all(["id","year","month","hexId","hexName","attacker","defenders","engagements","attackerWon","occupied"]): return false
 		if not r.get("attacker") is Dictionary or not r.get("defenders") is Array or not r.get("engagements") is Array: return false
 		if not r.attacker.has_all(["ownerId","ownerName","legionId","legionName","startUnits","losses","lossTotal"]): return false
+		if r.get("kind") == "naval" and not NavalSave.valid_report(r): return false
 	if not s.empire.get("governors") is Array or not s.hexes: return false
 	if not s.empire.has_all(["established","activeDecree","imperialLegionCapBonus","hasPrivyCouncil"]): return false
 	if not s.heir.has_all(["registered","name","title"]): return false

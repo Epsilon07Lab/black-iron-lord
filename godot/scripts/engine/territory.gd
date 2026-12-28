@@ -7,6 +7,14 @@ const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const Tech = preload("tech.gd")
 const D = preload("game_difficulty.gd")
+const Navy = preload("navy.gd")
+const Sea = preload("naval_battle.gd")
+const Ops = preload("naval_ops.gd")
+const ControlSea = preload("sea_control.gd")
+const SEA_FARE := 5
+const SEA_LOSS := 3
+const LAND_LOSS := 2
+const RAID_LOSS := 3
 
 
 static func hex_index(s: Dictionary) -> Dictionary:
@@ -153,15 +161,25 @@ static func check_recruit(s: Dictionary, h: Dictionary, regions: Dictionary) -> 
 
 
 static func colony_loss(target: Dictionary) -> int:
-	return 3 if target.terrain == "ocean" else 2
+	return SEA_LOSS if target.terrain == "ocean" else LAND_LOSS
 
 
-static func colony_move(s: Dictionary, target: Dictionary, index: Dictionary) -> Dictionary:
+static func colony_move(s: Dictionary, target: Dictionary, index: Dictionary, embark := false) -> Dictionary:
 	var team: Dictionary = s.get("colonists", {})
 	if team.is_empty(): return {"error":"没有在途殖民队"}
 	if team.movesLeft <= 0: return {"error":"殖民队负重行军，每月只能移动一格"}
 	var here: Dictionary = index[team.hexId]
 	if target.is_empty() or H.hex_distance(here, target) != 1: return {"error":"请选择相邻的一格"}
+	var leaving: bool = here.terrain != "ocean" and target.terrain == "ocean"
+	if leaving:
+		if not Navy.port(s, here.id, "player", index):
+			return {"error":"须从己方实控的贸易港或殖民港集结入海。" + port_hint(s, here, index)}
+		if ControlSea.blocked(s, here.id): return {"error":"本港被封锁，须先解围才能租用民船"}
+		if not embark: return {"error":"请先点「集结入海」，确认首个海格后支付 %d 金" % SEA_FARE}
+		if s.resources.gold < SEA_FARE: return {"error":"租用民船需要 %d 金" % SEA_FARE}
+	elif embark:
+		return {"error":"请从港口选择相邻海格出航"}
+	if here.terrain == "ocean" and ControlSea.blocked(s, target.id): return {"error":"目的港被封锁，请改在其他海岸登陆"}
 	if target.ownerId != null and target.ownerId != "player": return {"error":"殖民队不能进入他国领土"}
 	if target.get("occupierId") != null or (target.garrisonPower > 0 and target.ownerId == null) or _has_foreign_legion(s, target.id, "player"):
 		return {"error":"此地有守军或敌军，须先派军团肃清"}
@@ -171,6 +189,24 @@ static func colony_move(s: Dictionary, target: Dictionary, index: Dictionary) ->
 	var left := int(team.people) - loss
 	if left <= 0: return {"error":"人数不足以继续行军，请解散队伍"}
 	return {"loss":loss, "people":left, "months":colony_months(left), "landed":here.terrain == "ocean" and target.terrain != "ocean"}
+
+
+static func nearest_port(s: Dictionary, here: Dictionary, index: Dictionary) -> String:
+	var distance := 2147483647
+	var name := ""
+	for h: Dictionary in s.hexes:
+		if h.ownerId != "player" or (h.get("districtId") == null and h.get("colony") != "sea"): continue
+		if not Navy.port(s, h.id, "player", index) or ControlSea.blocked(s, h.id): continue
+		var d := H.hex_distance(here, h)
+		if d < distance:
+			distance = d
+			name = h.name
+	return name
+
+
+static func port_hint(s: Dictionary, here: Dictionary, index: Dictionary) -> String:
+	var name := nearest_port(s, here, index)
+	return "最近可用港口为%s" % name if not name.is_empty() else "请先在沿海区块建成贸易港"
 
 
 static func colony_site(s: Dictionary, index: Dictionary) -> Dictionary:
@@ -223,7 +259,7 @@ static func _borders_owner(index: Dictionary, h: Dictionary, owner_id: String) -
 static func _has_foreign_legion(s: Dictionary, hex_id: String, owner_id: String) -> bool:
 	for l_var in s.get("legions", []):
 		var l: Dictionary = l_var
-		if str(l.get("hexId", "")) == hex_id and str(l.get("ownerId", "")) != owner_id and int(l.get("size", 0)) > 0:
+		if not l.has("fleetId") and str(l.get("hexId", "")) == hex_id and str(l.get("ownerId", "")) != owner_id and int(l.get("size", 0)) > 0:
 			return true
 	return false
 
@@ -269,6 +305,7 @@ static func place_outpost(s: Dictionary, h: Dictionary, owner_id: String, months
 # 月结：哨站倒计时，期满且仍为无主、无敌军时并入版图；否则作废
 static func step_outposts_month(s: Dictionary) -> Array:
 	var notes: Array = []
+	var tiles := {}
 	for h_var in s.get("hexes", []):
 		var h: Dictionary = h_var
 		var op: Variant = h.get("outpost", null)
@@ -281,11 +318,19 @@ static func step_outposts_month(s: Dictionary) -> Array:
 			if owner_id == "player":
 				notes.append("%s的%s筹建受阻，已作废" % [h.name, "殖民据点" if op.has("colony") else "哨站"])
 			continue
+		if op.has("voyage"):
+			if tiles.is_empty(): tiles = hex_index(s)
+			_advance_voyage(s, h, tiles, notes)
+			continue
 		if left > 0:
 			(op as Dictionary)["monthsLeft"] = left
 			continue
 		h["outpost"] = null
 		h["ownerId"] = owner_id
+		if owner_id != "player" and op.get("overseas", false):
+			h["npcPort"] = true
+			h["colony"] = "sea"
+			if h.nodeType == "none": h.nodeType = "port"
 		if owner_id == "player":
 			h["control"] = C.CONTROL_START_OUTPOST
 			if op.has("colony"):
@@ -351,7 +396,7 @@ static func control_targets(s: Dictionary, index: Dictionary = {}) -> Dictionary
 	var garrison := {}
 	for l_var in s.get("legions", []):
 		var l: Dictionary = l_var
-		if str(l.get("ownerId", "")) != "player" or int(l.get("size", 0)) <= 0:
+		if l.has("fleetId") or str(l.get("ownerId", "")) != "player" or int(l.get("size", 0)) <= 0:
 			continue
 		var lh: Variant = idx.get(str(l.get("hexId", "")), null)
 		if not (lh is Dictionary):
@@ -502,16 +547,33 @@ static func npc_expansion_candidates(s: Dictionary, f: Dictionary, index: Dictio
 	return out
 
 
-# 从本国实控海岸出海，可抵达的他处海岸 {地块 id: 途经海格数}
-static func sea_reach(s: Dictionary, fid: String, index: Dictionary) -> Dictionary:
-	var sea := {}
-	var queue: Array = []
+# 从本国已投产且实控的港口出发。只沿海格扩展，记录最短航路，不能穿越陆桥。
+static func sea_reach(s: Dictionary, fid: String, index: Dictionary, previous := {}, limit := -1) -> Dictionary:
+	var ports := []
 	for h: Dictionary in s.get("hexes", []):
-		if _owner_of(h) != fid or h.get("occupierId") != null or str(h.get("terrain", "")) == "ocean":
+		if _owner_of(h) == fid and Navy.port(s, h.id, fid, index) and not ControlSea.blocked(s, h.id, fid):
+			ports.append(h)
+	var reach := coast_routes(index, ports, previous, limit)
+	for id in reach.keys():
+		if _owner_of(index[id]) == fid: reach.erase(id)
+	return reach
+
+
+# 首次抵达的海岸只作为终点，不能穿港。民船可从多港择近出发，军舰只从实际所在港规划。
+static func coast_routes(index: Dictionary, ports: Array, previous := {}, limit := -1) -> Dictionary:
+	var sea := {}
+	var starts := {}
+	var queue: Array = []
+	for h: Dictionary in ports:
+		starts[h.id] = true
+		if h.terrain == "ocean":
+			sea[h.id] = 0
+			queue.append(h.id)
 			continue
 		for nid in H.get_neighbor_ids(int(h.q), int(h.r)):
 			if not sea.has(nid) and str(index.get(nid, {}).get("terrain", "")) == "ocean":
 				sea[nid] = 1
+				previous[nid] = h.id
 				queue.append(nid)
 	var out := {}
 	var i := 0
@@ -524,18 +586,22 @@ static func sea_reach(s: Dictionary, fid: String, index: Dictionary) -> Dictiona
 			if nb.is_empty():
 				continue
 			if str(nb.get("terrain", "")) != "ocean":
-				if _owner_of(nb) != fid and not out.has(nid):
+				if not out.has(nid) and not starts.has(nid):
 					out[nid] = steps
-			elif not sea.has(nid):
+					previous[nid] = here.id
+			elif not sea.has(nid) and (limit < 0 or steps < limit):
 				sea[nid] = steps + 1
+				previous[nid] = here.id
 				queue.append(nid)
 	return out
 
 
-# 最合适的海外落脚点 {hex, sea}，没有则为空。islands_only 时只看外岛，免得大陆国家沿岸零散占地
+# 只选人员足以登陆建点的航线，返回目的地、海程、出发港与按月执行的路线。
 static func overseas_site(s: Dictionary, f: Dictionary, index: Dictionary, islands_only := false) -> Dictionary:
 	var fid := str(f.id)
-	var reach := sea_reach(s, fid, index)
+	var previous := {}
+	var max_sea := floori(float(SETTLERS - SETTLE_MIN - LAND_LOSS) / SEA_LOSS)
+	var reach := sea_reach(s, fid, index, previous, max_sea)
 	# 已经立足或正在筹建的外岛不再重复登陆
 	var settled: Array = []
 	if islands_only:
@@ -562,7 +628,119 @@ static func overseas_site(s: Dictionary, f: Dictionary, index: Dictionary, islan
 		if score > best_score or (score == best_score and str(hid) < str(best.hex.id)):
 			best_score = score
 			best = {"hex": h, "sea": int(reach[hid])}
+	if not best.is_empty():
+		var id := str(best.hex.id)
+		var path := []
+		while previous.has(id):
+			path.push_front(id)
+			id = previous[id]
+		best["portId"] = id
+		best["march"] = path
 	return best
+
+
+# 民船只携带殖民人口。预订的据点占用并发名额，船抵岸后才开始建设。
+static func valid_voyage(op: Dictionary, h: Dictionary, tiles: Dictionary) -> bool:
+	if op.get("overseas") != true or not op.get("ownerId") is String or op.ownerId == "player" or not H.is_coastal_hex(h, tiles):
+		return false
+	if not op.get("monthsLeft") is int or op.monthsLeft < 1: return false
+	if not op.has("voyage"): return op.monthsLeft <= colony_months(SETTLE_MIN)
+	var v: Variant = op.voyage
+	if not v is Dictionary or not v.get("people") is int or v.people < SETTLE_MIN or v.people > SETTLERS:
+		return false
+	if not v.get("march") is Array or v.march.is_empty() or v.march.back() != h.id or not tiles.has(v.get("hexId")):
+		return false
+	var here: Dictionary = tiles[v.hexId]
+	if v.has("stoppedTurn") and (not v.stoppedTurn is int or v.stoppedTurn < 1): return false
+	if here.terrain != "ocean" and (v.has("previousHexId") or v.people != SETTLERS or v.march.size() < 2): return false
+	if v.has("previousHexId") and (not tiles.has(v.previousHexId) or H.hex_distance(tiles[v.previousHexId], here) != 1):
+		return false
+	var arrived: int = int(v.people) - (v.march.size() - 1) * SEA_LOSS - LAND_LOSS
+	if arrived < SETTLE_MIN or op.monthsLeft != v.march.size() + colony_months(arrived): return false
+	var visited := {v.hexId:true}
+	for id in v.march:
+		if visited.has(id) or not tiles.has(id) or H.hex_distance(here, tiles[id]) != 1: return false
+		visited[id] = true
+		here = tiles[id]
+		if id != h.id and here.terrain != "ocean": return false
+	return true
+
+
+static func _enemy_fleet(s: Dictionary, fid: String, id: String) -> Dictionary:
+	for fleet in s.get("fleets", []):
+		if fleet.hexId == id and Sea.hostile(s, fid, fleet.ownerId) and Sea.armed(fleet): return fleet
+	return {}
+
+
+static func _repel_voyage(s: Dictionary, h: Dictionary, enemy: Dictionary, tiles: Dictionary, notes: Array) -> void:
+	var op: Dictionary = h.outpost
+	var v: Dictionary = op.voyage
+	var prev: Dictionary = tiles.get(v.get("previousHexId"), {})
+	var name := str(C.lookup(s.factions, op.ownerId).get("name", op.ownerId))
+	var result := "无路可退，全队覆没"
+	v.people -= RAID_LOSS
+	if not prev.is_empty() and prev.terrain == "ocean" and _enemy_fleet(s, op.ownerId, prev.id).is_empty():
+		v.march.push_front(v.hexId)
+		v.hexId = prev.id
+		v.erase("previousHexId")
+		v["stoppedTurn"] = s.turn
+		var survivors: int = int(v.people) - (v.march.size() - 1) * SEA_LOSS - LAND_LOSS
+		if survivors >= SETTLE_MIN:
+			op.monthsLeft = v.march.size() + colony_months(survivors)
+			result = "损失 %d 人，退回%s" % [RAID_LOSS, prev.name]
+		else:
+			result = "余员不足，放弃远征"
+			h.outpost = null
+	else:
+		if not prev.is_empty() and Navy.port(s, prev.id, op.ownerId, tiles):
+			result = "损失 %d 人，撤回%s" % [RAID_LOSS, prev.name]
+		h.outpost = null
+	if enemy.ownerId == "player" or s.get("observer", false):
+		notes.append("%s拦截%s的民船，%s" % [enemy.name, name, result])
+
+
+# 军舰本月途经民船所在海格也要逐格拦截。海战已经结算，存活的敌舰才可攻击民船。
+static func intercept_voyages(s: Dictionary, fleet: Dictionary, contact: Dictionary = {}) -> Array:
+	var notes := []
+	if not Sea.armed(fleet): return notes
+	var tiles := {}
+	for h in s.hexes:
+		var op: Variant = h.get("outpost")
+		if not op is Dictionary or op.get("voyage", {}).get("hexId") != fleet.hexId: continue
+		if not Sea.hostile(s, fleet.ownerId, op.ownerId): continue
+		contact["raided"] = true
+		if tiles.is_empty(): tiles = hex_index(s)
+		_repel_voyage(s, h, fleet, tiles, notes)
+	return notes
+
+
+static func _advance_voyage(s: Dictionary, h: Dictionary, tiles: Dictionary, notes: Array) -> void:
+	var op: Dictionary = h.outpost
+	var v: Dictionary = op.voyage
+	if v.get("stoppedTurn") == s.turn: return
+	v.erase("stoppedTurn")
+	var here: Dictionary = tiles[v.hexId]
+	if here.terrain != "ocean" and not Navy.port(s, here.id, op.ownerId, tiles):
+		h.outpost = null
+		return
+	if here.terrain != "ocean" and ControlSea.blocked(s, here.id, op.ownerId): return
+	var next: Dictionary = tiles[v.march.pop_front()]
+	v["previousHexId"] = v.hexId
+	v.hexId = next.id
+	v.people -= colony_loss(next)
+	op.monthsLeft -= 1
+	if next.id == h.id:
+		op.erase("voyage")
+		op.monthsLeft = colony_months(v.people)
+		if op.monthsLeft <= 0: h.outpost = null
+		return
+	var contacts := ControlSea.intercept(s, op.ownerId, next.id, tiles)
+	if not contacts.is_empty():
+		if s.get("observer", false): notes.append_array(contacts)
+		notes.append_array(Ops.raids_at(s, next.id, tiles))
+		return
+	var enemy := _enemy_fleet(s, op.ownerId, next.id)
+	if not enemy.is_empty(): _repel_voyage(s, h, enemy, tiles, notes)
 
 
 static func _sea_venture_due(s: Dictionary, f: Dictionary) -> bool:
@@ -630,7 +808,7 @@ static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary, 
 		if not landlocked or spare >= C.NPC_SEA_INFLUENCE_PER_HEX:
 			site = overseas_site(s, f, index, not landlocked)
 		if not site.is_empty():
-			var gold := int(cost.gold) + int(site.sea) * C.NPC_SEA_GOLD_PER_HEX
+			var gold := int(cost.gold) + SEA_FARE
 			var influence := int(site.sea) * C.NPC_SEA_INFLUENCE_PER_HEX
 			# 远征期内先攒够花费，暂不就近占地
 			if spare < influence:
@@ -640,9 +818,12 @@ static func step_npc_expansion(s: Dictionary, f: Dictionary, index: Dictionary, 
 				return ""
 			f["treasury"] = int(f.treasury) - gold
 			f["influence"] = int(f.influence) - int(cost.influence) - influence
-			place_outpost(s, site.hex, fid, C.OUTPOST_MONTHS + 1 + ceili(float(site.sea) / C.NPC_SEA_HEXES_PER_MONTH))
+			var survivors := SETTLERS - int(site.sea) * SEA_LOSS - LAND_LOSS
+			place_outpost(s, site.hex, fid, site.march.size() + colony_months(survivors))
+			site.hex.outpost["overseas"] = true
+			site.hex.outpost["voyage"] = {"hexId":site.portId, "people":SETTLERS, "march":site.march}
 			budget["overseas"] = true
-			return "渡海在%s筹建据点" % str(site.hex.get("name", ""))
+			return "从%s租船出海，前往%s" % [index[site.portId].name, site.hex.name]
 	var places: Array = []
 	for c in candidates:
 		var h: Dictionary = c.hex

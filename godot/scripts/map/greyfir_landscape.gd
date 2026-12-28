@@ -7,6 +7,7 @@ const PLACE := 3
 const FARM := 4
 const MANOR := 5
 const SEASONS := 6
+const PROSPECTS := 7
 const SHEETS := [
 	preload("res://assets/illuminated/ridges.png"),
 	preload("res://assets/illuminated/groves.png"),
@@ -15,9 +16,16 @@ const SHEETS := [
 	preload("res://assets/illuminated/countryside.png"),
 	preload("res://assets/illuminated/manor.png"),
 	preload("res://assets/illuminated/field_seasons.png"),
+	preload("res://assets/illuminated/prospects.png"),
 ]
 const DIRECTIONS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)]
 const BUILDINGS := ["village", "port", "manor_seat", "city", "fortress", "farmland"]
+const SITES := {
+	"forest_grove": 0, "stone_quarry": 1, "iron_mine": 2, "silver_mine": 3,
+	"mana_crystal": 4, "gold_mine": 5, "spice_estate": 6, "ancient_ruin": 7,
+	"coal": 8, "horses": 9, "mithril": 10, "outpost": 11,
+	"desert": 12, "tundra": 13, "swamp": 14, "pirate_lair": 15,
+}
 
 class Mark:
 	var offset: Vector2
@@ -38,6 +46,7 @@ class Mark:
 
 var tiles := {}
 var _places := {}
+var _prospects := {}
 var _farms := {}
 var _season := ""
 var _field := FastNoiseLite.new()
@@ -71,15 +80,62 @@ static func farm_sprite(qr: Vector2i, seed_value: int, variant: int) -> int:
 	return 13 if band == 12 and variant % 4 != 0 else band
 
 
+static func prospect(h: Dictionary, seen: bool) -> String:
+	# 不在战争迷雾下暴露海盗巢穴或新建哨站。
+	if h.terrain == "ocean":
+		return "pirate_lair" if seen and h.has("pirateLair") else ""
+	if seen and h.get("outpost") is Dictionary and not h.outpost.has("voyage") and not h.outpost.has("colony"):
+		return "outpost"
+	if h.get("deposit") in ["coal", "horses", "mithril"]:
+		return h.deposit
+	if h.nodeType in SITES:
+		return h.nodeType
+	if h.nodeType == "none" and h.terrain in SITES:
+		return h.terrain
+	return ""
+
+
 func _update_tiles(canvas, radius: float) -> void:
 	var known := {}
 	var settlements := {}
 	var cropland := {}
 	var places := {}
 	var farms := {}
+	var prospects := {}
+	var paths: Dictionary = canvas.art.highways.paths
 	for h: Dictionary in canvas.world_hexes:
-		if not (h.explored or canvas.vision_visible.has(h.id)):
+		var visible_now: bool = canvas.vision_visible.has(h.id)
+		if not (h.explored or visible_now):
 			continue
+		var site := prospect(h, visible_now)
+		var built: bool = visible_now and not canvas.district_models.get(h.id, []).is_empty()
+		var garrison: bool = visible_now and canvas.legions_by_hex.has(h.id)
+		if not site.is_empty():
+			var pos: Vector2 = canvas.hex_to_world(h.q, h.r) / radius
+			var width := 0.88 if built else 1.05
+			var mirror := false
+			if site == "pirate_lair":
+				if canvas.fleets_by_hex.has(h.id) or canvas.boats_by_hex.has(h.id) or canvas.merchants_by_hex.has(h.id):
+					pos += Vector2(0.51, 0.23)
+					width = 0.58
+				else:
+					pos.y += 0.18
+			elif site in ["desert", "tundra", "swamp"]:
+				var salt := hash([h.id, canvas.map_seed])
+				mirror = (salt & 1) == 1
+				width = 0.58 + (salt % 6) * 0.05
+				var spot := Vector2(-0.23 if mirror else 0.23, -0.28 if garrison else 0.09)
+				if paths.has(h.id):
+					spot = canvas.art.highways.terrain_offsets[h.id]
+					width = 0.55
+				pos += spot
+			elif garrison:
+				pos += Vector2(0.0, -0.17) if built else Vector2(0.26, -0.18)
+				width = 0.72
+			elif h.nodeType in BUILDINGS and h.nodeType != "farmland":
+				pos += Vector2(0.23, 0.23)
+				width = 0.63
+			prospects[h.id] = [pos, SITES[site], visible_now, Vector2.ONE * width, mirror]
 		if h.terrain == "ocean":
 			continue
 		if h.nodeType in ["village", "manor_seat", "city", "fortress", "port"]:
@@ -88,14 +144,17 @@ func _update_tiles(canvas, radius: float) -> void:
 			var variant := hash([canvas.map_seed, Vector2i(h.q, h.r), "miniature"])
 			var sprite := -1
 			match h.nodeType:
-				"manor_seat", "city", "fortress":
-					sprite = variant % 4
+				"manor_seat":
+					sprite = 1
+				"city":
+					sprite = 0 if variant % 2 == 0 else 3
+				"fortress":
+					sprite = 2
 				"village":
 					sprite = 4 + variant % 4
 				"port":
 					sprite = 8 + variant % 2
 			var at: Vector2 = canvas.hex_to_world(h.q, h.r) / radius
-			var visible_now: bool = canvas.vision_visible.has(h.id)
 			if sprite == -1:
 				sprite = farm_sprite(Vector2i(h.q, h.r), canvas.map_seed, variant)
 				var occupied: bool = visible_now and (
@@ -105,11 +164,12 @@ func _update_tiles(canvas, radius: float) -> void:
 				cropland[Vector2i(h.q, h.r)] = h.id
 				farms[h.id] = {
 					"at": at, "layout": sprite, "seen": visible_now, "seed": variant,
-					"toward": Vector2.ZERO, "busy": occupied or h.get("hasRoad", false),
+					"toward": Vector2.ZERO, "busy": occupied or paths.has(h.id),
 				}
+				if paths.has(h.id):
+					farms[h.id].verge = RoadArt.verge(paths[h.id], Vector2(0.3 if variant % 2 else -0.3, -0.28))
 			else:
-				var occupied: bool = visible_now and canvas.legions_by_hex.has(h.id)
-				places[h.id] = [at, sprite, visible_now, occupied]
+				places[h.id] = [at, sprite, visible_now, garrison, built]
 		elif h.terrain in ["mountain", "hills", "forest", "plains", "basin", "swamp"]:
 			known[Vector2i(h.q, h.r)] = h
 	# 沿村路的两侧摆放菜圃、果树，格心留给军团和官道。
@@ -140,7 +200,9 @@ func _update_tiles(canvas, radius: float) -> void:
 			elif h.terrain == "forest" and settlements.has(other):
 				outskirts |= 1 << i
 		var seen: bool = canvas.vision_visible.has(h.id)
-		var key := [canvas.map_seed, h.terrain, mask, seen, h.get("hasRoad", false), woods, outskirts]
+		var path: Array = paths.get(h.id, [])
+		var station: Vector2 = canvas.art.highways.stations.get(h.id, Vector2.ZERO)
+		var key := [canvas.map_seed, h.terrain, mask, seen, path, woods, outskirts, station]
 		if tiles.has(h.id) and tiles[h.id].key == key:
 			next[h.id] = tiles[h.id]
 			continue
@@ -150,14 +212,17 @@ func _update_tiles(canvas, radius: float) -> void:
 		if h.terrain in ["mountain", "hills"]:
 			_ridge(marks, center, mask, h.terrain == "hills")
 		else:
-			_forest(marks, center, h.terrain == "forest", h.get("hasRoad", false))
+			_forest(marks, center, h.terrain == "forest")
 		_fringe(marks, center, h.terrain, mask, woods, outskirts)
-		next[h.id] = {"center": center, "key": key, "marks": marks, "seen": seen}
+		if not path.is_empty():
+			_clear_road(marks, path, station)
+		next[h.id] = {"center": center, "key": key, "marks": marks, "seen": seen, "station": station}
 		changed = true
 	tiles = next
-	if changed or _places != places or _farms != farms or _season != canvas.current_season:
+	if changed or _places != places or _prospects != prospects or _farms != farms or _season != canvas.current_season:
 		_season = canvas.current_season
 		_places = places
+		_prospects = prospects
 		_farms = farms
 		queue_redraw()
 
@@ -233,12 +298,31 @@ func _fringe(marks: Array[Mark], center: Vector2, terrain: String, ridges: int, 
 				marks.append(Mark.new(p, WOOD, sprite, k, _rng))
 
 
-func _forest(marks: Array[Mark], center: Vector2, dense: bool, road: bool) -> void:
+func _clear_road(marks: Array[Mark], path: Array, station: Vector2) -> void:
+	# 先生成完整植被再让路，保留其余树木的落点和朝向。
+	for i in range(marks.size() - 1, -1, -1):
+		var mark := marks[i]
+		if mark.sheet == HEIGHTS and i == 0:
+			mark.offset = RoadArt.verge(path, Vector2(mark.offset.x, -0.37))
+			var width := RoadArt.clearance(path, mark.offset)
+			mark.height = minf(mark.height, clampf(width * 1.46, 0.39, 0.73))
+			mark.width *= 0.90
+			continue
+		var gap := RoadArt.clearance(path, mark.offset)
+		if station != Vector2.ZERO and mark.offset.distance_to(station) < 0.28:
+			marks.remove_at(i)
+		elif gap < 0.12 or (mark.sheet == HEIGHTS and gap < 0.39):
+			marks.remove_at(i)
+		elif mark.sheet == WOOD:
+			mark.height = minf(mark.height, gap * 1.85)
+
+
+func _forest(marks: Array[Mark], center: Vector2, dense: bool) -> void:
 	# 世界空间的连续噪声决定疏密。树冠之间留最小间距，格边保留半个间距。
 	var broadleaf := 0.26 + 0.42 * _field.get_noise_2dv(center * 0.53)
 	for i in (76 if dense else 13):
 		var d := Vector2(_rng.randf_range(-0.80, 0.80), _rng.randf_range(-0.94, 0.94))
-		if absf(d.y) + absf(d.x) / sqrt(3.0) > 0.92 or (road and d.length_squared() < 0.10):
+		if absf(d.y) + absf(d.x) / sqrt(3.0) > 0.92:
 			continue
 		var n := _field.get_noise_2dv((center + d) * 1.55)
 		var chance := clampf(0.51 + 1.35 * n, 0.08, 0.99) if dense else 0.10 + maxf(n, 0.0) * 0.36
@@ -304,6 +388,9 @@ static func farm_pose(farm: Dictionary) -> Dictionary:
 		offset = Vector2(side * 0.55, -0.24)
 	offset.y = minf(offset.y, -0.08 if kind >= 12 else 0.13)
 	var size := 0.53 if farm.busy else (1.0 if yard else 0.78)
+	if farm.has("verge"):
+		offset = farm.verge
+		size = 0.48
 	return {"offset": offset, "scale": size, "side": side}
 
 
@@ -359,13 +446,17 @@ func _farm_marks(groups: Array, farm: Dictionary) -> void:
 
 # 只在地貌或视野变化时提交图集。平移、缩放与揭幕只更新变换和着色器。
 func _draw() -> void:
-	var groups := [[], [], [], _places.values(), [], [], []]
-	for farm: Dictionary in _farms.values():
-		_farm_marks(groups, farm)
+	var groups := [[], [], [], _places.values(), [], [], [], _prospects.values()]
+	for id: String in _farms:
+		# 产马地保留条田底色，中心的场景留给马群。
+		if not _prospects.has(id):
+			_farm_marks(groups, _farms[id])
 	for tile: Dictionary in tiles.values():
+		if tile.station != Vector2.ZERO:
+			groups[FARM].append([tile.center + tile.station, 13, tile.seen, Vector2.ONE * 0.46, false])
 		for mark: Mark in tile.marks:
 			groups[mark.sheet].append([tile.center + mark.offset, mark, tile.seen])
-	for page in [MEADOW, HEIGHTS, WOOD, FARM, MANOR, SEASONS, PLACE]:
+	for page in [MEADOW, HEIGHTS, WOOD, FARM, MANOR, SEASONS, PLACE, PROSPECTS]:
 		var group: Array = groups[page]
 		if group.is_empty():
 			continue
@@ -386,10 +477,12 @@ func _draw() -> void:
 				sprite = entry[1]
 				extent = Vector2.ONE * (1.35 if sprite < 4 else 1.14)
 				base = 0.59
+				if entry[4]:
+					extent = Vector2.ONE * 0.88
 				if entry[3]:
-					at.x += 0.31
+					at += Vector2(0.0, -0.17) if entry[4] else Vector2(0.31, 0.0)
 					extent *= 0.81
-			elif page in [FARM, MANOR, SEASONS]:
+			elif page in [FARM, MANOR, SEASONS, PROSPECTS]:
 				sprite = entry[1]
 				extent = entry[3]
 				mirror = entry[4]

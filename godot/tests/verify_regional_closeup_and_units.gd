@@ -333,6 +333,8 @@ func open(node: Node) -> bool:
 
 func valid_reference(node: Node) -> bool:
 	if not open(node): return false
+	var portrait := find(node, "UnitReferencePortrait") as TextureRect
+	if portrait == null or portrait.texture == null or not portrait.is_visible_in_tree(): return false
 	var heading := find(node, "UnitReferenceName") as Label
 	var role := find(node, "UnitReferenceRole") as Label
 	var stats := find(node, "UnitReferenceStats")

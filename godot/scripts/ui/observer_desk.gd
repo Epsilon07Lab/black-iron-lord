@@ -37,7 +37,11 @@ var _speed_label: Label
 var _tour: Button
 var _rows_box: VBoxContainer
 var _rows: Dictionary = {}
+var _country_scroll: ScrollContainer
 var _country_box: VBoxContainer
+var _fleet_choice: OptionButton
+var _watched_fleet := ""
+var _watched_hex := ""
 var _news_box: VBoxContainer
 var _elapsed := 0.0
 var _toured := 0.0
@@ -110,7 +114,10 @@ func _build_ui() -> void:
 	_tour = _button(bar, "自动巡游", "ghost", "推演时每 %d 秒随机换一个国家" % int(TOUR_SECONDS), Callable())
 	_tour.toggle_mode = true
 	_tour.toggled.connect(_set_tour)
-	_button(bar, "全图", "ghost", "回到世界全景（Home）", func() -> void: _map.show_world())
+	_button(bar, "全图", "ghost", "回到世界全景（Home）", func() -> void:
+		_follow_ship("")
+		_map.show_world()
+	)
 	_button(bar, "菜单 (Esc)", "default", "存档、设置与返回主菜单", func() -> void: menu_requested.emit())
 
 	var body := HBoxContainer.new()
@@ -141,9 +148,23 @@ func _build_ui() -> void:
 	var side := VBoxContainer.new()
 	side.add_theme_constant_override("separation", 9)
 	_right.add_child(side)
+	_country_scroll = ScrollContainer.new()
+	_country_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	side.add_child(_country_scroll)
 	_country_box = VBoxContainer.new()
 	_country_box.add_theme_constant_override("separation", 5)
-	side.add_child(_country_box)
+	_country_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_country_scroll.add_child(_country_box)
+	_country_box.minimum_size_changed.connect(_fit_country)
+	_right.resized.connect(_fit_country)
+	_fleet_choice = OptionButton.new()
+	_fleet_choice.name = "ObserverFleet"
+	_fleet_choice.fit_to_longest_item = false
+	_fleet_choice.clip_text = true
+	_fleet_choice.tooltip_text = "追踪本国舰队、商船或海盗，直到取消或改看其他国家"
+	_fleet_choice.item_selected.connect(func(i: int) -> void: _follow_ship(str(_fleet_choice.get_item_metadata(i))))
+	IronTheme.style_button(_fleet_choice, "steel", true)
+	side.add_child(_fleet_choice)
 	side.add_child(HSeparator.new())
 	side.add_child(IronTheme.make_label("世界要闻", 13, IronTheme.BRONZE_BRIGHT, true))
 	var scroll := ScrollContainer.new()
@@ -186,6 +207,11 @@ func _button(parent: Container, caption: String, variant: String, tip: String, a
 	return button
 
 
+# 多支舰队和商路可滚动查看，始终为追踪选择与世界要闻留出空间。
+func _fit_country() -> void:
+	_country_scroll.custom_minimum_size.y = minf(_country_box.get_combined_minimum_size().y, _right.size.y * 0.55)
+
+
 func _sync_insets() -> void:
 	_map.set_hud_insets(IronTheme.px(LEFT_WIDTH + 14.0), _top.size.y + IronTheme.px(14.0), IronTheme.px(RIGHT_WIDTH + 14.0), IronTheme.px(7.0))
 
@@ -224,6 +250,8 @@ func close() -> void:
 	set_playing(false)
 	_elapsed = 0.0
 	_toured = 0.0
+	_watched_fleet = ""
+	_watched_hex = ""
 	state = {}
 	_invalidate_hex_owner()
 	hide()
@@ -272,6 +300,7 @@ func _process(delta: float) -> void:
 		_map_stale = false
 		_map_age = 0.0
 		_map.update_view(state, "")
+		_track_ship()
 	if _panel_stale and (_panel_age >= MAP_SECONDS or not playing or suspended):
 		_refresh_panels()
 	if not playing or suspended:
@@ -334,6 +363,7 @@ func watch_random() -> void:
 
 
 func watch(faction_id: String) -> void:
+	_follow_ship("")
 	followed = faction_id
 	_bag.erase(faction_id)
 	_toured = 0.0
@@ -349,6 +379,7 @@ func _set_tour(on: bool) -> void:
 
 
 func _on_hex_selected(hex_id: String) -> void:
+	if hex_id != _watched_hex: _follow_ship("")
 	# 点到某国疆域就看该国，不移动镜头；归属表随 state 换月失效，点到时才重建
 	if not is_same(_hex_owner_state, state):
 		_rebuild_hex_owner()
@@ -360,11 +391,37 @@ func _on_hex_selected(hex_id: String) -> void:
 		_refresh_panels()
 
 
+func _follow_ship(id: String) -> void:
+	var changed := _watched_fleet != id
+	_watched_fleet = id
+	_watched_hex = ""
+	if changed: _refresh_country()
+	if id.is_empty():
+		if _fleet_choice.item_count > 0: _fleet_choice.select(0)
+		return
+	_tour.button_pressed = false
+	_track_ship()
+
+
+func _track_ship() -> void:
+	if _watched_fleet.is_empty(): return
+	var fleet := GameConstants.lookup(state.fleets, _watched_fleet)
+	if fleet.is_empty(): fleet = GameConstants.lookup(state.get("seaRoutes", []), _watched_fleet)
+	if fleet.get("ownerId") not in [followed, "pirates"]:
+		_follow_ship("")
+		return
+	if fleet.hexId != _watched_hex:
+		_map.frame_observed_fleet(fleet.hexId, _watched_hex.is_empty())
+		_watched_hex = fleet.hexId
+
+
 func _rebuild_hex_owner() -> void:
 	_hex_owner.clear()
 	for hex: Dictionary in state.get("hexes", []):
 		var owner: Variant = hex.get("ownerId", null)
 		_hex_owner[hex.get("id")] = "" if owner == null else str(owner)
+	for fleet: Dictionary in state.get("fleets", []):
+		if _hex_owner.get(fleet.hexId) == "": _hex_owner[fleet.hexId] = fleet.ownerId
 	_hex_owner_state = state
 
 
@@ -495,9 +552,42 @@ func _hide_pool_from(pool: Array[Label], start: int) -> void:
 			pool[i].visible = false
 
 
+func _fleet_detail(fleet: Dictionary) -> String:
+	var counts := {}
+	for ship: Dictionary in fleet.ships:
+		counts[ship.type] = int(counts.get(ship.type, 0)) + 1
+	var names: Array[String] = []
+	for kind: String in counts:
+		names.append(str(Navy.SHIPS[kind].name) + (" × %d" % counts[kind] if counts[kind] > 1 else ""))
+	var lines: Array[String] = ["、".join(names)]
+	var officer := NavalAcademy.current(state, fleet)
+	if not officer.is_empty(): lines.append(NavalAcademy.describe(officer))
+	var stores := Navy.supply_status(fleet)
+	if not stores.is_empty(): lines.append(stores)
+	return "\n".join(lines)
+
+
 func _refresh_country() -> void:
 	var info := ObserverEngine.country(state, followed)
 	var n := 0
+	var fleets: Array = state.fleets.filter(func(f): return f.ownerId == followed)
+	var routes: Array = state.get("seaRoutes", []).filter(func(r): return r.ownerId == followed)
+	var ships: Array = fleets + routes + state.fleets.filter(func(f): return f.ownerId == "pirates")
+	_fleet_choice.visible = not ships.is_empty()
+	# 只在编队改变时重建选单，推演中展开的选单不被月度刷新打断。
+	var ids := ships.map(func(f): return f.id)
+	if _fleet_choice.get_meta("ids", []) != ids:
+		_fleet_choice.set_meta("ids", ids)
+		_fleet_choice.clear()
+		_fleet_choice.add_item("选择追踪舰船")
+		_fleet_choice.set_item_metadata(0, "")
+		for fleet: Dictionary in ships:
+			var title := str(fleet.get("name", ""))
+			if fleet.has("fromHexId"):
+				title = "商船 · %s ↔ %s" % [GameConstants.lookup(state.hexes, fleet.fromHexId).name, GameConstants.lookup(state.hexes, fleet.toHexId).name]
+			_fleet_choice.add_item(title)
+			_fleet_choice.set_item_metadata(_fleet_choice.item_count - 1, fleet.id)
+		_fleet_choice.select(ids.find(_watched_fleet) + 1)
 	if not info.is_empty():
 		var f: Dictionary = info.faction
 		var title := _set_pool_label(_country_pool, _country_box, n, str(f.name), 17, Color(str(f.color)).lightened(0.25), true, false)
@@ -512,6 +602,26 @@ func _refresh_country() -> void:
 		n += 1
 		_set_pool_label(_country_pool, _country_box, n, "疆域 %d　兵力 %d　国库 %d" % [info.land, int(f.powerRating), int(f.treasury)], 13, IronTheme.INK_PRIMARY, true, true)
 		n += 1
+		for id: String in SeaControl.embargoes(state, followed):
+			_set_pool_label(_country_pool, _country_box, n, "%s被封锁，贸易减半" % GameConstants.lookup(state.hexes, id).name, 12, IronTheme.RUST_BRIGHT, true, true)
+			n += 1
+		for r: Dictionary in routes:
+			var voyage := "%s ↔ %s · %d 金\n%s" % [GameConstants.lookup(state.hexes, r.fromHexId).name, GameConstants.lookup(state.hexes, r.toHexId).name, r.value, SeaTrade.status(state, r)]
+			_set_pool_label(_country_pool, _country_box, n, voyage, 12, IronTheme.MOSS_BRIGHT, false, true)
+			n += 1
+		for fleet: Dictionary in fleets:
+			var location := GameConstants.lookup(state.hexes, fleet.hexId)
+			var landing := GameConstants.lookup(state.hexes, fleet.get("npcLanding"))
+			var course := " · 目的地 " + str(landing.name) if not landing.is_empty() else (" · 返航" if fleet.has("npcHome") else "")
+			if fleet.has("npcGuard"): course = " · 守卫" + str(GameConstants.lookup(state.hexes, fleet.npcGuard).name)
+			if fleet.has("blockadeHexId"): course = " · 封锁" + str(GameConstants.lookup(state.hexes, fleet.blockadeHexId).name)
+			elif fleet.has("npcBlockade") and not fleet.has("npcWatchUntil"): course = " · 开往" + str(GameConstants.lookup(state.hexes, fleet.npcBlockade).name) + "封锁"
+			elif fleet.get("patrolling", false): course = " · 巡逻"
+			elif fleet.has("escortRouteId"): course = " · 护商"
+			var text := "%s · %d 艘 · %s%s\n运力 %d/%d" % [fleet.name, fleet.ships.size(), location.name, course, Navy.used(state, fleet), Navy.capacity(fleet)]
+			if fleet.id == _watched_fleet: text += "\n" + _fleet_detail(fleet)
+			_set_pool_label(_country_pool, _country_box, n, text, 12, IronTheme.BRONZE_BRIGHT, false, true)
+			n += 1
 		if not info.intent.is_empty():
 			_set_pool_label(_country_pool, _country_box, n, "当前方略：%s" % info.intent, 12, IronTheme.INK_BODY, false, true)
 			n += 1

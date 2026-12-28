@@ -2,6 +2,7 @@ extends SubViewport
 ## 灰杉河谷的透明沙盘，叠在战役地表与军令、迷雾、标记之间。
 ## 外层只合成揭幕与云，内层正交相机渲染真实视野里的微缩模型。
 const Layout = preload("res://scripts/map/relief_layout.gd")
+const NavalMiniatures = preload("res://scripts/map/naval_miniatures.gd")
 const PIGMENT = preload("res://scripts/map/gilded_pigment.gdshader")
 const CAM_DISTANCE: float = 20.0
 const SHADER_COMMON: String = """
@@ -120,10 +121,13 @@ func _ready() -> void:
 	plane.size = Vector2.ONE
 	_meshes["shadow"] = plane
 	# 惰性加载，未进入战役近景时不实例化模型库。
-	var scene := (load("res://assets/greyfir/gilded.glb") as PackedScene).instantiate()
-	for node: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
-		_meshes[str(node.name)] = node.mesh
-	scene.free()
+	for path: String in ["res://assets/greyfir/gilded.glb", "res://assets/greyfir/retinues.glb",
+			"res://assets/greyfir/pirates.glb", "res://assets/greyfir/provinces.glb"]:
+		var scene := (load(path) as PackedScene).instantiate()
+		for node: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+			_meshes[str(node.name)] = node.mesh
+		scene.free()
+	_meshes.merge(NavalMiniatures.meshes())
 	_build_3d()
 	_build_mist_layer()
 
@@ -131,7 +135,7 @@ func _ready() -> void:
 func render(canvas, lens, transform: Transform2D, revision: int, radius: float) -> void:
 	var win: Vector2 = canvas.size
 	var view := [win, transform, lens.blend, lens.pivot, lens.cloud_alpha, revision,
-			canvas.current_season, canvas.active_legion_ids.keys(), canvas.active_scout_id]
+			canvas.current_season, canvas.active_legion_ids.keys(), canvas.active_scout_id, canvas.active_fleet_id]
 	if view == _last_view:
 		return
 	_last_view = view
@@ -166,8 +170,11 @@ func _sync_tiles(canvas, bounds: Rect2, radius: float) -> void:
 		var figures := Layout.figures_at(canvas, tile)
 		var decor: Dictionary = canvas.art.landscape.tiles.get(id, {})
 		var farm: Dictionary = canvas.art.landscape.farm_at(id)
-		var key := [tile.terrain, tile.nodeType, figures, decor.get("key", []), farm,
-				canvas.district_models.get(id, []), tile.ownerId, tile.get("deposit"), canvas.map_seed,
+		var key := [tile.terrain, tile.nodeType, figures, decor.get("key", []), farm, tile.has("pirateLair"),
+				canvas.art.highways.terrain_offsets.get(id),
+				canvas.district_models.get(id, []), canvas.district_levels.get(id, []),
+				tile.ownerId, Layout.race_of(canvas, str(tile.ownerId)), Layout.outpost_owner(tile),
+				tile.get("deposit"), canvas.map_seed,
 				canvas.colony_marks.get(id), canvas.scouts_by_hex.has(id), canvas.active_scout_id,
 				canvas.current_season]
 		if _tiles.has(id) and _tiles[id].key == key:

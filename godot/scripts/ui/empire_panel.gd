@@ -1,6 +1,8 @@
 class_name EmpirePanel
 extends VBoxContainer
 
+const Art = preload("res://scripts/ui/court_art.gd")
+
 # ============================================================================
 # 《黑铁领主》V0.3.0 五阶段爵位进阶、帝国枢密院与列强外交面板
 # - 5 阶段晋升进度条与达标项 checklist + 晋升按钮（称帝可自定义帝国名）
@@ -188,6 +190,8 @@ func _rebuild() -> void:
 
 	# 1. 页头
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 10)
+	header.add_child(Art.court(str(_state.race), false, 54))
 	var hl := VBoxContainer.new()
 	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hl.add_child(IronTheme.make_label("外交与帝国", 16, IronTheme.INK_PRIMARY, true))
@@ -585,6 +589,8 @@ func _make_offer_row(offer: Dictionary) -> HFlowContainer:
 	var row := HFlowContainer.new()
 	row.name = "NpcOffer"
 	row.add_theme_constant_override("h_separation", 8)
+	var sender := GameConstants.lookup(_state.factions, fid)
+	row.add_child(Art.court(str(sender.get("race", "human")), true, 32))
 	row.add_child(IronTheme.make_label("%s遣使，愿与我方%s" % [WarEngine.name_of(_state, fid), str(NpcBrain.OFFER_LABELS.get(kind, ""))], 12, IronTheme.BRONZE_BRIGHT))
 	var terms := {
 		"trade": "每月增加金币收入，对方不会向我方索地",
@@ -1090,6 +1096,10 @@ func _build_envoy_bar() -> PanelContainer:
 			_selected_envoy_id = ids[i]
 			_rebuild()
 	)
+	if sel_idx == 0:
+		top.add_child(Art.court(p_race, true, 38))
+	else:
+		top.add_child(Art.character(GameConstants.lookup(roster, _selected_envoy_id), 38))
 	top.add_child(opt)
 	vb.add_child(top)
 
@@ -1155,6 +1165,7 @@ func _make_faction_card(fac: Dictionary, hex_count: int) -> PanelContainer:
 	top.add_theme_constant_override("h_separation", 6)
 	top.add_theme_constant_override("v_separation", 4)
 
+	top.add_child(Art.court(f_race, false, 50))
 	var swatch := Panel.new()
 	swatch.custom_minimum_size = Vector2(12, 12)
 	swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER

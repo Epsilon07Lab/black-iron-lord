@@ -9,6 +9,7 @@ const C = preload("constants.gd")
 const H = preload("hex_map.gd")
 const TR = preload("territory.gd")
 const W = preload("war.gd")
+const NavalAI = preload("npc_navy.gd")
 const D = preload("game_difficulty.gd")
 
 const WARLIKE := ["expansionist", "zealot"]
@@ -143,13 +144,16 @@ static func _has_open_land(s: Dictionary, fid: String, index: Dictionary) -> boo
 	return false
 
 
-# 最值得下手的邻国 [id, 分数]；影响力可以慢慢攒，其余条件与宣战相同
+# 最值得下手的邻国或近海对手 [id, 分数]。影响力可以慢慢攒，其余条件与宣战相同。
 static func _best_prey(s: Dictionary, f: Dictionary, ctx: Dictionary) -> Array:
 	var rich := f.duplicate()
 	rich["influence"] = C.NPC_INFLUENCE_CAP
 	var best: Array = []
-	for tid in _neighbours(f, ctx):
-		if not W.claim_block(s, rich, tid).is_empty() or W.conquest_candidates(s, str(f.id), tid, ctx.index).is_empty():
+	var coasts := NavalAI.conquest_coasts(s, f, ctx.index)
+	var targets: Array = ctx.borders.get(str(f.id), {}).get("with", {}).merged(coasts).keys()
+	targets.sort()
+	for tid in targets:
+		if not W.claim_block(s, rich, tid).is_empty() or (not coasts.has(tid) and W.conquest_candidates(s, str(f.id), tid, ctx.index).is_empty()):
 			continue
 		var score := 45.0 * clampf(float(f.powerRating) / maxf(1.0, W.guard_power(s, tid, str(f.id))), 0.5, 2.0)
 		if tid == ctx.hegemon:

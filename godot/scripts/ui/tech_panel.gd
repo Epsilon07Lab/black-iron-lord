@@ -6,6 +6,7 @@ extends VBoxContainer
 signal action_requested(action: Dictionary)
 
 const PAGE_LABELS := TechEngine.PAGE_LABELS
+const Art = preload("res://scripts/ui/court_art.gd")
 const MAC_TRACKPAD = preload("res://scripts/platform/macos/trackpad.gd")
 const TIER_NUMERALS: Array[String] = ["", "一", "二", "三"]
 const GUTTER := 88.0
@@ -564,10 +565,15 @@ func _make_card(id: String) -> Button:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 9)
 	box.add_child(head)
-	var glyph := TechGlyph.new()
-	glyph.kind = glyph_kind(id, race)
-	glyph.tone = tone
-	head.add_child(glyph)
+	var crest := Art.tech(id, 23)
+	if crest != null:
+		head.add_child(crest)
+	else:
+		# 自定义科技继续使用原本按解锁内容绘制的标志。
+		var glyph := TechGlyph.new()
+		glyph.kind = glyph_kind(id, race)
+		glyph.tone = tone
+		head.add_child(glyph)
 	var title := IronTheme.make_label(str(info.name), 16, IronTheme.INK_PRIMARY if done or ready or active or id == _selected else IronTheme.INK_BODY, true)
 	_clip(title)
 	head.add_child(title)
@@ -628,7 +634,7 @@ static func gains_text(id: String, race: String) -> String:
 
 static func glyph_kind(id: String, race: String) -> String:
 	var open := TechEngine.unlocks(id)
-	if open.units.any(func(k): return not GameConstants.race_lacks_unit(race, k)): return "unit"
+	if not open.ships.is_empty() or open.units.any(func(k): return not GameConstants.race_lacks_unit(race, k)): return "unit"
 	if id == "academia" or open.buildings.any(func(k): return not GameConstants.race_lacks_building(race, k)): return "building"
 	return "policy"
 
@@ -689,6 +695,9 @@ func _rebuild_detail() -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
 	box.add_child(head)
+	var crest := Art.tech(id, 30)
+	if crest != null:
+		head.add_child(crest)
 	head.add_child(IronTheme.make_label(str(info.name), 17, IronTheme.BRONZE_BRIGHT, true))
 	var desc := IronTheme.make_label(str(info.desc), 11, IronTheme.INK_SECONDARY)
 	desc.name = "Desc"

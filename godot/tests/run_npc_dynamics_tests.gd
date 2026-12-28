@@ -8,6 +8,7 @@ const D = preload("res://scripts/engine/game_difficulty.gd")
 const H = preload("res://scripts/engine/hex_map.gd")
 const P = preload("res://scripts/engine/action_preview.gd")
 const F = preload("res://scripts/engine/factions.gd")
+const Navy = preload("res://scripts/engine/navy.gd")
 
 var checks := 0
 var failures := 0
@@ -183,6 +184,10 @@ func _check_sea_expansion(base: Dictionary) -> void:
 	var f := C.lookup(s.factions, "isles")
 	var index := TR.hex_index(s)
 	_check(TR.npc_expansion_candidates(s, f, index).is_empty(), "the island is full")
+	_check(TR.sea_reach(s, "isles", index).is_empty(), "an ordinary coast cannot launch colonists")
+	for h in s.hexes:
+		if h.ownerId == f.id and H.is_coastal_hex(h, index):
+			h["npcPort"] = true
 	f.treasury = 9999
 	f.influence = 0
 	TR.step_npc_expansion(s, f, index)
@@ -194,32 +199,19 @@ func _check_sea_expansion(base: Dictionary) -> void:
 	_check(made.size() == 1 and H.is_coastal_hex(made[0], index) and str(made[0].zone) != "islands", "a full island settles another shore")
 	if made.is_empty():
 		return
-	_check(int(f.treasury) == 9999 - int(cost.gold) - int(site.sea) * C.NPC_SEA_GOLD_PER_HEX and int(f.influence) == C.NPC_INFLUENCE_CAP - int(cost.influence) - int(site.sea) * C.NPC_SEA_INFLUENCE_PER_HEX, "longer routes cost more")
+	_check(int(f.treasury) == 9999 - int(cost.gold) - TR.SEA_FARE and int(f.influence) == C.NPC_INFLUENCE_CAP - int(cost.influence) - int(site.sea) * C.NPC_SEA_INFLUENCE_PER_HEX, "sea passage costs five gold once, influence varies with distance")
+	_check(Navy.port(s, made[0].outpost.voyage.hexId, "isles", index) and made[0].outpost.voyage.march == site.march, "the colony starts from its real port with the complete route")
 	for i in int(made[0].outpost.monthsLeft):
 		TR.step_outposts_month(s)
-	_check(str(made[0].ownerId) == "isles", "the overseas outpost completes")
+	_check(str(made[0].ownerId) == "isles" and Navy.port(s, made[0].id, "isles", index), "the overseas outpost becomes a port")
 	_check(not TR.npc_expansion_candidates(s, f, index).is_empty(), "expansion continues inland")
 
 	var graph := F._graph(index)
-	var land: Array = s.hexes.filter(func(h): return str(h.ownerId) == "isles")
 	var army: Dictionary = s.legions.filter(func(l): return str(l.ownerId) == "isles")[0]
 	army.hexId = f.capitalHexId
 	var goal := func(h, _ctrl): return h.id == made[0].id
 	_check(F._seek(graph, army, goal, {}, true) == null, "armies cannot walk across the sea")
-	graph["ferries"] = F._ferries(graph, land, "isles")
-	var at: String = army.hexId
-	for i in 20:
-		if at == made[0].id:
-			break
-		army.hexId = at
-		var step = F._seek(graph, army, goal, {}, true)
-		if step == null:
-			break
-		at = step.id
-	_check(at == str(made[0].id), "armies ferry between their own shores")
-	var whole := land.filter(func(h): return str(h.zone) == "islands")
-	made[0].ownerId = null
-	_check(F._ferries(F._graph(index), whole, "isles").is_empty(), "a connected realm needs no ferry")
+	_check(s.get("fleets", []).is_empty() and army.hexId == f.capitalHexId, "civilian shipping creates no military ferry")
 
 
 # 家门口有空地的王国只在远征期内攒钱渡海，去占无主外岛
@@ -235,10 +227,12 @@ func _check_sea_venture(base: Dictionary) -> void:
 		if str(h.ownerId) == "isles" and str(h.id) != str(isles.capitalHexId):
 			h.ownerId = null
 	var index := TR.hex_index(s)
+	index[isles.capitalHexId]["npcPort"] = true
 	var reach := TR.sea_reach(s, "isles", index)
 	for h in s.hexes:
 		if h.ownerId == null and str(h.zone) != "islands" and int(reach.get(h.id, 99)) <= 4:
 			h.ownerId = fid
+			h["npcPort"] = true
 			break
 	s.turn = C.NPC_SEA_VENTURE_START_TURN
 	while not TR._sea_venture_due(s, f):
@@ -280,7 +274,8 @@ func _check_saving(base: Dictionary) -> void:
 # 一个强国与玩家的非首府领地接壤且关系恶劣；其他国家不会主动开战。
 func _hostile(base: Dictionary) -> Dictionary:
 	var s := base.duplicate(true)
-	s.turn = C.NPC_WAR_ON_PLAYER_START_TURN
+	# 后期存档带本月登陆、卸载等回合标记，搭建接壤场景时不能把时钟倒拨。
+	s.turn = maxi(int(s.turn), C.NPC_WAR_ON_PLAYER_START_TURN)
 	var f: Dictionary = s.factions[0]
 	for other in s.factions:
 		other.personality = "defensive"
@@ -397,9 +392,9 @@ func _check_saved_and_repeatable() -> void:
 		W._end_war(s, W.start_war(s, str(f.id), target, {"kind": "conquest", "hexIds": []}, 0))
 		_check(int(f.get("truces", {}).get(target, 0)) == int(s.turn) + C.NPC_TRUCE_MONTHS, "peace with %s leaves a truce" % target)
 	_check(int(s.factions[1].get("truces", {}).get(str(f.id), 0)) == int(s.turn) + C.NPC_TRUCE_MONTHS, "both countries keep the truce")
-	var loaded: Dictionary = T.deserialize_game_state(T.serialize_game_state(s))
-	_check(loaded == s, "save keeps truces and tierSince unchanged")
-	if not loaded.is_empty():
+	var loaded: Variant = T.deserialize_game_state(T.serialize_game_state(s))
+	_check(loaded is Dictionary and loaded == s, "save keeps truces and tierSince unchanged")
+	if loaded is Dictionary and not loaded.is_empty():
 		s.pendingEvent = null
 		loaded.pendingEvent = null
 		_check(_month(s) == _month(loaded), "loaded world continues identically")

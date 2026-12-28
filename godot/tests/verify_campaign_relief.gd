@@ -1,6 +1,9 @@
 extends SceneTree
 # 真实渲染验证，需窗口和 GL Compatibility。传 -- <截图目录> 可保留图像。
 const Layout = preload("res://scripts/map/relief_layout.gd")
+const Company = preload("res://scripts/map/illuminated_company.gd")
+const Landscape = preload("res://scripts/map/greyfir_landscape.gd")
+const Districts = preload("res://scripts/map/illuminated_districts.gd")
 var failed := false
 
 
@@ -199,6 +202,55 @@ func _check_countryside(canvas) -> void:
 	_check(first.get_region(strip).get_data() != isolated.get_region(strip).get_data(), "相邻农田变化未影响本侧田界")
 
 
+func _check_paintings() -> void:
+	var regions := {}
+	for kind: String in GameConstants.BUILDING_DEFS:
+		var image := Districts.portrait(kind)
+		var area := Rect2(Vector2.ZERO, image.atlas.get_size())
+		_check(image.region.has_area() and area.encloses(image.region), "建筑插画越界 " + kind)
+		var page: Dictionary = regions.get_or_add(image.atlas, {})
+		_check(not page.has(image.region), "建筑插画重复 " + kind)
+		page[image.region] = kind
+	for race: String in ["human", "elf", "giant", "undead"]:
+		for kind: String in GameConstants.UNIT_TYPES:
+			if GameConstants.race_lacks_unit(race, kind):
+				continue
+			var stamp := Company.portrait(kind, race)
+			var bounds := Rect2(Vector2.ZERO, stamp.atlas.get_size())
+			_check(stamp.region.has_area() and bounds.encloses(stamp.region), "兵种插画越界 " + race + kind)
+			if race != "human" and kind in ["golem", "steam_airship", "arcane_airship"]:
+				_check(stamp == Company.portrait(kind, "human"), "机械外观不一致 " + kind)
+				continue
+			var sheet: Dictionary = regions.get_or_add(stamp.atlas, {})
+			_check(not sheet.has(stamp.region), "兵种插画重复 " + race + kind)
+			sheet[stamp.region] = kind
+	for kind: String in GameConstants.NODE_YIELDS:
+		if kind != "none" and kind not in Landscape.BUILDINGS:
+			_check(Landscape.prospect({"terrain":"plains", "nodeType":kind}, true) == kind, "未绘制据点 " + kind)
+	var quarry := {"terrain":"mountain", "nodeType":"stone_quarry", "deposit":"coal", "outpost":{"ownerId":"player"}}
+	_check(Landscape.prospect(quarry, true) == "outpost" and Landscape.prospect(quarry, false) == "coal", "哨站与煤矿分层错误")
+	var island := {"terrain":"ocean", "nodeType":"none", "pirateLair":{}}
+	_check(Landscape.prospect(island, true) == "pirate_lair" and Landscape.prospect(island, false) == "", "盗巢视野错误")
+
+
+func _check_deposits(canvas) -> void:
+	for pair in [["stone_quarry", "coal"], ["silver_mine", "coal"], ["ancient_ruin", "mithril"],
+			["gold_mine", "mithril"], ["farmland", "horses"], ["village", "horses"]]:
+		var tile := {"id": "sample", "terrain": "plains", "nodeType": pair[0], "deposit": pair[1],
+				"ownerId": null, "outpost": {"ownerId": "player", "monthsLeft": 2}}
+		var parts := Layout.new().compose(canvas, tile, Vector2.ZERO, [], {}, {})
+		var models := parts.map(func(item): return item[0])
+		_check("deposit_" + pair[1] in models, "物产被原地标覆盖 " + pair[0])
+		_check("work_outpost" in models, "普通哨站未显示工事")
+		if pair[0] in ["village", "ancient_ruin"]:
+			_check("node_" + pair[0] in models, "物产覆盖了聚落或遗迹")
+		tile.outpost.colony = "sea"
+		_check(Layout.outpost_owner(tile).is_empty(), "殖民据点错误显示普通哨站")
+		tile.merge({"terrain": "ocean", "nodeType": "none", "outpost": null}, true)
+		parts = Layout.new().compose(canvas, tile, Vector2.ZERO, [], {}, {})
+		_check(not parts.any(func(item): return item[0].begins_with("deposit_")), "试航海面残留陆地物产")
+
+
 func _check_miniatures(stage, home: String) -> void:
 	var meshes: Dictionary = stage._meshes
 	for kind: String in GameConstants.UNIT_TYPES:
@@ -207,12 +259,19 @@ func _check_miniatures(stage, home: String) -> void:
 		_check(id == "unit_" + kind and meshes.has(id), "兵模缺失 " + kind)
 		var at_sea := Layout.army_model(army, true, "human")
 		_check(at_sea == (id if kind in GameConstants.AIR_UNIT_TYPES else "unit_transport"), "海上兵模错误 " + kind)
-		if kind in ["special", "griffin_rider"]:
-			for race: String in ["elf", "giant", "undead"]:
-				var variant := Layout.army_model(army, false, race)
-				_check(variant != id and meshes.has(variant), "种族兵模缺失 " + race + kind)
+		for race: String in ["elf", "giant", "undead"]:
+			var variant := Layout.army_model(army, false, race)
+			var expected := id + "_" + race if GameConstants.RACE_UNIT_VARIANTS[race].has(kind) else id
+			_check(variant == expected and meshes.has(variant), "种族兵模错误 " + race + kind)
+			var afloat := Layout.army_model(army, true, race)
+			_check(afloat == (expected if kind in GameConstants.AIR_UNIT_TYPES else "unit_transport"), "海上种族兵模错误 " + race + kind)
 	for kind: String in GameConstants.BUILDING_DEFS:
 		_check(meshes.has("building_" + kind), "领地建筑缺失 " + kind)
+		for race: String in ["elf", "giant", "undead"]:
+			_check(meshes.has("building_" + kind + "_" + race), "种族建筑缺失 " + race + kind)
+	for kind: String in Layout.SETTLEMENTS:
+		for race: String in ["elf", "giant", "undead"]:
+			_check(meshes.has("node_" + kind + "_" + race), "种族聚落缺失 " + race + kind)
 	for kind: String in GameConstants.NODE_YIELDS:
 		if kind != "none":
 			_check(meshes.has("node_" + kind), "据点缺失 " + kind)
@@ -222,6 +281,7 @@ func _check_miniatures(stage, home: String) -> void:
 		for i in 3:
 			_check(meshes.has(group + str(i)), "山林或条田模型缺失 " + group + str(i))
 	for kind in ["unit_raider", "unit_transport", "scout", "caravan", "colonists", "building_in_progress",
+			"deposit_horses", "deposit_coal", "deposit_mithril", "work_outpost", "extension_2", "extension_3",
 			"harvest", "snowpine", "bush", "shale", "flowers", "marsh", "oasis", "shore"]:
 		_check(meshes.has(kind), "场景模型缺失 " + kind)
 	var parts: Array = stage._tiles[home].parts
@@ -248,6 +308,7 @@ func _run() -> void:
 	await _drawn()
 	_check_fog(canvas)
 	_check_chart(canvas)
+	_check_paintings()
 	await _check_company(canvas, home)
 	var initial := _layout(canvas)
 	_check(not initial.is_empty(), "已探索区域缺少山林")
@@ -272,6 +333,7 @@ func _run() -> void:
 		return
 	_check(not canvas.company.visible, "立体沙盘叠加了平面兵模")
 	_check_miniatures(canvas.relief, home)
+	_check_deposits(canvas)
 	_check(not canvas.relief._tiles[home].key[2].is_empty(), "庄园驻军模型未生成")
 	for id in canvas.relief._tiles:
 		_check(canvas.vision_visible.has(id), "雾中出现模型 " + str(id))
@@ -306,6 +368,19 @@ func _run() -> void:
 	site = canvas.relief._tiles[home].parts.map(func(item): return item[0])
 	_check("building_housing" in site and not "building_in_progress" in site, "完工后仍显示施工场地")
 	_check(canvas.relief._tiles[home].key[2].is_empty() and not canvas.relief._tiles[village].key[2].is_empty(), "驻军模型未随军团移动")
+	var race: String = state.race
+	state.race = "elf"
+	for level in [2, 3]:
+		housing.activeLevel = level
+		map.update_view(state, village)
+		await _drawn()
+		site = canvas.relief._tiles[home].parts.map(func(item): return item[0])
+		_check("building_housing_elf" in site and "node_manor_seat_elf" in site, "庄园未切换种族模型")
+		_check("extension_" + str(level) in site, "民居升级没有更新沙盘")
+	housing.activeLevel = 1
+	state.race = race
+	map.update_view(state, village)
+	await _drawn()
 	canvas.set_view_mode("flat")
 	await _drawn()
 	_check(canvas.lens.blend == 0.0, "纯 2D 未关闭立体模型")

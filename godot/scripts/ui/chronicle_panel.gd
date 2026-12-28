@@ -151,6 +151,15 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 			fold.text = "收起" if prose.visible else "展开")
 
 		var e_ledger: Dictionary = entry.get("ledger", {})
+		for line: String in EconomyEngine.sea_supply_lines(e_ledger):
+			cv.add_child(IronTheme.make_label(line, 12, IronTheme.INK_BODY, false, true))
+		var cargo: Dictionary = e_ledger.get("seaTrade", {})
+		if not cargo.is_empty():
+			var line := "海运 · 到港 +%d 金 · 截获 +%d 金" % [cargo.earned, cargo.plunder]
+			if cargo.lost: line += " · 被劫货值 %d 金，未从国库扣款" % cargo.lost
+			if cargo.get("shortfall", 0) > 0:
+				line += "\n常规结算时尚缺 %d 金，货款在维护费结算后到账，本月欠饷仍生效。" % cargo.shortfall
+			cv.add_child(IronTheme.make_label(line, 12, IronTheme.INK_BODY, false, true))
 		for report: String in e_ledger.get("marchNotices", []):
 			var tint := IronTheme.RUST_BRIGHT if report.begins_with("行军中止") else IronTheme.MOSS_BRIGHT
 			cv.add_child(IronTheme.make_label(report, 12, tint, false, true))
@@ -162,6 +171,8 @@ func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary)
 			IronTheme.fmt_signed(float(e_ledger.get("populationGrowth", 0))),
 		], 10, IronTheme.INK_MUTED)
 		flbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		flbl.tooltip_text = IronTheme.format_gold_breakdown_tooltip(e_ledger)
+		flbl.mouse_filter = Control.MOUSE_FILTER_PASS
 		foot.add_child(flbl)
 
 		if ai_enabled and not is_ai:

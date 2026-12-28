@@ -23,12 +23,12 @@ func _spaced(qr: Vector2i, priority: int) -> bool:
 	return true
 
 
-func update_chart(canvas, water: Dictionary) -> void:
+func update_chart(canvas, water: Dictionary, vessels: Dictionary = {}) -> void:
 	_seed = canvas.map_seed
 	var next := {}
 	for qr: Vector2i in water:
 		var id: String = water[qr]
-		if canvas.vision_visible.has(id) and canvas.legions_by_hex.has(id):
+		if canvas.vision_visible.has(id) and (canvas.legions_by_hex.has(id) or vessels.has(id)):
 			continue
 		var rank := _priority(qr)
 		if rank < 0xb0000000 or not _spaced(qr, rank):
@@ -36,12 +36,13 @@ func update_chart(canvas, water: Dictionary) -> void:
 		var clear := true
 		for step: Vector2i in NEIGHBORS:
 			var adjacent: String = water.get(qr + step, "")
-			if adjacent.is_empty() or (canvas.vision_visible.has(adjacent) and canvas.legions_by_hex.has(adjacent)):
+			if adjacent.is_empty() or (canvas.vision_visible.has(adjacent) and (canvas.legions_by_hex.has(adjacent) or vessels.has(adjacent))):
 				clear = false
 				break
 		var variant := hash([qr, _seed, "motif"])
-		var sprite := variant % 12 if clear else 8 + variant % 4
-		var span := 0.98 if sprite >= 8 else (2.92 if sprite < 4 else 2.30)
+		# 船帆插画留给真实舰队；海图装饰只画海兽、鱼群和海鸟。
+		var sprite := variant % 4 if clear and variant % 3 == 0 else 8 + variant % 4
+		var span := 0.98 if sprite >= 8 else 2.92
 		var world := Vector2((qr.x + qr.y * 0.5) * sqrt(3.0), qr.y * 1.5)
 		next[qr] = {"position": world, "sprite": sprite, "span": span}
 	if marks != next:

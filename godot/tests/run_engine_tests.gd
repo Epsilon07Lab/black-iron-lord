@@ -5,6 +5,7 @@ const C = preload("res://scripts/engine/constants.gd")
 const H = preload("res://scripts/engine/hex_map.gd")
 const E = preload("res://scripts/engine/economy.gd")
 const M = preload("res://scripts/engine/military.gd")
+const N = preload("res://scripts/engine/navy.gd")
 const F = preload("res://scripts/engine/factions.gd")
 const Events = preload("res://scripts/content/events_data.gd")
 const Lore = preload("res://scripts/content/world_lore.gd")
@@ -119,9 +120,9 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# SHA-256 of sorted compact JSON accumulated monthly (combined hexagonal world, v0.10.1 construction power and expanded research, regional economy without gems and guaranteed nearby coal, race place-names weighted battle losses, v6 unit roster, nation research, equipment upkeep, and nation promotion, frontier expansion, truces, strategic plans, defensive pacts and sea expansion baseline).
-	# Keep the latest ledger and pending event text, omitting older chronicles (already hashed).
-	var expected = "d9b4a94b057e283d77e7cb12f3bbad866fd379036571cdc3163356c11ca6e8ed"
+	# 排序后的月度快照回放。0.16.0 纳入舰队、载荷、商路、海盗、海军将领与各国的海上行动。
+	# 保留最新账本与待决事件，忽略战报和已计入前月的旧编年史。
+	var expected = "80a916f0aecc8ca3a72a0c347021c3f7ad669f3971c8a3ea1edf953804e75990"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -225,7 +226,7 @@ func _tech_tree():
 		if need: _check(not C.BUILDING_DEFS.get(need.get("requiredBuilding",""),{}).has("requiredTech"),"promotion never needs tech " + stage)
 	_check(["council_hall","royal_palace","imperial_senate"].all(func(k): return not C.BUILDING_DEFS[k].has("requiredTech")),"political buildings stay on rank")
 	# 基础科技无需研究院，更高层不能提前
-	_check(C.TECH_DEFS.size() == 60 and Tech.available(s).size() == 14 and Tech.available(s).all(func(id): return C.TECH_DEFS[id].tier == 0),"tier zero is open at start")
+	_check(C.TECH_DEFS.size() == 61 and Tech.available(s).size() == 14 and Tech.available(s).all(func(id): return C.TECH_DEFS[id].tier == 0),"tier zero is open at start")
 	_fail(s,{"type":"SET_RESEARCH","tech":"academia"})
 	_fail(s,{"type":"SET_RESEARCH","tech":"blast_furnace"})
 	_fail(s,{"type":"SET_RESEARCH","tech":"nonsense"})
@@ -2194,7 +2195,14 @@ func _colonies():
 	_fail(s, land)
 	var sea = s.duplicate(true)
 	TR.hex_index(sea)[via].terrain = "ocean"
-	sea = _run(sea, step)
+	var embark := {"type":"EMBARK_COLONISTS", "targetHexId":via}
+	_fail(sea, step)
+	_fail(sea, embark)
+	TR.hex_index(sea)[home]["colony"] = "sea"
+	_fail(sea, step)
+	var purse: int = sea.resources.gold
+	sea = _run(sea, embark)
+	_check(sea.resources.gold == purse - 5 and sea.fleets.is_empty(), "hire one civilian boat at a port without a shipyard")
 	_check(sea.colonists.people == 27 and sea.colonists.movesLeft == 0, "sea attrition")
 	_fail(sea, land)
 	_fail(sea, found)
@@ -2213,9 +2221,9 @@ func _colonies():
 	TR.step_outposts_month(blocked)
 	_check(TR.hex_index(blocked)[dest].get("outpost") == null and TR.hex_index(blocked)[dest].ownerId == null, "guarded site must fail")
 	for i in 2: TR.step_outposts_month(sea)
-	_check(TR.hex_index(sea)[dest].ownerId == null and not T._has_active_trade_port(sea, dest), "no early port or ownership")
+	_check(TR.hex_index(sea)[dest].ownerId == null and not N.port(sea, dest), "no early port or ownership")
 	TR.step_outposts_month(sea)
-	_check(TR.hex_index(sea)[dest].ownerId == "player" and T._has_active_trade_port(sea, dest) and T.Commerce.network(sea).ports.has(dest), "port supports fleets and trade")
+	_check(TR.hex_index(sea)[dest].ownerId == "player" and N.port(sea, dest) and T.Commerce.network(sea).ports.has(dest), "port supports fleets and trade")
 	_check(T.deserialize_game_state(T.serialize_game_state(sea)) == sea, "completed colony survives load")
 	s = _run(s, step)
 	_check(s.colonists.people == 28 and H.compute_player_vision(s).visible.has(dest), "land attrition and sight")
@@ -2783,7 +2791,7 @@ func _maritime_and_empires():
 	_check(E.compute_trade_pact_details(s).total > pact_before,"trade_port boosts trade pact income")
 	_check(E.get_market_depth_factor(s) < depth_before,"trade_port deepens market liquidity")
 
-	# 3. 未登船禁止入海；在贸易港组建舰队出海，跨海登陆，港口间跨海调兵
+	# 3. 同港建厂造船、编队、登船，靠岸后保留舰船。
 	var sea_nb_id = ""
 	for nb_id in H.get_neighbor_ids(int(coast_h.q), int(coast_h.r)):
 		var nbh = H.find_hex(s.hexes, str(nb_id))
@@ -2794,15 +2802,56 @@ func _maritime_and_empires():
 	s.legions[0].hexId = coast_id
 	s.legions[0].movesLeft = 3
 	_fail(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":sea_nb_id})
-	s = _run(s, {"type":"EMBARK_FLEET","legionId":"private"})
-	_check(bool(s.legions[0].isEmbarked),"embark fleet succeeds at trade_port")
-	s = _run(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":sea_nb_id})
+	_fail(s, {"type":"EMBARK_FLEET","legionId":"private"})
+	_fail(s, {"type":"BUILD_SHIP", "hexId":coast_id, "shipType":"transport"})
+	s = _run(s, {"type":"BUILD_BUILDING","districtId":port_dist_id,"buildingType":"shipyard"})
+	for i in 2:
+		s.pendingEvent = null
+		s = _month(s)
+	s = _run(s, {"type":"BUILD_BUILDING","districtId":port_dist_id,"buildingType":"naval_academy"})
+	for kind in ["transport", "sloop"]:
+		s = _run(s, {"type":"BUILD_SHIP", "hexId":coast_id, "shipType":kind})
+		for i in N.SHIPS[kind].months:
+			s.pendingEvent = null
+			s = _month(s)
+	var fleets: Array = s.fleets.filter(func(f): return f.ownerId == "player")
+	_check(fleets.size() == 2 and s.previewLedger.goldBreakdown.expenses.navy == 3, "yard delivers two real ships with upkeep")
+	var id: String = fleets[0].id
+	s = _run(s, {"type":"TRAIN_ADMIRAL", "hexId":coast_id, "specialty":"guard"})
+	s = _run(s, {"type":"ASSIGN_ADMIRAL", "fleetId":id, "admiralId":NavalAcademy.roster(s)[0].id})
+	_check(NavalAcademy.bonus(s, C.lookup(s.fleets, id), "guard") == 8, "appointed guard protects the fleet")
+	s = _run(s, {"type":"RELIEVE_ADMIRAL", "fleetId":id})
+	_check(not C.lookup(s.fleets, id).has("admiralId"), "admiral returns to the reserve")
+	var divided = _run(s, {"type":"SPLIT_AT_PORT","legionId":"private","unitType":"archer","count":5})
+	var detachment: Dictionary = divided.legions.back()
+	_check(detachment.size == 5 and detachment.hexId == coast_id and detachment.commanderId == null and divided.legions[0].size + 5 == s.legions[0].size, "port split keeps all soldiers and does not duplicate a commander")
+	s = _run(s, {"type":"TRANSFER_SHIPS", "fleetId":fleets[1].id, "shipIds":[fleets[1].ships[0].id], "targetFleetId":id})
+	s = _run(s, {"type":"RENAME_FLEET", "fleetId":id, "name":"西湾舰队"})
+	s = _run(s, {"type":"FLEET_TACTIC", "fleetId":id, "tactic":"protect"})
+	C.lookup(s.fleets, id).ships[0].hp = 80
+	s = _run(s, {"type":"REPAIR_FLEET", "fleetId":id})
+	var board := {"type":"BOARD_FLEET","legionId":"private","fleetId":id}
+	s = _run(s, board)
+	s = _run(s, {"type":"CANCEL_BOARD", "legionId":"private"})
+	s.legions[0].movesLeft = 0
+	s = _run(s, board)
+	_check(s.legions[0].isEmbarked and s.legions[0].fleetId == id, "boarding uses fleet movement")
+	_fail(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":sea_nb_id})
+	var escorted = s.duplicate(true)
+	escorted["colonists"] = {"hexId":coast_id, "movesLeft":1, "people":30, "landed":false}
+	escorted = _run(escorted, {"type":"ESCORT_COLONISTS", "fleetId":id})
+	escorted = _run(escorted, {"type":"EMBARK_COLONISTS", "targetHexId":sea_nb_id})
+	_check(escorted.colonists.hexId == C.lookup(escorted.fleets, id).hexId and escorted.legions[0].hexId == sea_nb_id, "same-tile escort moves passengers and colonists")
+	s = _run(s, {"type":"SAIL_FLEET","fleetId":id,"targetHexId":sea_nb_id})
 	_check(s.legions[0].hexId == sea_nb_id and bool(s.legions[0].isEmbarked),"fleet moves onto ocean")
 	var saved_sea = T.deserialize_game_state(T.serialize_game_state(s))
 	_check(saved_sea == s,"embarked fleet at sea survives save roundtrip")
-	# 登陆回西湾港并解除舰队状态
-	s = _run(s, {"type":"MOVE_OR_ATTACK_LEGION","legionId":"private","targetHexId":coast_id})
-	_check(s.legions[0].hexId == coast_id and not bool(s.legions[0].isEmbarked),"disembarks when landing")
+	_fail(s, {"type":"CANCEL_BOARD", "legionId":"private"})
+	_fail(s, {"type":"LAND_FLEET","fleetId":id,"targetHexId":coast_id})
+	s = _run(s, {"type":"SAIL_FLEET","fleetId":id,"targetHexId":coast_id})
+	s = _run(s, {"type":"LAND_FLEET","fleetId":id,"targetHexId":coast_id})
+	_check(s.legions[0].hexId == coast_id and not s.legions[0].isEmbarked and C.lookup(s.fleets,id).ships.size() == 2, "dock and unload retains both hulls")
+	_fail(s, board)
 
 	# 4. 第二座贸易港与港口间跨海调兵
 	s.stage = "regional_lord"
@@ -2817,10 +2866,57 @@ func _maritime_and_empires():
 	s = _run(s, {"type":"EXPAND_DISTRICT","hexId":nc_id,"name":"北角港"})
 	var d2_id = H.find_hex(s.hexes, nc_id).districtId
 	C.lookup(s.districts, d2_id).buildings.append({"id":"tp2","type":"trade_port","level":1,"activeLevel":1,"monthsLeft":0})
+	_sea_orders(s.duplicate(true), coast_id, nc_id, sea_nb_id, id)
 	s.legions[0].movesLeft = 2
-	s = _run(s, {"type":"PORT_TRANSFER","legionId":"private","targetHexId":nc_id})
-	_check(s.legions[0].hexId == nc_id and s.legions[0].movesLeft == 0,"port transfer moves legion across sea")
+	_fail(s, {"type":"PORT_TRANSFER","legionId":"private","targetHexId":nc_id})
+	s.pendingEvent = null
+	s = _month(s)
+	s = _run(s, board)
+	var sail := {"type":"SAIL_FLEET","fleetId":id,"targetHexId":nc_id}
+	C.lookup(s.fleets, id).movesLeft = 0
+	s = _run(s, sail)
+	_check(s.legions[0].hexId == coast_id and not C.lookup(s.fleets,id).march.is_empty(), "cross-port route waits for a real fleet")
+	s = _run(s, {"type":"CANCEL_SAIL", "fleetId":id})
+	s = _run(s, sail)
+	for i in 60:
+		if s.legions[0].hexId == nc_id: break
+		s.pendingEvent = null
+		s = _month(s)
+	s = _run(s, {"type":"LAND_FLEET","fleetId":id,"targetHexId":nc_id})
+	_check(s.legions[0].hexId == nc_id and s.legions[0].movesLeft == 0 and not s.legions[0].isEmbarked,"actual voyage moves legion across sea")
 	return true
+
+
+# 用上面实际造出的舰队和两港验证所有海上政令都经过统一派发。细分战斗与存档见海军专项。
+func _sea_orders(s, origin: String, dest: String, sea: String, id: String):
+	s = _run(s, {"type":"OPEN_SEA_ROUTE", "fromHexId":origin, "toHexId":dest})
+	var route := C.lookup(s.seaRoutes, origin, "fromHexId")
+	s = _run(s, {"type":"ESCORT_MERCHANT", "fleetId":id, "routeId":route.id})
+	s = _run(s, {"type":"CLOSE_SEA_ROUTE", "routeId":route.id})
+	_check(not C.lookup(s.fleets, id).has("escortRouteId"), "停运同时解除护商")
+	var squadron := [{"id":"cutter", "type":"sloop", "hp":100, "cargo":{}}, {"id":"bow", "type":"ballista", "hp":100, "cargo":{}}]
+	var sea_id: String = N._new_fleet(s, "player", sea, squadron).id
+	var patrol = _run(s, {"type":"PATROL_FLEET", "fleetId":sea_id})
+	_check(C.lookup(patrol.fleets, sea_id).patrolling, "海格巡逻")
+	var den = s.duplicate(true)
+	C.lookup(den.hexes, sea)["pirateLair"] = {"name":"湾口", "nextTurn":den.turn + 5}
+	den = _run(den, {"type":"RAID_PIRATE_BASE", "fleetId":sea_id, "targetHexId":sea})
+	_check(not C.lookup(den.hexes, sea).has("pirateLair"), "清剿巢穴")
+	var enemy: String = s.factions[0].id
+	W.start_war(s, "player", enemy, {"kind":"reparations", "hexIds":[]}, 0)
+	var attack = s.duplicate(true)
+	var port := C.lookup(attack.hexes, origin)
+	port.ownerId = enemy
+	port["npcPort"] = true
+	attack = _run(attack, {"type":"BLOCKADE_PORT", "fleetId":sea_id, "targetHexId":origin})
+	attack = _run(attack, {"type":"LIFT_BLOCKADE", "fleetId":sea_id})
+	_check(not T.ControlSea.blocked(attack, origin, enemy), "主动撤销封锁")
+	var guards := C.lookup(s.fleets, sea_id)
+	guards.ownerId = enemy
+	guards["blockadeHexId"] = origin
+	C.lookup(s.fleets, id).movesLeft = 1
+	s = _run(s, {"type":"BREAK_BLOCKADE", "fleetId":id, "targetFleetId":sea_id})
+	_check(s.battleReports.back().kind == "naval", "突围发生海战")
 
 func _planned_routes():
 	var s = _rich()
@@ -3219,6 +3315,7 @@ func _air_force():
 	s = _run(s, {"type": "MOVE_OR_ATTACK_LEGION", "legionId": "air1", "targetHexId": sea_nb_id})
 	var air_now := C.lookup(s.legions, "air1")
 	_check(air_now.hexId == sea_nb_id and not bool(air_now.isEmbarked) and int(air_now.movesLeft) == 3, "pure air flies over ocean without embark")
+	_fail(s, {"type":"RECRUIT_UNITS","legionId":"air1","unitType":"light_infantry","count":1})
 	var air_saved = T.deserialize_game_state(T.serialize_game_state(s))
 	_check(air_saved == s, "pure air over ocean survives save roundtrip")
 
@@ -3759,7 +3856,11 @@ func _saves():
 	hist_old.stocks.iron_arms.erase("history")
 	var hist_loaded = T.deserialize_game_state(JSON.stringify(hist_old))
 	_check(hist_loaded is Dictionary and hist_loaded.stocks.iron_arms.history == [int(hist_old.stocks.iron_arms.prevPrice)],"legacy stock missing history backfills prevPrice")
-	return actions.size()==66 and actions.has_all(["EXTEND_CLAIM", "WITHDRAW_CLAIM", "RESPOND_OFFER", "PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS"])
+	_check(actions.size()==88, "覆盖指令数应为 88，实测 %d" % actions.size())
+	return actions.has_all(["EXTEND_CLAIM", "WITHDRAW_CLAIM", "RESPOND_OFFER", "PLAN_MARCH", "SET_PRODUCTION", "RECRUIT_COLONISTS", "MOVE_COLONISTS", "FOUND_COLONY", "DISBAND_COLONISTS", "SPLIT_AT_PORT",
+		"BLOCKADE_PORT", "LIFT_BLOCKADE", "BREAK_BLOCKADE", "PATROL_FLEET", "OPEN_SEA_ROUTE", "CLOSE_SEA_ROUTE", "ESCORT_MERCHANT", "RAID_PIRATE_BASE",
+		"TRAIN_ADMIRAL", "ASSIGN_ADMIRAL", "RELIEVE_ADMIRAL",
+		"BUILD_SHIP", "TRANSFER_SHIPS", "RENAME_FLEET", "FLEET_TACTIC", "REPAIR_FLEET", "BOARD_FLEET", "CANCEL_BOARD", "SAIL_FLEET", "CANCEL_SAIL", "LAND_FLEET", "ESCORT_COLONISTS", "EMBARK_COLONISTS"])
 
 func _regional_trade():
 	var trade = T.Commerce

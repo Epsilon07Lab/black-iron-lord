@@ -78,6 +78,22 @@ func _zoom_to(canvas: Control, zoom: float) -> void:
 	canvas.adjust_zoom(zoom / canvas.zoom_level)
 
 
+func _check_roads(canvas: Control, mode: String) -> void:
+	var roads: RoadArt = canvas.art.highways
+	var landscape = canvas.art.landscape
+	_check(roads.get_index() < landscape.get_index(), mode + "：官道应在山林和聚落下方")
+	_check(not roads.paths.is_empty(), mode + "：未生成官道")
+	for id: String in roads.paths:
+		var h: Dictionary = canvas.hex_by_id[id]
+		_check(h.explored and h.terrain != "ocean", mode + "：道路越过海面或未知区域 " + id)
+		var lines: Array = roads.paths[id]
+		var farm: Dictionary = landscape.farm_at(id)
+		if not farm.is_empty():
+			_check(farm.has("verge") and RoadArt.clearance(lines, farm.verge) > 0.19, mode + "：田块遮住官道 " + id)
+		for mark in landscape.tiles.get(id, {}).get("marks", []):
+			_check(RoadArt.clearance(lines, mark.offset) >= 0.119, mode + "：地貌堵住官道 " + id)
+
+
 func _run(map: HexMapView, mode: String, country: String) -> void:
 	var canvas: Control = map._canvas
 	# 只留地图画布，且不响应鼠标，避免界面与悬停影响像素
@@ -90,6 +106,7 @@ func _run(map: HexMapView, mode: String, country: String) -> void:
 	map.show_world()
 	_check(canvas.zoom_level < DETAIL_ZOOM, "%s：世界全景应低于细节分级" % mode)
 	await _case(canvas, mode + "_跨级放大", map.frame_country.bind(country))
+	_check_roads(canvas, mode)
 	_check(canvas.zoom_level >= DETAIL_ZOOM, "%s：取景国家应高于细节分级" % mode)
 	await _case(canvas, mode + "_跨级缩小", map.show_world)
 
@@ -98,6 +115,7 @@ func _run(map: HexMapView, mode: String, country: String) -> void:
 	await _case(canvas, mode + "_同级放大", _zoom_to.bind(canvas, 4.0))
 	_check(is_equal_approx(canvas.zoom_level, 4.0), "%s：应能放大到 4 倍" % mode)
 	await _case(canvas, mode + "_同级缩小", _zoom_to.bind(canvas, 1.0))
+	_check(canvas.company.visible, "%s：缩回 1 倍时应保留舆图兵模" % mode)
 
 	# 先在一屏多以外建好缓存再移回本国，覆盖一次移出剔除范围的情况
 	_zoom_to(canvas, 2.5)

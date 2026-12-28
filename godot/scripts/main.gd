@@ -262,6 +262,14 @@ func _build_root_layout() -> void:
 		_set_active_tab("map")
 		_hex_map_view.locate_hex(hid)
 	)
+	_military_panel.locate_fleet_requested.connect(func(fid: String) -> void:
+		_set_active_tab("map")
+		_hex_map_view.focus_fleet(fid)
+	)
+	_military_panel.locate_sea_route_requested.connect(func(rid: String) -> void:
+		_set_active_tab("map")
+		_hex_map_view.focus_sea_route(rid)
+	)
 	_military_panel.character_interact_requested.connect(func(cid: String) -> void:
 		if _game_state != null:
 			_modals.show_character(cid, _game_state as Dictionary)
@@ -644,7 +652,7 @@ func _layout_desk_edges() -> void:
 func _on_map_hex_selected(hid: String) -> void:
 	_selected_hex_id = hid
 	# 在编队时定位军团或选图格不抢走编队页，方便连续调度。
-	if _active_tab == "map" and (_right_map_tab != RIGHT_TAB_ARMIES or _hex_map_view.is_colony_selected()) and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
+	if _active_tab == "map" and (_right_map_tab != RIGHT_TAB_ARMIES or _hex_map_view.is_colony_selected() or _hex_map_view.is_navy_selected()) and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
 		_right_rail.current_tab = RIGHT_TAB_DETAILS
 
 
@@ -835,6 +843,10 @@ func _jump_to_reminder(reminder: Dictionary) -> void:
 	_set_active_tab(tab)
 	if reminder.id == "unused_mobility":
 		_hex_map_view.cycle_ready_legion()
+	elif reminder.has("fleetId"):
+		_hex_map_view.focus_fleet(reminder.fleetId)
+	elif reminder.has("hexId"):
+		_hex_map_view.locate_hex(reminder.hexId)
 
 
 func _rebuild_nav_advice(st: Dictionary) -> void:
@@ -1055,6 +1067,26 @@ func _find_start_hex_id(state: Dictionary) -> String:
 	return ""
 
 
+func _movement_warning(message: String) -> bool:
+	return message.begins_with("行军中止") or "航线中止" in message or "民船遭" in message or "遇到风暴" in message or "抢滩失利" in message or "登陆部队覆没" in message or "仍被封锁" in message
+
+
+func _notify_sea_month(before: Dictionary, after: Dictionary, book: Dictionary) -> void:
+	var closed := SeaControl.embargoes(before, "player")
+	var now := SeaControl.embargoes(after, "player")
+	for id: String in now:
+		if not closed.has(id):
+			_push_toast("error", "%s遭到封锁，港口贸易减半。可派战舰突围或从外海解围。" % GameConstants.lookup(after.hexes, id).name)
+	for id: String in closed:
+		if not now.has(id) and Navy.port(after, id):
+			_push_toast("success", "%s封锁解除，恢复通航。" % GameConstants.lookup(after.hexes, id).name)
+	var cargo: Dictionary = book.get("seaTrade", {})
+	if cargo.get("earned", 0) > 0:
+		_push_toast("success", "商船抵港，本月货款 %d 金到账。" % cargo.earned)
+	if cargo.get("lost", 0) > 0:
+		_push_toast("error", "商船遭劫，损失货物 %d 金。可在「舰队与港口」定位商船并安排护航。" % cargo.lost)
+
+
 func _dispatch_player_action(action: Dictionary) -> void:
 	if _game_state == null:
 		return
@@ -1083,24 +1115,33 @@ func _dispatch_player_action(action: Dictionary) -> void:
 				card.queue_free()
 	# 征募、补员目标和选定科技在面板上即时可见，不弹提示
 	if not notice.is_empty() and act_type not in ["RECRUIT_UNITS", "DISBAND_UNITS", "SET_REPLENISH_TARGET", "SET_DEFAULT_UNIT", "SET_RESEARCH"]:
-		_push_toast("error" if notice.begins_with("行军中止") else "info", notice)
+		_push_toast("error" if _movement_warning(notice) else "info", notice)
 		if act_type in ["PLAN_MARCH", "MARCH_LEGIONS"]:
 			_toast_stack.get_child(-1).set_meta("march_order", true)
 
 	if act_type == "END_MONTH":
-		for note in next_state.chronicles[0].ledger.actionsTaken:
+		var ledger: Dictionary = next_state.chronicles[0].ledger
+		_notify_sea_month(current, next_state, ledger)
+		var march_notices: Array = ledger.get("marchNotices", [])
+		for note in ledger.actionsTaken:
+			if note in march_notices: continue
 			if "殖民据点" in str(note) and ("落成" in str(note) or "作废" in str(note)):
 				_push_toast("error" if "作废" in str(note) else "success", str(note))
-			elif str(note).begins_with("研究完成："):
+			elif str(note).begins_with("研究完成：") or "已下水" in str(note):
 				_push_toast("success", str(note))
+			elif "退路被封" in str(note) or "民船遭" in str(note) or "携所载部队撤至" in str(note):
+				_push_toast("error", str(note))
 		_notify_stock_month(current, next_state)
 		var stops: Array[String] = []
+		var contacts: Array[String] = []
 		var arrivals: Array[String] = []
-		for message: String in next_state.chronicles[0].ledger.get("marchNotices", []):
-			if message.begins_with("行军中止"): stops.append(message)
+		for message: String in march_notices:
+			if _movement_warning(message): stops.append(message)
+			elif "海战 · " in message: contacts.append(message)
 			else: arrivals.append(message)
 		# 分组显示，以免多支队伍同月抵达时挤掉中止原因。
 		if not arrivals.is_empty(): _push_toast("success", "\n".join(arrivals))
+		if not contacts.is_empty(): _push_toast("info", "\n".join(contacts))
 		if not stops.is_empty(): _push_toast("error", "\n".join(stops))
 	var next_reports: Array = next_state.get("battleReports", []) if next_state.get("battleReports", []) is Array else []
 	_play_action_sfx(act_type, action, current, next_state, prev_report_count, next_reports)
@@ -1313,20 +1354,20 @@ func _play_action_sfx(
 		newest_kind = str((next_reports[next_reports.size() - 1] as Dictionary).get("kind", ""))
 
 	match act_type:
-		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_BUILDING_SLOTS", "EXPAND_DISTRICT", "BUILD_OUTPOST":
+		"BUILD_BUILDING", "BUILD_PRIVY_COUNCIL", "UPGRADE_BUILDING", "DEMOLISH_BUILDING", "EXPAND_BUILDING_SLOTS", "EXPAND_DISTRICT", "BUILD_OUTPOST", "BUILD_SHIP", "REPAIR_FLEET":
 			_audio_manager.play_sfx("build")
 		"CREATE_LEGION", "RECRUIT_UNITS", "DISBAND_UNITS", "REEQUIP_UNITS", "ASSIGN_COMMANDER", "HIRE_CHARACTER", "CREATE_SCOUT":
 			_audio_manager.play_sfx("recruit")
 		"DISBAND_SCOUT":
 			_audio_manager.play_sfx("ui_click")
-		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH", "MARCH_LEGIONS", "PLAN_MARCH", "JOINT_ATTACK", "PORT_TRANSFER", "MOVE_SCOUT", "MOVE_COLONISTS":
-			if has_new_report and newest_kind == "battle":
+		"MOVE_OR_ATTACK_LEGION", "FORCED_MARCH", "MARCH_LEGIONS", "PLAN_MARCH", "JOINT_ATTACK", "SAIL_FLEET", "LAND_FLEET", "MOVE_SCOUT", "MOVE_COLONISTS", "EMBARK_COLONISTS", "BREAK_BLOCKADE", "RAID_PIRATE_BASE":
+			if has_new_report and newest_kind in ["battle", "naval"]:
 				_audio_manager.play_sfx("battle")
 			else:
 				_audio_manager.play_sfx("march")
-		"EMBARK_FLEET", "CANCEL_MARCH":
+		"BOARD_FLEET", "CANCEL_BOARD", "ESCORT_COLONISTS", "CANCEL_SAIL", "CANCEL_MARCH", "ESCORT_MERCHANT", "BLOCKADE_PORT", "LIFT_BLOCKADE", "PATROL_FLEET":
 			_audio_manager.play_sfx("march")
-		"MARKET_TRADE", "TRADE_STOCK":
+		"MARKET_TRADE", "TRADE_STOCK", "OPEN_SEA_ROUTE", "CLOSE_SEA_ROUTE":
 			_audio_manager.play_sfx("coin")
 		"ADVANCE_STAGE":
 			_audio_manager.play_sfx("fanfare")
@@ -1349,7 +1390,7 @@ func _play_action_sfx(
 					_audio_manager.play_sfx("victory")
 				else:
 					_audio_manager.play_sfx("defeat")
-			elif has_new_report and (newest_kind == "battle" or newest_kind == "raid"):
+			elif has_new_report and newest_kind in ["battle", "raid", "naval"]:
 				_audio_manager.play_sfx("battle")
 			elif prev_state.get("pendingEvent", null) == null and next_state.get("pendingEvent", null) is Dictionary:
 				_audio_manager.play_sfx("event")

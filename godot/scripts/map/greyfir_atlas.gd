@@ -12,7 +12,9 @@ const WHEAT := {
 var _mat := ShaderMaterial.new()
 var _revision := -1
 var landscape := preload("res://scripts/map/greyfir_landscape.gd").new()
+var districts := preload("res://scripts/map/illuminated_districts.gd").new()
 var lanes := preload("res://scripts/map/country_lanes.gd").new()
+var highways := RoadArt.new()
 var sea := preload("res://scripts/map/illuminated_sea.gd").new()
 
 
@@ -28,7 +30,9 @@ func _init() -> void:
 	material = _mat
 	add_child(sea)
 	add_child(lanes)
+	add_child(highways)
 	add_child(landscape)
+	add_child(districts)
 
 
 func sync(canvas, xform: Transform2D, radius: float) -> void:
@@ -70,7 +74,10 @@ func sync(canvas, xform: Transform2D, radius: float) -> void:
 			cells.set_pixelv(qr - bounds.position, Color8(kind, 255 if seen else 0, crop, 255 if crop == 255 and landscape.beside_village(h.id) else 0))
 		var salt := hash([canvas.map_seed, "furrows"])
 		_mat.set_shader_parameter("field_shift", Vector2(salt % 139, (salt >> 9) % 173))
-		sea.update_chart(canvas, water)
+		var occupied: Dictionary = canvas.fleets_by_hex.merged(canvas.boats_by_hex)
+		occupied.merge(canvas.merchants_by_hex)
+		occupied.merge(canvas.sea_sites)
+		sea.update_chart(canvas, water, occupied)
 		_mat.set_shader_parameter("cells", ImageTexture.create_from_image(cells))
 		_mat.set_shader_parameter("allegiances", ImageTexture.create_from_image(allegiances))
 		_mat.set_shader_parameter("political", canvas.layer_mode == "political")
@@ -81,6 +88,9 @@ func sync(canvas, xform: Transform2D, radius: float) -> void:
 		var tone: Color = canvas._apply_season_terrain_tint(Color.WHITE, "plains")
 		_mat.set_shader_parameter("season", Vector3(tone.r, tone.g, tone.b))
 	lanes.sync(canvas, xform, radius)
+	districts.visible = canvas.zoom_level >= HexMapView.PLACE_NAME_ZOOM and canvas.lens.blend < 1.0
+	if districts.visible:
+		districts.sync(canvas, xform, radius)
 	sea.transform = xform.scaled_local(Vector2.ONE * radius)
 	sea.modulate.a = 1.0 - canvas.lens.blend
 	var inverse := xform.affine_inverse()

@@ -16,6 +16,7 @@ static func describe(state: Dictionary, legion: Dictionary, unit_type: String) -
 	var lore: Dictionary = WorldLore.UNIT_LORE.get(unit_type, {})
 	if unit_type == "griffin_rider": lore = lore.merged(WorldLore.RACE_AIR_UNIT_LORE.get(race, {}), true)
 	return {
+		"race": race,
 		"name": WorldLore.unit_name(unit_type, race),
 		"role": str(lore.get("desc", "")),
 		"count": maxi(0, int(legion.get("units", {}).get(unit_type, 0))),

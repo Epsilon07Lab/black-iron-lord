@@ -1,6 +1,8 @@
 class_name TopBar
 extends PanelContainer
 
+const Art = preload("res://scripts/ui/court_art.gd")
+
 # ============================================================================
 # 《黑铁领主》顶栏
 # - 第一行只突出日期、国库、粮食、人口与本月紧缺物资，右侧为菜单与「推进下月」
@@ -282,13 +284,13 @@ func _rebuild_stock_row(state: Dictionary, ai_enabled: bool) -> void:
 	_add_stock("声望", "prestige", IronTheme.fmt_signed(float(reputation)), "声望 %s\n外交信誉与列强威望，范围 -100 到 +100" % IronTheme.fmt_signed(float(reputation)), reputation < 0)
 	var influence: Dictionary = ledger.get("influence", {}) if ledger.get("influence", {}) is Dictionary else {}
 	var sources: Dictionary = influence.get("items", {})
-	_add_stock("影响力", "", "%d/%d" % [int(state.get("influence", 0)), int(influence.get("cap", 0))], "影响力，预计下月 %s\n爵位 +%d，府邸、议事厅与王宫 +%d，声望 +%d，超出帝国容量 %d\n用于建立哨站和制造战争宣称" % [
+	_add_stock("影响力", "influence", "%d/%d" % [int(state.get("influence", 0)), int(influence.get("cap", 0))], "影响力，预计下月 %s\n爵位 +%d，府邸、议事厅与王宫 +%d，声望 +%d，超出帝国容量 %d\n用于建立哨站和制造战争宣称" % [
 		IronTheme.fmt_signed(float(influence.get("net", 0))), int(sources.get("stage", 0)), int(sources.get("buildings", 0)), int(sources.get("reputation", 0)), int(sources.get("overCapacity", 0)),
 	])
 	var power := TurnEngine.construction_power(state)
-	_add_stock("建造力", "", "%d/%d" % [power.current, power.cap], "全国共享建造力，每月恢复 %d 点，最多储存 %d 点\n新建、升级和扩建在开工时扣除，可同时开工多项\n拆除或催工不返还" % [power.monthly, power.cap])
+	_add_stock("建造力", "construction", "%d/%d" % [power.current, power.cap], "全国共享建造力，每月恢复 %d 点，最多储存 %d 点\n新建、升级和扩建在开工时扣除，可同时开工多项\n拆除或催工不返还" % [power.monthly, power.cap])
 	var capacity: Dictionary = ledger.get("capacity", {}) if ledger.get("capacity", {}) is Dictionary else {}
-	_add_stock("疆域", "", "%d/%d" % [int(capacity.get("used", 0)), int(capacity.get("cap", 0))], "已控地块 / 可有效治理的上限\n上限随爵位、议事厅、王宫、枢密院和地方长官提升\n超出后全境控制力下滑，并加收影响力与行政金\n控制力低于 %d 的地块：%d" % [GameConstants.CONTROL_LOW, int(ledger.get("lowControlHexes", 0))], int(capacity.get("over", 0)) > 0)
+	_add_stock("疆域", "territory", "%d/%d" % [int(capacity.get("used", 0)), int(capacity.get("cap", 0))], "已控地块 / 可有效治理的上限\n上限随爵位、议事厅、王宫、枢密院和地方长官提升\n超出后全境控制力下滑，并加收影响力与行政金\n控制力低于 %d 的地块：%d" % [GameConstants.CONTROL_LOW, int(ledger.get("lowControlHexes", 0))], int(capacity.get("over", 0)) > 0)
 	_secondary_row.add_child(VSeparator.new())
 
 	for key: String in SECONDARY_RESOURCES:
@@ -299,7 +301,7 @@ func _rebuild_stock_row(state: Dictionary, ai_enabled: bool) -> void:
 
 	var decree := str(empire.get("activeDecree", ""))
 	if GameConstants.IMPERIAL_DECREES.has(decree):
-		_add_stock("法令", "", str(GameConstants.IMPERIAL_DECREES[decree].get("name", "")), str(GameConstants.IMPERIAL_DECREES[decree].get("summary", "")))
+		_add_stock("法令", "decree", str(GameConstants.IMPERIAL_DECREES[decree].get("name", "")), str(GameConstants.IMPERIAL_DECREES[decree].get("summary", "")))
 	if ai_enabled:
 		var mark := IronTheme.make_label("AI 史官已启用", IronTheme.TYPE_NOTE, IronTheme.INK_SECONDARY)
 		mark.name = "AiChroniclerIndicator"
@@ -317,7 +319,7 @@ func _add_stock(caption: String, icon_key: String, value: String, tip: String, a
 		var glyph := IronTheme.SeverityGlyph.new()
 		glyph.severity = "warning"
 		item.add_child(glyph)
-	var icon := IronTheme.make_icon_rect(icon_key, 16)
+	var icon := Art.metric(icon_key) if icon_key in Art.METRICS else IronTheme.make_icon_rect(icon_key, 16)
 	item.add_child(icon if icon != null else IronTheme.make_label(caption, IronTheme.TYPE_NOTE, IronTheme.INK_MUTED))
 	item.add_child(IronTheme.make_label(value, IronTheme.TYPE_SECONDARY, IronTheme.AMBER_BRIGHT if alarming else IronTheme.INK_BODY))
 	_secondary_row.add_child(item)

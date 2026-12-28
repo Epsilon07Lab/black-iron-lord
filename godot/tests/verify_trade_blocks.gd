@@ -59,5 +59,15 @@ func _verify() -> void:
 	_check(coast.get("blockedHexId") == home.id and "港口" in coast.error,"缺港时指向陆地")
 	home["colony"] = "sea"
 	_check(_lane(s).get("sea") == true,"殖民港启用后可通航")
+	s.factions.append({"id":"foe", "alive":true, "atWarWithPlayer":true})
+	s["fleets"] = [{"ownerId":"foe", "hexId":pass_tile.id, "blockadeHexId":home.id,
+		"ships":[{"type":"sloop", "hp":100}, {"type":"ballista", "hp":100}]}]
+	var embargo := _lane(s)
+	_check(embargo.get("blockedHexId") == home.id and "封锁" in embargo.get("error", ""), "海上封锁指向受阻的港口")
+	s.hexes.append_array([_tile(0,1),_tile(1,1)])
+	_check(_lane(s).get("sea") == false, "港口受阻时仍可由陆路绕行")
+	s.hexes.resize(3)
+	s.fleets.clear()
+	_check(_lane(s).get("sea") == true, "解除封锁恢复海运")
 	print("Trade block checks: ",failures," failures")
 	quit(1 if failures else 0)

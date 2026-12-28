@@ -62,6 +62,15 @@ black-iron-lord/
 │   │   │   ├── hex_map.gd             # HexMapEngine：大小六边形棋盘、地图生成、视野与寻路
 │   │   │   ├── economy.gd             # EconomyEngine：区块产出、民居人口增长、加工与月度预览账本
 │   │   │   ├── military.gd            # MilitaryEngine：六维军团属性重算、兵种克制、步炮协同与战斗结算
+│   │   │   ├── navy.gd                # Navy 港口、船厂、运力与逐船乘员
+│   │   │   ├── naval_academy.gd       # NavalAcademy 海军学院、将领任免和战后晋级
+│   │   │   ├── naval_ops.gd           # NavalOps 航线、护航、登陆和弃港
+│   │   │   ├── naval_battle.gd        # NavalBattle 海上遭遇、船体损伤和战报
+│   │   │   ├── naval_save.gd          # 海军存档校验和旧航次兼容
+│   │   │   ├── sea_control.gd         # SeaControl 封锁、巡逻、灯塔、岸炮与舰炮
+│   │   │   ├── sea_trade.gd           # SeaTrade 商路、护商、截获和货款
+│   │   │   ├── piracy.gd              # Piracy 海盗巢穴、出航、选敌与清剿
+│   │   │   ├── npc_navy.gd            # NpcNavy 建设军港、备舰、护港、远征与封锁
 │   │   │   ├── tech.gd                # TechEngine：研究推进、研究院、识字率、学术交流与 AI 选题
 │   │   │   ├── march.gd               # TurnEngine.March：跨月行军、途经点与中止条件
 │   │   │   ├── commerce.gd            # 地区贸易、枢纽与共同市场
@@ -78,6 +87,13 @@ black-iron-lord/
 │   │   │   ├── chronicle_templates.gd # ChronicleTemplates：离线确定性皇家史官与 4 结局碑文
 │   │   │   └── battle_report_lore.gd  # BattleReportLore：情报官军情与单场战报的确定性文案
 │   │   ├── map/
+│   │   │   ├── naval_controls.gd      # 港口、舰队和民船指令
+│   │   │   ├── naval_office.gd        # 港内选船、下单、训练及任免将领
+│   │   │   ├── ship_illustration.gd   # 舰种图鉴与舆图共用的舰船图形
+│   │   │   ├── merchant_controls.gd   # 商船、选港、预览与护商
+│   │   │   ├── naval_widgets.gd       # 海军抽屉共用控件
+│   │   │   ├── naval_markers.gd       # 舰旗、舰数与任务标记
+│   │   │   ├── naval_miniatures.gd    # 沙盘船模
 │   │   │   └── hex_map_view.gd        # HexMapView：彩绘舆图与 3D 沙盘共用尖顶六角坐标（平移/本国近景至世界全览的连续缩放）
 │   │   ├── ui/                        # 铸铁青铜与羊皮纸战略案台 UI 组件
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
@@ -151,7 +167,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 & $godot --headless --path godot --quit
 
 # 4. 本地校验时传入本轮第一次进位的版本，正式推送到 GitHub 前保持不变
-node tools/check-release-notes.mjs 0.15.0
+node tools/check-release-notes.mjs 0.16.0
 ```
 
 ---
@@ -165,7 +181,26 @@ node tools/check-release-notes.mjs 0.15.0
 
 ---
 
-## 7. 本版技术记录（0.15.0）
+## 7. 本版技术记录（0.16.0）
+
+- **官道与地貌**　`RoadNetwork.build` 仍负责选线。政治图和地形图在乡径与山林之间绘制 `RoadArt`，`road_ink.gdshader` 按世界坐标采样纸纹、路肩、车辙和栈板。专题层另画细线。山林、田景与驿站按格内曲线留出通道，沙盘沿用这些落点。远近景共用路网，缩放和平移验证见 `verify_map_zoom_batches.gd`。
+- **领地与沙盘**　`illuminated_districts.gd` 为舆图区块、建筑槽和蓝图共用取图区域，`district_levels` 与 `district_models` 按地块和槽位对齐。沙盘从 Blender 导出的 `admiralty.glb` 读取常规舰船和海防设施，`provinces.glb` 提供族群建筑、聚落、矿藏、马场、哨站及升级饰件。按当前归属和已投产等级布景，普通哨站与殖民队分开显示。
+- **二维插画**　`illuminated_company.gd` 供军团和兵种图鉴共用，魔像和两种飞艇沿用跨族共用造型。`greyfir_landscape.gd` 从 `prospects.png` 选取节点、战略产地、特殊地貌、盗巢与哨站，后两项仅在实时可见时显示。新透明图集与人物场景画均由 OpenAI 图像生成工具制作。
+- **人物与界面**　`court_art.gd` 按具名人物、种族、职务或海军专长选择肖像，事件与战报按主题选景，顶栏与科技树按键取图。图集索引仅供显示，不写存档。建筑和兵种覆盖见 `verify_campaign_relief.gd`，科技图标见 `verify_tech_tree.gd`。
+- **舰船美术**　船厂和舆图共用 `ship_illustration.gd` 中的取图区域。`assets/illuminated/fleet_sails.png` 和 `fleet_iron.png` 为 OpenAI 图像生成工具制作的透明图集，包含 14 种军舰、民船、商船和两种海盗船。`NavalMarkers.appearance` 仅为海盗船选择黑帆外观，沙盘加载 Blender 制作的 `assets/greyfir/pirates.glb`，战斗与存档仍使用原舰种。
+- **地图缩放**　军团和行旅插画跟随政治、地形图的细节分级。全图、远景和专题层的紧凑军团标记不再载入旧棋座。战役与看海的跨级缩放见 `verify_map_zoom_batches.gd`。
+- **四族兵模**　沙盘在载入 `gilded.glb` 时一同载入 `assets/greyfir/retinues.glb`。新增的 41 个网格按 `unit_<兵种>_<种族>` 命名，沿用原有的顶点色、材质编码、旗帜权重和金座。查看战役和看海时均由 `relief_layout.gd` 选择模型。`verify_campaign_relief.gd` 按四族兵种表检查陆上和海上造型。
+- **造船与运输**　军用航线改由独立舰队执行。港内装载先保留已有乘员的位置，空舱不足时才在本队内重排。单个骑兵、火炮或其他单位不能跨船拆分。沉船直接按该船货单扣兵，抢滩受损后只从原货单减员。字段与指令见[海军契约](godot/CONTRACT.md#港口舰队与运输)。
+- **战斗与外交**　入海按岸炮、指定突围目标、巡逻与同格交战、留场舰队截击民船的顺序结算。巡逻主动出击和单座岸炮各每月最多一次。战败、停战、任务失效后清理封锁。外交博弈转入战争或附庸参战时复查同格接触。港口失守优先撤至相邻安全海格，陆地败军无法凭空渡海。
+- **商路与海防**　每条航线管理一艘往返商船。同格护商舰随船移动，在外国港外接应。商船在海上只提供本格视野。货款和战利品按实际发生入库，月报汇总，跨月续航收益记在新月。封锁同步影响地区贸易、殖民队和跨海补给。备选港仍与本土连通时保留基础损耗。规则和动作见[海上霸权契约](godot/CONTRACT.md#海上霸权)。
+- **黑铁巨舰**　造价、工期、运力和解锁条件统一查 `Navy.SHIPS`。舆图与沙盘共用代表舰选择逻辑。海军将领只从舰队引用，战后按实际指挥关系结算经验。补给跟船走，火攻在远射前执行，战术和损失写入海战经过。培养、改编、科技与存档字段见[黑铁巨舰契约](godot/CONTRACT.md#黑铁巨舰)。
+- **电脑国家**　沿用国库预算抽象建材支出，船期、维护、载荷和行动与玩家共用规则。远程任务优先补给，封锁和突围可预备火攻，商路只单独拆出常规战舰。看海选中舰队可查看舰种、将领和补给。小地图种子 110、高扩张意愿可观察海战，种子 17 同一配置可观察破浪舰和幽灵舰。
+- **存读档**　沿用 v6。缺少海军字段的旧档补空舰队、订单和将领名册，海上旧军团保留一次靠岸机会，旧民船继续原航次。早期存档补空商路，按地形布置海盗巢穴，保留在途部队与随机数状态。读档同时检查货单、战报、任务互斥、商路、将领归属、火攻编队和补给余量。
+- **验证**　完整回归见第 5 节。海军可运行 `run_navy_tests.gd`、`run_naval_ops_tests.gd`、`run_npc_navy_tests.gd`、`run_sea_control_tests.gd`、`run_piracy_tests.gd`、`run_sea_trade_tests.gd`、`run_dreadnought_tests.gd`、`run_dreadnought_battle_tests.gd` 和 `run_npc_dreadnought_tests.gd`。实窗运行 `verify_naval_map.gd`、`verify_sea_control_map.gd` 与 `verify_dreadnought_map.gd`，可在 `--` 后传入截图目录。科技树用 `verify_tech_tree.gd` 验证。固定种子回放包含舰队、将领与商路。正常开局试用步骤见 [README](README.md#试用黑铁巨舰)。
+
+## 8. 历史技术记录
+
+### 0.15.0
 
 - **图集与海岸**　`assets/illuminated/` 的山岭、林木、聚落、海图、兵模、农田、行旅、庄园与四季插画由 OpenAI 图像生成工具制作，采用 4 × 4 透明图集，角花为 2 × 2。`greyfir_atlas.gd` 分别以 11、12 编码海洋和未知格。海岸与浪线随世界移动，角花固定在地图边缘。`illuminated_sea.gd` 只在周围一圈均为已知且无可见驻军的水域布置大图案。
 - **田野与乡径**　地形纹理的 B、A 通道记录耕地权重和邻近已知聚落的农田。`greyfir_ground.gdshader` 按世界坐标绘制条田、垄线与木栏。`country_lanes.gd` 在已知陆地上搜索最多三步，去重后绘制小径和村舍，沿用官道的通行与补给规则。
@@ -175,8 +210,6 @@ node tools/check-release-notes.mjs 0.15.0
 - **看海视角**　`ObserverDesk` 和战役共用 `HexMapView` 的舆图、兵模与沙盘。看海用 Shift+1/2 切换视角，1–5 调速，Home 返回全图。近景换国保持沙盘并对准首都。全视野跳过雾图，沙盘完全展开后隐藏平面山林。地表、插画和立体模型共用 `relief_lens.gd` 的渐变半径。
 - **战争迷雾与国色**　`war_fog.gd` 按探索和视野变化缓存世界坐标雾图，只向着色器传入格子存在、已探索与清晰三个标志。已知行商据点沿用常亮规则。地表仅对已知格混合地形、岸线与政治着色。专题图保留格心色，三格在共享顶点混色。雾层位于地表与行动提示之间，不参与视野计算。
 - **验证**　窗口运行 `verify_campaign_relief.gd` 检查模型覆盖、雾层过渡、海图、田界、季节、兵模与视角切换。`verify_observer_mode.gd` 覆盖全视野、调速、近景换国和存读档。`verify_map_zoom_batches.gd`、`verify_regional_closeup_and_units.gd` 与 `verify_map_controls_and_roster.gd` 覆盖缩放、图层和军团操作。官道规则另见 `run_road_network_tests.gd`。
-
-## 8. 历史技术记录
 
 ### 0.14.1
 

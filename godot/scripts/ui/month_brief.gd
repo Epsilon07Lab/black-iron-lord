@@ -6,9 +6,9 @@ extends RefCounted
 const SCARCE_MONTHS := 3
 # 同级提醒的先后：先是会立刻造成损失的，再是停摆和到期的，最后是可以慢慢处理的。
 const URGENCY: Array[String] = [
-	"food_shortage", "gold_deficit", "raid_warning", "magic_shortage", "border_threat",
+	"food_shortage", "gold_deficit", "raid_warning", "magic_shortage", "border_threat", "blockaded_port", "unescorted",
 	"factory_idle", "gear_shortage", "over_force_limit", "research_paused", "no_research",
-	"unregistered_heir", "stage_ready", "npc_offer", "unused_mobility", "idle_build_slot",
+	"unregistered_heir", "stage_ready", "npc_offer", "unused_mobility", "idle_transport", "idle_build_slot",
 ]
 const SEVERITY_RANK: Dictionary = {"danger": 0, "warning": 1, "info": 2}
 
@@ -32,6 +32,8 @@ static func advice(state: Dictionary) -> Array:
 			match id:
 				"npc_offer": group.item.title = "%d 国使节正等候答复" % group.count
 				"research_paused": group.item.title = "%d 项研究暂停" % group.count
+				"idle_transport": group.item.title = "%d 支舰队有闲置运输舰" % group.count
+				"blockaded_port": group.item.title = "%d 座港口遭到封锁" % group.count
 				_: group.item.title = "%s，共 %d 项" % [group.item.title, group.count]
 	if by_id.has("factory_idle"):
 		_describe_idle_factories(by_id.factory_idle.item, state)

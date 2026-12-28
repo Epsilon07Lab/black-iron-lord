@@ -3,6 +3,8 @@ extends RefCounted
 
 const C = preload("constants.gd")
 const M = preload("military.gd")
+const Navy = preload("navy.gd")
+const ControlSea = preload("sea_control.gd")
 const TR = preload("territory.gd")
 const H = preload("hex_map.gd")
 const Tech = preload("tech.gd")
@@ -130,6 +132,10 @@ static func calculate_district_bonuses(s):
 	var labs = 0
 	var bldg_upkeep = 0
 	var regions := TR.enclaves(s)
+	var closed := ControlSea.embargoes(s, "player")
+	var cut := ControlSea.isolated(s, regions) if not closed.is_empty() else {}
+	var supply := {"ports":[], "freight":{}}
+	var port_rate := 1.0 - ControlSea.PORT_LOSS / 100.0
 	var territory_gold := 0.0
 	var building_gold := 0.0
 	var industry_gold := 0.0
@@ -160,7 +166,13 @@ static func calculate_district_bonuses(s):
 		var skill = 0.0
 		if official and not official.injuredMonthsLeft:
 			skill = (official.stewardship+gov.autonomy/10.0)/50.0 + (0.04 if int(official.get("affinity", 50)) >= 70 else 0.0)
-		var delivery := 1.0 - float(TR.ENCLAVE_LOSS.get(regions.get(h.id, ""), 0)) / 100.0
+		var base_loss := int(TR.ENCLAVE_LOSS.get(regions.get(h.id, ""), 0))
+		var extra := ControlSea.FREIGHT_LOSS if cut.has(h.id) else 0
+		if base_loss > 0:
+			var group: String = "isolated" if extra else regions[h.id]
+			supply.freight.get_or_add(group, {"names":[], "basePct":base_loss, "blockadePct":extra}).names.append(h.name)
+		var delivery := 1.0 - (base_loss + extra) / 100.0
+		if closed.has(h.id): supply.ports.append(h.name)
 		var cmult := TR.control_output_mult(h) * delivery
 		var tax = 1+skill*(2 if gov.get("policy") == "tax_focus" else 1)
 		if skill > 0.0: tax *= governed_gold
@@ -180,6 +192,8 @@ static func calculate_district_bonuses(s):
 		var g_before_terr := float(income.gold)
 		var f_before_terr := float(income.food)
 		_produce(s,income,C.NODE_YIELDS[h.nodeType].yields,cmult,tax,true)
+		if h.nodeType == "port" and closed.has(h.id):
+			income.gold = g_before_terr + (float(income.gold) - g_before_terr) * port_rate
 		if t_food_mult > 1.0:
 			income.food += (float(income.food) - f_before_terr) * (t_food_mult - 1.0)
 		territory_gold += float(income.gold) - g_before_terr
@@ -214,6 +228,8 @@ static func calculate_district_bonuses(s):
 					income.food += (float(income.food) - f_before_bldg) * (t_food_mult - 1.0)
 				if b.type == "trade_port" and str(h.get("nodeType", "")) == "port":
 					income.gold += 10 * level * delivery
+				if b.type == "trade_port" and closed.has(h.id):
+					income.gold = g_before_bldg + (float(income.gold) - g_before_bldg) * port_rate
 				building_gold += float(income.gold) - g_before_bldg
 				type_bldg_gold[b.type] = float(type_bldg_gold.get(b.type, 0.0)) + float(income.gold) - g_before_bldg
 				type_levels[b.type] = int(type_levels.get(b.type, 0)) + level
@@ -277,10 +293,26 @@ static func calculate_district_bonuses(s):
 	return {"income":income,"consumption":costs,"populationCap":capacity,"populationGrowth":roundi(growth),
 		"orderDelta":order,"defenseByHex":defense,"alchemy":labs,"alerts":alerts,
 		"territoryGold":territory_gold,"buildingGold":building_gold,"industryGold":industry_gold,
-		"buildingUpkeepGold":building_upkeep_gold,
+		"buildingUpkeepGold":building_upkeep_gold, "seaSupply":supply,
 		"workers":int(s.population.civilians)-workers_left, "lines":lines, "unmet":unmet,
 		"typeLevels":type_levels,"typeBuildingGold":type_bldg_gold,"typeIndustryGold":type_ind_gold,
 		"typeUpkeep":type_upkeep,"upkeepMult":0.8 if yusang_active else 1.0}
+
+static func sea_supply_lines(book: Dictionary, warnings_only := false) -> Array[String]:
+	var supply: Dictionary = book.get("seaSupply", {})
+	var lines: Array[String] = []
+	if not supply.get("ports", []).is_empty():
+		lines.append("港口封锁 · %s贸易收入减少 %d%%，暂停租船和常规运输" % ["、".join(supply.ports), ControlSea.PORT_LOSS])
+	for key in ["land", "sea", "isolated"]:
+		if warnings_only and key != "isolated": continue
+		var row: Dictionary = supply.get("freight", {}).get(key, {})
+		if row.is_empty(): continue
+		var line := "%s飞地 · %d 处运输基础损耗 %d%%" % ["陆上" if key == "land" else "海外", row.names.size(), row.basePct]
+		if row.blockadePct:
+			line += "，封锁另增 %d 个百分点，合计 %d%%（%s）" % [row.blockadePct, row.basePct + row.blockadePct, "、".join(row.names)]
+		lines.append(line)
+	return lines
+
 
 static func get_total_trade_port_levels(state: Dictionary) -> int:
 	var total := 0
@@ -380,7 +412,12 @@ static func compute_trade_pact_details(state: Dictionary) -> Dictionary:
 	var decree_mult := 1.25 if decree == "mercantile_charter" else 1.0
 	var aleketr_mult := 1.25 if _has_active_officer(state, "egg_char_aleketr") else 1.0
 	var pact_mult := Tech.pct(state, "tradePactPct")
-	var port_mult := 1.0 + minf(0.48, float(get_total_trade_port_levels(state)) * 0.08)
+	var levels := float(get_total_trade_port_levels(state))
+	for id: String in ControlSea.embargoes(state, "player"):
+		var district := C.lookup(state.districts, id, "hexId")
+		var port := C.lookup(district.get("buildings", []), "trade_port", "type")
+		levels -= int(port.get("activeLevel", 0)) * ControlSea.PORT_LOSS / 100.0
+	var port_mult := 1.0 + minf(0.48, levels * 0.08)
 	var items: Array = []
 	var total := 0
 	var idx := 0
@@ -1299,7 +1336,8 @@ static func ledger(s,bonuses):
 		income[k] = roundi(income[k]) + int(vassal_res.get(k, 0))
 	income["gold"] = terr_g + bldg_g + ind_g + trade_g + trib_g + war_tax_g + div_g + comp_g
 	var interest_g := margin_interest(s)
-	costs["gold"] = bldg_up + off_up + army_up + admin_up + interest_g
+	var navy_up := Navy.upkeep(s)
+	costs["gold"] = bldg_up + off_up + army_up + navy_up + admin_up + interest_g
 	# 装备在其他用途之后支取，供应率为实付比例
 	var gear_paid := {}
 	for k in gear_need:
@@ -1312,6 +1350,10 @@ static func ledger(s,bonuses):
 	var shortage = s.resources.food+net.food < 0
 	var deficit = s.resources.gold+net.gold < 0
 	var alerts = bonuses.alerts
+	if not bonuses.seaSupply.ports.is_empty():
+		alerts.append_array(sea_supply_lines(bonuses, true))
+	if navy_up > 0 and deficit:
+		alerts.append("舰队维护需 %d 金，欠费将暂停修理并降低 25%% 火力" % navy_up)
 	if int(cap_info.over) > 0:
 		alerts.append("疆域超出帝国容量（%d/%d），全境控制力下滑并加收行政金与影响力" % [int(cap_info.used), int(cap_info.cap)])
 	if low_control > 0:
@@ -1347,7 +1389,7 @@ static func ledger(s,bonuses):
 	if shortage: growth = int(start*0.97)-start
 	var gold_breakdown := {
 		"income": {"territory": terr_g, "buildings": bldg_g, "industry": ind_g, "tradePacts": trade_g, "tribute": trib_g, "warTax": war_tax_g, "dividends": div_g, "companies": comp_g},
-		"expenses": {"buildings": bldg_up, "officers": off_up, "army": army_up, "admin": admin_up, "interest": interest_g},
+		"expenses": {"buildings": bldg_up, "officers": off_up, "army": army_up, "navy": navy_up, "admin": admin_up, "interest": interest_g},
 		"tradePactCount": int(trade_info.count),
 		"tradePactItems": trade_info.items,
 		"dividendItems": div_info.items if bool(div_info.isQuarterEnd) else [],
@@ -1368,7 +1410,7 @@ static func ledger(s,bonuses):
 		"capacity":cap_info,
 		"lowControlHexes":low_control,
 		"vassalResources":vassal_res,
-		"goldBreakdown":gold_breakdown,
+		"goldBreakdown":gold_breakdown, "seaSupply":bonuses.seaSupply,
 		"actionsTaken":s.turnActions.duplicate(),"worldChanges":[],
 		"eventSummaries":s.turnActions.filter(func(a): return a.begins_with("事件：")),"alerts":alerts}
 

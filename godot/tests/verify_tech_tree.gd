@@ -4,6 +4,7 @@ extends SceneTree
 
 const C = preload("res://scripts/engine/constants.gd")
 const Tech = preload("res://scripts/engine/tech.gd")
+const Art = preload("res://scripts/ui/court_art.gd")
 var _failed := 0
 
 
@@ -130,6 +131,16 @@ func _check_pan(panel: Control, game: Control, card: Control) -> void:
 	# 半露在右边的卡片不能在按下时抢先滚到焦点。
 	var view := scroll.get_global_rect()
 	var tiles: Dictionary = panel.find_child("Tree", true, false).get("cards")
+	# 不依赖某一页恰好有几列。在视口右侧留出 100 像素卡片，并保留拖动空间。
+	var bar := scroll.get_h_scroll_bar()
+	for candidate: Control in tiles.values():
+		var pos := candidate.get_global_rect().position
+		if not view.has_point(Vector2(view.get_center().x, pos.y + 30)): continue
+		var edge := scroll.scroll_horizontal + roundi(pos.x - view.end.x + 100)
+		if edge < 0 or edge + 18 > int(bar.max_value - bar.page): continue
+		scroll.scroll_horizontal = edge
+		await _settle()
+		break
 	var tested_edge := false
 	for tile: Control in tiles.values():
 		var rect := tile.get_global_rect()
@@ -170,6 +181,20 @@ func _check_selection(panel: Control, id: String, action: String) -> void:
 
 func _test() -> void:
 	_layouts()
+	var icons := {}
+	for id: String in C.TECH_DEFS:
+		var picture := Art.tech(id, 24)
+		_check(picture != null, "缺少科技图标 " + id)
+		if picture == null: continue
+		var icon := picture.texture as AtlasTexture
+		picture.free()
+		_check(icon != null, "科技图标未使用图集 " + id)
+		if icon == null: continue
+		var area := Rect2(Vector2.ZERO, icon.atlas.get_size())
+		_check(icon.region.has_area() and area.encloses(icon.region), "科技图标越界 " + id)
+		var key := [icon.atlas, icon.region]
+		_check(not icons.has(key), "科技图标重复 " + id)
+		icons[key] = id
 	if not "black-iron-tech-tree-" in ProjectSettings.globalize_path("user://"):
 		push_error("Set APPDATA to an isolated black-iron-tech-tree-* directory")
 		quit(1)
@@ -178,9 +203,8 @@ func _test() -> void:
 	root.add_child(game)
 	root.size = Vector2i(1360, 860)
 	await _settle()
-	game.call("_on_start_game", {"race":"human","seed":75,"worldSize":"small","manorName":"星河","lordName":"山岚","registerHeir":true,"heirName":"新月"})
+	game.call("_on_start_game", {"race":"human","seed":75,"worldSize":"small","manorName":"星河","lordName":"山岚","registerHeir":true,"heirName":"新月","enableTutorial":false})
 	await _settle()
-	game.get("_tutorial_guide").call("hide")
 	var state: Dictionary = game.get("_game_state")
 	state.tech.known = ["household_registry", "academia", "militia_drill", "coal_mining"]
 	state.tech.progress = {"crop_rotation":12}
@@ -232,6 +256,13 @@ func _test() -> void:
 	_check(panel.get("_selected") == "siege_shell" and panel.get("_page") == "military" and search.has_focus(), "search finds siege shells and keeps typing focus")
 	_check(card.call("general_staff").modulate.a < 0.5 and card.call("siege_shell").modulate.a == 1.0, "misses are dimmed")
 	await _shot("tech_search")
+	for id in ["black_iron_armor", "steam_power"]:
+		var ship_name := "铁甲舰" if id == "black_iron_armor" else "蒸汽炮舰"
+		search.text = ship_name
+		search.text_changed.emit(ship_name)
+		await _settle()
+		_check(panel.get("_selected") == id and panel.get("_page") == "production", "search selects " + ship_name)
+		await _shot("tech_" + id)
 	search.text = "骑兵"
 	search.text_changed.emit("骑兵")
 	await _settle()
@@ -355,5 +386,6 @@ func _layouts() -> void:
 				_check(TechPanel._lane_free(plan.cells, a.x, a.y, b.y) or TechPanel._lane_free(plan.cells, b.x, a.y, b.y), "%s to %s avoids cards" % edge)
 			_check(TechPanel.layout(page, race) == plan, "layout is stable")
 		_check(placed == Tech.ids_for(race).size(), "%s shows every tech" % race)
+	_check(TechPanel.search("铁甲舰", "giant") == ["black_iron_armor"] and TechPanel.search("蒸汽炮舰", "elf") == ["steam_power"], "search industrial warships")
 	_check(TechPanel.search("重炮", "human") == ["siege_shell"] and TechPanel.search("  ", "human").is_empty(), "search by unit")
 	_check(TechPanel.search("排枪", "elf")[0] == "volley_fire" and TechPanel.search("研究院", "human").has("academia"), "search by name and building")

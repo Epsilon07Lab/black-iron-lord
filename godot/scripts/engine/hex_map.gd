@@ -112,10 +112,13 @@ static func compute_player_vision(state: Dictionary, index: Dictionary = {}) -> 
 				var d: Dictionary = district_by_id[str(did)]
 				for b_var in d.get("buildings", []):
 					var b: Dictionary = b_var
-					if int(b.get("activeLevel", 0)) > 0 and str(b.get("type", "")) in ["city_wall", "arcane_spire", "manor_hall"]:
+					var level := int(b.get("activeLevel", 0))
+					if level <= 0: continue
+					if b.type == "lighthouse" and h.get("occupierId") == null:
+						sources.append({"hex":h, "radius":2 + level, "pierce":0, "water":true})
+					elif b.type in ["city_wall", "arcane_spire", "manor_hall"]:
 						r = 2
 						pierce_r = 1
-						break
 			if str(h.get("nodeType", "")) == "fortress":
 				r = 2
 				pierce_r = 1
@@ -127,7 +130,7 @@ static func compute_player_vision(state: Dictionary, index: Dictionary = {}) -> 
 
 	for l_var in state.get("legions", []):
 		var l: Dictionary = l_var
-		if str(l.get("ownerId", "")) != "player" or int(l.get("size", 0)) <= 0:
+		if l.has("fleetId") or str(l.get("ownerId", "")) != "player" or int(l.get("size", 0)) <= 0:
 			continue
 		var lhex: Dictionary = hex_by_id.get(str(l.get("hexId", "")), {})
 		if lhex.is_empty():
@@ -150,6 +153,13 @@ static func compute_player_vision(state: Dictionary, index: Dictionary = {}) -> 
 			pierce_r = 1
 		sources.append({"hex": lhex, "radius": r, "pierce": pierce_r})
 
+	for route: Dictionary in state.get("seaRoutes", []):
+		if route.ownerId == "player" and hex_by_id.has(route.hexId) and hex_by_id[route.hexId].terrain == "ocean":
+			sources.append({"hex":hex_by_id[route.hexId], "radius":0, "pierce":0})
+	for fleet: Dictionary in state.get("fleets", []):
+		if fleet.ownerId != "player" or not hex_by_id.has(fleet.hexId): continue
+		var radius := fleet_vision(fleet)
+		sources.append({"hex":hex_by_id[fleet.hexId], "radius":radius, "pierce":radius - 1})
 	if state.has("colonists"):
 		sources.append({"hex":hex_by_id[state.colonists.hexId], "radius":1, "pierce":1})
 	for sc_var in state.get("scouts", []):
@@ -172,9 +182,11 @@ static func compute_player_vision(state: Dictionary, index: Dictionary = {}) -> 
 		var pierce_radius := int(src.pierce)
 		var outer := maxi(radius, pierce_radius)
 		var center: Dictionary = src.hex
+		var water_only: bool = src.get("water", false)
 		if outer > 32 or 1 + 3 * outer * (outer + 1) > hexes.size():
 			# 保存/模组可能给出非标准半径；回退到扫描一次地图以限制工作量。
 			for h: Dictionary in hexes:
+				if water_only and h.terrain != "ocean": continue
 				var distance := hex_distance(h, center)
 				var flags := (1 if distance <= radius else 0) | (2 if distance <= pierce_radius else 0)
 				if flags:
@@ -190,6 +202,7 @@ static func compute_player_vision(state: Dictionary, index: Dictionary = {}) -> 
 				var hid := hex_id(cq + dq, cr + dr)
 				if not hex_by_id.has(hid):
 					continue
+				if water_only and hex_by_id[hid].terrain != "ocean": continue
 				var distance := maxi(absi(dq), maxi(absi(dr), absi(dq + dr)))
 				var flags := (1 if distance <= radius else 0) | (2 if distance <= pierce_radius else 0)
 				marks[hid] = int(marks.get(hid, 0)) | flags
@@ -204,6 +217,11 @@ static func compute_player_vision(state: Dictionary, index: Dictionary = {}) -> 
 			visible[hid] = true
 
 	return {"visible": visible, "pierced": pierced}
+
+
+static func fleet_vision(fleet: Dictionary) -> int:
+	if fleet.ships.any(func(ship): return ship.type == "silvermoon"): return 4
+	return 3 if fleet.ships.any(func(ship): return ship.type == "sloop") else 2
 
 
 static func get_hex_visibility(hex: Dictionary, vision: Dictionary) -> String:
@@ -225,7 +243,7 @@ static func build_nav_context(state: Dictionary) -> Dictionary:
 	for l_var in state.get("legions", []):
 		if l_var is Dictionary:
 			var ld: Dictionary = l_var
-			if str(ld.get("ownerId", "")) != "player" and int(ld.get("size", 0)) > 0:
+			if not ld.has("fleetId") and str(ld.get("ownerId", "")) != "player" and int(ld.get("size", 0)) > 0:
 				hostile_legion_hexes[str(ld.get("hexId", ""))] = true
 	return {
 		"hexById": hex_by_id,
@@ -426,6 +444,7 @@ static func find_scout_path(state: Dictionary, scout: Dictionary, target_hex_id:
 
 
 static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id: String, ctx: Dictionary = {}) -> Array:
+	if legion.has("fleetId"): return []
 	var start_id := str(legion.get("hexId", ""))
 	if start_id.is_empty() or target_hex_id.is_empty() or start_id == target_hex_id:
 		return []
@@ -517,7 +536,7 @@ static func find_march_path(state: Dictionary, legion: Dictionary, target_hex_id
 static func compute_reachable_hexes(state: Dictionary, legion: Dictionary, ctx: Dictionary = {}) -> Dictionary:
 	var move_ids := {}
 	var attack_ids := {}
-	if legion.is_empty() or int(legion.get("size", 0)) <= 0 or legion_total_moves_left(legion) <= 0:
+	if legion.is_empty() or legion.has("fleetId") or int(legion.get("size", 0)) <= 0 or legion_total_moves_left(legion) <= 0:
 		return {"move": move_ids, "attack": attack_ids}
 	var start_id := str(legion.get("hexId", ""))
 	var start_m := maxi(0, int(legion.get("movesLeft", 0)))

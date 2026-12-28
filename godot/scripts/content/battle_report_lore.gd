@@ -29,6 +29,10 @@ static func outcome_badge(report: Dictionary) -> Dictionary:
 	var attacker: Dictionary = report.get("attacker", {})
 	var attacker_player := bool(attacker.get("isPlayer", false))
 	var kind := str(report.get("kind", "battle"))
+	if kind == "naval":
+		if report.get("battery", false): return {"text":"岸炮命中" if attacker_player else "遭岸炮打击", "variant":"moss" if attacker_player else "rust"}
+		if report.get("evaded", false): return {"text":"脱离", "variant":"steel"}
+		return {"text":"海战胜利", "variant":"moss"} if player_won(report) else {"text":"海战失利", "variant":"rust"}
 	if kind == "raid":
 		if bool(report.get("attackerWon", false)):
 			return {"text": "遭劫掠", "variant": "rust"}
@@ -46,6 +50,7 @@ static func outcome_title(report: Dictionary) -> String:
 	var attacker: Dictionary = report.get("attacker", {})
 	var attacker_player := bool(attacker.get("isPlayer", false))
 	var kind := str(report.get("kind", "battle"))
+	if kind == "naval": return "%s · %s" % [hex_name, outcome_badge(report).text]
 	if kind == "raid":
 		return "%s 遭边境劫掠" % hex_name if bool(report.get("attackerWon", false)) else "击退 %s 奇袭" % hex_name
 	if kind == "occupation":
@@ -83,6 +88,7 @@ static func _player_defender_loss_phrase(defenders: Array) -> String:
 	return "、".join(parts) + "，"
 
 static func summary_line(report: Dictionary) -> String:
+	if report.get("kind") == "naval": return str(report.summary)
 	var hex_name := str(report.get("hexName", ""))
 	var attacker: Dictionary = report.get("attacker", {})
 	var attacker_player := bool(attacker.get("isPlayer", false))
@@ -185,6 +191,21 @@ static func ownership_line(report: Dictionary) -> String:
 		return "%s：%s → %s" % [hex_name, str(report.get("ownerBeforeName", "")), after_name]
 	return "%s：仍由%s控制（未易手）" % [hex_name, after_name]
 
+static func naval_losses(side: Dictionary) -> String:
+	var sunk: Array[String] = []
+	for ship: Dictionary in side.sunk:
+		sunk.append("%s（%d 人）" % [ship.name, ship.lost])
+	var losses := "没有沉船" if sunk.is_empty() else "沉没 " + "、".join(sunk)
+	var status := "仍有 %d 艘，运力 %d，载兵 %d 人" % [side.shipsAfter, side.capacityAfter, side.remaining]
+	if not side.survived:
+		status = "舰队覆没"
+	elif not side.retreat.is_empty():
+		status += "，撤至%s" % side.retreat
+	elif side.remaining > 0:
+		status += "，可继续登陆"
+	return "%s · 阵亡 %d 人\n%s" % [losses, side.lossTotal, status]
+
+
 static func unit_loss_text(entry: Dictionary) -> String:
 	var losses: Dictionary = entry.get("losses", {})
 	var parts: Array[String] = []
@@ -248,7 +269,9 @@ static func modifier_lines(engagement: Dictionary) -> Array:
 			"airshipSiegeBreak":
 				out.append("飞艇或重炮轰击：削减守方城防与地形掩体 -%d%%" % int(round(float(value))))
 			"amphibious":
-				out.append("抢滩登陆：跨海强攻海岸，攻方有效攻击 -%d%%" % int(round(float(value))))
+				out.append("抢滩登陆 · 攻方实际攻击惩罚 -%d%%" % int(round(float(value))))
+			"naval_support":
+				out.append("舰炮支援 · 抵消 %d 个百分点的登陆惩罚" % int(value))
 			"ambush":
 				var amb_val := int(round(float(value)))
 				if amb_val >= 25 or bool(m.get("forcedMarch", false)):

@@ -1,6 +1,8 @@
 class_name TerritoryPanel
 extends VBoxContainer
 
+const DistrictArt = preload("res://scripts/map/illuminated_districts.gd")
+
 # ============================================================================
 # 《黑铁领主》领地建设面板
 # - 国库收支与税政、区块切换、建筑槽（建造/升级/拆除改建/扩建）
@@ -27,7 +29,7 @@ const BUILDING_ORDER: Array[String] = [
 	"farm", "lumber_camp", "quarry", "iron_mine", "coal_mine", "stud_farm",
 	"smelter", "forge", "workshop", "alchemy_lab", "mana_refinery",
 	"steelworks", "machine_works", "steam_plant", "mithril_foundry", "rune_works", "harvest_circle",
-	"housing", "institute", "tavern", "market", "stock_exchange", "trade_center", "trade_port",
+	"housing", "institute", "tavern", "market", "stock_exchange", "trade_center", "trade_port", "shipyard", "naval_academy", "coastal_battery", "lighthouse",
 	"barracks", "archery_range", "stable", "city_wall", "arcane_spire", "griffin_aerie", "academy",
 	"manor_hall", "council_hall", "royal_palace", "imperial_senate",
 ]
@@ -543,6 +545,20 @@ func _trains_regulars(kind: String) -> bool:
 	return false
 
 
+func _building_portrait(kind: String, locked := false) -> TextureRect:
+	var image := TextureRect.new()
+	image.name = "BuildingPortrait"
+	image.texture = DistrictArt.portrait(kind)
+	image.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	image.custom_minimum_size = Vector2.ONE * IronTheme.px(48.0)
+	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if locked:
+		image.modulate = Color(0.76, 0.78, 0.82, 0.78)
+	return image
+
+
 func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor_halls: int) -> PanelContainer:
 	var btype := str(slot.get("type", ""))
 	var slot_id := str(slot.get("id", ""))
@@ -574,6 +590,7 @@ func _make_building_slot_card(district_id: String, slot: Dictionary, total_manor
 
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 5)
+	head.add_child(_building_portrait(btype))
 	var nlbl := IronTheme.make_label(str(bdef.get("name", btype)), 13, IronTheme.INK_PRIMARY, true)
 	nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nlbl.clip_text = true
@@ -756,6 +773,7 @@ func _make_catalog_card(active_dist: Dictionary, bdef: Dictionary, built_types: 
 	card.add_child(vb)
 
 	var head := HBoxContainer.new()
+	head.add_child(_building_portrait(btype, is_locked))
 	var tlbl := IronTheme.make_label(str(bdef.get("name", btype)), 13, IronTheme.INK_MUTED if is_locked else IronTheme.INK_PRIMARY, true)
 	tlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tlbl.clip_text = true

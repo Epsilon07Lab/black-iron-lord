@@ -1,6 +1,8 @@
 class_name GameModals
 extends Control
 
+const Art = preload("res://scripts/ui/court_art.gd")
+
 # ============================================================================
 # 《黑铁领主》V0.3.1 全局弹窗控制器
 # - EventModal：月度事件决断弹窗（含资源花费与兵力前置校验）
@@ -403,13 +405,22 @@ func _build_event_modal(ev: Dictionary, state: Dictionary) -> void:
 	var cat := str(ev.get("category", "world"))
 	var meta: Dictionary = EVENT_CATEGORY_META.get(cat, { "label": "领地事件", "variant": "bronze" })
 
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 14)
+	root.add_child(head)
+	head.add_child(Art.event_scene(ev))
+	var heading := VBoxContainer.new()
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	heading.add_theme_constant_override("separation", 8)
+	head.add_child(heading)
 	var tag_row := HBoxContainer.new()
 	tag_row.add_theme_constant_override("separation", 6)
 	tag_row.add_child(IronTheme.make_badge(str(meta["label"]), str(meta["variant"])))
 	tag_row.add_child(IronTheme.make_badge(str(ev.get("seasonTag", ""))))
-	root.add_child(tag_row)
+	heading.add_child(tag_row)
 
-	root.add_child(IronTheme.make_label(str(ev.get("title", "月度事件")), 18, IronTheme.BRONZE_BRIGHT, true, true))
+	heading.add_child(IronTheme.make_label(str(ev.get("title", "月度事件")), 18, IronTheme.BRONZE_BRIGHT, true, true))
 	root.add_child(HSeparator.new())
 
 	var desc_panel := PanelContainer.new()
@@ -502,12 +513,15 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 
 	var head := HBoxContainer.new()
 	var r_kind := str(report.get("kind", "battle"))
+	head.add_theme_constant_override("separation", 12)
+	head.add_child(Art.scene(Art.REPORTS.get(r_kind, Art.Scene.BATTLE), 108))
 	var modal_title := "占领消息 · %s" % str(report.get("hexName", "")) if r_kind == "occupation" else ("边境袭警战报 · %s" % BattleReportLore.outcome_title(report) if r_kind == "raid" else "战报 · %s" % BattleReportLore.outcome_title(report))
 	var title := IronTheme.make_label(modal_title, 17, IronTheme.BRONZE_BRIGHT, true, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	var btn_x := Button.new()
 	btn_x.text = "关闭 ✕"
+	btn_x.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	IronTheme.style_button(btn_x, "ghost", true)
 	btn_x.pressed.connect(hide_battle_report)
 	head.add_child(btn_x)
@@ -549,12 +563,18 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 	sv.add_theme_constant_override("separation", 7)
 	summary.add_child(sv)
 	sv.add_child(_battle_field("战果", BattleReportLore.outcome_title(report), IronTheme.INK_PRIMARY))
-	if str(report.get("kind", "battle")) == "raid":
+	if r_kind == "naval":
+		for side: Dictionary in [report.attacker, report.defenders[0]]:
+			if side.get("type") == "battery":
+				sv.add_child(_battle_field(side.legionName, str(report.summary)))
+				continue
+			sv.add_child(_battle_field(side.legionName, BattleReportLore.naval_losses(side)))
+	elif r_kind == "raid":
 		sv.add_child(_battle_field("战况详情", BattleReportLore.summary_line(report)))
 	else:
 		sv.add_child(_battle_field("攻方总损失", BattleReportLore.attacker_loss_line(report)))
 		sv.add_child(_battle_field("守方总损失", "\n".join(BattleReportLore.defender_loss_lines(report))))
-	sv.add_child(_battle_field("领地归属", BattleReportLore.ownership_line(report)))
+	if r_kind != "naval": sv.add_child(_battle_field("领地归属", BattleReportLore.ownership_line(report)))
 	body.add_child(summary)
 
 	var btn_toggle := Button.new()
@@ -575,6 +595,20 @@ func _build_battle_report_modal(report: Dictionary) -> void:
 	dv.add_theme_constant_override("separation", 9)
 	detail.add_child(dv)
 	body.add_child(detail)
+
+	if r_kind == "naval":
+		dv.add_child(_battle_detail_block("交战经过", report.phases))
+		for side: Dictionary in [report.attacker, report.defenders[0]]:
+			if side.get("type") == "battery": continue
+			var lines := [
+				"%s · 船体共损伤 %d 点%s" % [NavalOps.TACTICS[side.tactic], side.damage, " · 欠费，火力降低 25%" if side.unpaid else ""],
+				"舰数 %d → %d · 运力 %d → %d" % [side.shipsBefore, side.shipsAfter, side.capacityBefore, side.capacityAfter],
+				"随军 %d 人 · %s" % [side.startSize, BattleReportLore.unit_loss_text(side)]
+			]
+			for army: Dictionary in side.passengers:
+				lines.append("%s · 阵亡 %d 人，余 %d 人" % [army.name, army.before - army.remaining, army.remaining])
+			dv.add_child(_battle_detail_block("%s · %s" % [side.ownerName, side.legionName], lines))
+		return
 
 	var attacker: Dictionary = report.get("attacker", {})
 	var att_size := int(attacker.get("startSize", 0))
@@ -1980,6 +2014,7 @@ func _build_character_modal() -> void:
 	# 顶栏：姓名 · 头衔 + 徽章 + 关闭按钮
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 6)
+	head.add_child(Art.character(ch, 72))
 	var title_lbl := IronTheme.make_label("%s · %s" % [str(ch.get("name", "")), str(ch.get("title", ""))], 17, IronTheme.BRONZE_BRIGHT, true, true)
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title_lbl)
@@ -1988,6 +2023,7 @@ func _build_character_modal() -> void:
 		head.add_child(IronTheme.make_badge("隐世奇才", "arcane"))
 	var btn_close := Button.new()
 	btn_close.text = "关闭 ✕"
+	btn_close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	IronTheme.style_button(btn_close, "ghost", true)
 	btn_close.pressed.connect(hide_character)
 	head.add_child(btn_close)

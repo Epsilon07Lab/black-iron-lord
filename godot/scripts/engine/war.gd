@@ -29,6 +29,7 @@ static func power_of(s: Dictionary, id: String) -> int:
 
 
 static func name_of(s: Dictionary, id: String) -> String:
+	if id == "pirates": return "五海海盗"
 	if id == "player":
 		return str(s.get("manorName", "我方"))
 	return str(C.lookup(s.get("factions", []), id).get("name", id))
@@ -240,6 +241,12 @@ static func eliminate(s: Dictionary, f: Dictionary) -> void:
 	f.isVassalOfPlayer = false
 	f.hasTradePact = false
 	s.legions = s.legions.filter(func(l): return l.ownerId != f.id)
+	s["fleets"] = s.get("fleets", []).filter(func(fleet): return fleet.ownerId != f.id)
+	s["shipOrders"] = s.get("shipOrders", []).filter(func(order): return order.ownerId != f.id)
+	s["admirals"] = s.get("admirals", []).filter(func(officer): return officer.ownerId != f.id)
+	for h: Dictionary in s.hexes:
+		if h.get("outpost") is Dictionary and h.outpost.ownerId == f.id: h.outpost = null
+		if h.get("npcWorks", {}).get("ownerId") == f.id: h.erase("npcWorks")
 	f.powerRating = 0
 	s["claims"] = claims(s).filter(func(c): return str(c.get("factionId", "")) != str(f.id))
 
@@ -622,6 +629,7 @@ static func goal_text(s: Dictionary, war: Dictionary) -> String:
 # —— 和谈兑现 ——
 
 static func _relocate(s: Dictionary, l: Dictionary) -> void:
+	if l.has("fleetId"): return
 	var cap := capital_of(s, str(l.ownerId))
 	if not cap.is_empty() and cap != str(l.hexId):
 		l.hexId = cap
@@ -970,12 +978,15 @@ static func _npc_declare(s: Dictionary, roll_fn: Callable, urgent: Array, news: 
 		chance *= float(C.NPC_WAR_GOAL_MULT.get(plan.get("goal", ""), 1.0)) * float(D.expansion(s).war)
 		if roll_fn.call() >= chance:
 			continue
-		# 先找方略锁定的对手，再从最弱的邻国挑起；其边境无地可索时看下一个
-		var targets: Array = border["with"].keys().filter(func(tid): return claim_block(s, f, tid).is_empty()).map(func(tid): return [-1.0 if tid == plan.get("target", "") and plan.goal == "conquer" else guard_power(s, tid, fid), tid])
+		# 近海只能向有航路可达的电脑国家索地，与陆地接壤使用相同的外交、强弱与影响力检查。
+		var coasts := preload("npc_navy.gd").conquest_coasts(s, f, index)
+		var rivals: Dictionary = border["with"].merged(coasts)
+		var targets: Array = rivals.keys().filter(func(tid): return claim_block(s, f, tid).is_empty()).map(func(tid): return [-1.0 if tid == plan.get("target", "") and plan.goal == "conquer" else guard_power(s, tid, fid), tid])
 		targets.sort()
 		for t in targets:
 			var target: String = t[1]
 			var hexes := conquest_candidates(s, fid, target, index)
+			if hexes.is_empty(): hexes = coasts.get(target, [])
 			var n := mini(hexes.size(), 3 if float(f.powerRating) >= guard_power(s, target, fid) * C.NPC_WAR_GREED_RATIO else 2)
 			while n > 0 and int(f.get("influence", 0)) < claim_cost(f, "conquest", n):
 				n -= 1
@@ -1223,7 +1234,7 @@ static func unrest_delta(s: Dictionary, h: Dictionary, over_capacity: bool) -> i
 		d -= 4
 	d += TR.Tech.bonus(s, "unrest")
 	for l in s.legions:
-		if str(l.ownerId) == "player" and str(l.hexId) == str(h.id) and int(l.size) > 0:
+		if not l.has("fleetId") and str(l.ownerId) == "player" and str(l.hexId) == str(h.id) and int(l.size) > 0:
 			d -= 3
 			break
 	return d
@@ -1279,7 +1290,7 @@ static func _cluster(s: Dictionary, index: Dictionary, seed_id: String, owner: S
 
 static func _no_player_legion(s: Dictionary, hex_id: String) -> bool:
 	for l in s.legions:
-		if str(l.ownerId) == "player" and str(l.hexId) == hex_id and int(l.size) > 0:
+		if not l.has("fleetId") and str(l.ownerId) == "player" and str(l.hexId) == hex_id and int(l.size) > 0:
 			return false
 	return true
 

@@ -4,6 +4,7 @@ extends RefCounted
 # 科技与研究院：研究推进、解锁判定、国家加成汇总、识字率与电脑国家的研究。
 # 纯确定性规则，不消耗随机数。加成一律经 bonus() 读取，各处不另行判断科技。
 const C = preload("constants.gd")
+const N = preload("navy.gd")
 const QUEUE_LIMIT := 5
 const PAGE_LABELS := {"social":"社会", "production":"生产", "military":"军事"}
 
@@ -63,11 +64,13 @@ static func missing_tech(s: Dictionary, info: Dictionary) -> String:
 	return "" if id.is_empty() or has_tech(s, id) else id
 
 static func unlocks(id: String) -> Dictionary:
-	var out := {"buildings":[], "units":[]}
+	var out := {"buildings":[], "units":[], "ships":[]}
 	for kind in C.BUILDING_DEFS:
 		if C.BUILDING_DEFS[kind].get("requiredTech", "") == id: out.buildings.append(kind)
 	for kind in C.UNIT_DEFS:
 		if C.UNIT_DEFS[kind].get("requiredTech", "") == id: out.units.append(kind)
+	for kind in N.SHIPS:
+		if N.SHIPS[kind].get("requiredTech") == id: out.ships.append(kind)
 	return out
 
 # ---------------- 研究院 ----------------
@@ -311,6 +314,7 @@ static func describe(id: String, race: String = "") -> Array[String]:
 		if not C.race_lacks_building(race, kind): names.append(str(C.BUILDING_DEFS[kind].name))
 	for kind in open.units:
 		if not C.race_lacks_unit(race, kind): names.append(str(C.unit_def(kind, race).name))
+	for kind in open.ships: names.append(str(N.SHIPS[kind].name))
 	if not names.is_empty(): out.append("解锁" + "、".join(names))
 	var effects: Dictionary = C.TECH_DEFS[id].effects
 	for key in effects:
@@ -351,18 +355,27 @@ static func _war_techs(race: String) -> Dictionary:
 		queue.append_array(requires_for(id, race))
 	return out
 
-static func _npc_choose(f: Dictionary, level: int) -> String:
+static func _npc_choose(s: Dictionary, f: Dictionary, level: int) -> String:
+	# 造船能力形成后再投资海军工业。沿用实际研究点、学科偏好和全套前置。
+	var coastal: bool = s.hexes.any(func(h): return h.get("npcShipyard", 0) > 0 and h.get("ownerId") == f.id and h.get("occupierId") == null)
+	var naval := {}
+	if coastal:
+		for kind in N.SHIPS:
+			if N.SHIPS[kind].has("requiredTech"):
+				for id in missing_path(f, N.SHIPS[kind].requiredTech): naval[id] = true
 	var taste: Dictionary = C.NPC_RESEARCH_TASTE.get(f.personality, {})
 	var useful := _war_techs(f.race)
 	var best := ""
 	var best_score := 0.0
 	for id in ids_for(f.race):
 		if f.tech.known.has(id) or int(C.TECH_DEFS[id].tier) > level: continue
+		if not coastal and id == "black_iron_armor": continue
 		if not requires_for(id, f.race).all(func(need): return f.tech.known.has(need)): continue
 		var remaining := maxi(1, int(C.TECH_DEFS[id].cost) - int(f.tech.progress.get(id, 0)))
 		var score := float(taste.get(C.TECH_DEFS[id].page, 2.0)) * (2.0 if useful.has(id) else 1.0) / float(remaining)
 		# 学术圈是一切高阶科技的门槛
 		if id == "academia": score *= 4.0
+		if naval.has(id): score *= 3.0
 		if score > best_score:
 			best_score = score
 			best = id
@@ -372,7 +385,7 @@ static func _npc_choose(f: Dictionary, level: int) -> String:
 static func step_npc(s: Dictionary, f: Dictionary) -> String:
 	var t: Dictionary = f.tech
 	var level := npc_institute(s, f)
-	if t.current.is_empty() or int(C.TECH_DEFS[t.current].tier) > level: t.current = _npc_choose(f, level)
+	if t.current.is_empty() or int(C.TECH_DEFS[t.current].tier) > level: t.current = _npc_choose(s, f, level)
 	var id: String = t.current
 	if id.is_empty(): return ""
 	var race_mult := float(C.RACE_RESEARCH.get(f.race, {}).get(C.TECH_DEFS[id].tag, 1.0))
@@ -384,7 +397,7 @@ static func step_npc(s: Dictionary, f: Dictionary) -> String:
 	t.progress.erase(id)
 	t.known.append(id)
 	t.carry = done - int(C.TECH_DEFS[id].cost)
-	t.current = _npc_choose(f, level)
+	t.current = _npc_choose(s, f, level)
 	return id
 
 # ---------------- 存档 ----------------

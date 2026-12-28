@@ -120,9 +120,10 @@ func _month(s):
 	return _run(s,{"type":"END_MONTH"})
 
 func _replay():
-	# 排序后的月度快照回放。0.16.0 纳入舰队、载荷、商路、海盗、海军将领与各国的海上行动。
+	# 排序后的月度快照回放。0.16.0 纳入舰队、载荷、商路、海盗、海军将领与各国的海上行动，并含小凛与魔导并行智库彩蛋事件池。
 	# 保留最新账本与待决事件，忽略战报和已计入前月的旧编年史。
-	var expected = "80a916f0aecc8ca3a72a0c347021c3f7ad669f3971c8a3ea1edf953804e75990"
+	# 0.17.0 回放含四灵招募文案及入册后的简介。
+	var expected = "76f94f4385a676bbecf22cf7d12b09567d58494583a7365fbc916f3fc21e91a5"
 	var trace = HashingContext.new()
 	trace.start(HashingContext.HASH_SHA256)
 	var s = _game("elf",75)
@@ -1593,6 +1594,8 @@ func _events():
 		["Aleketr", "egg_aleketr_dragon_watcher", "recruit_aleketr_invite", "egg_char_aleketr"],
 		["御桑天陌上", "egg_yusang_three_agents", "recruit_yusang_coffee", "egg_char_yusang"],
 		["suethekitten", "egg_suethekitten_white_fox", "recruit_suethekitten_free", "egg_char_suethekitten"],
+		["小凛", "egg_xiaolin_snow_shrine", "recruit_xiaolin_free", "egg_char_xiaolin"],
+		["魔导并行智库", "egg_four_spirits_council", "recruit_four_spirits_free", "egg_char_four_spirits"],
 	]
 	var egg_pool_state = _rich()
 	for ec in egg_cases:
@@ -1617,19 +1620,34 @@ func _events():
 	var buff_ledger = E.compute_preview_ledger(buff_s)
 	_check(buff_ledger.income.weapons > base_ledger.income.weapons, "yusang industry +20%")
 	_check(buff_ledger.income.wood > base_ledger.income.wood and buff_ledger.income.herbs > base_ledger.income.herbs, "suethekitten forest +25%")
+	var xl_only_s = base_s.duplicate(true)
+	xl_only_s.roster = [C.lookup(egg_pool_state.roster, "egg_char_xiaolin").duplicate(true)]
+	xl_only_s.season = "winter"
+	var xl_base_w = base_s.duplicate(true)
+	xl_base_w.season = "winter"
+	var xl_base_ledger = E.compute_preview_ledger(xl_base_w)
+	var xl_ledger = E.compute_preview_ledger(xl_only_s)
+	_check(xl_ledger.income.herbs > xl_base_ledger.income.herbs and xl_ledger.orderDelta == xl_base_ledger.orderDelta + 2, "xiaolin herbs +20% and winter order +2")
+	var fs_s = base_s.duplicate(true)
+	fs_s.roster = [C.lookup(egg_pool_state.roster, "egg_char_four_spirits").duplicate(true)]
+	_check(Tech.points(fs_s, "household_registry").total > Tech.points(base_s, "household_registry").total, "four spirits research +15%")
+	_check(E.get_market_depth_factor(fs_s) < E.get_market_depth_factor(base_s), "four spirits market impact -15%")
 	_check(buff_ledger.income.gold > base_ledger.income.gold, "aleketr trade pact +25%")
 	_check(buff_ledger.populationGrowth > base_ledger.populationGrowth and buff_ledger.orderDelta == base_ledger.orderDelta + 2, "apxia growth & order")
-	# 验证御桑天陌上工期 -1 月、阿普希娅士气 +3、Aleketr 外交赠礼 +8 与法师攻+20%/魔耗-30%、suethekitten 冬季机动+1与3格视野
+	# 验证御桑天陌上工期 -1 月、阿普希娅士气 +3、Aleketr 外交赠礼 +8 与法师攻+20%/魔耗-30%、suethekitten 冬季机动+1与3格视野、小凛伤员加速恢复
 	var op_s = _rich()
 	op_s.roster = egg_pool_state.roster.duplicate(true)
 	op_s.season = "winter"
 	op_s.month = 1
+	C.lookup(op_s.roster, "egg_char_aleketr")["injuredMonthsLeft"] = 3
 	op_s = _run(op_s, {"type":"BUILD_BUILDING","districtId":"manor","buildingType":"city_wall"}) # 默认 2 月，御桑加速后下月竣工
 	var prev_morale = op_s.legions[0].morale
 	op_s.pendingEvent = null
 	op_s = _month(op_s)
 	_check(op_s.districts[0].buildings.back().activeLevel == 1, "yusang build speed -1")
 	_check(op_s.legions[0].morale == mini(100, prev_morale + 3), "apxia monthly morale +3")
+	_check(int(C.lookup(op_s.roster, "egg_char_aleketr").injuredMonthsLeft) == 1, "xiaolin extra monthly injury recovery")
+	C.lookup(op_s.roster, "egg_char_aleketr")["injuredMonthsLeft"] = 0
 	var before_op = op_s.factions[0].opinion
 	op_s.factions[0].discovered = true
 	op_s.factions[0].contacted = true
@@ -3507,6 +3525,72 @@ func _ai_key_security():
 	return true
 
 
+func _spirit_mission(mid: String) -> Dictionary:
+	return {"type": "CHARACTER_INTERACT", "characterId": "egg_char_four_spirits", "kind": "mission", "missionId": mid}
+
+
+func _four_spirit_cooldowns(s: Dictionary) -> void:
+	var cid := "egg_char_four_spirits"
+	var turn := int(s.turn)
+	var fish := _spirit_mission("egg_four_deepseek")
+	var clerk := _spirit_mission("egg_four_claude")
+	var cat := _spirit_mission("egg_four_gemini")
+	var dragon := _spirit_mission("egg_four_gpt")
+	var vent := _spirit_mission("egg_four_vent")
+	var trade := _spirit_mission("role_merchant_intel")
+	var old := s.duplicate(true)
+	C.lookup(old.roster, cid)["missionCooldownUntil"] = turn + 1
+	_fail(old, fish)
+	old.turn += 1
+	old = _run(old, fish)
+	_run(old, cat)
+
+	# 不同月点名应分批恢复。资源不足和重复指令均不得消耗名额。
+	var first = _run(s, cat)
+	_fail(first, cat)
+	var staggered: Dictionary = first.duplicate(true)
+	staggered.turn += 1
+	for a in [clerk, dragon, fish]:
+		staggered = _run(staggered, a)
+	staggered.turn = turn + 3
+	var st := Interactions.four_spirit_status(C.lookup(staggered.roster, cid), staggered.turn)
+	_check(st.ready == 1 and st.assigned == 0 and st.overloadLeft == 0, "staggered spirits recover individually")
+	_fail(staggered, fish)
+	_run(staggered, cat)
+
+	var group = _run(first, trade)
+	_fail(group, trade)
+	group = _run(group, fish)
+	group = _run(group, clerk)
+	var poor: Dictionary = group.duplicate(true)
+	poor.resources.gold = 0
+	_fail(poor, dragon)
+	st = Interactions.four_spirit_status(C.lookup(group.roster, cid), turn)
+	_check(st.ready == 1 and st.assigned == 3 and st.overloadLeft == 0, "trade does not count toward overload")
+	_fail(group, vent)
+	group.population.order = 60
+	group = _run(group, dragon)
+	var frozen = T.deserialize_game_state(T.serialize_game_state(group))
+	_check(frozen == group and int(frozen.population.order) == 62, "fourth reward and overload survive save")
+	st = Interactions.four_spirit_status(C.lookup(frozen.roster, cid), turn)
+	_check(st.assigned == 4 and st.ready == 0 and st.overloadLeft == 4, "all four dispatched in one turn")
+	var empty: Dictionary = frozen.duplicate(true)
+	empty.resources.magicMaterials = 1
+	_fail(empty, vent)
+	var cooled = _run(frozen, vent)
+	_check(cooled.resources.magicMaterials == frozen.resources.magicMaterials - 2, "vent cost")
+	_fail(cooled, vent)
+	_fail(cooled, dragon)
+	cooled.turn = turn + 3
+	_run(cooled, dragon)
+	frozen.turn = turn + 3
+	_fail(frozen, dragon)
+	_run(frozen, trade)
+	frozen.turn += 1
+	_fail(frozen, vent)
+	_run(frozen, dragon)
+
+
 func _character_interactions():
 	var s = _rich()
 	_active(s, "tavern")
@@ -3548,9 +3632,9 @@ func _character_interactions():
 	var lead_mult: float = M.leadership(s.legions[0], s)
 	_check(absf(lead_mult - (1.0 + float(C.lookup(s.roster, cand_id).command) * 0.035 + 0.05)) < 0.001, "heart bond commander +5% leadership")
 
-	# 5. 4 位彩蛋人物入队与专属互动
-	var egg_ids := ["egg_char_apxia", "egg_char_aleketr", "egg_char_yusang", "egg_char_suethekitten"]
-	var egg_roles := ["steward", "general", "engineer", "general"]
+	# 5. 6 位彩蛋人物入队与专属互动
+	var egg_ids := ["egg_char_apxia", "egg_char_aleketr", "egg_char_yusang", "egg_char_suethekitten", "egg_char_xiaolin", "egg_char_four_spirits"]
+	var egg_roles := ["steward", "general", "engineer", "general", "priest", "merchant"]
 	for i in range(egg_ids.size()):
 		s.roster.append({
 			"id": egg_ids[i], "name": egg_ids[i], "title": "彩蛋", "race": "human", "role": egg_roles[i],
@@ -3592,6 +3676,26 @@ func _character_interactions():
 		if bool(h.get("explored", false)):
 			explored_after += 1
 	_check(explored_after >= explored_before and int(s.raidWarnings[0].strength) == 30, "suethekitten fox scout explores fog and weakens raid")
+	# 小凛霜花祈福、绣球护符与苏+小凛父女羁绊
+	var fp_with_xl := Interactions.get_fox_compendium_progress(s)
+	_check("小凛协绘" in str(fp_with_xl["summary"]), "xiaolin boosts fox compendium summary")
+	C.lookup(s.roster, "egg_char_apxia")["injuredMonthsLeft"] = 2
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_xiaolin", "kind": "mission", "missionId": "egg_xiaolin_frost_prayer"})
+	_check(int(C.lookup(s.roster, "egg_char_apxia")["injuredMonthsLeft"]) == 1, "xiaolin frost prayer reduces injury")
+	C.lookup(s.roster, "egg_char_xiaolin")["affinity"] = 85
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_xiaolin", "kind": "mission", "missionId": "egg_xiaolin_hydrangea_charm"})
+	_check(s.seenEventIds.has("flag:xiaolin_charm"), "xiaolin hydrangea charm milestone")
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_xiaolin", "kind": "mission", "missionId": "bond_sue_xiaolin_album"})
+	_check(s.seenEventIds.has("flag:bond_sue_xiaolin_album"), "sue and xiaolin father-daughter bond milestone")
+	# 魔导并行智库四小只点名差事与四灵圆桌
+	_four_spirit_cooldowns(s)
+	var carry_before := int(s.tech.get("carry", 0))
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_four_spirits", "kind": "mission", "missionId": "egg_four_gemini"})
+	_check(int(s.tech.get("carry", 0)) == carry_before + 45, "four spirits gemini research carry +45")
+	C.lookup(s.roster, "egg_char_four_spirits")["affinity"] = 85
+	s = _run(s, {"type": "CHARACTER_INTERACT", "characterId": "egg_char_four_spirits", "kind": "mission", "missionId": "egg_four_council"})
+	_check(s.seenEventIds.has("flag:four_spirits_council") and int(s.tech.get("carry", 0)) == carry_before + 135, "four spirits council milestone")
+	_fail(s, _spirit_mission("egg_four_council"))
 
 	# 6. 奥兰多 + 塞德里克裂戒羁绊
 	for eid in ["tavern_general_orlando", "evt_char_cedric_greyrose"]:

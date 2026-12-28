@@ -10,6 +10,12 @@ const INDUSTRY := preload("res://assets/illuminated/court_industry.png")
 const WAR := preload("res://assets/illuminated/court_war.png")
 
 const RACES := ["human", "elf", "giant", "undead", "goblin", "vampire"]
+const CHARACTER_PORTRAITS := {
+	"egg_char_apxia": "res://assets/portraits/apxia.png",
+	"egg_char_yusang": "res://assets/portraits/yusang.png",
+	"egg_char_xiaolin": "res://assets/portraits/xiaolin.png",
+	"egg_char_four_spirits": "res://assets/portraits/four_spirits.png",
+}
 const CHARACTERS := [
 	"tavern_steward_aldwyn", "tavern_steward_lissel", "tavern_steward_elena", "tavern_steward_margaret", "tavern_general_walter",
 	"tavern_general_grigor", "tavern_general_sebastian", "tavern_general_orlando", "tavern_engineer_grim", "tavern_engineer_borin",
@@ -55,7 +61,7 @@ const EVENT_SCENES := {
 	"hid_split_ring_whisper":Scene.PLOT, "hid_iron_cross_foundry":Scene.FORGE, "hid_solomon_oath":Scene.RUIN,
 	"hid_witch_needle_letter":Scene.PLOT, "hid_dusk_vigil_trial":Scene.MONASTERY, "hid_black_iron_echo":Scene.FORGE,
 	"hid_livihid_envoy":Scene.DRAGON, "egg_apxs_apxia_starlight":Scene.FORGE, "egg_aleketr_dragon_watcher":Scene.DRAGON,
-	"egg_yusang_three_agents":Scene.FORGE, "egg_suethekitten_white_fox":Scene.SNOW,
+	"egg_yusang_three_agents":Scene.FORGE, "egg_suethekitten_white_fox":Scene.SNOW, "egg_xiaolin_snow_shrine":Scene.SNOW, "egg_four_spirits_council":Scene.COURT,
 }
 const CATEGORIES := {
 	"economy":Scene.PORT, "military":Scene.CAMP, "world":Scene.RUIN,
@@ -100,7 +106,14 @@ static func court(race: String, envoy: bool, width: int) -> TextureRect:
 
 
 static func character(person: Dictionary, width: int) -> TextureRect:
-	var index := CHARACTERS.find(person.get("id", ""))
+	var cid := str(person.get("id", ""))
+	if CHARACTER_PORTRAITS.has(cid):
+		var path := str(CHARACTER_PORTRAITS[cid])
+		if ResourceLoader.exists(path):
+			var tex := load(path) as Texture2D
+			if tex != null:
+				return _picture(tex, width)
+	var index := CHARACTERS.find(cid)
 	if index >= 0:
 		return _picture(_cell(ROSTER, 5, 5, index), width)
 	var race := str(person.get("race", "human"))

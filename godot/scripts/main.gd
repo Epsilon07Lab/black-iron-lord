@@ -63,6 +63,11 @@ var _intel_panel: IntelligencePanel
 var _chronicle_panel: ChroniclePanel
 var _modals: GameModals
 var _tutorial_guide: TutorialGuide
+var _last_month_change := {}
+var _first_report_due := false
+var _practice_key := "school"
+var _revealed_tab := -1
+var _right_was_closed := false
 var _nav_buttons_by_id: Dictionary = {}
 var _toast_stack: VBoxContainer
 const TOAST_WIDTH: float = 460.0
@@ -144,6 +149,12 @@ func _build_root_layout() -> void:
 	_top_bar.end_month_requested.connect(_on_end_month_requested)
 	_top_bar.open_menu_requested.connect(_open_system_menu)
 	_top_bar.tutorial_requested.connect(_on_toggle_tutorial)
+	_top_bar.council_requested.connect(func(page: String, key: String) -> void:
+		_open_council(page, _current_topic() if page == "manual" and key.is_empty() else key)
+	)
+	_top_bar.overview_requested.connect(func(tab: String) -> void:
+		_follow_guidance({"tab":tab, "focus":{"territory":"finance", "military":"legions"}.get(tab, "")})
+	)
 	_top_bar.toggle_left_rail_requested.connect(_on_toggle_left_rail)
 	_top_bar.toggle_right_rail_requested.connect(_on_toggle_right_rail)
 	_desk_root.add_child(_top_bar)
@@ -164,14 +175,27 @@ func _build_root_layout() -> void:
 	_left_slide_slot = _sidebar_slot(_nav_rail, true)
 	desk_body.add_child(_left_slide_slot)
 
+	var nav_scroll := ScrollContainer.new()
+	nav_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	nav_scroll.follow_focus = true
+	_nav_rail.add_child(nav_scroll)
 	var nav_v := VBoxContainer.new()
-	nav_v.add_theme_constant_override("separation", 10)
-	_nav_rail.add_child(nav_v)
+	nav_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nav_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nav_v.add_theme_constant_override("separation", 7)
+	nav_scroll.add_child(nav_v)
 	nav_v.add_child(_make_sidebar_controls(true))
 
 	_nav_buttons_box = VBoxContainer.new()
 	_nav_buttons_box.add_theme_constant_override("separation", 5)
 	nav_v.add_child(_nav_buttons_box)
+
+	_nav_summary_divider = HSeparator.new()
+	nav_v.add_child(_nav_summary_divider)
+
+	_nav_summary_box = VBoxContainer.new()
+	_nav_summary_box.add_theme_constant_override("separation", 5)
+	nav_v.add_child(_nav_summary_box)
 
 	_nav_advice_divider = HSeparator.new()
 	nav_v.add_child(_nav_advice_divider)
@@ -180,17 +204,6 @@ func _build_root_layout() -> void:
 	_nav_advice_box = VBoxContainer.new()
 	_nav_advice_box.add_theme_constant_override("separation", 6)
 	nav_v.add_child(_nav_advice_box)
-
-	var nav_sp := Control.new()
-	nav_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	nav_v.add_child(nav_sp)
-
-	_nav_summary_divider = HSeparator.new()
-	nav_v.add_child(_nav_summary_divider)
-
-	_nav_summary_box = VBoxContainer.new()
-	_nav_summary_box.add_theme_constant_override("separation", 5)
-	nav_v.add_child(_nav_summary_box)
 
 	# 中央主工作区
 	_desk_center = MarginContainer.new()
@@ -211,13 +224,10 @@ func _build_root_layout() -> void:
 	_hex_map_view.notice_requested.connect(func(message: String) -> void: _push_toast("info", message))
 	_hex_map_view.jump_to_district.connect(func(did: String) -> void:
 		_selected_district_id = did
+		_territory_panel.open_section("build")
 		_set_active_tab("territory")
 	)
 	_hex_map_view.jump_to_military.connect(func() -> void: _set_active_tab("military"))
-	_hex_map_view.map_layer_changed.connect(func(_layer: String) -> void:
-		if _tutorial_guide != null and _game_state != null:
-			_tutorial_guide.on_action_succeeded("CHANGE_MAP_LAYER", _game_state as Dictionary, _active_tab)
-	)
 	if _hex_map_view.has_method("set_hud_insets"):
 		# 地图与指挥台平级；鼠标经过 HUD 的空白容器时仍能操作底层地图。
 		_hex_map_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -240,6 +250,7 @@ func _build_root_layout() -> void:
 
 	_tech_panel = TechPanel.new()
 	_tech_panel.action_requested.connect(_dispatch_player_action)
+	_tech_panel.institute_requested.connect(_open_institute)
 	center_margin.add_child(_tech_panel)
 
 	_exchange_panel = ExchangePanel.new()
@@ -322,12 +333,11 @@ func _build_root_layout() -> void:
 	_intel_panel.locate_requested.connect(_on_intel_locate)
 	_intel_panel.view_report_requested.connect(func(report: Dictionary) -> void:
 		_modals.show_battle_report(report)
-		if _tutorial_guide != null and _game_state != null:
-			_tutorial_guide.on_action_succeeded("VIEW_BATTLE_REPORT", _game_state as Dictionary, _active_tab)
 	)
 	_right_reports.add_child(_intel_panel)
 
 	_chronicle_panel = ChroniclePanel.new()
+	_chronicle_panel.report_requested.connect(func() -> void: _open_council("report"))
 	_chronicle_panel.visibility_changed.connect(_sync_music, CONNECT_DEFERRED)
 	_chronicle_panel.polish_entry_requested.connect(_on_manual_polish_entry)
 	_right_reports.add_child(_chronicle_panel)
@@ -352,12 +362,12 @@ func _build_root_layout() -> void:
 	# 3. 新手教程引导浮层（位于指挥台之上、弹窗之下）
 	_tutorial_guide = TutorialGuide.new()
 	_tutorial_guide.set_target_provider(_resolve_tutorial_target)
-	_tutorial_guide.navigate_tab_requested.connect(_set_active_tab)
+	_tutorial_guide.navigate_requested.connect(_follow_guidance)
 	_tutorial_guide.tutorial_completed.connect(func() -> void:
 		_push_toast("success", "新手教程引导已完成，祝领主武运昌隆！")
 	)
 	_tutorial_guide.tutorial_dismissed.connect(func() -> void:
-		_push_toast("info", "已跳过新手引导，随时可点击顶部「新手引导」重新开启。")
+		_push_toast("info", "已退出引导。点击顶部「引导」可继续，点章节名可换课。")
 	)
 	_tutorial_guide.guide_state_changed.connect(func(is_open: bool) -> void:
 		_top_bar.set_tutorial_active(is_open)
@@ -393,7 +403,7 @@ func _build_root_layout() -> void:
 		_skip_end_month_info_reminders = skip_info
 		_dispatch_player_action({ "type": "END_MONTH" })
 	)
-	_modals.end_month_jump_requested.connect(_jump_to_reminder)
+	_modals.end_month_jump_requested.connect(_follow_guidance)
 	_modals.mods_changed.connect(_on_mods_changed)
 	_modals.character_action_requested.connect(_dispatch_player_action)
 	_modals.visibility_changed.connect(func():
@@ -403,6 +413,8 @@ func _build_root_layout() -> void:
 		_hex_map_view.focus_behavior_recursive = behavior
 		_observer_desk.focus_behavior_recursive = behavior
 		_observer_desk.suspended = _modals.visible
+		if _toast_stack != null:
+			_toast_stack.visible = not _modals.is_council_open()
 		if _tutorial_guide != null:
 			_tutorial_guide.set_suppressed(_modals.visible)
 	)
@@ -511,6 +523,7 @@ func _autosave() -> bool:
 	if not result.ok:
 		_push_toast("error", "自动存档写入失败：%s" % result.error)
 		return false
+	_tutorial_guide.checkpoint("autosave", result.savedAt)
 	return true
 
 
@@ -564,11 +577,11 @@ func _sync_screen_visibility() -> void:
 
 
 func _set_active_tab(tab: String) -> void:
+	if _revealed_tab >= 0 and tab != _active_tab:
+		_restore_sidebar()
 	_active_tab = tab
 	_refresh_desk(false)
 	_sync_music()
-	if _tutorial_guide != null and _game_state != null:
-		_tutorial_guide.on_tab_changed(tab, _game_state as Dictionary)
 
 
 func _open_tech(tech_id: String) -> void:
@@ -576,14 +589,26 @@ func _open_tech(tech_id: String) -> void:
 	_tech_panel.focus_tech(tech_id)
 
 
-func _refresh_desk(force_map_fit: bool) -> void:
+func _open_institute() -> void:
+	var district := TechEngine.capital_district(_game_state)
+	if district.is_empty(): return
+	var institute := GameConstants.lookup(district.buildings, "institute", "type")
+	if institute.is_empty():
+		_follow_guidance({"tab":"territory", "districtId":district.id, "focus":"build", "kind":"institute"})
+	else:
+		_follow_guidance({"tab":"territory", "districtId":district.id})
+		_territory_panel.focus_facility(institute.id)
+
+
+func _refresh_desk(force_map_fit: bool, suggestions: Variant = null) -> void:
 	if _game_state == null or _is_observing():
 		return
 	var st: Dictionary = _game_state
 	var ai_enabled := bool(_ai_chronicler.config.get("enabled", false))
 
-	_top_bar.update_view(st, ai_enabled)
-	_rebuild_nav_rail(st)
+	var advice: Array = suggestions if suggestions is Array else MonthBrief.advice(st)
+	_top_bar.update_view(st, ai_enabled, advice)
+	_rebuild_nav_rail(st, advice)
 
 	_set_map_hud_visible(_active_tab == "map")
 	_territory_panel.visible = _active_tab == "territory"
@@ -629,7 +654,7 @@ func _refresh_desk(force_map_fit: bool) -> void:
 		_modals.refresh_character(st)
 
 	if _tutorial_guide != null:
-		_tutorial_guide.sync_state(st, _active_tab)
+		_tutorial_guide.sync_state(st)
 
 
 func _set_map_hud_visible(show_map: bool) -> void:
@@ -690,23 +715,25 @@ func _on_claim_location_requested(hex_id: String) -> void:
 
 func _on_right_tab_changed(tab: int) -> void:
 	if not _switching_right_tab and _active_tab == "map":
-		_right_map_tab = tab
+		if _revealed_tab >= 0: _revealed_tab = tab
+		else: _right_map_tab = tab
 
 
 func _sync_right_tabs(show_map: bool) -> void:
 	if _right_rail == null:
 		return
 	_switching_right_tab = true
-	var details_available := show_map and bool(_sidebar_prefs.get("rightDetails", true))
+	var details_available := show_map and (_revealed_tab == RIGHT_TAB_DETAILS or bool(_sidebar_prefs.get("rightDetails", true)))
 	var armies_available := show_map and bool(_sidebar_prefs.get("rightArmies", true))
 	var selected := _right_map_tab if show_map else RIGHT_TAB_REPORTS
+	if show_map and _revealed_tab >= 0: selected = _revealed_tab
 	if (selected == RIGHT_TAB_DETAILS and not details_available) or (selected == RIGHT_TAB_ARMIES and not armies_available):
 		selected = RIGHT_TAB_DETAILS if details_available else (RIGHT_TAB_ARMIES if armies_available else RIGHT_TAB_REPORTS)
 	_right_rail.set_tab_hidden(RIGHT_TAB_DETAILS, not details_available)
 	_right_rail.set_tab_hidden(RIGHT_TAB_ARMIES, not armies_available)
 	_right_rail.tabs_visible = details_available or armies_available
 	_right_rail.current_tab = selected
-	if show_map:
+	if show_map and _revealed_tab < 0:
 		_right_map_tab = selected
 	_switching_right_tab = false
 
@@ -755,12 +782,10 @@ func _sync_map_hud_insets() -> void:
 	_hex_map_view.call("set_hud_insets", left, top, right, gutter)
 
 
-func _rebuild_nav_rail(st: Dictionary) -> void:
+func _rebuild_nav_rail(st: Dictionary, advice: Array) -> void:
 	IronTheme.clear_children(_nav_buttons_box)
 	IronTheme.clear_children(_nav_summary_box)
 	_nav_buttons_by_id.clear()
-	_rebuild_nav_advice(st)
-
 	var owned_hexes := 0
 	for h_var in st.get("hexes", []):
 		if str((h_var as Dictionary).get("ownerId", "")) == "player":
@@ -813,7 +838,29 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 		_nav_buttons_box.add_child(btn)
 		_nav_buttons_by_id[nid] = btn
 
+	_rebuild_nav_advice(st, adv_info, advice)
 	# 左侧底部领地战略简报
+	var mission := Button.new()
+	mission.name = "LordPath"
+	mission.text = "领主之路 ›" if not empire_est else "帝国之路 ›"
+	mission.tooltip_text = "查看晋升条件和推荐行动"
+	mission.pressed.connect(func() -> void: _open_council("path"))
+	IronTheme.style_button(mission, "amber", true)
+	_nav_summary_box.add_child(mission)
+	if adv_info.nextStage:
+		var goals: Array[String] = []
+		for check: Dictionary in adv_info.checks:
+			if not check.met: goals.append("%s %d/%d" % [check.label, check.current, check.required])
+		var caption := "可晋升" if goals.is_empty() else "晋升"
+		var progress := IronTheme.make_label(caption + str(GameConstants.STAGE_DEFS[adv_info.nextStage].title), 12, IronTheme.BRONZE_BRIGHT, true, true)
+		_nav_summary_box.add_child(progress)
+		if not goals.is_empty():
+			var summary := HFlowContainer.new()
+			summary.add_theme_constant_override("h_separation", 8)
+			summary.add_theme_constant_override("v_separation", 1)
+			for goal: String in goals:
+				summary.add_child(IronTheme.make_label(goal, 12, IronTheme.INK_BODY))
+			_nav_summary_box.add_child(summary)
 	if empire_est:
 		var hscore := int(empire.get("hegemonyScore", 0))
 		_nav_summary_box.add_child(IronTheme.make_label("世界霸权：%d%%" % hscore, 11, IronTheme.BRONZE_BRIGHT, true))
@@ -828,7 +875,6 @@ func _rebuild_nav_rail(st: Dictionary) -> void:
 	var race_k := str(st.get("race", "human"))
 	var heir: Dictionary = st.get("heir", {})
 	_nav_summary_box.add_child(IronTheme.make_label("%s · %s" % [str(st.get("lordName", "")), str((WorldLore.RACE_LORE.get(race_k, {}) as Dictionary).get("name", race_k))], 11, IronTheme.INK_PRIMARY, true, true))
-	_nav_summary_box.add_child(IronTheme.make_label("爵位：%s" % str((WorldLore.STAGE_LORE.get(stage_key, {}) as Dictionary).get("title", stage_key)), 11, IronTheme.INK_SECONDARY))
 	var heir_txt := str(heir.get("name", "")) if bool(heir.get("registered", false)) else "未册封（高危）"
 	_nav_summary_box.add_child(IronTheme.make_label("继承人：%s" % heir_txt, 11, IronTheme.MOSS_BRIGHT if bool(heir.get("registered", false)) else IronTheme.RUST_BRIGHT, false, true))
 
@@ -843,6 +889,101 @@ func _research_nav_tail(st: Dictionary) -> String:
 		var running := active.filter(func(k): return TechEngine.research_lock(st, k).is_empty())
 		return "%d项在研" % running.size() if not running.is_empty() else "暂停"
 	return "余%d月" % TechEngine.months_left(st, id) if TechEngine.research_lock(st, id).is_empty() else "暂停"
+
+
+func _current_topic() -> String:
+	match _active_tab:
+		"territory": return _territory_panel.manual_topic()
+		"research": return "study"
+		"military": return _military_panel.manual_topic()
+		"empire": return "empire" if _game_state.stage == "emperor" else "diplomacy"
+		"exchange": return "market"
+	return _hex_map_view.manual_topic()
+
+
+func _open_council(page: String, key := "") -> void:
+	if _game_state == null or _is_observing(): return
+	if page == "report": _tutorial_guide.report_read()
+	if page == "practice":
+		if LordPath.PRACTICE.has(key): _practice_key = key
+		key = _practice_key
+	_modals.show_council(func(host: Control) -> void:
+		var desk := CouncilDesk.new()
+		host.add_child(desk)
+		desk.closed.connect(_modals.hide_council)
+		desk.navigate.connect(func(target: Dictionary) -> void:
+			_modals.hide_council()
+			_follow_guidance(target)
+		)
+		desk.chapter_read.connect(func(id: String) -> void:
+			var pending := id in _tutorial_guide.pending_topics()
+			_tutorial_guide.read_topic(id)
+			if pending: _rebuild_nav_rail(_game_state, MonthBrief.advice(_game_state))
+		)
+		desk.hints_changed.connect(func(enabled: bool) -> void:
+			_tutorial_guide.set_hints(_game_state, enabled)
+			_rebuild_nav_rail(_game_state, MonthBrief.advice(_game_state))
+		)
+		desk.open(_game_state, page, key, _last_month_change, _tutorial_guide.pending_topics(), _tutorial_guide.hints_enabled)
+	)
+
+
+func _follow_guidance(target: Dictionary) -> void:
+	if _game_state == null or _is_observing(): return
+	if target.has("page"):
+		_open_council(target.page, target.get("key", ""))
+		return
+	var tab: String = target.get("tab", "")
+	var focus: String = target.get("focus", "")
+	if focus == "frontier":
+		_follow_guidance(LordPath.frontier(_game_state))
+		return
+	if focus == "chronicle":
+		_reveal_right_tab(RIGHT_TAB_REPORTS)
+		return
+	if tab.is_empty(): return
+	if target.has("districtIds") or target.has("fleetId") or target.get("id") == "unused_mobility":
+		_jump_to_reminder(target)
+		return
+	if tab == "territory":
+		if focus == "build" and target.has("kind") and not target.has("districtId"):
+			target = LordPath.construction(_game_state, target.kind)
+		if not str(target.get("districtId", "")).is_empty(): _selected_district_id = target.districtId
+		if focus == "build": _territory_panel.prepare_construction_focus(target.get("kind", ""))
+		else: _territory_panel.open_section(focus, target.get("resource", ""))
+	elif tab == "exchange" and target.has("resource"):
+		_exchange_panel.focus_resource(target.resource)
+	elif tab == "empire":
+		_empire_panel.reset_country_navigation()
+	_set_active_tab(tab)
+	if tab == "military" and not focus.is_empty():
+		_military_panel.focus_section(focus)
+	elif tab == "research" and target.has("tech"):
+		_tech_panel.focus_tech(target.tech)
+	elif tab == "map" and focus in ["move", "explore"]:
+		_hex_map_view.cycle_ready_legion()
+	elif tab == "map" and target.has("hexId"):
+		_hex_map_view.clear_unit_selection()
+		_hex_map_view.locate_hex(target.hexId)
+		_reveal_right_tab(RIGHT_TAB_DETAILS)
+	if target.has("detail") and not str(target.detail).is_empty() and not _tutorial_guide.is_guiding():
+		_push_toast("info", target.detail)
+
+
+# 导航时临时打开侧栏。离开页面恢复玩家设置，不写设置文件。
+func _reveal_right_tab(tab: int) -> void:
+	if _revealed_tab < 0:
+		_right_was_closed = float(_slide_targets.get(_right_slide_slot, 0.0)) <= 0.0
+	_revealed_tab = tab
+	_apply_sidebar_content()
+	_apply_responsive_layout()
+
+
+func _restore_sidebar() -> void:
+	_revealed_tab = -1
+	_right_was_closed = false
+	_apply_sidebar_content()
+	_apply_responsive_layout()
 
 
 func _jump_to_reminder(reminder: Dictionary) -> void:
@@ -863,21 +1004,42 @@ func _jump_to_reminder(reminder: Dictionary) -> void:
 		_hex_map_view.locate_hex(reminder.hexId)
 
 
-func _rebuild_nav_advice(st: Dictionary) -> void:
+func _rebuild_nav_advice(st: Dictionary, promotion: Dictionary, advice: Array) -> void:
 	IronTheme.clear_children(_nav_advice_box)
-	_nav_advice_box.add_child(IronTheme.make_label("本月建议", IronTheme.TYPE_HEADING, IronTheme.BRONZE_BRIGHT, true))
-	var items := MonthBrief.advice(st)
+	var header := HBoxContainer.new()
+	_nav_advice_box.add_child(header)
+	var label := IronTheme.make_label("本月建议", IronTheme.TYPE_HEADING, IronTheme.BRONZE_BRIGHT, true)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(label)
+	var ask := Button.new()
+	ask.name = "CouncilAdvice"
+	var topics := _tutorial_guide.pending_topics()
+	ask.text = "顾问 ›" if topics.is_empty() else "顾问 · %d" % topics.size()
+	ask.tooltip_text = "请教四位顾问" if topics.is_empty() else "新情况 · " + str(LordManual.CHAPTERS[topics.front()][1])
+	IronTheme.style_button(ask, "ghost" if topics.is_empty() else "amber", true)
+	ask.pressed.connect(_open_council.bind("advisors"))
+	header.add_child(ask)
+	var items := advice.duplicate()
+	var goal := LordPath.objective(st, promotion)
+	if not goal.is_empty() and not promotion.ready:
+		goal["severity"] = "goal"
+		var optional := items.find_custom(func(item: Dictionary) -> bool: return item.severity == "info")
+		items.insert(optional if optional >= 0 else items.size(), goal)
 	if items.is_empty():
 		_nav_advice_box.add_child(IronTheme.make_label("诸事妥当，可以推进下月。", IronTheme.TYPE_SECONDARY, IronTheme.MOSS_BRIGHT, false, true))
 		return
-	# 矮窗口只列三条，免得挤掉下方简报。
-	var shown := 5 if size.y / IronTheme.ui_scale >= 800.0 else 3
-	for r: Dictionary in items.slice(0, shown):
+	var previous := ""
+	for r: Dictionary in items:
+		var group := "可选 · 可留到下月" if r.severity == "info" else ("发展" if r.severity == "goal" else ("紧急" if r.severity == "danger" else "关注"))
+		if previous != group:
+			var shade := IronTheme.BRONZE_BRIGHT if group == "发展" else IronTheme.INK_SECONDARY
+			_nav_advice_box.add_child(IronTheme.make_label(group, 11, shade, true, true))
+			previous = group
 		var severity := str(r.get("severity", "info"))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 2)
 		var glyph := IronTheme.SeverityGlyph.new()
-		glyph.severity = severity
+		glyph.severity = "info" if severity == "goal" else severity
 		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(glyph)
 		var btn := Button.new()
@@ -887,15 +1049,10 @@ func _rebuild_nav_advice(st: Dictionary) -> void:
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.tooltip_text = str(r.get("detail", ""))
 		IronTheme.style_button(btn, "ghost", true)
-		btn.add_theme_color_override("font_color", IronTheme.severity_color(severity) if severity != "info" else IronTheme.INK_BODY)
-		btn.pressed.connect(_jump_to_reminder.bind(r))
+		btn.add_theme_color_override("font_color", IronTheme.BRONZE_BRIGHT if severity == "goal" else (IronTheme.severity_color(severity) if severity != "info" else IronTheme.INK_BODY))
+		btn.pressed.connect(_follow_guidance.bind(r))
 		row.add_child(btn)
 		_nav_advice_box.add_child(row)
-	if items.size() > shown:
-		var more := IronTheme.make_label("另有 %d 项" % (items.size() - shown), IronTheme.TYPE_NOTE, IronTheme.INK_MUTED)
-		more.mouse_filter = Control.MOUSE_FILTER_PASS
-		more.tooltip_text = "\n".join(items.slice(shown).map(func(r: Dictionary) -> String: return str(r.title)))
-		_nav_advice_box.add_child(more)
 
 
 func _notify_stock_month(prev: Dictionary, next: Dictionary) -> void:
@@ -1050,17 +1207,15 @@ func _on_start_game(config: Dictionary) -> void:
 	_modals.hide_end_month_confirm()
 	_modals.hide_character()
 
+	_reset_campaign_ui()
+	_tutorial_guide.start_guide(created, enable_tutorial and not _is_observing())
 	_autosave()
 	_sync_screen_visibility()
 	if _is_observing():
 		_tutorial_guide.close_without_saving()
 		_push_toast("info", "空格暂停，R 随机看一国，数字键 1–5 调速。")
 		return
-	if _tutorial_guide != null:
-		if enable_tutorial:
-			_tutorial_guide.start_guide(_game_state as Dictionary, _active_tab, true)
-		else:
-			_tutorial_guide.close_without_saving()
+	if enable_tutorial and mod_status == "已启用 0 个 Mod": return
 	_push_toast("success", "%s 建领敕令生效，第四纪元 %d年%d月启程。%s" % [
 		str(created.get("manorName", "")),
 		int(created.get("year", 1952)),
@@ -1172,6 +1327,12 @@ func _dispatch_player_action(action: Dictionary) -> void:
 				_selected_district_id = str(d.get("id", ""))
 				break
 
+	_tutorial_guide.record_action(current, next_state, action)
+	var suggestions := MonthBrief.advice(next_state)
+	_tutorial_guide.discover_topics(next_state, suggestions)
+	if act_type == "END_MONTH":
+		_last_month_change = MonthBrief.change(current, next_state)
+		_first_report_due = current.turn == 1 and _tutorial_guide.is_guiding()
 	var should_autosave := (
 		act_type == "END_MONTH"
 		or act_type == "RESOLVE_EVENT"
@@ -1181,10 +1342,11 @@ func _dispatch_player_action(action: Dictionary) -> void:
 	if should_autosave:
 		_autosave()
 
-	_refresh_desk(false)
+	_refresh_desk(false, suggestions)
 	_sync_music(DynamicScore.action_cue(current, next_state, action))
-	if _tutorial_guide != null:
-		_tutorial_guide.on_action_succeeded(act_type, next_state, _active_tab, int(action.get("count", 0)))
+	if _first_report_due and not _modals.has_active_modal():
+		_first_report_due = false
+		_open_council("report")
 
 	# 若推进月份并启用了 AI 史官，异步润色最新一卷离线编年史
 	if act_type == "END_MONTH" and bool(_ai_chronicler.config.get("enabled", false)):
@@ -1202,8 +1364,6 @@ func _on_intel_locate(hex_id: String) -> void:
 	_selected_hex_id = hex_id
 	_set_active_tab("map")
 	_hex_map_view.locate_hex(hex_id)
-	if _tutorial_guide != null and _game_state != null:
-		_tutorial_guide.on_action_succeeded("LOCATE_BATTLE_REPORT", _game_state as Dictionary, _active_tab)
 
 
 func _on_manual_polish_entry(entry: Dictionary) -> void:
@@ -1418,6 +1578,7 @@ func _on_save_to_slot(slot_id: String) -> void:
 		return
 	var res := _save_manager.save_game(slot_id, _game_state as Dictionary)
 	if bool(res.get("ok", false)):
+		if not _is_observing(): _tutorial_guide.checkpoint(slot_id, res.savedAt)
 		_refresh_saves()
 		_push_toast("success", "当前领地档案已保存至 %s。" % IronTheme.slot_display_name(slot_id, false))
 	else:
@@ -1425,7 +1586,8 @@ func _on_save_to_slot(slot_id: String) -> void:
 
 
 func _on_load_from_slot(slot_id: String) -> void:
-	var loaded: Variant = _save_manager.load_game(slot_id)
+	var snapshot := _save_manager.load_snapshot(slot_id)
+	var loaded: Variant = snapshot.get("state")
 	if typeof(loaded) != TYPE_DICTIONARY:
 		_push_toast("error", "存档版本过旧，无法读取，请开始新游戏。" if _save_manager.is_outdated(slot_id) else "存档文件损坏或不存在。")
 		return
@@ -1446,9 +1608,13 @@ func _on_load_from_slot(slot_id: String) -> void:
 	_modals.hide_battle_report()
 	_modals.hide_end_month_confirm()
 	_modals.hide_character()
-	if _tutorial_guide != null:
-		_tutorial_guide.close_without_saving()
+	_reset_campaign_ui()
+	_tutorial_guide.restore(st, slot_id, int(snapshot.savedAt))
+	_first_report_due = _tutorial_guide.needs_first_report() and not _is_observing()
 	_sync_screen_visibility()
+	if _first_report_due and not _modals.has_active_modal():
+		_first_report_due = false
+		_open_council("report")
 	_push_toast("success", "已载入档案：%s（%d年%d月 · 第 %d 月）。" % [
 		str(st.get("manorName", "")),
 		int(st.get("year", 1952)),
@@ -1490,7 +1656,19 @@ func _on_ai_key_cleared() -> void:
 	_push_toast("info", "已清除内存与本地隔离存储中的 API Key。")
 
 
+func _reset_campaign_ui() -> void:
+	_modals.hide_council()
+	_last_month_change.clear()
+	_first_report_due = false
+	_practice_key = "school"
+	if _revealed_tab >= 0: _restore_sidebar()
+	_territory_panel.open_section("build")
+	_tech_panel.reset_direction()
+	_military_panel.reset_section()
+
+
 func _on_return_to_title() -> void:
+	_modals.hide_council()
 	_ai_chronicler.bump_session_epoch()
 	_polishing_ids.clear()
 	_modals.hide_settings()
@@ -1683,6 +1861,7 @@ func _on_sidebar_menu_item(id: int, for_left: bool) -> void:
 		_sidebar_prefs[key] = not bool(_sidebar_prefs.get(key, false))
 	else:
 		return
+	if not for_left: _revealed_tab = -1
 	_save_sidebar_prefs()
 
 
@@ -1696,7 +1875,7 @@ func _apply_sidebar_content() -> void:
 	_nav_summary_box.visible = show_summary
 	_nav_summary_divider.visible = show_summary
 	_intel_panel.visible = bool(_sidebar_prefs.get("rightIntel", true))
-	_chronicle_panel.visible = bool(_sidebar_prefs.get("rightChronicle", true))
+	_chronicle_panel.visible = _revealed_tab == RIGHT_TAB_REPORTS or bool(_sidebar_prefs.get("rightChronicle", true))
 	_right_reports_empty.visible = not _intel_panel.visible and not _chronicle_panel.visible
 	_sync_right_tabs(_game_state != null and _active_tab == "map")
 
@@ -1722,6 +1901,10 @@ func _on_toggle_left_rail() -> void:
 func _on_toggle_right_rail() -> void:
 	if _right_stack == null:
 		return
+	if _revealed_tab >= 0 and _right_was_closed:
+		_restore_sidebar()
+		return
+	_revealed_tab = -1
 	_sidebar_prefs["rightMode"] = "hide" if float(_slide_targets.get(_right_slide_slot, 0.0)) > 0.0 else "show"
 	_save_sidebar_prefs()
 
@@ -1751,7 +1934,7 @@ func _apply_responsive_layout() -> void:
 	if _active_tab == "research":
 		threshold = TechPanel.preferred_width() + 20.0 + right_width
 		if show_left: threshold += left_width
-	var show_right := right_mode == "show" or (right_mode == "auto" and w >= threshold)
+	var show_right := _revealed_tab >= 0 or right_mode == "show" or (right_mode == "auto" and w >= threshold)
 	_slide_sidebar(_left_slide_slot, _nav_rail, show_left, true)
 	_slide_sidebar(_right_slide_slot, _right_stack, show_right, false)
 	_position_sidebar_edges()
@@ -1764,42 +1947,30 @@ func _apply_responsive_layout() -> void:
 func _on_toggle_tutorial() -> void:
 	if _game_state == null or _tutorial_guide == null:
 		return
-	_tutorial_guide.toggle_from_toolbar(_game_state as Dictionary, _active_tab)
+	_tutorial_guide.toggle_from_toolbar(_game_state as Dictionary)
 
 
-func _resolve_tutorial_target(target_key: String) -> Control:
-	match target_key:
-		"top_bar":
-			return _top_bar
-		"end_month_btn":
-			return _top_bar.get_end_month_button()
-		"tutorial_btn":
-			return _top_bar.get_tutorial_button()
-		"map_workspace":
-			return _desk_center if _map_hud_active else _hex_map_view
-		"map_layer_select":
-			return _hex_map_view.get_layer_selector()
-		"territory_workspace":
-			return _territory_panel
-		"exchange_workspace":
-			return _exchange_panel
-		"military_workspace":
-			return _military_panel
-		"research_workspace":
-			return _tech_panel
-		"muster":
-			var group := _military_panel.find_child("Group_infantry", true, false)
-			return group.get_parent() if group != null else _military_panel
-		"empire_workspace":
-			return _empire_panel
-		"intel_panel":
-			return _intel_panel if _intel_panel.is_visible_in_tree() else _right_rail
-		_:
-			if target_key.begins_with("nav_"):
-				var tab_id := target_key.substr(4)
-				var btn_var: Variant = _nav_buttons_by_id.get(tab_id, null)
-				if btn_var is Control and is_instance_valid(btn_var):
-					return btn_var as Control
+func _resolve_tutorial_target(key: String, destination: Dictionary) -> Variant:
+	var tab: String = destination.get("tab", "")
+	if not tab.is_empty() and tab != _active_tab: return _nav_buttons_by_id.get(tab)
+	match key:
+		"path": return _nav_summary_box.find_child("LordPath", true, false)
+		"promote": return _empire_panel.find_child("AdvanceStage", true, false)
+		"muster": return _military_panel.lesson_recruit_target()
+		"research":
+			var card := _tech_panel.find_child("Tech_" + str(destination.get("tech", "")), true, false)
+			return card.find_child("Research", true, false) if card != null else null
+		"move": return _hex_map_view.lesson_move_rect()
+		"report": return _chronicle_panel.find_child("MonthReport", true, false)
+		"end_month_btn": return _top_bar.get_end_month_button()
+		"outpost", "district", "pending":
+			if key == "pending": return _top_bar.get_end_month_button()
+			if destination.hexId == _selected_hex_id:
+				var button := _right_details.find_child("BuildOutpost" if key == "outpost" else "FoundDistrict", true, false) as Button
+				if button != null and button.is_visible_in_tree() and not button.disabled: return button
+				if key == "district": return _top_bar.get_end_month_button()
+			return _hex_map_view.lesson_hex_rect(destination.hexId)
+	if key.begins_with("Build_"): return _territory_panel.find_child(key, true, false)
 	return null
 
 

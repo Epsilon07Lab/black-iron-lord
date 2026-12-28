@@ -448,7 +448,14 @@ func _build_lore_notes(state: Dictionary) -> Array:
 	if roster_ids.has("egg_char_yusang"):
 		notes.append("御桑天陌上正驱策反重力、克劳德与法典机三尊自律使魔并行修缮工坊")
 	if roster_ids.has("egg_char_suethekitten"):
-		notes.append("雪尾寻狐客 suethekitten 带着几只蓬松白狐负责林野斥候与草木巡查")
+		notes.append("雪尾寻狐客 Suethekitten 带着几只蓬松白狐负责林野斥候与草木巡查")
+	if roster_ids.has("egg_char_xiaolin"):
+		if roster_ids.has("egg_char_suethekitten"):
+			notes.append("Suethekitten 的养女小凛（白狐耳少女）亦在内庭司药祈福，与养父一同照看营中雪狐")
+		else:
+			notes.append("Suethekitten 的养女小凛（白狐耳少女）正留驻内庭司药祈福")
+	if roster_ids.has("egg_char_four_spirits"):
+		notes.append("魔导并行智库的四位成员同驻内庭，大肥鱼核账、小克校文、哈基米推演星图、龙娘统筹政务")
 
 	var empire: Dictionary = state.get("empire", {})
 	if str(empire.get("activeDecree", "")) == "arcane_inquisition":

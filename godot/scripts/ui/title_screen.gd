@@ -661,6 +661,14 @@ func _build_ui() -> void:
 	_launch_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_launch_hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	launch_row.add_child(_launch_hint)
+	var beginner := Button.new()
+	beginner.name = "BeginnerPreset"
+	beginner.text = "新手推荐"
+	beginner.tooltip_text = "人类 · 中型 · 种子 42 · 4 国 · 故事难度 · 宽容 · 克制\n预册封继承人并开启引导。应用后仍可调整，点击启程才会开局。"
+	IronTheme.style_button(beginner, "steel", false)
+	beginner.pressed.connect(_apply_beginner_preset)
+	launch_row.add_child(beginner)
+	_lord_only.append(beginner)
 
 	var btn_start := Button.new()
 	_start_button = btn_start
@@ -930,6 +938,24 @@ func _set_opening_preview_text(value: String) -> void:
 	_opening_preview.text = value
 	if _launch_hint != null:
 		_launch_hint.text = value
+
+
+# 使用一张邻接无守军资源点的普通地图，不更改任何规则或开局资源。
+func _apply_beginner_preset() -> void:
+	if _observing: return
+	_select_race("human")
+	_select_world_size("medium")
+	_seed_input.text = "42"
+	_ai_cap.value = 4
+	_difficulty.select(DIFFICULTY_IDS.find("story"))
+	_difficulty_scaling.select(0)
+	_npc_tolerance.select(NPC_LEVEL_IDS.find("high"))
+	_npc_expansion.select(NPC_LEVEL_IDS.find("low"))
+	_heir_check.button_pressed = true
+	_tutorial_check.button_pressed = true
+	_update_difficulty_note()
+	_refresh_opening_preview()
+	_launch_hint.text = "已应用新手推荐　" + _launch_hint.text
 
 
 func _on_start_pressed() -> void:

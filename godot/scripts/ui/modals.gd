@@ -83,6 +83,7 @@ var _ai_test_result: Variant = null
 var _user_settings_saved: Dictionary = {}
 var _user_settings_draft: Dictionary = {}
 var _end_month_open: bool = false
+var _council: Callable
 var _end_month_reminders: Array = []
 var _end_month_skip_info: bool = false
 var _char_modal_id: String = ""
@@ -114,7 +115,23 @@ func _ready() -> void:
 	_center.add_child(_host_box)
 
 
+func show_council(build: Callable) -> void:
+	_council = build
+	_render_active()
+
+
+func hide_council() -> void:
+	if not _council.is_valid(): return
+	_council = Callable()
+	_render_active()
+
+
+func is_council_open() -> bool:
+	return _council.is_valid()
+
+
 func has_active_modal() -> bool:
+	if _council.is_valid(): return true
 	return _mods_open or _settings_open or _system_menu_open or _save_slots_open or not _exit_confirm_mode.is_empty() or _end_month_open or not _char_modal_id.is_empty() or _battle_report != null or _ending_state != null or _active_event != null
 
 
@@ -394,6 +411,11 @@ func _render_active() -> void:
 		_use_paper_frame()
 		_build_event_modal(_active_event as Dictionary, _event_state)
 		IronTheme.to_paper(_host_box)
+	elif _council.is_valid():
+		visible = true
+		_apply_host_size(680, 500)
+		_use_iron_frame()
+		_council.call(_host_box)
 	else:
 		visible = false
 
@@ -427,7 +449,10 @@ func _build_event_modal(ev: Dictionary, state: Dictionary) -> void:
 
 	var desc_panel := PanelContainer.new()
 	desc_panel.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PARCHMENT, IronTheme.BORDER, 5, 1, 12, 10))
-	desc_panel.add_child(IronTheme.make_label(str(ev.get("description", "")), 13, IronTheme.INK_BODY, false, true))
+	var description := str(ev.get("description", ""))
+	if ev.get("id") == "egg_four_spirits_council":
+		description = CharacterInteractions.display_spirit_names(description)
+	desc_panel.add_child(IronTheme.make_label(description, 13, IronTheme.INK_BODY, false, true))
 	root.add_child(desc_panel)
 
 	var army_size := MilitaryEngine.get_total_army_size(state, "player")
@@ -1751,6 +1776,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if not event.is_action_pressed("ui_cancel"):
 		return
+	if _council.is_valid() and _host_box.has_node("CouncilDesk"):
+		get_viewport().set_input_as_handled()
+		hide_council()
+		return
 	if _mods_open:
 		get_viewport().set_input_as_handled()
 		_close_mods()
@@ -2120,6 +2149,8 @@ func _build_character_modal() -> void:
 	var bv := VBoxContainer.new()
 	bv.add_theme_constant_override("separation", 4)
 	var bio := str(ch.get("bio", ""))
+	if cid == CharacterInteractions.FOUR_SPIRITS:
+		bio = CharacterInteractions.display_spirit_names(bio)
 	if not bio.is_empty():
 		bv.add_child(IronTheme.make_label(bio, 12, IronTheme.INK_BODY, false, true))
 	var trait_str := str(ch.get("trait", ""))
@@ -2128,6 +2159,12 @@ func _build_character_modal() -> void:
 	if cid == "egg_char_suethekitten":
 		var fp := CharacterInteractions.get_fox_compendium_progress(_char_modal_state)
 		bv.add_child(IronTheme.make_label(str(fp["summary"]), 11, IronTheme.MOSS_BRIGHT if bool(fp["ready"]) else IronTheme.INK_SECONDARY, false, true))
+	elif cid == "egg_char_xiaolin":
+		var has_sue := CharacterInteractions.has_roster_id(_char_modal_state, "egg_char_suethekitten")
+		var bond_txt := "父女同庭：养父 Suethekitten 在册，《北陆雪狐图鉴》绘录进度 +2 页" if has_sue else "寻父牵挂：若养父 Suethekitten 同入内庭，可解锁父女羁绊政令"
+		bv.add_child(IronTheme.make_label(bond_txt, 11, IronTheme.MOSS_BRIGHT if has_sue else IronTheme.INK_SECONDARY, false, true))
+	elif cid == CharacterInteractions.FOUR_SPIRITS:
+		bv.add_child(IronTheme.make_label("点名后各自冷却 %d 个月。同月派满四人会触发魔能过载，全员多休 1 个月。商路套利和圆桌另计。" % CharacterInteractions.SPIRIT_COOLDOWN, 11, IronTheme.INK_SECONDARY, false, true))
 	elif cid == "egg_char_yusang":
 		var ys := CharacterInteractions.get_yusang_status(ch, _char_modal_state)
 		bv.add_child(IronTheme.make_label(str(ys["summary"]), 11, IronTheme.RUST_BRIGHT if bool(ys["overloaded"]) else IronTheme.MOSS_BRIGHT, false, true))
@@ -2140,7 +2177,7 @@ func _build_character_modal() -> void:
 	var qv := VBoxContainer.new()
 	qv.add_theme_constant_override("separation", 3)
 	qv.add_child(IronTheme.make_label("内庭对白", 11, IronTheme.BRONZE_BRIGHT, true))
-	var dialogue := str(ch.get("lastDialogue", ""))
+	var dialogue := CharacterInteractions.display_spirit_names(str(ch.get("lastDialogue", "")))
 	if dialogue.is_empty():
 		dialogue = CharacterInteractions.build_greeting(ch, _char_modal_state)
 	qv.add_child(IronTheme.make_label(dialogue, 12, IronTheme.INK_PRIMARY, false, true))
@@ -2195,14 +2232,29 @@ func _build_character_modal() -> void:
 	body.add_child(gift_flow)
 
 	# 3. 差事与专属政令
-	var cd_left := maxi(0, int(ch.get("missionCooldownUntil", 0)) - turn)
-	body.add_child(IronTheme.make_label("差事与专属政令%s" % ("（冷却中，余 %d 月）" % cd_left if cd_left > 0 else ""), 12, IronTheme.BRONZE_BRIGHT, true))
+	var is_four := cid == CharacterInteractions.FOUR_SPIRITS
+	var heading := "差事与专属政令"
+	var warn_overload := false
+	if is_four:
+		var spirits := CharacterInteractions.four_spirit_status(ch, turn)
+		heading += "　·　本月已点名 %d/4" % spirits.assigned
+		if spirits.overloadLeft > 0:
+			heading += "　·　魔能过载，%d 个月后恢复" % spirits.overloadLeft
+		elif spirits.assigned == 3 and spirits.ready == 1:
+			warn_overload = true
+			heading += "　·　再点名一人，全员冷却延长 1 个月"
+	else:
+		var shared_left := maxi(0, int(ch.get("missionCooldownUntil", 0)) - turn)
+		if shared_left > 0:
+			heading += "（冷却中，余 %d 月）" % shared_left
+	body.add_child(IronTheme.make_label(heading, 12, IronTheme.RUST_BRIGHT if warn_overload else IronTheme.BRONZE_BRIGHT, true, true))
 	var seen_evts: Array = _char_modal_state.get("seenEventIds", [])
 	for m_var in CharacterInteractions.get_mission_options(ch, _char_modal_state):
 		var m: Dictionary = m_var
 		var mid := str(m.get("id", ""))
 		var mcost: Dictionary = m.get("cost", {})
 		var cd_len := int(m.get("cooldownMonths", 0))
+		var cd_left := CharacterInteractions.mission_cooldown_left(ch, mid, turn)
 		var locked_reason := ""
 		if inj > 0 and mid != "egg_yusang_recharge":
 			locked_reason = "负伤静养中"
@@ -2235,6 +2287,8 @@ func _build_character_modal() -> void:
 
 		var btn_m := Button.new()
 		btn_m.text = locked_reason if not locked_reason.is_empty() else "颁行"
+		if locked_reason.is_empty() and mid in CharacterInteractions.SPIRIT_MISSIONS:
+			btn_m.text = "点名（将过载）" if warn_overload else "点名"
 		btn_m.disabled = not locked_reason.is_empty()
 		btn_m.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		IronTheme.style_button(btn_m, "bronze" if locked_reason.is_empty() else "default", true)

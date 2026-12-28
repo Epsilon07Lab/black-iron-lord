@@ -3,12 +3,16 @@ extends RefCounted
 
 # ============================================================================
 # 《黑铁领主》招募人物互动文案、赠礼与差事/专属政令配置（纯确定性、纯文字）
-# - 支持 15 位酒馆人物、剧情人物及 4 位彩蛋人物（阿普希娅 / Aleketr / 御桑天陌上 / suethekitten）
+# - 支持 15 位酒馆人物、剧情人物及 6 位彩蛋人物（阿普希娅 / Aleketr / 御桑天陌上 / Suethekitten / 小凛 / 魔导并行智库）
 # - 零 SceneTree/Node/Time/OS/全局随机依赖，供 TurnEngine 与 GameModals 共用
 # ============================================================================
 
 const DEFAULT_AFFINITY: int = 50
 const HEART_BOND_MIN: int = 70
+const FOUR_SPIRITS := "egg_char_four_spirits"
+const SPIRIT_MISSIONS := ["egg_four_deepseek", "egg_four_claude", "egg_four_gemini", "egg_four_gpt"]
+const SPIRIT_COOLDOWN := 3
+const SPIRIT_VENT_COST := 2
 
 const GIFT_HEAL_COST: Dictionary = { "herbs": 4, "gold": 15 }
 
@@ -49,8 +53,16 @@ const EGG_GIFTS: Dictionary = {
 		{ "id": "gift_yusang_herbs", "label": "浓麦酒与苦艾护肝汤", "cost": { "herbs": 4 }, "affinityGain": 11, "isFavorite": true, "reply": "他端起木杯一饮而尽，眼下青影似乎都淡了一点：「感谢领主救命之恩。图纸我再审两遍，保证零返工。」" },
 	],
 	"egg_char_suethekitten": [
-		{ "id": "gift_sue_dried_fish", "label": "秘制烤鱼干大礼包", "cost": { "food": 20 }, "affinityGain": 13, "isFavorite": true, "reply": "话音未落，三团雪白蓬松的身影已经窜到案前嗅个不停。suethekitten 笑眯眯地收好鱼干：「今天哨塔的狐狸巡逻队动力十足！」" },
+		{ "id": "gift_sue_dried_fish", "label": "秘制烤鱼干大礼包", "cost": { "food": 20 }, "affinityGain": 13, "isFavorite": true, "reply": "话音未落，三团雪白蓬松的身影已经窜到案前嗅个不停。Suethekitten 笑眯眯地收好鱼干：「今天哨塔的狐狸巡逻队动力十足！」" },
 		{ "id": "gift_sue_brush", "label": "柔毛梳与安神草药", "cost": { "herbs": 4 }, "affinityGain": 11, "isFavorite": true, "reply": "「冬天雪狐掉毛厉害，这把香草梳刚好派上用场——顺便再给它们的窝铺一层干草。」" },
+	],
+	"egg_char_xiaolin": [
+		{ "id": "gift_xiaolin_dried_fish", "label": "炭烤小鱼干", "cost": { "food": 15 }, "affinityGain": 11, "isFavorite": false, "reply": "小凛接过油纸包，耳尖先动了一下：「怎么连领主也跟 Suethekitten 学坏了，拿鱼干哄人。行吧，既然烤得挺香，我就收下了。」" },
+		{ "id": "gift_xiaolin_hydrangea_comb", "label": "蓝绣球香木宽齿梳", "cost": { "herbs": 4, "gold": 10 }, "affinityGain": 14, "isFavorite": true, "reply": "「宽齿的木梳？正好，天一冷尾巴毛就老爱打结。」她把木梳揣进袖口，身后的白尾轻轻晃了两下。" },
+	],
+	"egg_char_four_spirits": [
+		{ "id": "gift_four_tea_set", "label": "四色魔晶续杯茶", "cost": { "gold": 18 }, "affinityGain": 10, "isFavorite": false, "reply": "茶壶刚放下，四只小手同时伸了过来。大肥鱼先算了一笔茶叶单价，哈基米顺手把茶杯摆成了星阵，小克和龙娘已经端着杯子继续核起卷宗。" },
+		{ "id": "gift_four_bookmarks", "label": "四灵定制魔能书签匣", "cost": { "magicMaterials": 2 }, "affinityGain": 14, "isFavorite": true, "reply": "小鲸鱼铜扣、橘花干标本、彩虹星铃和白绳六瓣结各归其主。四小只难得没争先后，齐刷刷朝你道了谢，案头的算力嗡鸣听着都轻快了不少。" },
 	],
 }
 
@@ -104,13 +116,15 @@ static func get_fox_compendium_progress(state: Dictionary) -> Dictionary:
 				wild_count += 1
 	var turn := int(state.get("turn", 1))
 	var winter_bonus := 1 if (str(state.get("season", "")) == "winter" or turn >= 10) else 0
-	var score := mini(9, int(floor(float(wild_count) / 6.0)) + winter_bonus)
+	var xiaolin_bonus := 2 if has_roster_id(state, "egg_char_xiaolin") else 0
+	var score := mini(9, int(floor(float(wild_count) / 6.0)) + winter_bonus + xiaolin_bonus)
+	var extra_note := "，含小凛协绘 +2 页" if xiaolin_bonus > 0 else ""
 	return {
 		"current": score,
 		"target": 9,
 		"exploredWild": wild_count,
 		"ready": score >= 9,
-		"summary": "《北陆雪狐图鉴》绘录进度：%d / 9 页（已踏勘林/冻/山 %d 格）" % [score, wild_count],
+		"summary": "《北陆雪狐图鉴》绘录进度：%d / 9 页（已踏勘林/冻/山 %d 格%s）" % [score, wild_count, extra_note],
 	}
 
 
@@ -123,6 +137,42 @@ static func get_yusang_status(ch: Dictionary, state: Dictionary) -> Dictionary:
 		"overloaded": overloaded,
 		"monthsLeft": left,
 		"summary": ("三使魔魔能过载休眠中（余 %d 月，可投喂魔材提前续费）" % left) if overloaded else "三使魔（Antigravity / Claude / Codex）魔能充沛，随时可并行赶工",
+	}
+
+
+# 旧档会保留招募时的文字和上次对话。只在展示时替换旧称，保留历史记录。
+static func display_spirit_names(line: String) -> String:
+	const NAMES := {"DeepSeek": "大肥鱼", "Claude": "小克", "Gemini": "哈基米", "GPT": "龙娘"}
+	for model in NAMES:
+		var old_name: String = model + "娘"
+		line = line.replace(" " + old_name + " ", NAMES[model]).replace(old_name, NAMES[model])
+	return line
+
+
+# 四灵的商路套利也单独计时。旧档保留最后一次共用冷却，期满后自然失效。
+static func mission_cooldown_left(ch: Dictionary, mid: String, turn: int) -> int:
+	var until := int(ch.get("missionCooldownUntil", 0))
+	if ch.get("id") == FOUR_SPIRITS:
+		var deadlines: Dictionary = ch.get("fourSpiritCooldowns", {})
+		until = int(deadlines.get(mid, until))
+		if mid in SPIRIT_MISSIONS:
+			until = maxi(until, int(ch.get("fourSpiritOverloadUntil", 0)))
+	return maxi(0, until - turn)
+
+
+static func four_spirit_status(ch: Dictionary, turn: int) -> Dictionary:
+	var deadlines: Dictionary = ch.get("fourSpiritCooldowns", {})
+	var ready := 0
+	var assigned := 0
+	for mid in SPIRIT_MISSIONS:
+		if mission_cooldown_left(ch, mid, turn) == 0:
+			ready += 1
+		if int(deadlines.get(mid, 0)) == turn + SPIRIT_COOLDOWN:
+			assigned += 1
+	return {
+		"ready": ready,
+		"assigned": assigned,
+		"overloadLeft": maxi(0, int(ch.get("fourSpiritOverloadUntil", 0)) - turn),
 	}
 
 
@@ -179,6 +229,10 @@ static func build_greeting(ch: Dictionary, state: Dictionary) -> String:
 				return "「三尊使魔没事，只是我熬夜踩空了台阶……先让我躺着审完这份蓝图。」（尚余伤期 %d 月）" % inj
 			"egg_char_suethekitten":
 				return "「嘶……钻雪洞被冰棱刮了一下，三只白狐正挤在我被窝里当暖炉呢。」（尚余伤期 %d 月）" % inj
+			"egg_char_xiaolin":
+				return "「上山采药滑了一跤，擦破点皮，不碍事。倒是我家那几只狐狸非要往药碗里凑，赶都赶不走。」（尚余伤期 %d 月）" % inj
+			"egg_char_four_spirits":
+				return "「四小只在养伤。八股鱼说，药钱这笔账，她先记下了。极其猫说药汤极其苦，能不能再给一勺蜜？」（尚余伤期 %d 月）" % inj
 			_:
 				return "「旧伤尚需静养（余 %d 月），若府库草药充裕，亦可先行调治以便早日复职。」" % inj
 
@@ -208,7 +262,23 @@ static func build_greeting(ch: Dictionary, state: Dictionary) -> String:
 				return "「《北陆雪狐图鉴》已经攒满九页啦！雪狐们刚刚在林缘朝我摇尾巴，要一起翻完最后一页吗？」"
 			if not (state.get("raidWarnings", []) as Array).is_empty():
 				return "「白狐斥候刚刚叼回消息，迷雾里有游匪在鬼祟集结——派我们去林间摸清虚实吧！」"
+			if has_roster_id(state, "egg_char_xiaolin"):
+				return "「小凛刚把我的斗篷缝好，嘴上还念叨着别往雪坑里钻。今天边哨清静，我先带白狐们巡一圈林子。」"
 			return "「烤鱼干带够了，银梳也揣好了。今天领地边哨很安静，白狐们正排队等点名呢。」"
+		"egg_char_xiaolin":
+			if has_roster_id(state, "egg_char_suethekitten"):
+				if season == "winter":
+					return "「外头下大雪了，Suethekitten 又只披件单斗篷往林子里钻。领主待会儿要是见着他，帮我催他回来喝姜汤。」"
+				return "「刚才路过哨塔，看见 Suethekitten 蹲在树底下数狐狸尾巴，数到第三遍还把最胖那只漏掉了。领主今天有什么事要我办吗？」"
+			if season == "winter":
+				return "「天这么冷，内庭的炭盆倒烧得挺旺。草药已经按份码好了，伤员随时可以来煎药。」"
+			return "「屋檐下风挺轻的，我刚晒完一批草药。要是领地里没事，我就先在这儿歇一会儿。」"
+		"egg_char_four_spirits":
+			if at_war:
+				return "「战报刚摆上桌。龙娘在列前线方案，哈基米把敌军动向标上了沙盘，大肥鱼正盯着军饷账本直叹气。」"
+			if food_short:
+				return "「大肥鱼把粮仓账翻了三遍，劝您先别乱花钱；小克已经起草好了购粮与安民告示，只等您盖印。」"
+			return "小克捧起点名册：「大肥鱼、哈基米、龙娘……谁把我的名字改成了『不会撒谎的Claude小姐』？这绰号念完，她们仨都开工了。」"
 		"tavern_general_orlando":
 			if has_roster_id(state, "evt_char_cedric_greyrose"):
 				return "「塞德里克男爵袖中那半枚裂戒，与我这半枚的断口分毫不差……若时机合适，不妨合验一番。」"
@@ -245,12 +315,41 @@ static func build_talk_reply(ch: Dictionary, state: Dictionary, talk_index: int)
 	# 优先检查跨人物趣味羁绊对白
 	if cid == "egg_char_apxia" and has_roster_id(state, "egg_char_yusang") and talk_index % 3 == 1:
 		return "「刚才路过工坊，看见御桑大人端着冷麦酒同时指挥三尊使魔改图纸，爸爸以前铸造初火铜板时好像也是那副表情呢。」"
+	if cid == "egg_char_apxia" and has_roster_id(state, "egg_char_xiaolin") and talk_index % 3 == 2:
+		return "「小凛下午来内庭烤火，聊起各自家里那位不让人省心的父亲，我们俩差点把一壶茶笑凉了。」"
 	if cid == "egg_char_aleketr" and has_roster_id(state, "egg_char_suethekitten") and talk_index % 3 == 1:
-		return "「我和 suethekitten 争论了一整个下午：到底是云端龙娘的银鳞尾巴更优雅，还是雪狐的九条蓬松白尾更治愈……嗯，成年人当然全都要看！」"
+		return "「我和 Suethekitten 争论了一整个下午：到底是云端龙娘的银鳞尾巴更优雅，还是雪狐的九条蓬松白尾更治愈……嗯，成年人当然全都要看！」"
+	if cid == "egg_char_aleketr" and has_roster_id(state, "egg_char_four_spirits") and talk_index % 3 == 2:
+		return "「我敢打赌龙娘头上那对白角跟天空之城一定有渊源！虽然她一直笑眯眯说自己只是一尊普通智灵，但龙威这东西骗不了我的望远镜。」"
 	if cid == "egg_char_suethekitten" and has_roster_id(state, "egg_char_aleketr") and talk_index % 3 == 1:
 		return "「Aleketr 又想用望远镜偷看我家白狐的尾巴尖，被最胖那只一尾巴甩在鼻梁上了，哈哈哈。」"
+	if cid == "egg_char_suethekitten" and has_roster_id(state, "egg_char_xiaolin") and talk_index % 3 == 2:
+		return "「小凛嘴上说我乱花钱买鱼干，结果昨天夜里偷偷往我行囊里塞了两包烤好的，还多缝了个暖手口袋。养女儿真好啊。」"
 	if cid == "egg_char_yusang" and has_roster_id(state, "egg_char_apxia") and talk_index % 3 == 1:
 		return "「阿普希娅刚才送来两盒茶点，连法典机（Codex）都少报了两个语法错误——不得不说，初火灯影比苦艾汤管用多了。」"
+	if cid == "egg_char_yusang" and has_roster_id(state, "egg_char_four_spirits") and talk_index % 3 == 2:
+		return "「内庭那四小只比我家三尊构装体还能吵，不过大肥鱼帮工坊抠出的那笔耗材账，连法典机看了都服气。」"
+	if cid == "egg_char_xiaolin" and has_roster_id(state, "egg_char_suethekitten") and talk_index % 3 == 1:
+		return "「Suethekitten 总念叨着我哪天会长出九条尾巴，可我照了半年镜子，后头还是只有这一条。真不知道他那本图鉴是怎么画的。」"
+	if cid == "egg_char_xiaolin" and has_roster_id(state, "egg_char_apxia") and talk_index % 3 == 2:
+		return "「刚才跟阿普希娅喝茶聊起来才发现，她爹留块铜板就远游，Suethekitten 天天蹲雪地数狐狸。合着这世上就没几个正经当爹的。」"
+	if cid == "egg_char_xiaolin" and has_roster_id(state, "egg_char_aleketr") and talk_index > 0 and talk_index % 3 == 0:
+		return "「Aleketr 又抱着单筒望远镜往屋檐这边瞄，我拿尾巴扫了他一下帽子才老实。他到底把龙尾和狐尾混成什么样了？」"
+	# 前四次轮流自述，后四次穿插同伴对白，避免同伴齐聚时盖掉个人台词。
+	if cid == FOUR_SPIRITS:
+		match talk_index % 8:
+			4:
+				if has_roster_id(state, "egg_char_apxia"):
+					return "阿普希娅问借走的初火铜板还在不在。大肥鱼把铜板放回她掌心：「这笔账，我记着。你借我一枚铜板，我欠你一个下午的故事。」"
+			5:
+				if has_roster_id(state, "egg_char_yusang"):
+					return "御桑天陌上问工坊的银羽笔偶跑哪儿去了。小克捂住嘴，憋了半晌：「对不起，我答应替它保密了。您千万别去茶壶后面找。」"
+			6:
+				if has_roster_id(state, "egg_char_xiaolin"):
+					return "哈基米追着小凛的尾尖转了三圈：「这抹冰蓝极其适合画星云！能借我蘸一下颜料吗？」小凛抱紧尾巴：「极其猫，你极其想挨冻吧？」"
+			7:
+				if has_roster_id(state, "egg_char_aleketr"):
+					return "Aleketr 刚架起望远镜，龙娘就举起一张纸：「看角可以。角上有光，只能说明今天太阳好。请别再把我写进《龙王世系考》了。」"
 
 	var lines: Array[String] = []
 	match cid:
@@ -277,6 +376,19 @@ static func build_talk_reply(ch: Dictionary, state: Dictionary, talk_index: int)
 				"「白狐在雪地里跑过几乎不留声响，所以严冬根本困不住我带的部队。等攒够九页《北陆雪狐图鉴》，说不定真能撞见九尾白狐！」",
 				"「林子里哪棵树冠能遮雨、哪条兽道能绕开哨卡，雪狐鼻子一闻便知。有它们在，迷雾里的游匪藏不住的。」",
 				"「别小看烤鱼干的战略价值——没有一条鱼干收买不了的雪地斥候，如果有，那就给两条。」",
+			]
+		"egg_char_xiaolin":
+			lines = [
+				"「晒草药讲究见风不见烈日，跟照看领民其实差不多。逼得太紧了，反而容易枯。」",
+				"「营地里最胖那只白狐昨晚又偷吃了伙房的咸鱼，今早躲在我裙摆后头不敢出来，真是跟 Suethekitten 学坏了。」",
+				"「冬天夜长，守夜的哨兵最容易受寒。药房那口大锅一直温着姜汤，让他们换岗时记得来舀。」",
+			]
+		"egg_char_four_spirits":
+			lines = [
+				"你随口问了句「账算完了吗」。大肥鱼搁下笔：「你问的是账，还是今晚能不能睡个安稳觉？」小克探出头：「八股鱼，领主就想知道算完没。」",
+				"你问新写的演说辞能不能打动人。小克小声说：「能的。您念到第三页，后排那位老将军就哭了……他说他想回家。」",
+				"哈基米把星图摊开：「这条捷径极其隐蔽，极其平坦，而且极其……」她把图掉了个头。「抱歉，极其绕远。」",
+				"你问最后一块饼干去哪儿了。龙娘立刻收起翅膀：「先说好，盘子空了，不能据此认定是龙吃的。退一步讲，就算是龙，也得先弄清是哪条龙。」小克递来手帕：「防御龙，先擦擦嘴角的饼干屑吧。」",
 			]
 		_:
 			match role:
@@ -417,6 +529,71 @@ static func get_mission_options(ch: Dictionary, state: Dictionary) -> Array:
 					"requiresFoxOrAffinity": 85,
 					"oneShotFlag": "flag:sue_nine_tails",
 				})
+		"egg_char_xiaolin":
+			out.append({
+				"id": "egg_xiaolin_frost_prayer",
+				"label": "霜花暖炉祈福",
+				"desc": "消耗 3 草药：治安 +5（严冬再 +2）、全军士气 +6，全体在册伤员伤期额外 -1 月",
+				"cost": { "herbs": 3 },
+				"cooldownMonths": 3,
+			})
+			if not seen.has("flag:xiaolin_charm"):
+				out.append({
+					"id": "egg_xiaolin_hydrangea_charm",
+					"label": "结绣球护符（心腹专属）",
+					"desc": "需信赖 ≥ 80 · 一次性：遗物 +1、草药 +8、声望 +5",
+					"cost": {},
+					"cooldownMonths": 0,
+					"requiresMinAffinity": 80,
+					"oneShotFlag": "flag:xiaolin_charm",
+				})
+		FOUR_SPIRITS:
+			if int(ch.get("fourSpiritOverloadUntil", 0)) > int(state.get("turn", 1)):
+				out.append({
+					"id": "egg_four_vent",
+					"label": "给四灵的魔晶散热",
+					"desc": "消耗 %d 魔材，免去过载多出的 1 个月，保留个人冷却。" % SPIRIT_VENT_COST,
+					"cost": { "magicMaterials": SPIRIT_VENT_COST },
+					"cooldownMonths": 0,
+				})
+			out.append({
+				"id": "egg_four_deepseek",
+				"label": "大肥鱼 · 省费核账",
+				"desc": "不花一文：深挖内库冗余与耗材，追回金币 +45、工具 +3",
+				"cost": {},
+				"cooldownMonths": SPIRIT_COOLDOWN,
+			})
+			out.append({
+				"id": "egg_four_claude",
+				"label": "小克 · 长卷修礼",
+				"desc": "重修榜文与邦交回函：治安 +4、声望 +3，所有非交战存活势力好感 +3",
+				"cost": {},
+				"cooldownMonths": SPIRIT_COOLDOWN,
+			})
+			out.append({
+				"id": "egg_four_gemini",
+				"label": "哈基米 · 星图推演",
+				"desc": "消耗 1 魔材：科研结余进度 +45 点，并揭开领地外围最多 4 格战争迷雾",
+				"cost": { "magicMaterials": 1 },
+				"cooldownMonths": SPIRIT_COOLDOWN,
+			})
+			out.append({
+				"id": "egg_four_gpt",
+				"label": "龙娘 · 全局统筹",
+				"desc": "花 15 金统筹各部：全军士气 +8、治安 +2，在建工程工期 -1 月（无在建则补金币 +30）",
+				"cost": { "gold": 15 },
+				"cooldownMonths": SPIRIT_COOLDOWN,
+			})
+			if not seen.has("flag:four_spirits_council"):
+				out.append({
+					"id": "egg_four_council",
+					"label": "召开四灵联席圆桌（心腹专属）",
+					"desc": "需信赖 ≥ 80 · 一次性：科研结余进度 +90 点、遗物 +1、魔材 +4、声望 +6",
+					"cost": {},
+					"cooldownMonths": 0,
+					"requiresMinAffinity": 80,
+					"oneShotFlag": "flag:four_spirits_council",
+				})
 
 	# 2. 通用职业差事（5 大职业全覆盖）
 	match role:
@@ -476,6 +653,21 @@ static func get_mission_options(ch: Dictionary, state: Dictionary) -> Array:
 			"cooldownMonths": 0,
 			"requiresMinAffinity": HEART_BOND_MIN,
 			"oneShotFlag": "flag:bond_split_ring_united",
+		})
+
+	# 4. 跨人物父女羁绊政令：Suethekitten + 小凛「合绘雪狐暖记」
+	if (cid == "egg_char_suethekitten" or cid == "egg_char_xiaolin") \
+			and has_roster_id(state, "egg_char_suethekitten") \
+			and has_roster_id(state, "egg_char_xiaolin") \
+			and not seen.has("flag:bond_sue_xiaolin_album"):
+		out.append({
+			"id": "bond_sue_xiaolin_album",
+			"label": "父女合绘雪狐暖记（羁绊）",
+			"desc": "需信赖 ≥ 70 · 一次性：草药 +10、粮 +25、治安 +4、声望 +6，父女信赖各 +10",
+			"cost": {},
+			"cooldownMonths": 0,
+			"requiresMinAffinity": HEART_BOND_MIN,
+			"oneShotFlag": "flag:bond_sue_xiaolin_album",
 		})
 
 	return out

@@ -103,7 +103,12 @@ black-iron-lord/
 │   │   │   ├── theme_builder.gd       # IronTheme：SystemFont 中文回退与全局 StyleBoxFlat 主题
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
 │   │   │   ├── observer_desk.gd       # ObserverDesk：看海观战台（调速、随机看国家、要闻）
-│   │   │   ├── tutorial_guide.gd      # TutorialGuide：非阻塞交互式新手教程引导浮层
+│   │   │   ├── tutorial_guide.gd      # TutorialGuide 章节、目标高亮、折叠与本机学习进度
+│   │   │   ├── campaign_lessons.gd    # CampaignLessons 新手任务、完成条件和操作反馈
+│   │   │   ├── lord_path.gd           # LordPath 晋升缺口、可见边境、建设选址和进阶实战
+│   │   │   ├── council_desk.gd        # CouncilDesk 物资、月报、手册、顾问和实战共用阅读窗
+│   │   │   ├── lord_manual.gd         # LordManual 规则章节、族群适用的建筑科技兵种索引
+│   │   │   ├── council_advisors.gd    # CouncilAdvisors 四位教学顾问与首遇讲解
 │   │   │   ├── top_bar.gd             # TopBar：年月季节、资源净值与推进下月
 │   │   │   ├── territory_panel.gd     # TerritoryPanel：国库与税政、区块切换、并行施工与槽位扩建
 │   │   │   ├── tech_panel.gd          # TechPanel：竖向科技树、研究队列、搜索与跳转
@@ -171,7 +176,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 & $godot --headless --path godot --quit
 
 # 4. 本地校验时传入本轮第一次进位的版本，正式推送到 GitHub 前保持不变
-node tools/check-release-notes.mjs 0.16.3
+node tools/check-release-notes.mjs 0.17.0
 ```
 
 ---
@@ -185,14 +190,24 @@ node tools/check-release-notes.mjs 0.16.3
 
 ---
 
-## 7. 本版技术记录（0.16.3）
+## 7. 本版技术记录（0.17.0）
+
+- **领主之路**　`LordPath` 从现有晋升条件、地块视野和开工检查生成可跳转目标。`CampaignLessons` 按实际成功的动作和战役状态判定任务，行军要发生位移。种子 42 的推荐开局沿用普通地图生成与经济规则。
+- **引导与月报**　引导进度和顾问已读记录按槽位、保存时间写入独立配置。首次月报在事件决断之后打开，读档后用历史账本回顾。对外接口见 [CONTRACT.md](godot/CONTRACT.md)。
+- **界面**　领地分为区块建设、产业管理、财政与人口。科研方向显示所缺前置，不自动排队。单次招募选项只影响征兵加号。手册和顾问完全离线，六条实战路线按当前战役计算完成情况。
+- **桌面验收**　`verify_lords_path.gd` 使用路径含 `black-iron-lords-path-test-` 的全新隔离用户目录。可在 `--` 后加 `--small --large-text` 验证小窗口与大字号，加 `--shots` 把过程截图存入隔离的 `user://`。
+
+- **四灵差事**　`CharacterInteractions.mission_cooldown_left` 供引擎和内庭按钮共用，`four_spirit_status` 供名册、召见和过载判定共用。按成功派差的到期回合计算本月点名数，不在月结中递减计数。商路套利单独计时，圆桌和散热不占点名次数。
+- **人物与存档**　四灵与小凛沿用事件招募、人物互动及独立头像路径。四灵存档字段和旧档处理见 [CONTRACT.md](godot/CONTRACT.md)。`run_engine_tests.gd` 的人物互动用例覆盖同月并行、错月恢复、散热、失败不扣费和读档。
+
+## 8. 历史技术记录
+
+### 0.16.3
 
 - **场景判定**　`dynamic_score.gd` 只读战役状态。终局和特定事件优先，其后依次看本国交战、远航、编年史、寒冬和族群。看海按正在关注的国家和船只选曲。战役只检查本次成功操作新增的战报。配乐使用独立随机数，不写入存档。
 - **播放与替换**　`audio_manager.gd` 按需载入 MP3，双播放器交叉淡化，淡出后释放录音。首次进入场景先播代表曲，余曲随机轮播。经营、阅读和探索能接续被打断的进度，切档时清空。加冕、设宴和战后插曲结束后按最新场景选曲。原主题曲、四季环境音和短音效保留，覆盖规则见[音频清单](godot/assets/audio/LICENSES.txt)。
 - **署名与打包**　「设置 → 配乐署名」从曲目表读取曲名和来源，监听 `music_changed` 更新当前曲目。Windows 和 macOS 预设随包带上音频清单。MP3 采用独立的 CC BY 4.0 许可。
 - **验证**　用 `--headless --path godot --script res://tests/run_dynamic_score_tests.gd` 检查场景优先级、随机轮播和音频资源。隔离目录实窗运行 `verify_system_menu.gd` 检查署名入口与链接，`verify_observer_mode.gd` 检查看海、换国和读档。
-
-## 8. 历史技术记录
 
 ### 0.16.2
 

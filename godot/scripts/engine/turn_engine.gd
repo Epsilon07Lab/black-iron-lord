@@ -275,6 +275,7 @@ static func preview_start(config: Dictionary) -> Dictionary:
 		"place": str(home.name), "factionCount": world.factionCapitals.size(), "worldRadius": int(world.radius)}
 
 const SAVE_VERSION := 6
+const DISTRICT_COST := {"gold":40, "wood":15, "stone":10}
 
 static func create_new_game(config: Dictionary) -> Dictionary:
 	var initial_seed = int(config.get("seed",42)) & 0xFFFFFFFF
@@ -1609,7 +1610,7 @@ static func _territory_action(s: Dictionary, a: Dictionary):
 				return _error("须选择已控制且未建区的陆地")
 			if s.districts.size()>=C.STAGE_DEFS[s.stage].maxDistricts: return _error("区块已达爵位上限")
 			if TR.control_of(h) < C.CONTROL_MIN_FOR_DISTRICT: return _error("该地控制力不足 %d，请驻军或派地方长官巩固统治" % C.CONTROL_MIN_FOR_DISTRICT)
-			if not _pay(s,{"gold":40,"wood":15,"stone":10}): return _error("资源不足")
+			if not _pay(s,DISTRICT_COST): return _error("资源不足")
 			h.districtId = "district-"+h.id
 			var kind = h.nodeType if h.nodeType in ["fortress","village"] else "town"
 			s.districts.append(_district(h.districtId,_name(a.get("name",""),h.name),h.id,kind,[]))
@@ -2067,10 +2068,10 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 				return _error("该差事当前不可执行")
 			if int(ch.get("injuredMonthsLeft", 0)) > 0 and mid != "egg_yusang_recharge":
 				return _error("%s负伤在身，暂无法领命行事" % str(ch.get("name", "")))
-			var cd_until := int(ch.get("missionCooldownUntil", 0))
+			var cd_left := Interactions.mission_cooldown_left(ch, mid, turn)
 			var cd_len := int(m_opt.get("cooldownMonths", 0))
-			if cd_len > 0 and cd_until > turn:
-				return _error("该差事尚需冷却 %d 月" % (cd_until - turn))
+			if cd_len > 0 and cd_left > 0:
+				return _error("该差事尚需冷却 %d 月" % cd_left)
 			if m_opt.has("requiresMinAffinity") and cur_aff < int(m_opt["requiresMinAffinity"]):
 				return _error("需信赖达到 %d 方可触发" % int(m_opt["requiresMinAffinity"]))
 			if bool(m_opt.has("requiresDragonOrAffinity")):
@@ -2084,8 +2085,18 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 					return _error("需《北陆雪狐图鉴》满 9 页，或信赖达到 %d" % int(m_opt["requiresFoxOrAffinity"]))
 			if not _pay(s, m_opt.get("cost", {})):
 				return _error("执行该差事所需资源不足")
+			var overloaded := false
 			if cd_len > 0:
-				ch["missionCooldownUntil"] = turn + cd_len
+				if cid == Interactions.FOUR_SPIRITS:
+					var deadlines: Dictionary = ch.get_or_add("fourSpiritCooldowns", {})
+					deadlines[mid] = turn + cd_len
+					if mid in Interactions.SPIRIT_MISSIONS:
+						var status := Interactions.four_spirit_status(ch, turn)
+						overloaded = status.assigned == Interactions.SPIRIT_MISSIONS.size()
+						if overloaded:
+							ch["fourSpiritOverloadUntil"] = turn + cd_len + 1
+				else:
+					ch["missionCooldownUntil"] = turn + cd_len
 			var one_flag := str(m_opt.get("oneShotFlag", ""))
 			if not one_flag.is_empty() and not s.seenEventIds.has(one_flag):
 				s.seenEventIds.append(one_flag)
@@ -2194,13 +2205,73 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 						w["strength"] = new_str
 						raid_txt = "；白狐还潜入游匪营地咬断粮袋，使其兵力 %d→%d" % [old_str, new_str]
 					reply = "三只雪狐叼着草药从林雾里钻回来，顺道替你摸清了 %d 处未知地貌%s。" % [revealed, raid_txt]
-					summary = "suethekitten 雪狐探雾：点亮 %d 格迷雾、草药 +4%s" % [revealed, raid_txt]
+					summary = "Suethekitten 雪狐探雾：点亮 %d 格迷雾、草药 +4%s" % [revealed, raid_txt]
 				"egg_sue_nine_tails":
 					E.apply_resource_delta(s, { "relics": 1, "herbs": 10, "wood": 30 })
 					s.reputation = clampi(int(s.reputation) + 6, -100, 100)
 					aff_gain = 10
 					reply = "《北陆雪狐图鉴》最后一页落笔之时，林梢真的掠过九道如雪银尾，山林留下一件古艾格斯遗物与满筐草木。"
-					summary = "suethekitten 合卷《雪狐图鉴》：遗物 +1、草药 +10、木 +30、声望 +6"
+					summary = "Suethekitten 合卷《雪狐图鉴》：遗物 +1、草药 +10、木 +30、声望 +6"
+				"egg_xiaolin_frost_prayer":
+					var winter_extra := 2 if str(s.get("season", "")) == "winter" else 0
+					var ord_gain := 5 + winter_extra
+					s.population.order = clampi(int(s.population.order) + ord_gain, 0, 100)
+					for l in _armies(s):
+						l.morale = clampi(int(l.morale) + 6, 0, 100)
+					for mem in s.roster:
+						if int(mem.get("injuredMonthsLeft", 0)) > 0:
+							mem["injuredMonthsLeft"] = maxi(0, int(mem["injuredMonthsLeft"]) - 1)
+					reply = "药房支起大锅熬了半宿姜茶与草药汤，街巷和营帐都分了个遍。小凛抖了抖袖口沾着的雪沫：「手脚暖和了，伤也能好得快些。」"
+					summary = "小凛霜花暖炉祈福：治安 +%d、全军士气 +6，伤员伤期额外 -1 月" % ord_gain
+				"egg_xiaolin_hydrangea_charm":
+					E.apply_resource_delta(s, { "relics": 1, "herbs": 8 })
+					s.reputation = clampi(int(s.reputation) + 5, -100, 100)
+					aff_gain = 10
+					reply = "小凛把一枚绣着淡蓝绣球花的布囊塞进你手里，耳根微微发红：「别乱丢啊，里头塞了我晒了三季的安神草药，夜里批公文带着能睡踏实点。」"
+					summary = "小凛结绣球护符：遗物 +1、草药 +8、声望 +5"
+				"egg_four_vent":
+					ch.erase("fourSpiritOverloadUntil")
+					aff_gain = 0
+					reply = "魔晶凉了下来。龙娘刚说完「情况一直在掌控中」，小克就举起了手：「可你刚才还问我，冒烟的是魔晶还是你的尾巴。」"
+					summary = "四灵魔晶散热，免去额外 1 个月的冷却"
+				"egg_four_deepseek":
+					E.apply_resource_delta(s, { "gold": 45, "tools": 3 })
+					reply = "大肥鱼用鲸尾压住账簿：「这账，我看过了。七笔虚报，笔笔都写着『零头』。45 金，3 套工具。您管这叫零头，您自己信吗？」"
+					summary = "魔导并行智库（大肥鱼）核账省费：金币 +45、工具 +3"
+				"egg_four_claude":
+					var touched_c := 0
+					for f in s.factions:
+						if bool(f.get("alive", false)) and not bool(f.get("atWarWithPlayer", false)):
+							f["opinion"] = clampi(int(f.get("opinion", 0)) + 3, -100, 100)
+							touched_c += 1
+					s.population.order = clampi(int(s.population.order) + 4, 0, 100)
+					s.reputation = clampi(int(s.reputation) + 3, -100, 100)
+					reply = "小克交回印章：「回函送往了 %d 国。您写的『举城欢庆』我也改了。街上确实安静了许多，可我只看见两个人在庆祝。」" % touched_c
+					summary = "魔导并行智库（小克）修礼安民：治安 +4、声望 +3、%d 国好感 +3" % touched_c
+				"egg_four_gemini":
+					s.tech["carry"] = int(s.tech.get("carry", 0)) + 45
+					var revealed_g := _reveal_frontier_fog(s, 4)
+					reply = "哈基米竖起耳朵：「推演极其顺利！科研多了 45 点，地图新亮了 %d 格。还有一件极其重要的事……谁把我的星星发卡画进图例里了？」" % revealed_g
+					summary = "魔导并行智库（哈基米）星图推演：科研结余 +45 点、点亮 %d 格迷雾" % revealed_g
+				"egg_four_gpt":
+					s.population.order = clampi(int(s.population.order) + 2, 0, 100)
+					for l in _armies(s):
+						l.morale = clampi(int(l.morale) + 8, 0, 100)
+					var rushed_g := _rush_buildings_by_one_month(s)
+					if rushed_g > 0:
+						reply = "龙娘把工期表推过来：「%d 处工程各省了一个月。先说清楚，我只答应提前一个月。您手里那把剪彩用的剪刀，可以先放下了。」" % rushed_g
+						summary = "魔导并行智库（龙娘）全局统筹：全军士气 +8、治安 +2、%d 处工程工期 -1 月" % rushed_g
+					else:
+						E.apply_resource_delta(s, { "gold": 30 })
+						reply = "龙娘把钱袋放上桌：「先声明，没工程可赶，跟我偷懒是两回事。军心稳住了，还收回 30 金。扣掉您给的 15 金，您看，账也对得上。」"
+						summary = "魔导并行智库（龙娘）全局统筹：全军士气 +8、治安 +2、金币 +30"
+				"egg_four_council":
+					s.tech["carry"] = int(s.tech.get("carry", 0)) + 90
+					E.apply_resource_delta(s, { "relics": 1, "magicMaterials": 4 })
+					s.reputation = clampi(int(s.reputation) + 6, -100, 100)
+					aff_gain = 10
+					reply = "四小只难得谁也没抢谁的话头，围着沙盘通宵合写了一卷《黑铁并行总纲》。天亮时案头多出一件古旧遗物与满满一匣魔能笔记，研究院的进度条也跟着跳了一大截。"
+					summary = "召开四灵联席圆桌：科研结余 +90 点、遗物 +1、魔材 +4、声望 +6"
 				"bond_split_ring":
 					E.apply_resource_delta(s, { "relics": 1 })
 					s.reputation = clampi(int(s.reputation) + 8, -100, 100)
@@ -2212,6 +2283,19 @@ static func _character_interact(s: Dictionary, a: Dictionary):
 					aff_gain = 0
 					reply = "奥兰多与塞德里克将两半圣加兰契约戒并置烛下，断口严丝合缝，旧帝国军阵徽记重现清辉！"
 					summary = "奥兰多与塞德里克合验半枚裂戒：遗物 +1、声望 +8、全军士气 +10"
+				"bond_sue_xiaolin_album":
+					E.apply_resource_delta(s, { "herbs": 10, "food": 25 })
+					s.population.order = clampi(int(s.population.order) + 4, 0, 100)
+					s.reputation = clampi(int(s.reputation) + 6, -100, 100)
+					for mem in s.roster:
+						if str(mem.get("id", "")) in ["egg_char_suethekitten", "egg_char_xiaolin"]:
+							mem["affinity"] = clampi(Interactions.get_affinity(mem) + 10, 0, 100)
+					aff_gain = 0
+					reply = "内庭炉火边，Suethekitten 执笔画雪狐，小凛一边挑刺说他把耳朵画歪了，一边替他研墨添色。两只白狐挤在炭盆旁打起了呼噜，画册末页总算多了几分烟火气。"
+					summary = "Suethekitten 与小凛合绘雪狐暖记：草药 +10、粮 +25、治安 +4、声望 +6"
+			if overloaded:
+				reply += "\n魔晶烫得能煮茶了！四份差事均已办妥，魔能过载使每人多冷却 1 个月。"
+				summary += "（四灵魔能过载，冷却延长 1 个月）"
 			ch["affinity"] = clampi(cur_aff + aff_gain, 0, 100)
 			if not reply.is_empty():
 				ch["lastDialogue"] = reply
@@ -2308,6 +2392,8 @@ static func _resolve(s,id):
 	if story_flag is String and not story_flag.is_empty() and story_flag not in s.seenEventIds:
 		s.seenEventIds.append(story_flag)
 	var message = "事件："+event.title+"，"+o.summaryText
+	if event.id == "egg_four_spirits_council":
+		message = Interactions.display_spirit_names(message)
 	var remove_id = o.get("removeCharacterId", "")
 	if remove_id is String and not remove_id.is_empty():
 		var departed = C.lookup(s.roster, remove_id)
@@ -2536,7 +2622,8 @@ static func _month(s):
 	p.order = clampi(p.order+ledger.orderDelta,0,100)
 	p.consecutiveShortageMonths = p.consecutiveShortageMonths+1 if ledger.foodShortage else 0
 	p.consecutiveDeficitMonths = p.consecutiveDeficitMonths+1 if deficit else 0
-	for c in s.roster: c.injuredMonthsLeft = maxi(0,c.injuredMonthsLeft-1-int(labs>0))
+	var xiaolin_heal := int(_has_active_officer(s, "egg_char_xiaolin"))
+	for c in s.roster: c.injuredMonthsLeft = maxi(0,c.injuredMonthsLeft-1-int(labs>0)-xiaolin_heal)
 	var apxia_morale = 3 if _has_active_officer(s, "egg_char_apxia") else 0
 	var att_morale := int(E.get_subject_attitude(int(round(float(p.order)))).moraleDelta)
 	for l in _armies(s):

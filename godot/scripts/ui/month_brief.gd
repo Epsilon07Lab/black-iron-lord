@@ -19,6 +19,14 @@ static func advice(state: Dictionary) -> Array:
 	var by_id := {}
 	for item: Dictionary in ActionPreview.collect_end_month_reminders(state):
 		var id := str(item.id)
+		match id:
+			"gold_deficit": item.focus = "finance"
+			"food_shortage": item.merge({"page":"resource", "key":"food"})
+			"magic_shortage": item.merge({"page":"resource", "key":"magicMaterials"})
+			"factory_idle": item.focus = "industry"
+			"unregistered_heir": item.focus = "tavern"
+			"gear_shortage", "over_force_limit": item.focus = "legions"
+			"no_research": item.tech = LordPath.research_target(state)
 		if not by_id.has(id):
 			by_id[id] = {"item": item.duplicate(), "count": 0, "lines": []}
 			merged.append(by_id[id].item)
@@ -39,6 +47,16 @@ static func advice(state: Dictionary) -> Array:
 		_describe_idle_factories(by_id.factory_idle.item, state)
 	merged.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return _rank(a) < _rank(b))
 	return merged
+
+
+# 结算前后的实数差额，包含扣至零、贸易及行军等账本净额以外的变化。
+static func change(before: Dictionary, after: Dictionary) -> Dictionary:
+	var result := {}
+	for key: String in GameConstants.RESOURCE_KEYS:
+		result[key] = [floori(before.resources.get(key, 0)), floori(after.resources.get(key, 0))]
+	result.population = [int(before.population.civilians) + int(before.population.military), int(after.population.civilians) + int(after.population.military)]
+	result.army = [MilitaryEngine.get_total_army_size(before), MilitaryEngine.get_total_army_size(after)]
+	return result
 
 
 static func _rank(item: Dictionary) -> int:
@@ -95,6 +113,31 @@ static func shortages(state: Dictionary) -> Array:
 # 按当前月净值还能支撑几个月；不减少时返回一个很大的数。
 static func months_left(stock: float, net: float) -> int:
 	return floori(stock / -net) if net <= -0.5 else 9999
+
+
+# 物资账目和产业页共用相同的采集、加工、部队及月末交易说明。
+static func resource_usage(state: Dictionary, k: String, lines: Array) -> Array[String]:
+	var parts: Array[String] = []
+	for d in state.districts:
+		for b in d.buildings:
+			var info: Dictionary = GameConstants.BUILDING_DEFS[b.type]
+			if b.activeLevel > 0 and not info.has("consumes") and info.produces.has(k):
+				parts.append("%s · %s %d级（当月采集）" % [d.name, info.name, b.activeLevel])
+	for line: Dictionary in lines:
+		if line.needs.has(k):
+			parts.append("%s 消耗 %d（满产 %d）%s" % [line.name, line.needs[k] * line.running, line.needs[k] * line.level, " · 缺料" if line.missing.has(k) else ""])
+		if line.output.has(k):
+			parts.append("%s 运转 %d/%d 级（下月可用）" % [line.name, line.running, line.level])
+	if k in ["food", "gold", "magicMaterials"]:
+		for army in state.legions:
+			if army.ownerId == "player" and army.size > 0:
+				var field: String = {"food":"upkeepFood","gold":"upkeepGold","magicMaterials":"upkeepMagic"}[k]
+				if army.get(field, 0) > 0: parts.append("%s 基础消耗 %d" % [army.name, army[field]])
+	for orders in [state.get("autoTrades", {}), state.get("commerce", {}).get("orders", {})]:
+		if orders.has(k):
+			var order: Dictionary = orders[k]
+			parts.append("月末%s至多 %d" % ["买入" if order.mode == "buy" else "卖出", order.amount])
+	return parts
 
 
 static func resource_tooltip(state: Dictionary, key: String, users: Array = []) -> String:

@@ -48,6 +48,7 @@ static func _produce(s,income,output,factor,tax,collect):
 	var race = C.RACE_MODIFIERS[s.race]
 	var decree = s.empire.activeDecree
 	var sue_active = _has_active_officer(s, "egg_char_suethekitten")
+	var xiaolin_active = _has_active_officer(s, "egg_char_xiaolin")
 	for k in output:
 		var mult = float(factor)
 		match k:
@@ -59,6 +60,7 @@ static func _produce(s,income,output,factor,tax,collect):
 				if decree == "iron_mobilization": mult *= 1.25
 		if collect:
 			if k in ["wood","herbs"]: mult *= race.forest * (1.25 if sue_active else 1.0)
+			if k == "herbs" and xiaolin_active: mult *= 1.2
 			if k in ["stone","metal","ironOre","manaCrystal","coal"]: mult *= race.mining
 			if k != "gold": mult *= 1+minf(0.25,s.resources.tools*0.01)
 		income[k] += output[k]*mult
@@ -146,6 +148,7 @@ static func calculate_district_bonuses(s):
 	var type_upkeep := {}
 	var yusang_active = _has_active_officer(s, "egg_char_yusang")
 	var apxia_active = _has_active_officer(s, "egg_char_apxia")
+	var xiaolin_active = _has_active_officer(s, "egg_char_xiaolin")
 	var governed_gold := Tech.pct(s, "governorGoldPct")
 	var output_mult := {
 		"farm": Tech.pct(s, "farmFoodPct"),
@@ -290,6 +293,8 @@ static func calculate_district_bonuses(s):
 		order += 2
 		if s.get("seenEventIds", []) is Array and (s.seenEventIds as Array).has("flag:apxia_blessing"):
 			order += 1
+	if xiaolin_active and str(s.get("season", "")) == "winter":
+		order += 2
 	return {"income":income,"consumption":costs,"populationCap":capacity,"populationGrowth":roundi(growth),
 		"orderDelta":order,"defenseByHex":defense,"alchemy":labs,"alerts":alerts,
 		"territoryGold":territory_gold,"buildingGold":building_gold,"industryGold":industry_gold,
@@ -336,7 +341,8 @@ static func get_market_depth_factor(state: Dictionary) -> float:
 		if bool(f.get("alive", false)) and not bool(f.get("atWarWithPlayer", false)) and bool(f.get("hasTradePact", false)):
 			pacts += 1
 	var port_lv := mini(6, get_total_trade_port_levels(state))
-	return maxf(0.45, 1.0 - 0.10 * float(mini(4, pacts)) - 0.04 * float(port_lv)) * Tech.pct(state, "marketImpactPct")
+	var four_mult := 0.85 if _has_active_officer(state, "egg_char_four_spirits") else 1.0
+	return maxf(0.45, 1.0 - 0.10 * float(mini(4, pacts)) - 0.04 * float(port_lv)) * Tech.pct(state, "marketImpactPct") * four_mult
 
 static func get_market_equilibrium(state: Dictionary, res_key: String) -> int:
 	var eq := 100

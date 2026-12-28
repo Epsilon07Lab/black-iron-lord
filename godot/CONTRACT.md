@@ -158,7 +158,9 @@
 - `static func create_new_game(config: Dictionary) -> Dictionary` — `config` 含 `race`, `manorName`, `lordName`, `registerHeir`, `heirName`, 可选 `seed`, 可选 `worldSize`, 可选 `observer`（`true` 时生成没有玩家的看海世界）
 - `static func dispatch_action(state: Dictionary, action: Dictionary) -> Dictionary` — 返回 `{ "ok": bool, "state": Dictionary, "error": String, "notice": String }`，支持 `PlayerAction`（含 `RECRUIT_COLONISTS`、`MOVE_COLONISTS`、`FOUND_COLONY`、`DISBAND_COLONISTS`、 `EXPAND_BUILDING_SLOTS`、`SET_PRODUCTION`、`REGIONAL_TRADE`、`REGIONAL_ORDER`、`MARKET_HUB`、`MARKET_UNION`、 `SET_AUTO_TRADE`、`BUILD_ROAD`、`FABRICATE_CLAIM`、`EXTEND_CLAIM`、`WITHDRAW_CLAIM`、`PRESS_CLAIM`、`PEACE_DEAL`、`PACIFY_UNREST`、`BUILD_OUTPOST`、`CREATE_SCOUT`、`DISBAND_SCOUT`、`MOVE_SCOUT`、`CHARACTER_INTERACT`、`MARCH_LEGIONS`、`PLAN_MARCH`、`CANCEL_MARCH`、`JOINT_ATTACK`、[海军指令](#港口舰队与运输)、`FORCED_MARCH`、`TRADE_STOCK`、`REQUEST_LEVERAGE`、`SET_TAX_POLICY`、`FOUND_COMPANY`、`IPO_COMPANY`、`TRADE_COMPANY`、`EXPAND_COMPANY`、`SET_COMPANY_PAYOUT`、`SET_STOCK_ORDER`、`MARGIN_LOAN`，`type` 字符串与字段名以 `turn_engine.gd` 实现为准）
 - `static func can_advance_stage(state: Dictionary) -> Dictionary` — 返回 `{ "ready": bool, "nextStage": Variant, "checks": Array }`
+- `TurnEngine.DISTRICT_COST` 是开辟区块时引擎和界面共用的只读费用表。
 - `static func serialize_game_state(state: Dictionary) -> String`
+- `CHARACTER_INTERACT` 的四灵差事沿用 `kind = "mission"`。名册中的 `egg_char_four_spirits` 可含 `fourSpiritCooldowns`（差事 ID 到可再次执行的回合号，含商路套利）与 `fourSpiritOverloadUntil`（四项点名额外锁定至该回合开始）。未记录的差事沿用旧档 `missionCooldownUntil`，缺失视为 0。散热 `egg_four_vent` 只移除过载，保留各差事的原到期回合。联席圆桌仍以一次性事件标记判定。
 - `static func deserialize_game_state(raw_json: String) -> Variant` — 校验合法性（`version` 必须为 `6` 且关键字段齐全），非法返回 `null`；`static func is_outdated_save(raw_json: String) -> bool` 判断是否为其他版本的存档
 
 ### 3.10 `res://scripts/engine/tech.gd` -> `class_name TechEngine extends RefCounted`
@@ -285,6 +287,7 @@
 - 槽位白名单：`["autosave", "slot_1", "slot_2", "slot_3", "slot_4", "slot_5", "slot_6", "slot_7", "slot_8", "slot_9"]`（共 10 个槽位，`SLOTS_PER_PAGE = 5` 分两页展示）
 - 存档目录：`user://saves/`，原子写入（`.tmp` -> `DirAccess.rename_absolute`），包装格式 `{ "savedAt": int, "state": GameState }`（同时兼容读取裸 `GameState`）
 - 方法：`list_save_slots() -> Array`、`save_game(slot_id: String, state: Dictionary) -> Dictionary`、`load_game(slot_id: String) -> Variant`、`delete_save(slot_id: String) -> bool`、`static func page_count() -> int`、`static func slots_for_page(page_index: int) -> Array[String]`
+- `load_snapshot(slot_id: String) -> Dictionary` 返回校验后的 `{savedAt, state}`，非法槽位、损坏或不兼容存档返回空字典。`load_game` 仍只返回状态或 `null`。
 
 ### 4.2 `res://scripts/services/ai_chronicler.gd` -> `class_name AiChronicler extends Node`
 - 信号：`chronicle_polished(request_id: int, entry_id: String, result: Dictionary)`、`connection_tested(ok: bool, message: String)`
@@ -333,9 +336,16 @@
 - 战役从 `HexMapView.is_sea_selected()` 判断已知海格，看海从 `ObserverDesk.followed` 与 `watching_ship()` 读取视角。换月和 `focus_changed` 都会更新配乐。季节环境音由 `set_season` 独立更新。
 - 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 看海 / 设置 / 模组** 等选项；点击「看海」只选世界与势力规则，开局或读取看海存档后进入 `ObserverDesk`（`open(state)`、`close()`、`watch(fid)`、`watch_random()`、`set_speed(index)`），此时不写自动档案；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
-  - 顶部 `TopBar`（首行为年月季节、国库、粮食、人口与紧缺物资，第二行为其余物资，明细见悬停提示；另有 Esc 系统菜单与「推进下月」按钮）
+  - 顶部 `TopBar` 展示日期、钱粮、人口、军力与紧缺物资。点击指标发出 `council_requested(page, key)` 或 `overview_requested(tab)`，物资栏可折叠。
   - 左侧导航（六边形地图 / 领地与建设 / 科技研究 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
   - 中央工作区：`HexMapView`（默认聚焦本国，支持拖拽平移、滚轮连续缩放至整张世界地图、彩绘舆图与正交沙盘共用选格投影，保留海岸、资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
   - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
   - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化、有效战力对比与含兵种克制在内的实际生效修正）
   - 弹窗：`EventModal`、`EndMonthConfirmModal`（推进下月前未处理事项与风险确认）、`SettingsModal`（显示与视听、按键、AI 史官、配乐署名）、`EndingModal`
+
+### 4.7 战役引导与手册
+
+- `LordPath.objective(state, promotion)`、`frontier(state)` 和 `practice(state, course)`、`LordManual.entries(state)`、`CouncilAdvisors.meeting(state)` 只读取状态。目标用 `page` 与可选的 `key` 打开阅读窗，或用 `tab`、`focus` 和业务对象 ID 定位现有操作页。导航不发出付费指令。
+- `CouncilDesk.navigate(target)` 由主场景处理。`GameModals.show_council(build)` 与 `hide_council()` 共用弹窗层，打开时暂停高亮。地图投影来自 `HexMapView.lesson_hex_rect(id)` 和 `lesson_move_rect()`。
+- `TutorialGuide.record_action(before, after, action)` 仅接收成功的行动。`checkpoint(slot, stamp)` 和 `restore(state, slot, stamp)` 将章节、操作记录和情境提示存入本机 `user://tutorial_config.json` 的 `slots`，只接受匹配的槽位及正数 `savedAt`。自动档未发生后续行动时可同步纯界面进度，手动档保留当时记录。看海不启动引导。
+- `MonthBrief.change(before, after)` 返回本次月结前后的资源、人口、军力数值对，运行时保存最近一份。`MonthBrief.resource_usage(state, key, lines)` 供物资详情和产业页说明来源与用途。旧存档无需迁移。

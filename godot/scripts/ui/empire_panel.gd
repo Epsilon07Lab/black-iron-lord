@@ -318,6 +318,7 @@ func _rebuild() -> void:
 			adv_row.add_child(ulbl)
 
 		var btn_adv := Button.new()
+		btn_adv.name = "AdvanceStage"
 		var unmet := 0
 		for cd_var in checks:
 			if cd_var is Dictionary and not bool((cd_var as Dictionary).get("met", (cd_var as Dictionary).get("ok", false))):

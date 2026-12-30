@@ -52,6 +52,10 @@ static func _owner(canvas, owner_id: String) -> String:
 	return str(canvas.faction_by_id.get(owner_id, {}).get("shortName", "海盗"))
 
 
+static func crowded_port(canvas, id: String) -> bool:
+	return canvas.district_models.get(id, []).size() > 3
+
+
 static func berth(canvas, tile: Dictionary) -> Vector2:
 	# 港口仍属陆格。把停靠船模摆在最近的岸线上，避开居中的城堡与驻军。
 	var center: Vector2 = canvas.hex_to_world(tile.q, tile.r)
@@ -63,6 +67,9 @@ static func berth(canvas, tile: Dictionary) -> Vector2:
 			if canvas.fleets_by_hex.has(id) or canvas.boats_by_hex.has(id) or canvas.merchants_by_hex.has(id):
 				fallback = direction.normalized() * 0.61
 				continue
+			# 朝北的两条斜岸靠近灯塔，船位贴着岸线，中心仍在本格的点选范围内。
+			if direction.y < 0.0 and crowded_port(canvas, tile.id):
+				return Vector2(0.33 * signf(direction.x), -0.79)
 			return direction.normalized() * 0.82
 	return fallback
 
@@ -212,7 +219,7 @@ static func _draw_at(canvas, font: Font, radius: float, relief: bool, id: String
 		var size := 0.65 if with_army else 1.0
 		if docked:
 			offset = berth(canvas, tile)
-			size = 0.49
+			size = 0.36 if crowded_port(canvas, id) else 0.49
 		_draw_ships(canvas, center + offset * Vector2(radius, vertical), radius * size, representatives(fleets, boats, docked, merchants))
 	var flags := []
 	if not fleets.is_empty(): flags.append(_fleet_label(canvas, fleets, docked))
@@ -237,6 +244,9 @@ static func _draw_at(canvas, font: Font, radius: float, relief: bool, id: String
 	if site.has("blockade") or site.has("battery") or site.has("beacon") or site.has("academy"):
 		var label := "被封" if site.has("blockade") else ("炮" if site.has("battery") else "") + ("灯" if site.has("beacon") else "") + ("院" if site.has("academy") else "")
 		var point := center + Vector2(-0.51 * radius, -0.52 * vertical)
+		# 港区展开时让出左后排的灯塔，点击范围随旗标一起移动。
+		if radius >= IronTheme.px(78) and crowded_port(canvas, id):
+			point = center + Vector2(-0.65 * radius, -0.62 * vertical)
 		var color := ENEMY if site.has("blockade") else Color("#57523d")
 		_pennant(canvas, font, point, radius, id, "", label, color, false)
 	var badge := center

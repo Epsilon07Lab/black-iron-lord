@@ -69,7 +69,7 @@ func _run() -> void:
 	if not _check(state is Dictionary and view.is_visible_in_tree(), "Did not enter the real 2K campaign."): return
 	var canvas: Control = view.get("_canvas")
 	var focus_rect: Rect2 = canvas.call("focus_rect")
-	var right: Control = game.get("_right_stack")
+	var right: Control = game.get("_hud").forces
 	var start: Dictionary = HexMapEngine.find_hex(state.hexes, str(state.districts[0].hexId))
 	var local := Vector2(32.0 * sqrt(3.0) * (float(start.q) + float(start.r) * 0.5), float(start.r) * 48.0)
 	var cursor: Vector2 = canvas.get_global_rect().position + (canvas.call("world_to_screen", local) as Vector2)
@@ -156,8 +156,7 @@ func _wrong_fonts(game: Control) -> Array[String]:
 
 func _measure(game: Control) -> Array:
 	var sizes: Array = []
-	for key in ["_top_bar", "_nav_rail", "_right_stack"]:
-		var panel := game.get(key) as Control
+	for panel: Control in [game.get("_top_bar"), game.get("_nav_rail"), game.get("_hud").forces, game.get("_hud").advice]:
 		sizes.append([panel.size, panel.get_combined_minimum_size()])
 	return sizes
 

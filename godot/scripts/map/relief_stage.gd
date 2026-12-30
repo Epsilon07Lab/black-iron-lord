@@ -122,7 +122,7 @@ func _ready() -> void:
 	_meshes["shadow"] = plane
 	# 惰性加载，未进入战役近景时不实例化模型库。
 	for path: String in ["res://assets/greyfir/gilded.glb", "res://assets/greyfir/retinues.glb",
-			"res://assets/greyfir/pirates.glb", "res://assets/greyfir/provinces.glb"]:
+			"res://assets/greyfir/pirates.glb", "res://assets/greyfir/provinces.glb", "res://assets/greyfir/envoys.glb"]:
 		var scene := (load(path) as PackedScene).instantiate()
 		for node: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 			_meshes[str(node.name)] = node.mesh

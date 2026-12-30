@@ -200,7 +200,7 @@
 - `PLAN_MARCH` 使用 `unitKind`（`legion`、`scout` 或 `colonists`）、`unitId`（殖民队固定 `colonists`）、`targetHexId` 和可选的 `viaHexIds`。途经点只用于生成 `march`，不写入存档。`CANCEL_MARCH` 使用前两个参数。军团仍可使用旧的 `legionIds` 批量指令。
 - 队伍可选字段 `march` 保存未走完的相邻格 ID 数组。只有 `marchTargetHexId` 时在下月重新规划。下令当月即开始，之后每月恢复机动后沿原路线逐格前进。遇敌、受阻、被调离时清除计划，抵达后不自动战斗或建点。月初通知记录在上月 `ledger.marchNotices` 与 `actionsTaken`。
 - 外交页宣称、战报和商路断点通过 `HexMapView.locate_hex(hex_id)` 定位，并显示返回原视角的入口。连续定位保留最初的视角，所定位的地块移出画面、复位、读档或新开局时清除。普通选中居中仍用 `focus_hex`。
-- `GameModals.end_month_jump_requested(reminder)` 传递整条提醒。左栏与弹窗共用定位逻辑，待命军团按 `ActionPreview.is_ready_legion` 筛选，空闲区块使用 `districtIds` 顺序。
+- `GameModals.end_month_jump_requested(reminder)` 传递整条提醒。建议卡、管理页和弹窗共用定位逻辑，待命军团按 `ActionPreview.is_ready_legion` 筛选，空闲区块使用 `districtIds` 顺序。
 - 领地页和军团页点击锁定提示时发出 `tech_requested(tech_id)`，主场景切到科技页并调用 `TechPanel.focus_tech(id)`。
 - 玩家商路失败且断点可见时，`Commerce.route` 可返回 `blockedHexId` 和 `error`。交易所发出 `trade_block_requested(hex_id, reason)`，主场景切换地图并调用 `focus_trade_block`。
 
@@ -316,6 +316,8 @@
 ### 4.4 `res://scripts/services/user_settings.gd` -> `class_name UserSettings extends RefCounted`
 - 持久化路径：`user://user_settings.json`（`.tmp` + `DirAccess.rename_absolute` 原子写入）
 - 字段：`windowMode` (`"windowed"` | `"borderless"` | `"fullscreen"`), `resolution` (`"1280x720"` | `"1360x860"` | `"1600x900"` | `"1920x1080"` | `"2560x1440"` | `"3840x2160"`), `autoUiScale`（默认开启），`uiScale`（通用档 0.9、1.0、1.1、1.25、1.5，macOS 另有 1.75、2.0、2.25、2.5）, `fontSize` (`"small"` | `"normal"` | `"large"`), `masterVolume`, `bgmVolume`, `ambientVolume`, `sfxVolume` (`0.0..1.0`), `muted` (bool)
+- `sidebars` 保留原有开关，`mapLabels` 默认为 false。战役用 `rightMode = "show"` 表示固定地块详情，旧值 `"hide"` 在主场景初始化时映射为关闭 `rightDetails`。
+- `mapShortcuts` 在原四项键位上增补 `mapForce1` 至 `mapForce6`，按 `KEY_MASK_ALT | keycode` 编码。旧配置缺项按默认值补齐，重复键只与同一修饰键组互换。
 - 方法：`static func default_settings() -> Dictionary`、`static func sanitize_settings(raw: Variant) -> Dictionary`、`load_settings() -> Dictionary`、`save_settings(raw: Dictionary) -> Dictionary`、`static func apply_display_settings(window: Window, settings: Dictionary) -> void`
 - `static func apply_display_scale(window, settings) -> float`：窗口固定 1:1 输出（`content_scale_factor` 恒为 1.0），返回当前窗口的界面倍率。macOS 自动档考虑当前屏幕的 Retina 倍率，手动档与自动档均按 960 × 600 的布局基准限制放大。
 
@@ -323,7 +325,7 @@
 - `IronTheme.ui_scale` 为当前界面倍率。搭建控件时一律写 100% 基准值，`UiScaler` 在绘制前按倍率放大字号、边距、样式和最小尺寸，重复调用不会叠加。
 - 自绘、`position` / `offset` 和宽度阈值用 `IronTheme.px(value)`；自绘文字用 `IronTheme.native_font_size(base)`。控件进树后再改最小尺寸用 `UiScaler.set_minimum(control, base)`；已按实际像素计算的用 `UiScaler.keep_minimum(control)`。
 - 阅读区用 `IronTheme.make_paper()` 搭好内容，再调用 `IronTheme.to_paper(node)` 换成纸面配色。警告用 `IronTheme.make_alert(text, severity)`，对齐的数字用 `IronTheme.make_number()`。
-- `MonthBrief.advice(state)` 返回按紧急程度排序并合并同类的月度待办，左栏与推进确认共用；`MonthBrief.shortages(state)` 返回顶栏的紧缺物资。两者只读。
+- `MonthBrief.advice(state)` 返回按紧急程度排序并合并同类的月度待办，建议卡、管理页与推进确认共用。`MonthBrief.shortages(state)` 返回顶栏的紧缺物资，`MonthBrief.developments(ledger)` 提取月报和要闻共用的竣工、研究及发展消息。以上均只读。
 
 ### 4.5 `res://scripts/services/audio_manager.gd` -> `class_name AudioManager extends Node`
 - 总线结构：`Master` 下动态挂载 `BGM`、`Ambient`、`SFX` 三条总线
@@ -336,10 +338,11 @@
 - 战役从 `HexMapView.is_sea_selected()` 判断已知海格，看海从 `ObserverDesk.followed` 与 `watching_ship()` 读取视角。换月和 `focus_changed` 都会更新配乐。季节环境音由 `set_season` 独立更新。
 - 启动加载 `UserSettings` 并应用显示/缩放/字号/音频设置，进入 `TitleScreen`（先展示庄严大气的主菜单入口：**开始游戏 / 看海 / 设置 / 模组** 等选项；点击「看海」只选世界与势力规则，开局或读取看海存档后进入 `ObserverDesk`（`open(state)`、`close()`、`watch(fid)`、`watch_random()`、`set_speed(index)`），此时不写自动档案；点击「开始游戏」进入「择族启封 & 历史档案」二级界面并可随时返回主菜单；点击「设置」打开全局系统设置弹窗；点击「模组」打开 Mod 管理弹窗）
 - 开局/读档进入战略案台：
-  - 顶部 `TopBar` 展示日期、钱粮、人口、军力与紧缺物资。点击指标发出 `council_requested(page, key)` 或 `overview_requested(tab)`，物资栏可折叠。
-  - 左侧导航（六边形地图 / 领地与建设 / 科技研究 / 军团与人物 / 外交与帝国 / 黑铁交易所）+ 领主信息与「本月建议」
-  - 中央工作区：`HexMapView`（默认聚焦本国，支持拖拽平移、滚轮连续缩放至整张世界地图、彩绘舆图与正交沙盘共用选格投影，保留海岸、资源徽记与三态战争迷雾、点击开新地/攻城/跳建设） / `TerritoryPanel` / `MilitaryPanel` / `EmpirePanel`
-  - 右侧常驻 `IntelligencePanel`（情报官 · 本月军情：按月回看玩家相关战事/占领消息，支持定位与查看战报）与 `ChroniclePanel`（离线/AI 史官战报与月度收支账本）
+  - 顶部 `TopBar` 常显各项物资。点击指标发出 `council_requested(page, key)` 或 `overview_requested(tab)`，点击编年史发出 `journal_requested`。
+  - `CampaignHud` 管理地图页的建议、领主之路和详情浮窗，`navigate(target)` 沿用手册跳转协议。管理页仍使用文字导航，包含领地、科技、交易所、军团与帝国。
+  - `HexMapView` 通过 `attach_details_to` 和 `attach_legions_to` 将详情和编队交给浮窗。点选地块发出 `hex_selected`，点空白发出 `empty_map_clicked`。地图用 WASD、方向键或鼠标拖动平移，滚轮平滑缩放。自定义按键优先，输入框、弹窗和失焦时停止镜头移动。
+  - `CampaignForces` 先列玩家未登船军团，再列玩家舰队。折叠不改变编号。`force_slot_requested(index)` 使用从零开始的下标，通过 `focus_legion` 或 `focus_fleet` 定位，不下达指令。
+  - `CampaignJournal` 使用 `GameModals.show_council` 按需显示要闻、`ChroniclePanel`、`IntelligencePanel`、世界动态和财政月报。`world_history_requested` 直达世界动态，`page_changed` 通知主场景更新本次战役的未读计数。
   - `GameModals` 包含单场战报弹窗（首屏胜负/双方总损失/领地归属，展开显示兵种损失、士气变化、有效战力对比与含兵种克制在内的实际生效修正）
   - 弹窗：`EventModal`、`EndMonthConfirmModal`（推进下月前未处理事项与风险确认）、`SettingsModal`（显示与视听、按键、AI 史官、配乐署名）、`EndingModal`
 

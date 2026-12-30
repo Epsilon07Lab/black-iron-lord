@@ -252,6 +252,7 @@ func _claim_visibility_and_session_regressions(menu: PopupMenu, target: String, 
 	for i in 40:
 		_button(_canvas.global_position + focus.get_center(), MOUSE_BUTTON_WHEEL_DOWN, true)
 		_button(_canvas.global_position + focus.get_center(), MOUSE_BUTTON_WHEEL_DOWN, false)
+	await _settle(0.22)
 	var hidden_pos: Vector2 = _canvas.call("world_to_screen", _hex_world(hidden_id))
 	if not focus.has_point(hidden_pos) or _canvas.call("_pick_hex_at", hidden_pos) != hidden_id:
 		return _check_extra(false, "The unexplored foreign tile must be reachable in the overview.")

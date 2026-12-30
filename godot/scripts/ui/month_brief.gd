@@ -1,7 +1,7 @@
 class_name MonthBrief
 extends RefCounted
 
-# 顶栏、左栏与月末确认共用的月度摘要。只读取状态，不参与结算。
+# 顶栏、建议卡与月末确认共用的月度摘要。只读取状态，不参与结算。
 
 const SCARCE_MONTHS := 3
 # 同级提醒的先后：先是会立刻造成损失的，再是停摆和到期的，最后是可以慢慢处理的。
@@ -11,6 +11,14 @@ const URGENCY: Array[String] = [
 	"unregistered_heir", "stage_ready", "npc_offer", "unused_mobility", "idle_transport", "idle_build_slot",
 ]
 const SEVERITY_RANK: Dictionary = {"danger": 0, "warning": 1, "info": 2}
+
+
+static func developments(ledger: Dictionary) -> Array[String]:
+	var outcomes: Array[String] = []
+	for line: String in ledger.get("actionsTaken", []):
+		if "竣工" in line or "研究完成" in line or "哨站" in line or "纳入" in line or "落成" in line or "下水" in line:
+			outcomes.append(line)
+	return outcomes
 
 
 # 按紧急程度排好的待办，同类合并为一条。保留首条的跳转信息，明细逐行写进 detail。

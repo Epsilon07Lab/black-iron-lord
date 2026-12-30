@@ -9,6 +9,10 @@ extends Control
 # ============================================================================
 
 signal hex_selected(hex_id: String)
+signal empty_map_clicked
+signal selection_changed(legion_id: String, fleet_id: String)
+signal force_slot_requested(slot: int)
+signal world_history_requested
 signal action_requested(action: Dictionary)
 signal country_inspect_requested(faction_id: String)
 signal jump_to_district(district_id: String)
@@ -366,6 +370,18 @@ class HexCanvas extends Control:
 	var _drag_moved: bool = false
 	# 窗口变化时跟随初始近景或全景，保留玩家手动调整的中间视角。
 	var _user_moved: bool = false
+	var close_width_hexes := CLOSE_WIDTH_HEXES
+	const PAN_KEYS := {
+		KEY_W: Vector2.UP, KEY_UP: Vector2.UP, KEY_S: Vector2.DOWN, KEY_DOWN: Vector2.DOWN,
+		KEY_A: Vector2.LEFT, KEY_LEFT: Vector2.LEFT, KEY_D: Vector2.RIGHT, KEY_RIGHT: Vector2.RIGHT,
+	}
+	const ZOOM_SECONDS := 0.16
+	var _held := {}
+	var _velocity := Vector2.ZERO
+	var _zoom_time := 0.0
+	var _zoom_start := 0.0
+	var _zoom_goal := 0.0
+	var _zoom_anchor := Vector2.ZERO
 
 	func _init() -> void:
 		clip_contents = true
@@ -396,6 +412,8 @@ class HexCanvas extends Control:
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_RESIZED:
 			_resize_camera()
+		elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+			stop_motion()
 
 	static func hex_to_world(q: int, r: int) -> Vector2:
 		var x := HEX_SIZE * SQRT3 * (float(q) + float(r) * 0.5)
@@ -437,10 +455,56 @@ class HexCanvas extends Control:
 			relief = RELIEF_STAGE.new()
 			add_child(relief)
 
-	func _process(delta: float) -> void:
-		if art == null or not is_visible_in_tree():
+	func stop_motion() -> void:
+		_held.clear()
+		_velocity = Vector2.ZERO
+		_zoom_time = 0.0
+
+	func set_pan_key(code: Key, pressed: bool) -> void:
+		if pressed:
+			if _held.is_empty():
+				# 同帧松开也保留一小段惯性。连续点按可叠加，速度不超过持续按住。
+				_velocity = (_velocity + PAN_KEYS[code] * 0.44).limit_length()
+			_held[code] = PAN_KEYS[code]
+		else:
+			_held.erase(code)
+
+	func _pan_keyboard(dt: float) -> void:
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus is LineEdit or focus is TextEdit or _dragging:
+			stop_motion()
 			return
-		if lens.settled():
+		var dir := Vector2.ZERO
+		for v: Vector2 in _held.values(): dir += v
+		dir = dir.clamp(Vector2(-1, -1), Vector2.ONE).normalized()
+		var previous := _velocity
+		_velocity = dir + (previous - dir) * exp(-dt * 15.0)
+		if _velocity.length_squared() < 0.0001: _velocity = Vector2.ZERO
+		if is_equal_approx(zoom_level, _world_zoom): return
+		var centre := focus_rect().get_center()
+		var distance := (dir * dt + (previous - _velocity) / 15.0) * maxf(500.0, focus_rect().size.y * 0.92)
+		var point := screen_to_world(centre + distance).clamp(_world_bounds.position, _world_bounds.end)
+		# 世界的四角没有格子，限制镜头中心在六边形外沿附近。
+		if world_board_radius > 0:
+			var r := point.y / (HEX_SIZE * 1.5)
+			var q := point.x / (HEX_SIZE * SQRT3) - r * 0.5
+			var radius := maxf(absf(q), maxf(absf(r), absf(q + r)))
+			if radius > world_board_radius + 0.5: point *= (world_board_radius + 0.5) / radius
+		clear_hover()
+		pan_offset += centre - world_to_screen(point)
+		_user_moved = true
+		view_moved.emit()
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if not is_visible_in_tree(): return
+		if _zoom_time > 0.0:
+			_zoom_time = maxf(0.0, _zoom_time - delta)
+			var t := _zoom_time / ZOOM_SECONDS
+			_zoom_to(lerpf(_zoom_start, _zoom_goal, 1.0 - t * t * t), _zoom_anchor)
+		if not _held.is_empty() or not _velocity.is_zero_approx():
+			_pan_keyboard(minf(delta, 0.075))
+		if art == null or lens.settled():
 			return
 		var old_blend: float = lens.blend
 		var old_cloud: float = lens.cloud_alpha
@@ -456,6 +520,7 @@ class HexCanvas extends Control:
 			queue_redraw()
 
 	func set_view_mode(mode: String) -> void:
+		stop_motion()
 		clear_hover()
 		match mode:
 			"grid":
@@ -476,6 +541,7 @@ class HexCanvas extends Control:
 				_zoom_to(target, focus_rect().get_center())
 
 	func reset_camera(home: Dictionary) -> void:
+		stop_motion()
 		if home.is_empty():
 			return
 		camera_center = hex_to_world(int(home.q), int(home.r))
@@ -509,6 +575,7 @@ class HexCanvas extends Control:
 		zoom_level = _world_zoom
 
 	func show_world() -> void:
+		stop_motion()
 		_user_moved = true
 		_center_world()
 		view_moved.emit()
@@ -518,6 +585,7 @@ class HexCanvas extends Control:
 		return {"near": lens.near_mode, "center": camera_center, "pan": pan_offset, "zoom": zoom_level, "moved": _user_moved, "overview": is_equal_approx(zoom_level, _world_zoom)}
 
 	func restore_view(view: Dictionary) -> void:
+		stop_motion()
 		lens.reset(view.get("near", false))
 		_ensure_stage()
 		camera_center = view.center
@@ -531,6 +599,7 @@ class HexCanvas extends Control:
 
 	# 取景框住一片疆域，四周留两格多余地；不会比开局近景更近。
 	func frame_hexes(targets: Array) -> void:
+		stop_motion()
 		if targets.is_empty():
 			return
 		var bounds := Rect2(hex_to_world(int(targets[0].q), int(targets[0].r)), Vector2.ZERO)
@@ -549,20 +618,31 @@ class HexCanvas extends Control:
 
 	func _close_zoom(usable: Vector2) -> float:
 		var edge_radius := HEX_SIZE - 1.0
-		var width_zoom := usable.x / (SQRT3 * edge_radius * CLOSE_WIDTH_HEXES)
+		var width_zoom := usable.x / (SQRT3 * edge_radius * close_width_hexes)
 		# 超宽或矮窗仍至少留出两格多的垂直空间，不只看见一条地带。
 		var height_zoom := usable.y / (2.0 * edge_radius * CLOSE_MIN_HEIGHT_HEXES)
 		return clampf(minf(width_zoom, height_zoom), 0.25, 16.0)
 
+	# 只对离散输入缓动。连续滚轮以尚未抵达的目标累乘，手势及程序化取景直接跟手。
+	func glide_zoom(factor: float, pivot_screen := Vector2(-1, -1)) -> void:
+		_zoom_anchor = pivot_screen if pivot_screen.x >= 0.0 else focus_rect().get_center()
+		var base: float = _zoom_goal if _zoom_time > 0.0 else lens.zoom_base(zoom_level, factor < 1.0)
+		_zoom_start = zoom_level
+		_zoom_goal = clampf(base * factor, _world_zoom, _max_zoom())
+		_zoom_time = ZOOM_SECONDS
+
+	func _max_zoom() -> float:
+		return maxf(4.5, maxf(zoom_level, _close_zoom(focus_rect().size) * 1.65))
+
 	func adjust_zoom(factor: float, pivot_screen: Vector2 = Vector2(-1, -1)) -> void:
+		_zoom_time = 0.0
 		var pivot := pivot_screen if pivot_screen.x >= 0.0 else focus_rect().get_center()
 		_zoom_to(lens.zoom_base(zoom_level, factor < 1.0) * factor, pivot)
 
 	func _zoom_to(requested: float, pivot: Vector2) -> void:
 		var usable := focus_rect()
 		var world_before := screen_to_world(pivot)
-		var max_zoom := maxf(4.5, maxf(zoom_level, _close_zoom(usable.size) * 1.65))
-		var target := clampf(requested, _world_zoom, max_zoom)
+		var target := clampf(requested, _world_zoom, _max_zoom())
 		var shrinking := target < zoom_level
 		if art != null and target > _world_zoom:
 			zoom_level = lens.aim(zoom_level, target, _reference_zoom(), pivot)
@@ -583,6 +663,7 @@ class HexCanvas extends Control:
 		queue_redraw()
 
 	func center_on_hex(hex: Dictionary) -> void:
+		stop_motion()
 		if hex.is_empty():
 			return
 		var world_pt := hex_to_world(int(hex.get("q", 0)), int(hex.get("r", 0)))
@@ -646,13 +727,14 @@ class HexCanvas extends Control:
 			if mb.pressed:
 				clear_hover()
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-				adjust_zoom(1.14, mb.position)
+				glide_zoom(1.14, mb.position)
 				accept_event()
 				return
 			if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-				adjust_zoom(1.0 / 1.14, mb.position)
+				glide_zoom(1.0 / 1.14, mb.position)
 				accept_event()
 				return
+			if mb.pressed: stop_motion()
 			if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
 				if mb.pressed:
 					_dragging = true
@@ -707,7 +789,7 @@ class HexCanvas extends Control:
 					queue_redraw()
 				accept_event()
 				return
-			var next_hover := _pick_hex_at(mm.position)
+			var next_hover := _pick_hex_at(mm.position) if focus_rect().has_point(mm.position) else ""
 			if next_hover != hovered_hex_id:
 				hovered_hex_id = next_hover
 				hex_hover_changed.emit(next_hover)
@@ -2213,6 +2295,7 @@ var _world_moves_button: Button
 var _world_moves_revision: Array = []
 var _hud_insets := Vector4.ZERO
 var _tile_hover_panel: PanelContainer
+var _hud_cards: Array[Control] = []
 var _tile_hover_title: Label
 var _tile_hover_summary: Label
 var _tile_hover_detail: Label
@@ -2238,6 +2321,8 @@ func _shortcut_label(action: String) -> String:
 func _update_shortcut_labels() -> void:
 	if is_instance_valid(_layer_select):
 		_layer_select.tooltip_text = "切换地图图层\n滚轮或 %s/%s 缩放，向下滚动可查看全图，%s 复位视角" % [_shortcut_label("mapZoomIn"), _shortcut_label("mapZoomOut"), _shortcut_label("mapResetView")]
+		if not _state.get("observer", false):
+			_layer_select.tooltip_text += "\nWASD 或方向键移动镜头，可长按"
 		if OS.get_name() == "macOS":
 			_layer_select.tooltip_text += "\n触控板：双指捏合或张开缩放，双指滑动平移"
 	if is_instance_valid(_next_legion_button):
@@ -2249,12 +2334,14 @@ func set_hud_insets(left: float, top: float, right: float, bottom: float) -> voi
 	_layout_map_overlays()
 
 
-# Main can dock the live detail panel in its right rail without rebuilding
-# or duplicating its scroll view. Standalone map views retain their local panel.
+# 战役浮窗直接承载地图原有的详情和编组控件，独立地图沿用内部布局。
 func attach_details_to(target: Container) -> void:
 	if not is_instance_valid(target) or not is_instance_valid(_map_drawer):
 		return
 	_drawer_external = true
+	# 战役取消常驻宽边栏后，近景多显示两列地块。独立地图和看海维持原有取景。
+	_canvas.close_width_hexes = CLOSE_WIDTH_HEXES + 2.0
+	_map_drawer.add_theme_stylebox_override("panel", IronTheme.make_box(Color(IronTheme.BG_PANEL, 0.95), IronTheme.BRONZE_BORDER, 6, 1, 10, 8))
 	if _map_drawer.get_parent() != target:
 		_map_drawer.reparent(target, false)
 	_map_drawer.custom_minimum_size.x = 0.0
@@ -2268,7 +2355,29 @@ func attach_legions_to(target: Container) -> void:
 		return
 	if _legion_roster_panel.get_parent() != target:
 		_legion_roster_panel.reparent(target, false)
+	_legion_roster_panel.add_theme_stylebox_override("panel", IronTheme.make_box(Color(IronTheme.BG_PANEL, 0.95), IronTheme.BRONZE_BORDER, 6, 1, 8, 8))
 	_legion_roster_panel.show()
+
+
+# 让悬浮卡避让路线预览和专题图例。地图内部变化不要求主场景重新生成界面。
+func watch_overlay_layout(callback: Callable, cards: Array[Control]) -> void:
+	_hud_cards = cards
+	_drawer_body.minimum_size_changed.connect(callback)
+	for panel: Control in [_map_toolbar, _order_panel, _layer_legend_panel]:
+		panel.resized.connect(callback)
+		panel.visibility_changed.connect(callback)
+
+
+func detail_content_height() -> float:
+	return _drawer_body.get_combined_minimum_size().y
+
+
+func overlay_margins() -> Vector2:
+	var top := _map_toolbar.get_global_rect().end.y
+	if _order_panel.is_visible_in_tree():
+		top = _order_panel.get_global_rect().end.y
+	var bottom := _layer_legend_panel.size.y + IronTheme.px(8) if _layer_legend_panel.is_visible_in_tree() else 0.0
+	return Vector2(top, bottom)
 
 
 func _layout_map_overlays() -> void:
@@ -2310,6 +2419,7 @@ func _ready() -> void:
 	_build_unit_reference_popup()
 	visibility_changed.connect(func() -> void:
 		if not is_visible_in_tree():
+			_canvas.stop_motion()
 			_canvas.clear_hover()
 			_clear_tile_hover()
 			_foreign_hex_menu.hide()
@@ -2360,6 +2470,7 @@ func _build_ui() -> void:
 	toolbar_row.add_child(toolbar_panel)
 	_layer_select = OptionButton.new()
 	_layer_select.name = "MapLayerSelect"
+	_layer_select.get_popup().about_to_popup.connect(stop_camera_motion)
 	_layer_select.fit_to_longest_item = true
 	for i in range(MAP_LAYERS.size()):
 		var layer_def: Array = MAP_LAYERS[i]
@@ -2374,7 +2485,8 @@ func _build_ui() -> void:
 	_view_menu = mode
 	mode.name = "CampaignView"
 	mode.text = "视角 ▾"
-	mode.tooltip_text = "滚轮拉近进入沙盘，拉远返回舆图"
+	mode.tooltip_text = "WASD 或方向键移动地图，可按住连续移动。滚轮拉近进入沙盘，拉远返回舆图。"
+	mode.about_to_popup.connect(stop_camera_motion)
 	IronTheme.style_button(mode, "default", true)
 	selectors.add_child(mode)
 	var popup := mode.get_popup()
@@ -2447,7 +2559,6 @@ func _build_ui() -> void:
 	roster_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	roster_content.add_theme_constant_override("separation", 8)
 	roster_scroll.add_child(roster_content)
-	roster_content.add_child(IronTheme.make_label("军团编队", 15, IronTheme.INK_PRIMARY, true))
 	roster_content.add_child(IronTheme.make_label("勾选编组，点击军团定位。", 11, IronTheme.INK_SECONDARY, false, true))
 	_legion_box = HFlowContainer.new()
 	_legion_box.add_theme_constant_override("h_separation", 5)
@@ -3498,6 +3609,7 @@ func _on_left_clicked(hid: String, shift_pressed: bool, vessel_id := "") -> void
 		_active_scout_id = ""
 		_selected_legion_ids.clear()
 		_refresh_selection()
+		empty_map_clicked.emit()
 		return
 	var here: Array = _canvas.player_legions_by_hex.get(hid, [])
 	var here_scouts: Array = _canvas.scouts_by_hex.get(hid, [])
@@ -3661,6 +3773,7 @@ func _on_right_clicked(hid: String, viewport_position: Vector2, shift_pressed :=
 func _build_foreign_hex_menu() -> void:
 	_foreign_hex_menu = PopupMenu.new()
 	_foreign_hex_menu.name = "ForeignHexContextMenu"
+	_foreign_hex_menu.about_to_popup.connect(stop_camera_motion)
 	_foreign_hex_menu.add_theme_font_override("font", IronTheme.get_font(false))
 	_foreign_hex_menu.add_theme_font_size_override("font_size", IronTheme.native_font_size(IronTheme.TYPE_BODY))
 	_foreign_hex_menu.add_theme_color_override("font_color", IronTheme.INK_PRIMARY)
@@ -3860,19 +3973,27 @@ func _place_tile_hover() -> void:
 	var center := _canvas.world_to_screen(HexCanvas.hex_to_world(int(hex.q), int(hex.r)))
 	var gap := HEX_SIZE * _canvas.zoom_level + 8.0
 	var panel_size := _tile_hover_panel.size
-	var x := center.x + gap
-	if x + panel_size.x > bounds.end.x:
-		x = center.x - gap - panel_size.x
-	var y := center.y - 16.0
-	if x < bounds.position.x:
-		x = center.x - panel_size.x * 0.5
-		y = center.y + gap
-		if y + panel_size.y > bounds.end.y:
-			y = center.y - gap - panel_size.y
-	_tile_hover_panel.position = Vector2(
-		clampf(x, bounds.position.x, maxf(bounds.position.x, bounds.end.x - panel_size.x)),
-		clampf(y, bounds.position.y, maxf(bounds.position.y, bounds.end.y - panel_size.y))
-	)
+	# 先试地块两侧，再试上下。狭窄窗口选被浮窗遮挡最少的位置。
+	var candidates: Array[Vector2] = [
+		center + Vector2(gap, -16),
+		center - Vector2(gap + panel_size.x, 16),
+		center + Vector2(-panel_size.x * 0.5, gap),
+		center - Vector2(panel_size.x * 0.5, gap + panel_size.y),
+	]
+	var obstacles: Array[Rect2] = []
+	for card: Control in _hud_cards:
+		if card.is_visible_in_tree():
+			obstacles.append(Rect2(card.global_position - global_position, card.size).grow(4))
+	var best := INF
+	for origin: Vector2 in candidates:
+		var rect := Rect2(origin.clamp(bounds.position, bounds.position.max(bounds.end - panel_size)), panel_size)
+		var score := rect.get_area() if rect.has_point(center) else 0.0
+		for obstacle: Rect2 in obstacles:
+			score += rect.intersection(obstacle).get_area()
+		if score < best:
+			best = score
+			_tile_hover_panel.position = rect.position
+			if is_zero_approx(score): break
 
 
 func _update_hover_preview() -> void:
@@ -4027,6 +4148,18 @@ func lesson_move_rect() -> Rect2:
 	return Rect2()
 
 
+func focus_legion(id: String, keep_group := false) -> void:
+	if not _player_legions.has(id):
+		return
+	_active_scout_id = ""
+	_active_fleet_id = ""
+	_colonists_active = false
+	_active_legion_id = id
+	if not keep_group or not _selected_legion_ids.has(id):
+		_selected_legion_ids = [id]
+	focus_hex(_player_legions[id].hexId)
+
+
 func cycle_ready_legion() -> void:
 	var ready := _player_legions.values().filter(ActionPreview.is_ready_legion)
 	if ready.is_empty():
@@ -4036,14 +4169,7 @@ func cycle_ready_legion() -> void:
 		if str((ready[i] as Dictionary).get("id", "")) == _active_legion_id:
 			next_l = ready[(i + 1) % ready.size()]
 			break
-	var nid := str(next_l.get("id", ""))
-	var nhid := str(next_l.get("hexId", ""))
-	_active_scout_id = ""
-	_active_fleet_id = ""
-	_colonists_active = false
-	_active_legion_id = nid
-	_selected_legion_ids = [nid]
-	focus_hex(nhid)
+	focus_legion(next_l.id)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -4354,6 +4480,7 @@ func _refresh_selection(fit_camera := false) -> void:
 	if not is_observer:
 		_rebuild_legion_toolbar(player_legions, active_legion)
 		_sync_unit_selection()
+		selection_changed.emit(_active_legion_id, _active_fleet_id)
 	if _tile_hover_phase > 0:
 		_show_tile_hover_phase(_tile_hover_phase)
 	if is_observer:
@@ -4474,7 +4601,6 @@ func _rebuild_legion_chips() -> void:
 		_legion_chips_box.add_child(IronTheme.make_label("尚无军团，可用上方按钮组建。", 11, IronTheme.INK_MUTED))
 	for lid: String in _player_legions:
 		var l: Dictionary = _player_legions[lid]
-		var lhid := str(l.get("hexId", ""))
 		var sz := int(l.get("size", 0))
 		var mv := int(l.get("movesLeft", 0))
 		var mob := int(l.get("mobility", 0))
@@ -4510,14 +4636,7 @@ func _rebuild_legion_chips() -> void:
 		var btn := Button.new()
 		btn.text = ("%s%s %d人 (%d/%d+%d)" % [tag, str(l.get("name", "")), sz, mv, mob, extra_mv]) if extra_mv > 0 else ("%s%s %d人 (%d/%d)" % [tag, str(l.get("name", "")), sz, mv, mob])
 		_register_unit_chip(btn, lid, "moss" if sz > 0 and mv + extra_mv > 0 else "default", chk)
-		btn.pressed.connect(func() -> void:
-			_active_legion_id = lid
-			_active_fleet_id = ""
-			_active_scout_id = ""
-			if not _selected_legion_ids.has(lid):
-				_selected_legion_ids = [lid]
-			focus_hex(lhid)
-		)
+		btn.pressed.connect(focus_legion.bind(lid, true))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.clip_text = true
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -4664,6 +4783,7 @@ func _locate_sea_note(id: String) -> void:
 
 func _prepare_reference(source: Button, width: float) -> void:
 	_unit_reference_source = source
+	_canvas.stop_motion()
 	_clear_tile_hover()
 	_canvas.clear_hover()
 	_set_world_moves_open(false)
@@ -5306,11 +5426,8 @@ func _rebuild_drawer(
 			)
 			_drawer_body.add_child(btn_sail)
 	elif terrain != "ocean":
-		_drawer_body.add_child(HSeparator.new())
-		if active_legion.is_empty():
-			if not _colonists_active and _active_scout_id.is_empty() and _active_fleet_id.is_empty():
-				_drawer_body.add_child(IronTheme.make_label("左键选择兵棋，右键下令。也可在「军团编队」中定位部队。", 11, IronTheme.INK_SECONDARY, false, true))
-		else:
+		if not active_legion.is_empty():
+			_drawer_body.add_child(HSeparator.new())
 			var leg_hid := str(active_legion.get("hexId", ""))
 			var leg_hex: Dictionary = hex_by_id.get(leg_hid, {})
 			var dist_steps := HexMapEngine.hex_distance(leg_hex, selected_hex) if not leg_hex.is_empty() else 99
@@ -5426,6 +5543,10 @@ func _rebuild_drawer(
 func _set_world_moves_open(open: bool) -> void:
 	if _map_moves == null or _world_moves_button == null:
 		return
+	if open and world_history_requested.has_connections():
+		_world_moves_button.set_pressed_no_signal(false)
+		world_history_requested.emit()
+		return
 	_map_moves.visible = open
 	_world_moves_button.set_pressed_no_signal(open)
 	_set_world_moves_caption()
@@ -5437,6 +5558,7 @@ func _set_world_moves_open(open: bool) -> void:
 func _set_world_moves_caption() -> void:
 	var count := (_state.get("lastWorldMoves", []) as Array).size()
 	var arrow := "▴" if _map_moves.visible else "▾"
+	if world_history_requested.has_connections(): arrow = "›"
 	_world_moves_button.text = "动态 %d %s" % [count, arrow] if count > 0 else "动态 " + arrow
 
 
@@ -5504,7 +5626,17 @@ func _map_shortcuts_enabled() -> bool:
 		node = node.get_parent()
 	return true
 
+func stop_camera_motion() -> void:
+	_canvas.stop_motion()
+
+
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode in HexCanvas.PAN_KEYS:
+		if not event.pressed:
+			_canvas.set_pan_key(event.keycode, false)
+		elif event.echo and _canvas._held.has(event.keycode):
+			get_viewport().set_input_as_handled()
+			return
 	if _unit_reference_overlay != null and _unit_reference_overlay.visible:
 		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 			_hide_unit_reference()
@@ -5515,9 +5647,17 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and is_visible_in_tree() and not _state.is_empty() and _map_shortcuts_enabled():
 		var foc := get_viewport().gui_get_focus_owner()
-		if foc is LineEdit or foc is TextEdit or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+		if foc is LineEdit or foc is TextEdit or event.ctrl_pressed or event.meta_pressed:
 			return
 		var observing := bool(_state.get("observer", false))
+		if event.alt_pressed:
+			if not observing and not event.shift_pressed and force_slot_requested.has_connections():
+				for slot in MAP_USER_SETTINGS.QUICK_FORCE_COUNT:
+					if int(_map_shortcuts["mapForce%d" % (slot + 1)]) == (KEY_MASK_ALT | event.keycode):
+						force_slot_requested.emit(slot)
+						get_viewport().set_input_as_handled()
+						break
+			return
 		var overview_key: bool = event.keycode in [KEY_1, KEY_KP_1]
 		var relief_key: bool = event.keycode in [KEY_2, KEY_KP_2]
 		if event.shift_pressed:
@@ -5543,7 +5683,7 @@ func _input(event: InputEvent) -> void:
 			return
 		if event.keycode == int(_map_shortcuts.mapZoomIn) or event.keycode == int(_map_shortcuts.mapZoomOut):
 			_canvas.clear_hover()
-			_canvas.adjust_zoom(1.14 if event.keycode == int(_map_shortcuts.mapZoomIn) else 1.0 / 1.14)
+			_canvas.glide_zoom(1.14 if event.keycode == int(_map_shortcuts.mapZoomIn) else 1.0 / 1.14)
 			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == int(_map_shortcuts.mapResetView):
@@ -5553,6 +5693,10 @@ func _input(event: InputEvent) -> void:
 			return
 		if not observing and event.keycode == int(_map_shortcuts.mapNextLegion):
 			cycle_ready_legion()
+			get_viewport().set_input_as_handled()
+			return
+		if not observing and event.keycode in HexCanvas.PAN_KEYS:
+			_canvas.set_pan_key(event.keycode, true)
 			get_viewport().set_input_as_handled()
 			return
 		if not observing and (overview_key or relief_key):

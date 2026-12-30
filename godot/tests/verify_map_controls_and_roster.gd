@@ -1,6 +1,6 @@
 extends SceneTree
 
-# End-to-end input, sidebar and automatic replenishment checks in the real game scene.
+# End-to-end input, floating campaign controls and automatic replenishment in the real game scene.
 # Set APPDATA to new "black-iron-map-controls-*" folder before running.
 func _initialize() -> void:
 	call_deferred("_test")
@@ -21,7 +21,7 @@ func _test() -> void:
 		return
 	root.add_child(game)
 	root.position = Vector2i(-30000, -30000)
-	# 保持两组窗口的逻辑尺寸，使第一组展开侧栏，第二组进入紧凑布局。
+	# 保持两组窗口的逻辑尺寸，分别检查默认和紧凑详情窗。
 	var scale := maxi(1, roundi(UserSettings.macos_screen_scale())) if game.get("_settings_data").autoUiScale else 1
 	root.size = Vector2i(1360, 860) * scale
 	await _settle(0.32)
@@ -40,16 +40,17 @@ func _test() -> void:
 		_fail("Opening page did not launch the game.")
 		return
 	var view: Control = game.get("_hex_map_view")
+	if not await _verify_hud(game, view): return
 	if not await _verify_advice(game, view):
 		return
 	var canvas: Control = view.get("_canvas")
-	var right: TabContainer = game.get("_right_rail")
+	var hud: CampaignHud = game.get("_hud")
 	var roster: Control = view.get("_legion_roster_panel")
 	var buttons: Control = view.get("_map_toolbar")
 	var actions: Button = view.get("_world_moves_button")
 	var prefs: Dictionary = game.get("_sidebar_prefs")
-	if right.get_tab_count() != 3 or right.get_tab_title(1) != "军团编队" or roster.get_parent() != game.get("_right_armies"):
-		_fail("Legion roster was not docked in its own right-hand tab.")
+	if not hud.forces.is_visible_in_tree() or not hud.details.is_visible_in_tree() or roster.get_parent() != hud.armies:
+		_fail("The quick force bar and selected tile must coexist, with a separate roster.")
 		return
 	var names: Array[String] = []
 	for node in buttons.find_children("*", "Button", true, false):
@@ -69,8 +70,8 @@ func _test() -> void:
 	if buttons.size.x - mode.size.x > IronTheme.px(120) or mode.size.x > IronTheme.px(80) or actions.get_global_rect().position.x < buttons.get_global_rect().end.x + IronTheme.px(100):
 		_fail("Keep both selectors compact and leave space before world activity: " + str(buttons.get_global_rect()) + " / " + str(actions.get_global_rect()))
 		return
-	right.current_tab = 1
-	await _settle()
+	await _click(hud.forces.find_child("OpenRoster", true, false).get_global_rect().get_center())
+	await _settle(0.24)
 	var toggle := roster.find_child("AutoReplenish", true, false) as CheckButton
 	if toggle == null or not toggle.is_visible_in_tree() or toggle.button_pressed:
 		_fail("Each legion needs a visible auto-replenish switch, off by default.")
@@ -150,8 +151,8 @@ func _test() -> void:
 		return
 	await _click(loc.get_global_rect().get_center())
 	await _settle()
-	if right.current_tab != 1 or view.get("_active_legion_id") != initial.id:
-		_fail("Locating a legion either failed or unexpectedly changed right sidebar tab.")
+	if not hud.armies.is_visible_in_tree() or view.get("_active_legion_id") != initial.id:
+		_fail("Locating a legion either failed or closed the roster.")
 		return
 
 	var group := roster.find_children("*", "CheckBox", true, false).front() as CheckBox
@@ -171,14 +172,18 @@ func _test() -> void:
 
 	var base := float(canvas.get("zoom_level"))
 	_key(KEY_PAGEDOWN)
+	await _settle(0.22)
 	var down := float(canvas.get("zoom_level"))
 	_key(KEY_PAGEUP)
+	await _settle(0.22)
 	var up := float(canvas.get("zoom_level"))
 	if down >= base or up <= down:
 		_fail("PgDn/PgUp did not zoom in opposite directions.")
 		return
 	var test_cursor := Vector2(590, 515) * scale
 	_mouse_button(test_cursor, MOUSE_BUTTON_WHEEL_DOWN, true)
+	_mouse_button(test_cursor, MOUSE_BUTTON_WHEEL_DOWN, false)
+	await _settle(0.22)
 	if float(canvas.get("zoom_level")) >= up:
 		_fail("Map scroll wheel no longer changes the zoom.")
 		return
@@ -196,6 +201,12 @@ func _test() -> void:
 	edit.text = "输入时 Home 应移动光标"
 	edit.grab_focus()
 	edit.caret_column = edit.text.length()
+	_key(KEY_LEFT)
+	_key(KEY_A)
+	await _settle(0.14)
+	if not (canvas.get("pan_offset") as Vector2).is_zero_approx():
+		_fail("Keyboard pan must not fire when editing text.")
+		return
 	_key(KEY_HOME)
 	if edit.caret_column != 0:
 		_fail("The map Home shortcut swallowed text editing.")
@@ -243,24 +254,28 @@ func _test() -> void:
 		return
 	# Compact sidebar with large text still fits without horizontal overflow.
 	root.size = Vector2i(1040, 700) * scale
-	game.call("_on_toggle_right_rail")
 	prefs = game.get("_sidebar_prefs")
 	prefs["rightCompact"] = true
 	game.call("_save_sidebar_prefs")
 	await _settle(0.4)
-	var stack: Control = game.get("_right_stack")
+	var stack: Control = hud.drawer
 	apply_limit = roster.find_child("ApplyLegionReplenishLimit", true, false) as Button
-	if right.current_tab != 1 or not roster.is_visible_in_tree() or roster.get_global_rect().end.x > float(root.size.x) or stack.size.x > IronTheme.px(239) or not roster.get_global_rect().has_point(apply_limit.get_global_rect().get_center()):
+	if not hud.armies.is_visible_in_tree() or not roster.is_visible_in_tree() or roster.get_global_rect().end.x > float(root.size.x) or stack.size.x > IronTheme.px(239) or not roster.get_global_rect().has_point(apply_limit.get_global_rect().get_center()):
 		_fail("Compact sidebar lost or clipped the roster: " + str(stack.get_global_rect()))
 		return
-	game.call("_on_sidebar_menu_item", 5, false)
+	game.call("_fill_layout_menu")
+	var menu: PopupMenu = game.get("_top_bar").layout_menu.get_popup()
+	var toggle_armies := -1
+	for i in menu.item_count:
+		if menu.get_item_text(i) == "部队栏与编队": toggle_armies = menu.get_item_id(i)
+	game.call("_on_layout_option", toggle_armies)
 	await _settle()
-	if not right.is_tab_hidden(1) or right.current_tab == 1:
-		_fail("Settings could not hide the legion tab.")
+	if hud.forces.visible or hud.drawer.visible:
+		_fail("Hiding the force bar must also close its roster.")
 		return
-	game.call("_on_sidebar_menu_item", 5, false)
-	if right.is_tab_hidden(1):
-		_fail("Settings could not restore the legion tab.")
+	game.call("_on_layout_option", toggle_armies)
+	if not hud.forces.is_visible_in_tree():
+		_fail("Layout settings could not restore the force bar.")
 		return
 	game.call("_open_settings", "shortcuts")
 	await _settle()
@@ -298,6 +313,12 @@ func _test() -> void:
 	_key(KEY_Q)
 	if not _snapshot("黑铁领主_自定义按键.png"):
 		return
+	var quick := modals.find_child("Shortcut_mapForce1", true, false) as Button
+	quick.pressed.emit()
+	_key(KEY_X)
+	if quick.text != "Alt+X":
+		_fail("Custom quick slot did not retain its Alt modifier.")
+		return
 	var apply := modals.find_child("SaveMapShortcuts", true, false) as Button
 	if apply == null:
 		_fail("Save key settings button is missing.")
@@ -307,25 +328,196 @@ func _test() -> void:
 	modals.call("hide_settings")
 	await _settle(0.35)
 	var stored := UserSettings.new().load_settings()
-	if int(stored.mapShortcuts.mapZoomIn) != KEY_Q:
+	if int(stored.mapShortcuts.mapZoomIn) != KEY_Q or int(stored.mapShortcuts.mapForce1) != (KEY_MASK_ALT | KEY_X):
 		_fail("The changed key did not reach persistent settings.")
 		return
 	_key(KEY_PAGEDOWN)
+	await _settle(0.22)
 	var changed_base := float(canvas.get("zoom_level"))
 	_key(KEY_PAGEUP)
+	await _settle(0.22)
 	if not is_equal_approx(float(canvas.get("zoom_level")), changed_base):
 		_fail("The old mapped key still zooms after saving.")
 		return
 	_key(KEY_Q)
+	await _settle(0.22)
 	if float(canvas.get("zoom_level")) <= changed_base:
 		_fail("The freshly remapped key is not wired to the map.")
 		return
+	view.call("clear_unit_selection")
+	_key(KEY_X, true)
+	if view.get("_active_legion_id") != old_id:
+		_fail("Saved Alt+X shortcut did not select the first legion.")
+		return
+	if not await _verify_journal(game, view): return
+	if not await _verify_force_groups(game, view): return
 	print("Map controls, 1.5-second hover, roster fit, rename, custom monthly auto-replenish and persistent custom keys passed.")
 	if not await _verify_save_pages(game, modals, title):
 		return
 	game.queue_free()
 	await create_timer(0.15).timeout
 	quit(0)
+
+
+func _verify_hud(game: Node, view: HexMapView) -> bool:
+	var hud: CampaignHud = game.get("_hud")
+	var canvas := view._canvas
+	var top: TopBar = game.get("_top_bar")
+	var state: Dictionary = game.get("_game_state")
+	var legion := _legion(state)
+	if hud.drawer.visible or not hud.advice.is_visible_in_tree() or not top._secondary_row.is_visible_in_tree():
+		_fail("Opening map must show the advice, supplies and no permanent inspector.")
+		return false
+	var military := top.find_child("Inspect_army", true, false)
+	var icons := military.find_children("*", "TextureRect", true, false) if military else []
+	if icons.size() != 1 or icons[0].texture == null or icons[0].texture != IronTheme.get_icon_texture("army"):
+		_fail("Army metric must show its own icon.")
+		return false
+	var position := hud.advice.global_position
+	var handle := hud.find_child("AdviceHandle", true, false) as Control
+	var down := handle.get_global_rect().get_center()
+	_mouse(down)
+	await process_frame
+	_mouse_button(down, MOUSE_BUTTON_LEFT, true)
+	await process_frame
+	_mouse(down + Vector2(20, 60), MOUSE_BUTTON_MASK_LEFT)
+	await process_frame
+	_mouse_button(down + Vector2(20, 60), MOUSE_BUTTON_LEFT, false)
+	await _settle()
+	if hud.advice.global_position.distance_to(position) < 20 or not canvas.pan_offset.is_zero_approx():
+		_fail("Dragging advice should only move that card: %s to %s, camera %s" % [position, hud.advice.global_position, canvas.pan_offset])
+		return false
+	await _click(hud.find_child("FoldAdvice", true, false).get_global_rect().get_center())
+	await _settle()
+	if hud._advice_scroll.visible:
+		_fail("The floating advice list did not collapse.")
+		return false
+	await _click(hud.find_child("FoldAdvice", true, false).get_global_rect().get_center())
+	await _click(game.get("_nav_toggle").get_global_rect().get_center())
+	await _settle()
+	if (game.get("_nav_buttons_by_id").map as Button).text != "六边形地图":
+		_fail("Navigation did not expand to text.")
+		return false
+	await _click(game.get("_nav_toggle").get_global_rect().get_center())
+	await _settle()
+	if not _snapshot("01-战役地图.png"): return false
+	_key(KEY_W)
+	await _settle(0.15)
+	if canvas.pan_offset.y < 1.0:
+		_fail("Quick W tap did not move the camera up.")
+		return false
+	var held := InputEventKey.new()
+	held.keycode = KEY_RIGHT
+	held.pressed = true
+	root.push_input(held, true)
+	await _settle(0.12)
+	var first_x := canvas.pan_offset.x
+	await _settle(0.16)
+	if first_x >= 0 or canvas.pan_offset.x >= first_x - 10:
+		_fail("A held arrow must keep moving without repeated OS events.")
+		return false
+	held.pressed = false
+	root.push_input(held, true)
+	await _settle(0.40)
+	var stopped := canvas.pan_offset
+	await _settle()
+	if not stopped.is_equal_approx(canvas.pan_offset):
+		_fail("Camera drifted after release.")
+		return false
+	_key(KEY_HOME)
+	await _click(hud.forces.find_child("Force1", true, false).get_global_rect().get_center())
+	await _settle(0.22)
+	if view._active_legion_id != legion.id or not hud.details.is_visible_in_tree() or hud.drawer.get_global_rect().intersects(hud.forces.get_global_rect()):
+		_fail("Quick locate did not open a separate, unobstructed detail card.")
+		return false
+	await _click(hud.find_child("PinDetails", true, false).get_global_rect().get_center())
+	view._on_left_clicked("", false)
+	if not hud.drawer.visible:
+		_fail("Blank click closed a pinned card.")
+		return false
+	await _click(hud.find_child("PinDetails", true, false).get_global_rect().get_center())
+	view._on_left_clicked("", false)
+	if hud.drawer.visible:
+		_fail("Blank click did not dismiss an unpinned card.")
+		return false
+	_key(KEY_1, true)
+	if view._active_legion_id != legion.id:
+		_fail("Alt+1 did not select the first army.")
+		return false
+	return true
+
+
+func _verify_force_groups(game: Node, view: HexMapView) -> bool:
+	var hud: CampaignHud = game.get("_hud")
+	hud.close_drawer()
+	var units := hud.forces
+	var sample: Dictionary = game.get("_game_state").duplicate(true)
+	var original: String = game.get("_selected_hex_id")
+	var sea: Dictionary = sample.hexes.filter(func(h: Dictionary) -> bool: return h.terrain == "ocean").front()
+	var fleet_ids: Array[String] = []
+	for i in 6:
+		var fleet := Navy._new_fleet(sample, "player", sea.id, [{"id":"ship-%d" % i, "type":"sloop", "hp":100, "cargo":{}}])
+		fleet_ids.append(fleet.id)
+	view.update_view(sample, original)
+	units.refresh(sample, game.get("_settings_data").mapShortcuts)
+	await _settle()
+	_key(KEY_6, true)
+	await _settle(0.25)
+	var selected := units.find_child("Force6", true, false) as Button
+	if view._active_fleet_id != fleet_ids[4] or not units._scroll.get_global_rect().grow(1).encloses(selected.get_global_rect()):
+		_snapshot("部队列表检查.png")
+		_fail("Fleet %s expected %s. Row %s should remain inside %s." % [view._active_fleet_id, fleet_ids[4], selected.get_global_rect(), units._scroll.get_global_rect()])
+		return false
+	await _click(units.find_child("Toggle_army", true, false).get_global_rect().get_center())
+	_key(KEY_X, true)
+	if view._active_legion_id != _legion(sample).id or units._groups.army.list.visible:
+		_fail("Folding an army group must preserve its slot numbers and shortcuts.")
+		return false
+	game.set("_selected_hex_id", original)
+	hud.reset()
+	game.call("_refresh_desk", true)
+	return true
+
+
+func _verify_journal(game: Node, view: HexMapView) -> bool:
+	var top: TopBar = game.get("_top_bar")
+	var before: Dictionary = game.get("_game_state").duplicate(true)
+	if top.journal_button.text == "编年史":
+		_fail("New monthly history missing from the unread count.")
+		return false
+	await _click(top.journal_button.get_global_rect().get_center())
+	await _settle(0.20)
+	var journal: CampaignJournal = game.get("_journal")
+	if not journal or journal.current_page != "news" or top.journal_button.text != "编年史":
+		_snapshot("检查编年史入口.png")
+		_fail("Journal did not open or acknowledge new entries: %s, %s, %s, modal %s" % [journal, journal.current_page if journal else "", top.journal_button.text, game.get("_modals").visible])
+		return false
+	var origin := view._canvas.pan_offset
+	_key(KEY_D)
+	await _settle(0.15)
+	if not view._canvas.pan_offset.is_equal_approx(origin):
+		_fail("Map moved behind the journal.")
+		return false
+	for page: String in CampaignJournal.PAGES:
+		var tab := journal.find_child("Journal_" + page, true, false) as Button
+		await _click(tab.get_global_rect().get_center())
+		await _settle(0.18)
+		if journal.current_page != page or not root.get_visible_rect().encloses(journal.get_global_rect()):
+			_fail("Journal section missing or off screen: " + page)
+			return false
+		if not _snapshot("编年史-" + page + ".png"): return false
+	_key(KEY_ESCAPE)
+	await _settle()
+	if game.get("_modals").visible or before != game.get("_game_state"):
+		_fail("Reading the journal changed this campaign or failed to close.")
+		return false
+	await _click(view._world_moves_button.get_global_rect().get_center())
+	await _settle()
+	if game.get("_journal").current_page != "world":
+		_fail("World activity did not link to the correct page.")
+		return false
+	_key(KEY_ESCAPE)
+	return true
 
 
 func _press_visible(parent: Node, caption: String) -> bool:
@@ -456,8 +648,9 @@ func _click(p: Vector2) -> void:
 	await process_frame
 
 
-func _key(code: Key) -> void:
+func _key(code: Key, alt := false) -> void:
 	var e := InputEventKey.new()
+	e.alt_pressed = alt
 	e.keycode = code
 	e.pressed = true
 	root.push_input(e, true)

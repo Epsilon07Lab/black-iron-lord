@@ -34,7 +34,7 @@ func run() -> void:
 	var focus: Rect2 = canvas.call("focus_rect")
 	var zoom := float(canvas.get("zoom_level"))
 	var wide := focus.size.x / (zoom * 31.0 * sqrt(3.0))
-	if not check(absf(wide - 5.55) < 0.06 and zoom > 2.45, "Unexpected regional framing: %.3f tiles at %.3f zoom" % [wide, zoom]): return
+	if not check(absf(wide - 7.55) < 0.06 and zoom > 2.45, "Unexpected regional framing: %.3f tiles at %.3f zoom" % [wide, zoom]): return
 	if not check((canvas.call("world_to_screen", world(manor)) as Vector2).distance_to(focus.get_center()) < 1.0, "Manor not centered"): return
 	var tiles: Array = canvas.get("world_hexes")
 	if not check(tiles.size() == state.hexes.size() and tiles.any(func(h): return not focus.has_point(canvas.call("world_to_screen", world(h)))), "Close-up must retain the entire board beyond the viewport"): return
@@ -42,8 +42,10 @@ func run() -> void:
 		await create_timer(4.0).timeout
 	if not shot("黑铁领主_本国近景.png"): return
 	key(KEY_PAGEUP)
+	await create_timer(0.20).timeout
 	if not check(float(canvas.get("zoom_level")) > zoom, "Regional zoom hit cap"): return
 	key(KEY_PAGEDOWN)
+	await create_timer(0.20).timeout
 	if not check(is_equal_approx(float(canvas.get("zoom_level")), zoom), "PgDn failed"): return
 	key(KEY_PAGEUP)
 	key(KEY_HOME)
@@ -51,8 +53,10 @@ func run() -> void:
 	var cursor := focus.get_center() + Vector2(150, -80)
 	var under_mouse: Vector2 = canvas.call("screen_to_world", cursor)
 	wheel(canvas.global_position + cursor, MOUSE_BUTTON_WHEEL_DOWN)
+	await create_timer(0.20).timeout
 	if not check(float(canvas.get("zoom_level")) < zoom and (canvas.call("world_to_screen", under_mouse) as Vector2).distance_to(cursor) < 0.1, "Wheel did not zoom around the cursor"): return
 	for i in 40: wheel(canvas.global_position + cursor, MOUSE_BUTTON_WHEEL_DOWN)
+	await create_timer(0.20).timeout
 	await frames()
 	var radius := int(state.get("worldRadius", 0))
 	var outline: PackedVector2Array = canvas.call("_world_board_outline")
@@ -84,16 +88,23 @@ func run() -> void:
 	await frames()
 	if not check(canvas.get("layer_mode") == "terrain" and world_fit(canvas), "Changing layers moved the camera"): return
 	view.call("_set_map_layer", "political")
+	var hud: CampaignHud = game.get("_hud")
+	if not check(hud.drawer.visible and hud.details.visible, "Tile did not open its detail card"): return
+	click(hud.find_child("CloseInspector", true, false).get_global_rect().get_center())
+	await frames()
 	var edge_pos: Vector2 = canvas.call("world_to_screen", world(edge_tile))
 	for i in 40: wheel(canvas.global_position + edge_pos, MOUSE_BUTTON_WHEEL_UP)
+	await create_timer(0.20).timeout
 	var cap := float(canvas.get("zoom_level"))
 	wheel(canvas.global_position + edge_pos, MOUSE_BUTTON_WHEEL_UP)
+	await create_timer(0.20).timeout
 	if not check(cap > zoom and is_equal_approx(cap, float(canvas.get("zoom_level"))) and (canvas.call("world_to_screen", world(edge_tile)) as Vector2).distance_to(edge_pos) < 0.1, "Zooming into outer tile lost the cursor or failed to cap"): return
 	key(KEY_HOME)
 	if not check(is_equal_approx(zoom, float(canvas.get("zoom_level"))) and (canvas.call("world_to_screen", world(manor)) as Vector2).distance_to(focus.get_center()) < 1.0, "Home did not return from the outer edge to the manor"): return
 	# A save without worldRadius still has to fit, without drawing a hexagonal frame.
 	canvas.set("world_board_radius", 0)
 	for i in 40: key(KEY_PAGEDOWN)
+	await create_timer(0.20).timeout
 	if not check((canvas.call("_world_board_outline") as PackedVector2Array).is_empty() and world_fit(canvas), "Legacy board framing failed"): return
 	canvas.set("world_board_radius", radius)
 	print("Hex world radius %d, %d tiles, %d perimeter tiles; six unclipped outline corners and legacy fallback passed." % [radius, tiles.size(), edges])
@@ -107,16 +118,11 @@ func run() -> void:
 	root.size = Vector2i(2048, 1152)
 	await frames()
 	key(KEY_HOME)
-	# Retina 自动倍率下，侧栏可能正在收起。先等动画结束，再从边缘按钮展开。
+	# 通过右下部队栏打开完整编队，再从同一浮窗切回详情。
 	await create_timer(0.3).timeout
-	var edge: Button = game.get("_right_edge_button")
-	if edge.is_visible_in_tree():
-		click(edge.get_global_rect().get_center())
-		await create_timer(0.3).timeout
-	var rail: TabContainer = game.get("_right_rail")
-	var roster: Control = game.get("_right_armies")
-	rail.current_tab = rail.get_tab_idx_from_control(roster)
-	await frames()
+	click(hud.find_child("OpenRoster", true, false).get_global_rect().get_center())
+	await create_timer(0.25).timeout
+	var roster: Control = hud.armies
 	var infantry := find(roster, "UnitCount_light_infantry") as Button
 	var archer := find(roster, "UnitCount_archer") as Button
 	if not check(open(infantry) and open(archer), "Unit count buttons not visible"): return
@@ -146,7 +152,7 @@ func run() -> void:
 	click(Vector2(22, 20))
 	await frames()
 	if not check(not open(find(view, "UnitReferencePopup")), "Outside click failed"): return
-	rail.current_tab = 0
+	click(hud.find_child("SwitchInspector", true, false).get_global_rect().get_center())
 	await frames()
 	var recruit := find(game, "RecruitColonists") as Button
 	if not check(open(recruit) and not recruit.disabled, "Missing recruit action on home tile"): return
@@ -290,10 +296,14 @@ func verify_orders(game: Node, view: Control, canvas: Control, state: Dictionary
 	var messages: Array = state.chronicles[0].ledger.get("marchNotices", [])
 	var warned: bool = game.get("_toast_stack").get_children().any(func(c): return "行军中止" in c.get_meta("msg", ""))
 	if not check(warned and messages.size() == 2 and state.scouts[0].hexId == scout_hex.id and not state.scouts[0].has("march") and not GameConstants.lookup(state.legions, "private").has("march"), "Blocked routes must stop and notify the player"): return false
-	var history: Array = game.get("_chronicle_panel").find_children("*", "Label", true, false)
+	state.pendingEvent = null
+	game.get("_modals").hide_event()
+	game.call("_open_journal", "history")
+	await frames()
+	var history: Array = game.get("_journal").find_children("*", "Label", true, false)
 	if not check(history.any(func(label): return "行军中止" in label.text), "Missing march interruption in chronicle"): return false
 	if not shot("黑铁领主_行军中止.png"): return false
-	state.pendingEvent = null
+	game.get("_modals").hide_council()
 	GameConstants.lookup(state.hexes, state.commerce.posts["caravan-0"].hexId).explored = true
 	state.commerce.used[home.id] = 20
 	view.emit_signal("open_market", "caravan-0")

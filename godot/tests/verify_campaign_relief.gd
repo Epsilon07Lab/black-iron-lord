@@ -1,5 +1,7 @@
 extends SceneTree
 # 真实渲染验证，需窗口和 GL Compatibility。传 -- <截图目录> 可保留图像。
+const Art = preload("res://scripts/ui/court_art.gd")
+const Border = preload("res://scripts/map/border_estates.gd")
 const Layout = preload("res://scripts/map/relief_layout.gd")
 const Company = preload("res://scripts/map/illuminated_company.gd")
 const Landscape = preload("res://scripts/map/greyfir_landscape.gd")
@@ -211,7 +213,18 @@ func _check_paintings() -> void:
 		var page: Dictionary = regions.get_or_add(image.atlas, {})
 		_check(not page.has(image.region), "建筑插画重复 " + kind)
 		page[image.region] = kind
-	for race: String in ["human", "elf", "giant", "undead"]:
+	var borders := Rect2(Vector2.ZERO, Border.SHEET.get_size())
+	var places: Dictionary = regions.get_or_add(Border.SHEET, {})
+	for race: String in Border.RACES:
+		for kind: String in Border.SETTLEMENTS + Border.HARBOURS:
+			var region := Border.region(race, kind)
+			_check(region.has_area() and borders.encloses(region), "聚落或港区越界 " + race + kind)
+			_check(not places.has(region), "聚落或港区插画重复 " + race + kind)
+			places[region] = kind
+			if kind in Border.HARBOURS:
+				var image := Districts.portrait(kind, race)
+				_check(image.atlas == Border.SHEET and image.region == region, "港区插画错误 " + race + kind)
+	for race: String in ["human", "elf", "giant", "undead"] + Border.RACES:
 		for kind: String in GameConstants.UNIT_TYPES:
 			if GameConstants.race_lacks_unit(race, kind):
 				continue
@@ -231,6 +244,15 @@ func _check_paintings() -> void:
 	_check(Landscape.prospect(quarry, true) == "outpost" and Landscape.prospect(quarry, false) == "coal", "哨站与煤矿分层错误")
 	var island := {"terrain":"ocean", "nodeType":"none", "pirateLair":{}}
 	_check(Landscape.prospect(island, true) == "pirate_lair" and Landscape.prospect(island, false) == "", "盗巢视野错误")
+	# 模组可按分类取图，内置事件应有明确的场景。
+	var events := EventsData.get_event_library() + EventsData.get_hidden_event_library() + EventsData.get_easter_egg_event_library()
+	for entry: Dictionary in events:
+		var event: Dictionary = entry.event
+		_check(Art.EVENT_SCENES.has(event.id), "未指定事件插画 " + event.id)
+		var picture := Art.event_scene(event)
+		var scene := picture.texture as AtlasTexture
+		picture.free()
+		_check(scene.region.has_area() and Rect2(Vector2.ZERO, scene.atlas.get_size()).encloses(scene.region), "事件插画越界 " + event.id)
 
 
 func _check_deposits(canvas) -> void:
@@ -259,9 +281,12 @@ func _check_miniatures(stage, home: String) -> void:
 		_check(id == "unit_" + kind and meshes.has(id), "兵模缺失 " + kind)
 		var at_sea := Layout.army_model(army, true, "human")
 		_check(at_sea == (id if kind in GameConstants.AIR_UNIT_TYPES else "unit_transport"), "海上兵模错误 " + kind)
-		for race: String in ["elf", "giant", "undead"]:
+		for race: String in ["elf", "giant", "undead"] + Border.RACES:
 			var variant := Layout.army_model(army, false, race)
-			var expected := id + "_" + race if GameConstants.RACE_UNIT_VARIANTS[race].has(kind) else id
+			var styled := kind not in ["golem", "steam_airship", "arcane_airship"]
+			if race not in Border.RACES:
+				styled = GameConstants.RACE_UNIT_VARIANTS[race].has(kind)
+			var expected := id + "_" + race if styled else id
 			_check(variant == expected and meshes.has(variant), "种族兵模错误 " + race + kind)
 			var afloat := Layout.army_model(army, true, race)
 			_check(afloat == (expected if kind in GameConstants.AIR_UNIT_TYPES else "unit_transport"), "海上种族兵模错误 " + race + kind)
@@ -269,8 +294,12 @@ func _check_miniatures(stage, home: String) -> void:
 		_check(meshes.has("building_" + kind), "领地建筑缺失 " + kind)
 		for race: String in ["elf", "giant", "undead"]:
 			_check(meshes.has("building_" + kind + "_" + race), "种族建筑缺失 " + race + kind)
+	for race: String in Border.RACES:
+		for kind: String in Border.HARBOURS + ["housing"]:
+			var key := Layout.building_model(kind, race)
+			_check(key == "building_" + kind + "_" + race and meshes.has(key), "港区或民居模型错误 " + race + kind)
 	for kind: String in Layout.SETTLEMENTS:
-		for race: String in ["elf", "giant", "undead"]:
+		for race: String in ["elf", "giant", "undead"] + Border.RACES:
 			_check(meshes.has("node_" + kind + "_" + race), "种族聚落缺失 " + race + kind)
 	for kind: String in GameConstants.NODE_YIELDS:
 		if kind != "none":

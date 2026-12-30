@@ -57,11 +57,16 @@ func _test() -> void:
 	_check(canvas.capture_view() == covered, "Gesture leaked through a panel")
 	overlay.hide()
 
+	world_point = canvas.screen_to_world(pivot)
 	var wheel := InputEventMouseButton.new()
 	wheel.position = pan.position
 	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
 	wheel.pressed = true
 	root.push_input(wheel, true)
+	canvas._process(0.04)
+	_check(zoom < canvas.zoom_level and canvas.zoom_level < zoom * 1.14, "Wheel zoom has no intermediate frame")
+	_check(canvas.screen_to_world(pivot).is_equal_approx(world_point), "Smooth zoom lost the cursor anchor")
+	canvas._process(0.16)
 	_check(is_equal_approx(canvas.zoom_level, zoom * 1.14), "Mouse wheel zoom changed")
 	if not failed:
 		print("Map gestures, overlay isolation and mouse wheel passed on ", OS.get_name())

@@ -1,5 +1,6 @@
 extends Node2D
 ## 独立于战役随机序列。一个坐标生成一份布景，舆图与沙盘按相同落点绘制。
+const Border = preload("res://scripts/map/border_estates.gd")
 const HEIGHTS := 0
 const WOOD := 1
 const MEADOW := 2
@@ -8,6 +9,7 @@ const FARM := 4
 const MANOR := 5
 const SEASONS := 6
 const PROSPECTS := 7
+const BORDER := 8
 const SHEETS := [
 	preload("res://assets/illuminated/ridges.png"),
 	preload("res://assets/illuminated/groves.png"),
@@ -17,9 +19,10 @@ const SHEETS := [
 	preload("res://assets/illuminated/manor.png"),
 	preload("res://assets/illuminated/field_seasons.png"),
 	preload("res://assets/illuminated/prospects.png"),
+	Border.SHEET,
 ]
 const DIRECTIONS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)]
-const BUILDINGS := ["village", "port", "manor_seat", "city", "fortress", "farmland"]
+const BUILDINGS := Border.SETTLEMENTS + ["farmland"]
 const SITES := {
 	"forest_grove": 0, "stone_quarry": 1, "iron_mine": 2, "silver_mine": 3,
 	"mana_crystal": 4, "gold_mine": 5, "spice_estate": 6, "ancient_ruin": 7,
@@ -46,6 +49,7 @@ class Mark:
 
 var tiles := {}
 var _places := {}
+var _border_places := {}
 var _prospects := {}
 var _farms := {}
 var _season := ""
@@ -100,6 +104,7 @@ func _update_tiles(canvas, radius: float) -> void:
 	var settlements := {}
 	var cropland := {}
 	var places := {}
+	var border_places := {}
 	var farms := {}
 	var prospects := {}
 	var paths: Dictionary = canvas.art.highways.paths
@@ -138,7 +143,7 @@ func _update_tiles(canvas, radius: float) -> void:
 			prospects[h.id] = [pos, SITES[site], visible_now, Vector2.ONE * width, mirror]
 		if h.terrain == "ocean":
 			continue
-		if h.nodeType in ["village", "manor_seat", "city", "fortress", "port"]:
+		if h.nodeType in Border.SETTLEMENTS:
 			settlements[Vector2i(h.q, h.r)] = true
 		if h.nodeType in BUILDINGS or h.terrain == "farmland":
 			var variant := hash([canvas.map_seed, Vector2i(h.q, h.r), "miniature"])
@@ -169,7 +174,13 @@ func _update_tiles(canvas, radius: float) -> void:
 				if paths.has(h.id):
 					farms[h.id].verge = RoadArt.verge(paths[h.id], Vector2(0.3 if variant % 2 else -0.3, -0.28))
 			else:
-				places[h.id] = [at, sprite, visible_now, garrison, built]
+				# 雾下只保留原有节点插画，不按当前领主刷新未见的聚落。
+				var race: String = canvas.faction_by_id.get(h.ownerId, {}).get("race", "") if visible_now else ""
+				var region := Border.region(race, h.nodeType)
+				if region.has_area():
+					border_places[h.id] = [at, sprite, visible_now, garrison, built, region]
+				else:
+					places[h.id] = [at, sprite, visible_now, garrison, built]
 		elif h.terrain in ["mountain", "hills", "forest", "plains", "basin", "swamp"]:
 			known[Vector2i(h.q, h.r)] = h
 	# 沿村路的两侧摆放菜圃、果树，格心留给军团和官道。
@@ -219,9 +230,10 @@ func _update_tiles(canvas, radius: float) -> void:
 		next[h.id] = {"center": center, "key": key, "marks": marks, "seen": seen, "station": station}
 		changed = true
 	tiles = next
-	if changed or _places != places or _prospects != prospects or _farms != farms or _season != canvas.current_season:
+	if changed or _places != places or _border_places != border_places or _prospects != prospects or _farms != farms or _season != canvas.current_season:
 		_season = canvas.current_season
 		_places = places
+		_border_places = border_places
 		_prospects = prospects
 		_farms = farms
 		queue_redraw()
@@ -446,7 +458,7 @@ func _farm_marks(groups: Array, farm: Dictionary) -> void:
 
 # 只在地貌或视野变化时提交图集。平移、缩放与揭幕只更新变换和着色器。
 func _draw() -> void:
-	var groups := [[], [], [], _places.values(), [], [], [], _prospects.values()]
+	var groups := [[], [], [], _places.values(), [], [], [], _prospects.values(), _border_places.values()]
 	for id: String in _farms:
 		# 产马地保留条田底色，中心的场景留给马群。
 		if not _prospects.has(id):
@@ -456,7 +468,7 @@ func _draw() -> void:
 			groups[FARM].append([tile.center + tile.station, 13, tile.seen, Vector2.ONE * 0.46, false])
 		for mark: Mark in tile.marks:
 			groups[mark.sheet].append([tile.center + mark.offset, mark, tile.seen])
-	for page in [MEADOW, HEIGHTS, WOOD, FARM, MANOR, SEASONS, PLACE, PROSPECTS]:
+	for page in [MEADOW, HEIGHTS, WOOD, FARM, MANOR, SEASONS, PLACE, BORDER, PROSPECTS]:
 		var group: Array = groups[page]
 		if group.is_empty():
 			continue
@@ -473,7 +485,7 @@ func _draw() -> void:
 			var base := 0.85
 			var mirror := false
 			var at: Vector2 = entry[0]
-			if page == PLACE:
+			if page == PLACE or page == BORDER:
 				sprite = entry[1]
 				extent = Vector2.ONE * (1.35 if sprite < 4 else 1.14)
 				base = 0.59
@@ -520,9 +532,13 @@ func _draw() -> void:
 					if page == MANOR and sprite == 14:
 						# 犁田人衣摆越过本格左线，借用相邻格的透明边距。
 						sample_at.x = lerpf(-0.038, 0.994, 1.0 - corner.x if mirror else corner.x)
-				else:
+				elif page != BORDER:
 					sample_at = sample_at * 0.984 + Vector2.ONE * 0.008
-				uv.append((cell + sample_at) / Vector2(cols, 4))
+				if page == BORDER:
+					var region: Rect2 = entry[5]
+					uv.append((region.position + sample_at * region.size) / Border.SHEET.get_size())
+				else:
+					uv.append((cell + sample_at) / Vector2(cols, 4))
 				colors.append(Color(corner.x, corner.y, foot, 1 if entry[2] else 0))
 			for index in [0, 1, 2, 0, 2, 3]:
 				indices.append(start + index)

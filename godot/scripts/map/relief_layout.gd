@@ -3,7 +3,9 @@ extends RefCounted
 const Landscape = preload("res://scripts/map/greyfir_landscape.gd")
 const Company = preload("res://scripts/map/illuminated_company.gd")
 const NavalMarkers = preload("res://scripts/map/naval_markers.gd")
-const SETTLEMENTS := ["manor_seat", "city", "fortress", "port", "village"]
+const Border = preload("res://scripts/map/border_estates.gd")
+const SETTLEMENTS := Border.SETTLEMENTS
+const STYLED_REALMS := ["elf", "giant", "undead"] + Border.RACES
 const FIELDS := [
 	"gate", "grapes", "fold", "apples", "stile", "hedge", "pasture",
 	"garden", "orchard", "wain", "roses", "apiary", "windmill", "barn",
@@ -20,10 +22,8 @@ var _center: Vector2
 
 static func army_model(army: Dictionary, ocean: bool, race: String) -> String:
 	var kind := Company.model_key(army, ocean)
-	# 魔像和两种飞艇共用造型。运输船与流寇不属于可招募兵种。
-	if race in ["elf", "giant", "undead"] and kind in GameConstants.UNIT_TYPES \
-			and kind not in ["golem", "steam_airship", "arcane_airship"] \
-			and not GameConstants.race_lacks_unit(race, kind):
+	# 与舆图共用兵种表。流寇、运输船和三种机械始终使用通用模型。
+	if Company.VARIANTS.get(race, {}).has(kind):
 		kind += "_" + race
 	return "unit_" + kind
 
@@ -163,17 +163,27 @@ func _farm(farm: Dictionary, season: String, busy: bool) -> void:
 			_model("node_farmland" if layout % 2 == 0 else "bush", extra, 0.82, yaw, 0.47)
 
 
-func _district(buildings: Array, levels: Array, occupied: bool, dye: Color, suffix: String) -> void:
+static func building_model(kind: String, race: String) -> String:
+	var key := "building_" + kind
+	if kind == "in_progress" or race not in STYLED_REALMS: return key
+	# 电脑势力只经营港区。无区块的城镇另用一座民居。
+	if race in Border.RACES and kind not in Border.HARBOURS and kind != "housing": return key
+	return key + "_" + race
+
+
+func _district(buildings: Array, levels: Array, occupied: bool, dye: Color, race: String, dense_port: bool) -> void:
 	# 初始六槽和后续两槽沿聚落两侧展开。驻军占用前排时，最后两座退到侧翼。
 	var k := 0.467 if buildings.size() <= 3 else 0.386
+	if dense_port: k = 0.335
 	for i in buildings.size():
 		var lot: Vector2 = LOTS[i]
 		if occupied and buildings.size() <= 3:
 			lot = [Vector2(-0.58, -0.07), Vector2(0.575, 0.215), LOTS[2]][i]
 		if occupied and i >= 6:
 			lot = Vector2(-0.55 if i == 6 else 0.55, 0.39)
-		var model: String = "building_" + buildings[i]
-		if buildings[i] != "in_progress": model += suffix
+		if dense_port:
+			lot = Vector2(lot.x * 1.16, lot.y + 0.14)
+		var model := building_model(buildings[i], race)
 		var yaw := -lot.x * 0.41
 		_model(model, lot, k, yaw, 0.84, dye)
 		# 二级立门柱，三级挂旗。升级途中仍按已投产的等级显示。
@@ -216,7 +226,9 @@ func compose(canvas, tile: Dictionary, center: Vector2, figures: Array, farm: Di
 	var variant := hash([canvas.map_seed, id, "miniature"])
 	var direction := (float(variant % 9) - 4.0) * 0.056
 	var race := race_of(canvas, str(tile.ownerId))
-	var suffix := "_" + race if race in ["elf", "giant", "undead"] else ""
+	var suffix := "_" + race if race in STYLED_REALMS else ""
+	# 地精穹顶和血族尖塔较宽。港区两侧都有建筑时，聚落居中给船厂和炮台留位。
+	var dense_port := race in Border.RACES and NavalMarkers.crowded_port(canvas, id)
 	var deposit := HexMapEngine.strategic_resource(tile)
 	var resource := terrain != "ocean" and deposit in ["coal", "horses", "mithril"]
 	var roadside: Dictionary = canvas.art.highways.terrain_offsets
@@ -234,6 +246,9 @@ func compose(canvas, tile: Dictionary, center: Vector2, figures: Array, farm: Di
 		elif terrain == "mountain":
 			offset = Vector2(0.093, 0.192)
 			k = 0.894
+		if dense_port:
+			offset.x = 0.0
+			k *= 0.90
 		var model := "node_" + site + (suffix if site in SETTLEMENTS else "")
 		if resource:
 			# 矿藏优先选对应矿井。马匹和秘银在村庄、遗迹旁分列，不抹掉这些地标。
@@ -256,9 +271,9 @@ func compose(canvas, tile: Dictionary, center: Vector2, figures: Array, farm: Di
 	elif terrain == "ocean" and not crowded:
 		_model("shore", Vector2(0.22 * sin(float(variant)), -0.132), 0.82, direction, 0.0)
 	elif terrain == "urban" and lots.is_empty():
-		_model("building_housing" + suffix, Vector2(0.14, -0.22), 0.821, direction)
+		_model(building_model("housing", race), Vector2(0.14, -0.22), 0.821, direction)
 	if not lots.is_empty():
-		_district(lots, canvas.district_levels[id], army, dye, suffix)
+		_district(lots, canvas.district_levels[id], army, dye, race, dense_port)
 	if not camp.is_empty():
 		var beside := landmark or resource or army or scout
 		_model("work_outpost", Vector2(-0.43, 0.28) if beside else Vector2.ZERO,
@@ -278,7 +293,8 @@ func compose(canvas, tile: Dictionary, center: Vector2, figures: Array, farm: Di
 	if terrain != "ocean" and not figures.is_empty() and figures.back()[0].begins_with("vessel_"):
 		var vessel: Array = figures.back()
 		var anchor: Vector2 = vessel[2]
-		_model(vessel[0], anchor, 0.46, -anchor.x * 0.54, 1.04, vessel[1])
+		var size := 0.35 if NavalMarkers.crowded_port(canvas, id) else 0.46
+		_model(vessel[0], anchor, size, -anchor.x * 0.54, 1.04, vessel[1])
 		figures = figures.slice(0, -1)
 	_company(figures, landmark or not lots.is_empty() or traveler)
 	return _parts

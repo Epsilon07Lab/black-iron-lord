@@ -217,7 +217,7 @@ func _test() -> void:
 	var card := func(id: String) -> Control: return panel.find_child("Tech_" + id, true, false)
 	var known := func() -> Array: return game.get("_game_state").tech.known
 
-	_check(not game.get("_right_slide_slot").visible, "automatic right sidebar leaves space for the tree")
+	_check(not game.get("_hud").visible and panel.get_global_rect().end.x >= root.size.x - IronTheme.px(12), "research uses the right edge of the desk")
 	_check(panel.get("_scroll").size.y > panel.size.y * 0.5, "idle research leaves space for the tree")
 	await _shot("tech_social")
 	# 分页与卡片
@@ -296,7 +296,7 @@ func _test() -> void:
 		panel.call("focus_tech", "siege_shell")
 		await _settle()
 		_check_selection(panel, "siege_shell", "Cancel")
-		_check(game.get("_right_slide_slot").visible == (resolution.x == 1920), "automatic sidebar at %s" % resolution)
+		_check(not game.get("_hud").visible and panel.get_global_rect().end.x >= root.size.x - IronTheme.px(12), "research width at %s" % resolution)
 		var selected: Control = card.call("siege_shell")
 		var em := IronTheme.scaled_font_size(12)
 		_check(selected != null and selected.size.x >= 14 * em and selected.size.y >= 9 * em, "readable card at %s" % resolution)
@@ -312,7 +312,7 @@ func _test() -> void:
 	game.call("_set_active_tab", "military")
 	await _settle()
 	await _shot("tech_from_military")
-	_check(game.get("_right_slide_slot").visible, "leaving research restores the sidebar")
+	_check(not game.get("_hud").visible and game.get("_military_panel").get_global_rect().end.x >= root.size.x - IronTheme.px(12), "military page retains the full workspace")
 	var link: Control = game.get("_military_panel").find_child("LockedTechs", true, false)
 	if link == null:
 		var legion: String = game.get("_game_state").legions[0].id

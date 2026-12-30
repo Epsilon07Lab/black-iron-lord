@@ -1065,10 +1065,19 @@ var _map_shortcut_status: Label
 func _build_shortcuts_tab(body: VBoxContainer) -> void:
 	_map_shortcut_buttons.clear()
 	body.add_child(IronTheme.make_label("自定义按键", 16, IronTheme.BRONZE_BRIGHT, true))
-	body.add_child(IronTheme.make_label("点击右侧键位，再按一个键。Esc 取消，重复键位会互换。滚轮缩放仍然可用。", 12, IronTheme.INK_SECONDARY, false, true))
-	for action: String in MAP_SHORTCUT_ACTIONS:
+	body.add_child(IronTheme.make_label("WASD 或方向键平移地图，滚轮缩放。点击键位后按新键，重复键位会互换，Esc 取消。", 12, IronTheme.INK_SECONDARY, false, true))
+	var slots := GridContainer.new()
+	slots.columns = 2
+	slots.add_theme_constant_override("h_separation", 18)
+	for action: String in UserSettings.default_map_shortcuts():
+		var quick := action.begins_with("mapForce")
+		if quick and not slots.is_inside_tree():
+			body.add_child(IronTheme.make_label("部队定位 · 先排军团，再排舰队。改键时自动保留 Alt。", 12, IronTheme.BRONZE_BRIGHT, false, true))
+			body.add_child(slots)
 		var row := HBoxContainer.new()
-		var title := IronTheme.make_label(MAP_SHORTCUT_ACTIONS[action], 13, IronTheme.INK_PRIMARY)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var label := "部队 " + action.trim_prefix("mapForce") if quick else str(MAP_SHORTCUT_ACTIONS[action])
+		var title := IronTheme.make_label(label, 13, IronTheme.INK_PRIMARY)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(title)
 		var key_button := Button.new()
@@ -1078,7 +1087,8 @@ func _build_shortcuts_tab(body: VBoxContainer) -> void:
 		IronTheme.style_button(key_button, "default", true)
 		key_button.pressed.connect(_begin_map_key_capture.bind(action))
 		row.add_child(key_button)
-		body.add_child(row)
+		if quick: slots.add_child(row)
+		else: body.add_child(row)
 		_map_shortcut_buttons[action] = key_button
 
 	_map_shortcut_status = IronTheme.make_label("", 12, IronTheme.INK_SECONDARY, false, true)
@@ -1148,11 +1158,14 @@ func _handle_map_key_capture(event: InputEventKey) -> bool:
 		_map_key_capture = ""
 		_update_map_shortcut_buttons("已取消，键位未修改。")
 		return true
-	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed or event.shift_pressed or not UserSettings.is_bindable_map_key(code):
+	var quick := _map_key_capture.begins_with("mapForce")
+	if event.ctrl_pressed or (event.alt_pressed and not quick) or event.meta_pressed or event.shift_pressed or not UserSettings.is_bindable_map_key(code):
 		_update_map_shortcut_buttons("请选择一个不带组合键的可用按键，或按 Esc 取消。")
 		return true
 	var bindings := UserSettings.sanitize_map_shortcuts(_user_settings_draft.get("mapShortcuts"))
 	var action := _map_key_capture
+	_map_swallowed_key = code
+	if quick: code |= KEY_MASK_ALT
 	var old_key := int(bindings[action])
 	var message := "键位已修改。应用并保存后生效。"
 	if old_key == code:
@@ -1161,12 +1174,12 @@ func _handle_map_key_capture(event: InputEventKey) -> bool:
 		for other: String in bindings:
 			if other != action and int(bindings[other]) == code:
 				bindings[other] = old_key
-				message = "已与「%s」互换按键。应用并保存后生效。" % MAP_SHORTCUT_ACTIONS[other]
+				var caption := "部队 " + other.trim_prefix("mapForce") if quick else str(MAP_SHORTCUT_ACTIONS[other])
+				message = "已与「%s」互换按键。应用并保存后生效。" % caption
 				break
 		bindings[action] = code
 		_user_settings_draft["mapShortcuts"] = bindings
 	_map_key_capture = ""
-	_map_swallowed_key = code
 	_update_map_shortcut_buttons(message)
 	return true
 
@@ -1776,7 +1789,11 @@ func _input(event: InputEvent) -> void:
 		return
 	if not event.is_action_pressed("ui_cancel"):
 		return
-	if _council.is_valid() and _host_box.has_node("CouncilDesk"):
+	if _battle_report != null and _council.is_valid():
+		get_viewport().set_input_as_handled()
+		hide_battle_report()
+		return
+	if _council.is_valid() and (_host_box.has_node("CouncilDesk") or _host_box.has_node("CampaignJournal")):
 		get_viewport().set_input_as_handled()
 		hide_council()
 		return

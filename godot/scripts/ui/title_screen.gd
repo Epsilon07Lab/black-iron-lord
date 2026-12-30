@@ -878,7 +878,7 @@ func _update_difficulty_note() -> void:
 	var progress := ""
 	if level > 1 and _difficulty_scaling.selected > 0:
 		progress = "，从 100% 起步，第 " + str(61 if _difficulty_scaling.selected == 1 else 121) + " 月达到全额"
-	_difficulty_note.text = "AI 常规月收入：标准档的 " + str(DIFFICULTY_RATES[level]) + "%" + progress + "。不改变战斗数值。"
+	_difficulty_note.text = "AI 常规月收入为标准档的 %d%%%s" % [DIFFICULTY_RATES[level], progress]
 
 
 # 仅在进入空白开局、清空输入或点击随机时换种，调整选项和正式开局共用预览值。

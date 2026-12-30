@@ -34,6 +34,7 @@ const SIDEBAR_RIGHT_MODES: Array[String] = ["auto", "show", "hide"]
 static func default_sidebars() -> Dictionary:
 	return {
 		"leftVisible": true,
+		"mapLabels": false,
 		"rightMode": "auto",
 		"leftAdvice": true,
 		"leftSummary": true,
@@ -63,13 +64,19 @@ static func sanitize_sidebars(raw: Variant) -> Dictionary:
 	return out
 
 
+const QUICK_FORCE_COUNT := 6
+
+
 static func default_map_shortcuts() -> Dictionary:
-	return {
+	var shortcuts := {
 		"mapZoomIn": KEY_PAGEUP,
 		"mapZoomOut": KEY_PAGEDOWN,
 		"mapResetView": KEY_HOME,
 		"mapNextLegion": KEY_TAB,
 	}
+	for slot in QUICK_FORCE_COUNT:
+		shortcuts["mapForce%d" % (slot + 1)] = KEY_MASK_ALT | (KEY_1 + slot)
+	return shortcuts
 
 
 static func is_bindable_map_key(code: int) -> bool:
@@ -82,6 +89,8 @@ static func is_bindable_map_key(code: int) -> bool:
 
 
 static func map_shortcut_label(code: int) -> String:
+	if code & KEY_MASK_ALT:
+		return "Alt+" + map_shortcut_label(code & KEY_CODE_MASK)
 	match code:
 		KEY_PAGEUP: return "PgUp"
 		KEY_PAGEDOWN: return "PgDn"
@@ -101,7 +110,10 @@ static func sanitize_map_shortcuts(raw: Variant) -> Dictionary:
 		var candidate: Variant = source.get(action)
 		if not (candidate is int or candidate is float):
 			continue
-		if not is_finite(float(candidate)) or float(candidate) != floorf(float(candidate)) or not is_bindable_map_key(int(candidate)) or used.has(int(candidate)):
+		if not is_finite(float(candidate)) or float(candidate) != floorf(float(candidate)) or used.has(int(candidate)):
+			continue
+		var modifier := KEY_MASK_ALT if action.begins_with("mapForce") else 0
+		if not is_bindable_map_key(int(candidate) ^ modifier):
 			continue
 		chosen[action] = int(candidate)
 		used[int(candidate)] = true
@@ -111,7 +123,7 @@ static func sanitize_map_shortcuts(raw: Variant) -> Dictionary:
 		var fallback := int(defaults[action])
 		if used.has(fallback):
 			for alternate: int in defaults.values():
-				if not used.has(alternate):
+				if (alternate & KEY_MASK_ALT) == (fallback & KEY_MASK_ALT) and not used.has(alternate):
 					fallback = alternate
 					break
 		chosen[action] = fallback

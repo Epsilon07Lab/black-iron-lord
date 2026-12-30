@@ -2,7 +2,7 @@ class_name IntelligencePanel
 extends PanelContainer
 
 # ============================================================================
-# 情报官 · 本月军情：常驻战场旁，按年月回看玩家相关战事与占领消息
+# 编年史中的军情页，按年月回看玩家相关战事与占领消息
 # ============================================================================
 
 signal locate_requested(hex_id: String)
@@ -23,7 +23,7 @@ var _scroll: ScrollContainer
 func _init() -> void:
 	custom_minimum_size = Vector2(0, 250)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	size_flags_vertical = Control.SIZE_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 
 func _ready() -> void:
@@ -195,21 +195,12 @@ func _render() -> void:
 
 	var reports := _month_reports()
 	if reports.is_empty() and (_view_year != cur_y or _view_month != cur_m or raid_warnings.is_empty()):
-		# 无战事时收成一行，把右栏空间让给编年史
-		_set_compact(true)
 		_list_box.add_child(IronTheme.make_label("本月无战事，未有与我方相关的交战或占领。", 11, IronTheme.INK_MUTED, false, true))
 		return
-
-	_set_compact(false)
 
 	for r_var in reports:
 		var r: Dictionary = r_var
 		_list_box.add_child(_build_report_card(r))
-
-
-func _set_compact(compact: bool) -> void:
-	UiScaler.set_minimum(self, Vector2(0, 0 if compact else 250))
-	UiScaler.set_minimum(_scroll, Vector2(0, 20 if compact else 152))
 
 
 func _build_report_card(report: Dictionary) -> PanelContainer:

@@ -104,6 +104,9 @@ black-iron-lord/
 │   │   │   ├── title_screen.gd        # TitleScreen：新开局向导与存档读取
 │   │   │   ├── observer_desk.gd       # ObserverDesk：看海观战台（调速、随机看国家、要闻）
 │   │   │   ├── tutorial_guide.gd      # TutorialGuide 章节、目标高亮、折叠与本机学习进度
+│   │   │   ├── campaign_hud.gd        # CampaignHud 建议、晋升与地块详情浮窗
+│   │   │   ├── campaign_forces.gd     # CampaignForces 军团与舰队分组定位
+│   │   │   ├── campaign_journal.gd    # CampaignJournal 要闻、史卷、战报、世界动态和财政月报
 │   │   │   ├── campaign_lessons.gd    # CampaignLessons 新手任务、完成条件和操作反馈
 │   │   │   ├── lord_path.gd           # LordPath 晋升缺口、可见边境、建设选址和进阶实战
 │   │   │   ├── council_desk.gd        # CouncilDesk 物资、月报、手册、顾问和实战共用阅读窗
@@ -117,7 +120,7 @@ black-iron-lord/
 │   │   │   ├── military_panel.gd      # MilitaryPanel：六维军团、分类征募与换装、酒馆与继承人
 │   │   │   ├── empire_panel.gd        # EmpirePanel：5 阶段晋升、帝国枢密院/法令/总督/臣属与外交
 │   │   │   ├── intelligence_panel.gd  # IntelligencePanel：情报官 · 本月军情（按月回看、定位与战报入口）
-│   │   │   ├── chronicle_panel.gd     # ChroniclePanel：右侧编年史与月度流水
+│   │   │   ├── chronicle_panel.gd     # ChroniclePanel 历史卷宗与月度流水
 │   │   │   └── modals.gd              # GameModals：事件决断、设置（存档+AI）、单场战报、结局弹窗
 │   │   └── services/
 │   │       ├── save_manager.gd        # SaveManager：user://saves/ 原子落盘读写删（只读当前存档版本）
@@ -176,7 +179,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 & $godot --headless --path godot --quit
 
 # 4. 本地校验时传入本轮第一次进位的版本，正式推送到 GitHub 前保持不变
-node tools/check-release-notes.mjs 0.17.0
+node tools/check-release-notes.mjs 0.17.1
 ```
 
 ---
@@ -190,7 +193,18 @@ node tools/check-release-notes.mjs 0.17.0
 
 ---
 
-## 7. 本版技术记录（0.17.0）
+## 7. 本版技术记录（0.17.1）
+
+- **战役布局**　地图铺在案台下，导航、资源栏和各浮窗仅在自身范围接收鼠标。地图保留工具条、路线和图例，地块详情、军团编队挂到 `CampaignHud`，复用原有指令。管理页保留文字导航与完整待办。
+- **地图操作**　`HexCanvas` 按帧处理平移、惯性和以指针为中心的连续滚轮缩放。手势缩放和程序定位保留直接控制。战役近景横向约 7.55 格，独立地图和看海沿用原取景。
+- **编年史与设置**　`CampaignJournal` 通过现有阅读窗按需生成各页，单场战报关闭后返回原月份。布局和定位键沿用本机设置，未读数、建议卡位置及临时折叠状态不写战役存档。接口见 [CONTRACT.md](godot/CONTRACT.md)。
+- **地图美术**　`illuminated_company.gd` 的兵种表同时决定舆图插画与沙盘兵模。`border_estates.gd` 管理地精、血族的聚落和港区图集，只在当前可见时取对应阵营的图。新增模型在 `envoys.glb`，月影风隼、煤矿与矿产节点沿用 `gilded.glb` 和 `provinces.glb` 里的原有键。模型用 Blender 5.2 制作，沿用顶点色和动态遮罩。
+- **事件和图标**　`court_art.gd` 为内置事件按编号指定插画，模组可沿用分类图。新增的 `court_petitions.png` 为三列三行，`court_omens.png` 为两列三行。新图集和军力图标由 OpenAI 图像生成工具制作。`verify_campaign_relief.gd` 检查图集边界、沙盘模型和事件映射。
+- **桌面验收**　`verify_map_controls_and_roster.gd` 使用路径含 `black-iron-map-controls-` 的隔离目录，可用 `BLACK_IRON_MAP_ART` 指定截图路径。搭配 `verify_regional_closeup_and_units.gd` 验证地图取景、行军和编队，`verify_lords_path.gd -- --small --large-text` 验证小窗口大字号的引导。
+
+## 8. 历史技术记录
+
+### 0.17.0
 
 - **领主之路**　`LordPath` 从现有晋升条件、地块视野和开工检查生成可跳转目标。`CampaignLessons` 按实际成功的动作和战役状态判定任务，行军要发生位移。种子 42 的推荐开局沿用普通地图生成与经济规则。
 - **引导与月报**　引导进度和顾问已读记录按槽位、保存时间写入独立配置。首次月报在事件决断之后打开，读档后用历史账本回顾。对外接口见 [CONTRACT.md](godot/CONTRACT.md)。
@@ -199,8 +213,6 @@ node tools/check-release-notes.mjs 0.17.0
 
 - **四灵差事**　`CharacterInteractions.mission_cooldown_left` 供引擎和内庭按钮共用，`four_spirit_status` 供名册、召见和过载判定共用。按成功派差的到期回合计算本月点名数，不在月结中递减计数。商路套利单独计时，圆桌和散热不占点名次数。
 - **人物与存档**　四灵与小凛沿用事件招募、人物互动及独立头像路径。四灵存档字段和旧档处理见 [CONTRACT.md](godot/CONTRACT.md)。`run_engine_tests.gd` 的人物互动用例覆盖同月并行、错月恢复、散热、失败不扣费和读档。
-
-## 8. 历史技术记录
 
 ### 0.16.3
 

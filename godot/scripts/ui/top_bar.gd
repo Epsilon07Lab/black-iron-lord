@@ -6,7 +6,7 @@ const Art = preload("res://scripts/ui/court_art.gd")
 # ============================================================================
 # 《黑铁领主》顶栏
 # - 第一行只突出日期、国库、粮食、人口与本月紧缺物资，右侧为菜单与「推进下月」
-# - 第二行（物资栏，可收起）安静列出其余国情与库存，月净值、来源和耗尽月份在悬停提示里
+# - 第二行常显其余国情与库存，月净值、来源和耗尽月份在悬停提示里
 # ============================================================================
 
 signal end_month_requested()
@@ -14,39 +14,45 @@ signal open_menu_requested()
 signal tutorial_requested()
 signal council_requested(page: String, key: String)
 signal overview_requested(tab: String)
-signal toggle_left_rail_requested()
-signal toggle_right_rail_requested()
+signal journal_requested
 
 const SCARCE_SHOWN := 4
 const SECONDARY_RESOURCES: Array[String] = ["wood", "stone", "metal", "ironOre", "manaCrystal", "magicMaterials", "herbs", "tools", "weapons", "relics", "coal", "horses", "steel", "parts", "mithril", "cores"]
 
-var _show_secondary: bool = true
 var _compact_mode: bool = false
 var _last_state: Dictionary = {}
-var _left_rail_open: bool = true
-var _right_rail_open: bool = true
+var _displayed_values := {}
 var _last_ai_enabled: bool = false
 var _last_has_event: bool = false
 var _last_danger_cnt: int = 0
 var _last_warn_cnt: int = 0
 var _last_rem_cnt: int = 0
 
+var _desk_frame: StyleBoxFlat
+var _map_frame: StyleBoxFlat
 var _primary_row: HBoxContainer
 var _realm_box: VBoxContainer
 var _metrics_box: HBoxContainer
 var _secondary_row: HFlowContainer
-var _btn_toggle_sec: Button
 var _btn_tutorial: Button
 var _btn_menu: Button
-var _btn_left_rail: Button
-var _btn_right_rail: Button
+var layout_menu: MenuButton
+var journal_button: Button
 var _btn_end_month: Button
 
 
 func _ready() -> void:
 	var frame := IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BRONZE_BORDER, 0, 0, 14, 8)
 	frame.border_width_bottom = 1
-	add_theme_stylebox_override("panel", frame)
+	_desk_frame = frame
+	_map_frame = frame.duplicate() as StyleBoxFlat
+	_map_frame.bg_color = Color(frame.bg_color, 0.82)
+	_map_frame.border_color = Color(IronTheme.BORDER_STRONG, 0.70)
+	_map_frame.set_corner_radius_all(5)
+	_map_frame.shadow_color = Color(0, 0, 0, 0.40)
+	_map_frame.shadow_size = 5
+	_map_frame.shadow_offset = Vector2(0, 3)
+	set_map_style(false)
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 6)
 	add_child(root)
@@ -74,16 +80,6 @@ func _ready() -> void:
 	right_box.add_theme_constant_override("separation", 6)
 	_primary_row.add_child(right_box)
 
-	_btn_toggle_sec = Button.new()
-	_btn_toggle_sec.text = "物资栏 ▲"
-	IronTheme.style_button(_btn_toggle_sec, "ghost", true)
-	_btn_toggle_sec.pressed.connect(func() -> void:
-		_show_secondary = not _show_secondary
-		_secondary_row.visible = _show_secondary
-		_sync_button_labels()
-	)
-	right_box.add_child(_btn_toggle_sec)
-
 	_btn_tutorial = Button.new()
 	_btn_tutorial.text = "新手引导"
 	_btn_tutorial.tooltip_text = "打开或收起新手教程引导"
@@ -105,18 +101,18 @@ func _ready() -> void:
 	_btn_menu.pressed.connect(func() -> void: open_menu_requested.emit())
 	right_box.add_child(_btn_menu)
 
-	_btn_left_rail = Button.new()
-	_btn_left_rail.text = "左栏 ◂"
-	IronTheme.style_button(_btn_left_rail, "ghost", true)
-	_btn_left_rail.pressed.connect(func() -> void: toggle_left_rail_requested.emit())
-	right_box.add_child(_btn_left_rail)
+	layout_menu = MenuButton.new()
+	layout_menu.name = "CampaignLayout"
+	layout_menu.text = "布局 ▾"
+	layout_menu.tooltip_text = "选择导航、地图浮窗与编年史栏目"
+	IronTheme.style_button(layout_menu, "ghost", true)
+	right_box.add_child(layout_menu)
 
-	_btn_right_rail = Button.new()
-	_btn_right_rail.text = "右栏 ▸"
-	_btn_right_rail.tooltip_text = "展开或收起右侧地块详情、军情与编年史"
-	IronTheme.style_button(_btn_right_rail, "ghost", true)
-	_btn_right_rail.pressed.connect(func() -> void: toggle_right_rail_requested.emit())
-	right_box.add_child(_btn_right_rail)
+	journal_button = Button.new()
+	journal_button.name = "OpenJournal"
+	journal_button.pressed.connect(journal_requested.emit)
+	right_box.add_child(journal_button)
+	set_unread(0)
 
 	_btn_end_month = Button.new()
 	_btn_end_month.text = "推进下月 ▶"
@@ -129,6 +125,10 @@ func _ready() -> void:
 	_secondary_row.add_theme_constant_override("h_separation", 16)
 	_secondary_row.add_theme_constant_override("v_separation", 2)
 	root.add_child(_secondary_row)
+
+
+func set_map_style(on_map: bool) -> void:
+	add_theme_stylebox_override("panel", _map_frame if on_map else _desk_frame)
 
 
 func update_view(state: Dictionary, ai_enabled: bool, suggestions: Variant = null) -> void:
@@ -265,7 +265,9 @@ func _make_metric(icon_key: String, value: String, note: String, note_color: Col
 	stack.add_theme_constant_override("separation", -2)
 	stack.alignment = BoxContainer.ALIGNMENT_CENTER
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_child(IronTheme.make_number(value, value_size, IronTheme.INK_PRIMARY, true))
+	var number := IronTheme.make_number(value, value_size, IronTheme.INK_PRIMARY, true)
+	stack.add_child(number)
+	_highlight_change(number, "metric_" + icon_key)
 	var under := HBoxContainer.new()
 	under.alignment = BoxContainer.ALIGNMENT_END
 	under.add_theme_constant_override("separation", 3)
@@ -356,9 +358,24 @@ func _add_stock(caption: String, icon_key: String, value: String, tip: String, a
 		item.add_child(glyph)
 	var icon := Art.metric(icon_key) if icon_key in Art.METRICS else IronTheme.make_icon_rect(icon_key, 16)
 	item.add_child(icon if icon != null else IronTheme.make_label(caption, IronTheme.TYPE_NOTE, IronTheme.INK_MUTED))
-	item.add_child(IronTheme.make_label(value, IronTheme.TYPE_SECONDARY, IronTheme.AMBER_BRIGHT if alarming else IronTheme.INK_BODY))
+	var number := IronTheme.make_label(value, IronTheme.TYPE_SECONDARY, IronTheme.AMBER_BRIGHT if alarming else IronTheme.INK_BODY)
+	item.add_child(number)
 	_make_interactive(item, icon_key)
 	_secondary_row.add_child(item)
+	_highlight_change(number, icon_key)
+
+
+func _highlight_change(label: Label, key: String) -> void:
+	var changed: bool = _displayed_values.get(key, label.text) != label.text
+	_displayed_values[key] = label.text
+	if changed:
+		label.self_modulate = Color(1.4, 1.18, 0.51)
+		label.create_tween().tween_property(label, "self_modulate", Color.WHITE, 0.55)
+
+
+func reset_campaign() -> void:
+	_displayed_values.clear()
+	set_unread(0)
 
 
 func set_compact_mode(compact: bool) -> void:
@@ -380,31 +397,18 @@ func set_compact_mode(compact: bool) -> void:
 	_sync_button_labels()
 
 
-func set_left_rail_open(is_open: bool) -> void:
-	_left_rail_open = is_open
-	_sync_button_labels()
-
-
-func set_right_rail_open(is_open: bool) -> void:
-	_right_rail_open = is_open
-	_sync_button_labels()
+func set_unread(count: int) -> void:
+	journal_button.text = "编年史" if count == 0 else "编年史 %s" % ("99+" if count > 99 else str(count))
+	journal_button.tooltip_text = "本月要闻、史卷、战报、世界动态与财政月报"
+	if count > 0: journal_button.tooltip_text += "\n新增 %d 条战报和月度纪事" % count
+	IronTheme.style_button(journal_button, "amber" if count > 0 else "default", true)
 
 
 func _sync_button_labels() -> void:
-	if _btn_toggle_sec == null:
+	if _btn_tutorial == null:
 		return
-	var arrow := "▲" if _show_secondary else "▼"
-	_btn_toggle_sec.text = ("物资 %s" if _compact_mode else "物资栏 %s") % arrow
 	_btn_tutorial.text = "引导" if _compact_mode else "新手引导"
 	_btn_menu.text = "菜单" if _compact_mode else "菜单 (Esc)"
-	if _btn_left_rail != null:
-		_btn_left_rail.text = "左栏 ◂" if _left_rail_open else "左栏 ▸"
-		_btn_left_rail.tooltip_text = "收起左侧操作栏" if _left_rail_open else "恢复左侧操作栏"
-		IronTheme.style_button(_btn_left_rail, "ghost", true)
-	if _btn_right_rail != null:
-		_btn_right_rail.text = "右栏 ▸" if _right_rail_open else "右栏 ◂"
-		_btn_right_rail.tooltip_text = "收起右侧地块详情、军情与编年史" if _right_rail_open else "恢复右侧地块详情、军情与编年史"
-		IronTheme.style_button(_btn_right_rail, "ghost", true)
 	if _last_has_event:
 		_btn_end_month.text = "下月 ▶" if _compact_mode else "推进下月 ▶"
 	elif _last_danger_cnt > 0:

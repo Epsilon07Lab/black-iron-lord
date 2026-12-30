@@ -15,7 +15,7 @@ func _test(condition: bool, label: String) -> void:
 func _initialize() -> void:
 	quit(1)
 	var defaults := SETTINGS.default_sidebars()
-	_test(defaults.size() == 10 and defaults.rightArmies and defaults.rightMode == "auto" and defaults.leftVisible and defaults.rightChronicle and not defaults.rightCompact, "sidebar defaults")
+	_test(defaults.size() == 11 and not defaults.mapLabels and defaults.rightArmies and defaults.rightMode == "auto" and defaults.leftVisible and defaults.rightChronicle and not defaults.rightCompact, "sidebar defaults")
 	var legacy := SETTINGS.sanitize_settings({"fontSize": "large", "masterVolume": 0.2})
 	_test(legacy.sidebars == defaults and legacy.fontSize == "large" and is_equal_approx(legacy.masterVolume, 0.2), "legacy settings preserve existing values")
 	_test(SETTINGS.sanitize_sidebars(["show"]) == defaults, "non-dictionary sidebar data falls back")
@@ -24,7 +24,7 @@ func _initialize() -> void:
 	for mode in ["auto", "show", "hide"]:
 		_test(SETTINGS.sanitize_sidebars({"rightMode": mode}).rightMode == mode, "right mode " + mode)
 	var expected := defaults.duplicate()
-	expected.merge({"leftVisible": false, "rightMode": "show", "rightIntel": false, "rightCompact": true, "rightArmies": false}, true)
+	expected.merge({"leftVisible": false, "mapLabels": true, "rightMode": "show", "rightIntel": false, "rightCompact": true, "rightArmies": false}, true)
 	var original := SETTINGS.default_settings()
 	original.sidebars = expected
 	original.bgmVolume = 0.42

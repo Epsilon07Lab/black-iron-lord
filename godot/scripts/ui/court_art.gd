@@ -5,6 +5,9 @@ const OFFICERS := preload("res://assets/illuminated/court_officers.png")
 const ROSTER := preload("res://assets/illuminated/court_roster.png")
 const SCENES := preload("res://assets/illuminated/court_scenes.png")
 const ANNALS := preload("res://assets/illuminated/court_annals.png")
+const PETITIONS := preload("res://assets/illuminated/court_petitions.png")
+const OMENS := preload("res://assets/illuminated/court_omens.png")
+const SCENE_PAGES := [SCENES, ANNALS, PETITIONS, OMENS]
 const CIVIC := preload("res://assets/illuminated/court_civic.png")
 const INDUSTRY := preload("res://assets/illuminated/court_industry.png")
 const WAR := preload("res://assets/illuminated/court_war.png")
@@ -44,10 +47,12 @@ const MILITARY := [
 ]
 const METRICS := {"influence":21, "construction":22, "territory":23, "decree":24}
 
-# 横向三格一行，前九幅来自 SCENES，后九幅来自 ANNALS。
+# 按图集从左向右、从上往下排列。前三页各九幅，末页两列三行。
 enum Scene {
 	FIELD, FORGE, PORT, COURT, TREATY, RUIN, BATTLE, NAVAL, RAID,
 	DROUGHT, SNOW, MINE, STRANGER, PLOT, CAMP, MONASTERY, DRAGON, CASTLE,
+	SPICE_SHIP, CARAVAN, STONE_DOOR, ARREARS, PETITION, OATH, EMBASSIES, GOVERNORS, PRIVY_COUNCIL,
+	ECLIPSE, RAVEN, KEY, STELE, RIFT, EXCHANGE,
 }
 const EVENT_SCENES := {
 	"evt_spring_sowing":Scene.FIELD, "evt_summer_irrigation":Scene.DROUGHT, "evt_autumn_harvest":Scene.FIELD,
@@ -62,6 +67,11 @@ const EVENT_SCENES := {
 	"hid_witch_needle_letter":Scene.PLOT, "hid_dusk_vigil_trial":Scene.MONASTERY, "hid_black_iron_echo":Scene.FORGE,
 	"hid_livihid_envoy":Scene.DRAGON, "egg_apxs_apxia_starlight":Scene.FORGE, "egg_aleketr_dragon_watcher":Scene.DRAGON,
 	"egg_yusang_three_agents":Scene.FORGE, "egg_suethekitten_white_fox":Scene.SNOW, "egg_xiaolin_snow_shrine":Scene.SNOW, "egg_four_spirits_council":Scene.COURT,
+	"evt_spice_estate_caravan":Scene.SPICE_SHIP, "evt_goblin_caravan":Scene.CARAVAN, "evt_ancient_ruins":Scene.STONE_DOOR,
+	"evt_mercenary_unpaid":Scene.ARREARS, "evt_regional_petition":Scene.PETITION, "evt_duke_feudal_council":Scene.OATH,
+	"evt_king_recognition":Scene.EMBASSIES, "evt_empire_governor_autonomy":Scene.GOVERNORS, "evt_empire_privy_council":Scene.PRIVY_COUNCIL,
+	"hid_five_fingers_eclipse":Scene.ECLIPSE, "hid_raven_rubbing":Scene.RAVEN, "hid_hidden_archive_key":Scene.KEY,
+	"hid_frost_migration_stele":Scene.STELE, "hid_crimson_rift_fog":Scene.RIFT, "evt_exchange_leverage_temptation":Scene.EXCHANGE,
 }
 const CATEGORIES := {
 	"economy":Scene.PORT, "military":Scene.CAMP, "world":Scene.RUIN,
@@ -143,7 +153,8 @@ static func admiral_row(parent: Container, race: String, specialty: String) -> H
 
 
 static func scene(index: int, width: int) -> TextureRect:
-	return _picture(_cell(SCENES if index < 9 else ANNALS, 3, 3, index % 9), width)
+	var page: Texture2D = SCENE_PAGES[floori(index / 9.0)]
+	return _picture(_cell(page, 2 if page == OMENS else 3, 3, index % 9), width)
 
 
 static func event_scene(event: Dictionary) -> TextureRect:
@@ -151,8 +162,8 @@ static func event_scene(event: Dictionary) -> TextureRect:
 	return scene(EVENT_SCENES.get(event.get("id", ""), category), 120)
 
 
-static func metric(key: String) -> TextureRect:
-	return _picture(_cell(INDUSTRY, 5, 5, METRICS[key]), 18)
+static func metric(key: String, width := 18) -> TextureRect:
+	return _picture(_cell(INDUSTRY, 5, 5, METRICS[key]), width)
 
 
 static func tech(id: String, width: int) -> TextureRect:

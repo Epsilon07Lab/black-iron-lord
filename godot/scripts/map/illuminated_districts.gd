@@ -1,5 +1,6 @@
 extends Node2D
 ## 区块鸟瞰和建设卡片共用同一裁切区域。图集各行分隔略有偏移。
+const Border = preload("res://scripts/map/border_estates.gd")
 const GUILDS = preload("res://assets/illuminated/guilds.png")
 const ESTATES = preload("res://assets/illuminated/estates.png")
 const HARBOURS = preload("res://assets/illuminated/harbours.png")
@@ -66,15 +67,21 @@ var _ink := ShaderMaterial.new()
 var _stamps := []
 
 
-static func portrait(kind: String) -> AtlasTexture:
-	if not _portraits.has(kind):
-		var entry: Array = PLATES[kind]
+static func portrait(kind: String, race := "") -> AtlasTexture:
+	var variant := race in Border.RACES and kind in Border.HARBOURS
+	var key := kind + "_" + race if variant else kind
+	if not _portraits.has(key):
 		var image := AtlasTexture.new()
-		image.atlas = entry[0]
-		image.region = entry[1]
+		if variant:
+			image.atlas = Border.SHEET
+			image.region = Border.region(race, kind)
+		else:
+			var entry: Array = PLATES[kind]
+			image.atlas = entry[0]
+			image.region = entry[1]
 		image.filter_clip = true
-		_portraits[kind] = image
-	return _portraits[kind]
+		_portraits[key] = image
+	return _portraits[key]
 
 
 func _init() -> void:
@@ -97,13 +104,14 @@ func sync(canvas, xform: Transform2D, radius: float) -> void:
 			continue
 		var tile: Dictionary = canvas.hex_by_id[id]
 		var center: Vector2 = canvas.hex_to_world(tile.q, tile.r) / radius
+		var race: String = canvas.faction_by_id.get(tile.ownerId, {}).get("race", "")
 		var buildings: Array = canvas.district_models[id]
 		var occupied: bool = canvas.legions_by_hex.has(id)
 		var tight := occupied and buildings.size() > 4
 		var side := 0.48 if buildings.size() <= 3 else (0.40 if buildings.size() <= 6 and not tight else 0.34)
 		for i in buildings.size():
 			var p: Vector2 = GARRISON_LOTS[i] if tight else LOTS[i]
-			_stamps.append([portrait(buildings[i]), Rect2(center + p - Vector2.ONE * side * 0.5, Vector2.ONE * side)])
+			_stamps.append([portrait(buildings[i], race), Rect2(center + p - Vector2.ONE * side * 0.5, Vector2.ONE * side)])
 	queue_redraw()
 
 

@@ -1,16 +1,9 @@
 class_name ChroniclePanel
 extends PanelContainer
 
-# ============================================================================
-# 《黑铁领主》V0.3.0 右侧常驻皇家编年史与月度收支流水面板
-# - 本月预警、已执行政令、上月列强动向（资源净额见顶栏）
-# - 可滚动皇家编年史（离线/AI 来源徽章 + 手动触发 AI 润色按钮）
-# ============================================================================
-
+## 皇家编年史标签页。账本、行军记事和史官润色随各月史卷一起翻阅。
 signal polish_entry_requested(entry: Dictionary)
-signal report_requested
 
-var _preview_box: VBoxContainer
 var _feed_count_lbl: Label
 var _feed_list: VBoxContainer
 var _open_entries: Dictionary = {}
@@ -28,12 +21,6 @@ func _ready() -> void:
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 8)
 	add_child(root)
-
-	# 顶部本月预计流水容器
-	_preview_box = VBoxContainer.new()
-	_preview_box.add_theme_constant_override("separation", 5)
-	root.add_child(_preview_box)
-	root.add_child(HSeparator.new())
 
 	# 编年史标题栏
 	var feed_head := HBoxContainer.new()
@@ -58,52 +45,7 @@ func _ready() -> void:
 
 
 func update_view(state: Dictionary, ai_enabled: bool, polishing_ids: Dictionary) -> void:
-	if _preview_box == null or _feed_list == null:
-		return
-
-	var ledger: Dictionary = state.get("previewLedger", {})
-	var turn_actions: Array = state.get("turnActions", [])
-	var last_world_moves: Array = state.get("lastWorldMoves", [])
 	var chronicles: Array = state.get("chronicles", [])
-
-	# 1. 重建本月动态
-	IronTheme.clear_children(_preview_box)
-	var ph := HBoxContainer.new()
-	var plbl := IronTheme.make_label("本月动态", 14, IronTheme.BRONZE_BRIGHT, true)
-	plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ph.add_child(plbl)
-	ph.add_child(IronTheme.make_label("第 %d 月" % int(state.get("turn", 1)), 11, IronTheme.INK_MUTED))
-	if not chronicles.is_empty():
-		var report := Button.new()
-		report.name = "MonthReport"
-		report.text = "上月报告"
-		IronTheme.style_button(report, "steel", true)
-		report.pressed.connect(report_requested.emit)
-		ph.add_child(report)
-	_preview_box.add_child(ph)
-	# 资源净额已在顶栏显示，这里只补顶栏没有的治安变动
-	var od := float(ledger.get("orderDelta", 0))
-	if absf(od) >= 1.0:
-		_preview_box.add_child(IronTheme.make_label("治安 %s/月" % IronTheme.fmt_signed(od), 11, IronTheme.delta_color(od)))
-
-	var alerts: Array = ledger.get("alerts", [])
-	if alerts.size() > 0:
-		for al in alerts:
-			_preview_box.add_child(IronTheme.make_alert(str(al), "danger"))
-
-	if turn_actions.is_empty():
-		_preview_box.add_child(IronTheme.make_label("本月尚未颁布政令，可在地图与各署自由调度。", 11, IronTheme.INK_MUTED, false, true))
-	else:
-		var start_idx := maxi(0, turn_actions.size() - 4)
-		for i in range(start_idx, turn_actions.size()):
-			_preview_box.add_child(IronTheme.make_label("› %s" % str(turn_actions[i]), 11, IronTheme.INK_SECONDARY, false, true))
-
-	if last_world_moves.size() > 0:
-		_preview_box.add_child(IronTheme.make_label("上月列强动向", 12, IronTheme.INK_PRIMARY, true))
-		for i in range(mini(last_world_moves.size(), 3)):
-			_preview_box.add_child(IronTheme.make_label("· %s" % str(last_world_moves[i]), 11, IronTheme.INK_SECONDARY, false, true))
-
-	# 2. 重建编年史条目
 	_feed_count_lbl.text = "共 %d 卷" % chronicles.size()
 	IronTheme.clear_children(_feed_list)
 

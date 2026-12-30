@@ -7,8 +7,12 @@ const SHEETS := [
 	preload("res://assets/illuminated/frostguard.png"),
 	preload("res://assets/illuminated/gravehost.png"),
 	preload("res://assets/illuminated/ironhost.png"),
+	preload("res://assets/illuminated/brassguard.png"),
+	preload("res://assets/illuminated/nightguard.png"),
+	preload("res://assets/illuminated/border_patrol.png"),
 ]
-# 每页预留 16 个编号。最后一页为九宫格；巨人页末两格为苍白之手和人类重装兵。
+# 每页预留 16 个编号。巨人页末两格为苍白之手和人类重装兵。
+const COLUMNS := [4, 4, 4, 4, 3, 4, 4, 3]
 const BASE := {
 	"light_infantry": 0, "heavy_infantry": 1, "spearman": 2, "knight": 4,
 	"cavalry": 5, "lancer": 6, "volley_infantry": 7, "mage": 8,
@@ -37,6 +41,20 @@ const VARIANTS := {
 		"lancer": 56, "archer": 57, "mage": 58, "field_gun": 59,
 		"horse_gun": 60, "canister_gun": 61, "artillery": 62, "griffin_rider": 63,
 	},
+	"goblin": {
+		"light_infantry": 80, "heavy_infantry": 81, "spearman": 82, "volley_infantry": 83,
+		"jager": 84, "trench_grenadier": 85, "heavy_armor": 86, "archer": 87,
+		"mage": 88, "cavalry": 89, "dragoon": 90, "knight": 91,
+		"horse_gun": 94, "canister_gun": 95, "artillery": 112, "special": 113,
+		"griffin_rider": 114, "lancer": 118, "field_gun": 119,
+	},
+	"vampire": {
+		"light_infantry": 96, "heavy_infantry": 97, "spearman": 98, "volley_infantry": 99,
+		"jager": 100, "trench_grenadier": 101, "heavy_armor": 102, "archer": 103,
+		"mage": 104, "cavalry": 105, "dragoon": 106, "knight": 107,
+		"lancer": 108, "field_gun": 109, "horse_gun": 110, "artillery": 115,
+		"special": 116, "griffin_rider": 117, "canister_gun": 120,
+	},
 }
 # 按原画透明边距修正越过等分线的枪尖、旗帜与蝠翼。其余采用等分格。
 const REGIONS := {
@@ -48,6 +66,15 @@ const REGIONS := {
 	67: Rect2(5, 412, 381, 408), 68: Rect2(398, 412, 411, 394),
 	69: Rect2(818, 412, 430, 400), 70: Rect2(3, 833, 389, 414),
 	71: Rect2(400, 810, 402, 437), 72: Rect2(814, 823, 437, 424),
+	82: Rect2(621, 1, 323, 312), 86: Rect2(617, 314, 318, 309),
+	89: Rect2(309, 623, 311, 313), 91: Rect2(937, 622, 315, 315),
+	103: Rect2(948, 305, 311, 314),
+	104: Rect2(7, 606, 295, 311), 105: Rect2(318, 606, 299, 311),
+	108: Rect2(2, 918, 305, 325), 109: Rect2(311, 939, 316, 305),
+	113: Rect2(418, 2, 398, 395), 114: Rect2(818, 2, 433, 399),
+	115: Rect2(6, 403, 383, 398), 116: Rect2(393, 404, 411, 404), 117: Rect2(813, 416, 438, 385),
+	118: Rect2(4, 802, 397, 441), 119: Rect2(406, 846, 403, 396),
+	120: Rect2(818, 846, 433, 396),
 }
 static var _portraits := {}
 var pieces := {}
@@ -89,7 +116,7 @@ static func _sprite(index: int) -> AtlasTexture:
 	if not _portraits.has(index):
 		var image := AtlasTexture.new()
 		image.atlas = SHEETS[index >> 4]
-		var cols := 3 if index >= 64 else 4
+		var cols: int = COLUMNS[index >> 4]
 		var cell := image.atlas.get_size() / cols
 		var pos := index % 16
 		var origin := Vector2(pos % cols, floori(float(pos) / cols)) * cell
@@ -150,6 +177,7 @@ func _draw() -> void:
 		var image := _sprite(index)
 		var extent := image.region.size * (rect.size.x / maxf(image.region.size.x, image.region.size.y))
 		rect = Rect2(rect.get_center() - extent * 0.5, extent)
-		if not piece.own:
+		# 血族驮载骑炮原画朝左。地图上同一方的兵种统一朝向。
+		if (not piece.own) != (index == VARIANTS.vampire.horse_gun):
 			rect.size.x *= -1.0
 		draw_texture_rect_region(image.atlas, rect, image.region, piece.dye)

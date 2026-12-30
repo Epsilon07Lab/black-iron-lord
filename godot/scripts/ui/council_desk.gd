@@ -205,7 +205,7 @@ func _advisors(topics: Array[String], hints: bool) -> void:
 	var toggle := CheckBox.new()
 	toggle.name = "ContextHints"
 	toggle.text = "提示新情况"
-	toggle.tooltip_text = "在本局左栏标出首次遇到的情况。阅读后不再提示，随游戏存档保存在本机。"
+	toggle.tooltip_text = "在「本月建议」标出首次遇到的情况。阅读后不再提示，随游戏存档保存在本机。"
 	toggle.button_pressed = hints
 	toggle.toggled.connect(func(enabled: bool) -> void:
 		hints_changed.emit(enabled)
@@ -326,16 +326,11 @@ func _report(change: Dictionary) -> void:
 			grid.add_child(item)
 			grid.add_child(IronTheme.make_number("%d  →  %d" % pair))
 			grid.add_child(IronTheme.make_number(IronTheme.fmt_signed(delta), 13, IronTheme.delta_color(delta), true))
-	var outcomes: Array[String] = []
-	var completed := false
-	for line: String in ledger.get("actionsTaken", []):
-		if "竣工" in line: completed = true
-		if "竣工" in line or "研究完成" in line or "哨站" in line or "纳入" in line or "落成" in line or "下水" in line:
-			outcomes.append(line)
+	var outcomes := MonthBrief.developments(ledger)
 	if not outcomes.is_empty():
 		_heading("建设与发展")
 		_text("\n".join(outcomes))
-	if completed: _text("这次先结算生产，再交付工程。新建筑从下一次月结起参与生产，请查看顶栏预测。", IronTheme.INK_SECONDARY)
+	if "竣工" in "\n".join(outcomes): _text("这次先结算生产，再交付工程。新建筑从下一次月结起参与生产，请查看顶栏预测。", IronTheme.INK_SECONDARY)
 	var items := MonthBrief.advice(_state)
 	var next := LordPath.objective(_state, TurnEngine.can_advance_stage(_state))
 	if not items.is_empty() and items[0].severity != "info": next = items[0]
@@ -343,7 +338,7 @@ func _report(change: Dictionary) -> void:
 		_heading("本月建议 · " + str(next.title))
 		_text(next.detail)
 		_link("前往处理", next)
-	_link("军情与编年", {"focus":"chronicle"})
+	_link("查看军事战报", {"focus":"chronicle"})
 	var proceed := Button.new()
 	proceed.text = "继续执政"
 	IronTheme.style_button(proceed, "primary", false)

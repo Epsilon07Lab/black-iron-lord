@@ -1,8 +1,8 @@
 extends Control
 
 # ============================================================================
-# 《黑铁领主》V0.3.1 主场景根控制器（挂载于 res://scenes/main.tscn）
-# - 协调 TitleScreen、战略指挥台（TopBar + 左导航 + 5 工作区 + ChroniclePanel）
+# 《黑铁领主》主场景根控制器（挂载于 res://scenes/main.tscn）
+# - 协调 TitleScreen、战役地图浮窗、管理工作区与独立编年史
 # - 协调 GameModals、SaveManager、AiChronicler 与 Toast 消息流
 # ============================================================================
 
@@ -31,8 +31,6 @@ var _desk_center: MarginContainer
 var _map_hud_active := false
 var _map_insets_pending := false
 var _display_density_pending := false
-var _hud_original_panels: Dictionary = {}
-var _hud_glass_panels: Dictionary = {}
 var _top_bar: TopBar
 var _nav_rail: PanelContainer
 var _nav_buttons_box: VBoxContainer
@@ -46,28 +44,23 @@ var _tech_panel: TechPanel
 var _exchange_panel: ExchangePanel
 var _military_panel: MilitaryPanel
 var _empire_panel: EmpirePanel
-var _right_rail: TabContainer
-var _right_stack: VBoxContainer
-var _right_header: PanelContainer
-var _right_reports: VBoxContainer
-var _right_reports_empty: Label
-var _right_details: VBoxContainer
-var _right_armies: VBoxContainer
-const RIGHT_TAB_DETAILS := 0
-const RIGHT_TAB_ARMIES := 1
-const RIGHT_TAB_REPORTS := 2
-var _right_map_tab := RIGHT_TAB_DETAILS
-var _switching_right_tab := false
+const Art = preload("res://scripts/ui/court_art.gd")
+const NAV_ART := {"map":"cadastral_atlas", "territory":"territory", "research":"academia", "exchange":"market_stalls", "military":"militia_drill", "empire":"provincial_councils"}
+var _hud: CampaignHud
+var _nav_toggle: Button
+var _nav_scroll: ScrollContainer
 var _sidebar_prefs: Dictionary = {}
-var _intel_panel: IntelligencePanel
-var _chronicle_panel: ChroniclePanel
+var _journal: CampaignJournal
+var _journal_page := "news"
+var _battle_date := Vector2i.ZERO
+var _unread_reports := 0
+var _unread_months := 0
+var _page_fade: Tween
 var _modals: GameModals
 var _tutorial_guide: TutorialGuide
 var _last_month_change := {}
 var _first_report_due := false
 var _practice_key := "school"
-var _revealed_tab := -1
-var _right_was_closed := false
 var _nav_buttons_by_id: Dictionary = {}
 var _toast_stack: VBoxContainer
 const TOAST_WIDTH: float = 460.0
@@ -79,6 +72,10 @@ func _ready() -> void:
 	_user_settings = UserSettings.new()
 	_settings_data = _user_settings.load_settings()
 	_sidebar_prefs = UserSettings.sanitize_sidebars(_settings_data.get("sidebars"))
+	# 旧版「隐藏右栏」在新布局中只关闭自动详情，菜单可直接重新勾选。
+	if _sidebar_prefs.rightMode == "hide":
+		_sidebar_prefs.rightDetails = false
+		_sidebar_prefs.rightMode = "auto"
 	IronTheme.set_font_size_preset(str(_settings_data.get("fontSize", "normal")))
 	UserSettings.apply_display_settings(get_window(), _settings_data)
 	IronTheme.ui_scale = UserSettings.apply_display_scale(get_window(), _settings_data)
@@ -155,9 +152,10 @@ func _build_root_layout() -> void:
 	_top_bar.overview_requested.connect(func(tab: String) -> void:
 		_follow_guidance({"tab":tab, "focus":{"territory":"finance", "military":"legions"}.get(tab, "")})
 	)
-	_top_bar.toggle_left_rail_requested.connect(_on_toggle_left_rail)
-	_top_bar.toggle_right_rail_requested.connect(_on_toggle_right_rail)
 	_desk_root.add_child(_top_bar)
+	_top_bar.journal_requested.connect(_open_journal)
+	_top_bar.layout_menu.about_to_popup.connect(_fill_layout_menu)
+	_top_bar.layout_menu.get_popup().id_pressed.connect(_on_layout_option)
 
 	_desk_body = HBoxContainer.new()
 	var desk_body := _desk_body
@@ -172,19 +170,25 @@ func _build_root_layout() -> void:
 	_nav_rail.custom_minimum_size = Vector2(182, 0)
 	_nav_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_nav_rail.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 0, 0, 8, 10))
-	_left_slide_slot = _sidebar_slot(_nav_rail, true)
-	desk_body.add_child(_left_slide_slot)
+	desk_body.add_child(_nav_rail)
 
-	var nav_scroll := ScrollContainer.new()
-	nav_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	nav_scroll.follow_focus = true
-	_nav_rail.add_child(nav_scroll)
+	_nav_scroll = ScrollContainer.new()
+	_nav_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_nav_scroll.follow_focus = true
+	_nav_rail.add_child(_nav_scroll)
 	var nav_v := VBoxContainer.new()
 	nav_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nav_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	nav_v.add_theme_constant_override("separation", 7)
-	nav_scroll.add_child(nav_v)
-	nav_v.add_child(_make_sidebar_controls(true))
+	_nav_scroll.add_child(nav_v)
+	_nav_toggle = Button.new()
+	_nav_toggle.name = "ToggleNavigation"
+	IronTheme.style_button(_nav_toggle, "ghost", true)
+	_nav_toggle.pressed.connect(func() -> void:
+		_sidebar_prefs.mapLabels = not _sidebar_prefs.mapLabels
+		_save_sidebar_prefs()
+	)
+	nav_v.add_child(_nav_toggle)
 
 	_nav_buttons_box = VBoxContainer.new()
 	_nav_buttons_box.add_theme_constant_override("separation", 5)
@@ -228,17 +232,13 @@ func _build_root_layout() -> void:
 		_set_active_tab("territory")
 	)
 	_hex_map_view.jump_to_military.connect(func() -> void: _set_active_tab("military"))
-	if _hex_map_view.has_method("set_hud_insets"):
-		# 地图与指挥台平级；鼠标经过 HUD 的空白容器时仍能操作底层地图。
-		_hex_map_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(_hex_map_view)
-		move_child(_hex_map_view, _desk_root.get_index())
-		_hex_map_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		_hex_map_view.hide()
-	else:
-		center_margin.add_child(_hex_map_view)
-
-	_hex_map_view.call("set_map_shortcuts", _settings_data.get("mapShortcuts", {}))
+	_hex_map_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hex_map_view)
+	move_child(_hex_map_view, _desk_root.get_index())
+	_hex_map_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hex_map_view.hide()
+	_hex_map_view.set_map_shortcuts(_settings_data.get("mapShortcuts", {}))
+	_hex_map_view.world_history_requested.connect(_open_journal.bind("world"))
 
 	_territory_panel = TerritoryPanel.new()
 	_territory_panel.action_requested.connect(_dispatch_player_action)
@@ -291,65 +291,19 @@ func _build_root_layout() -> void:
 	_empire_panel.claim_location_requested.connect(_on_claim_location_requested)
 	center_margin.add_child(_empire_panel)
 
-	# 地块、军团编队和情报使用同一个右栏。
-	_right_stack = VBoxContainer.new()
-	_right_stack.custom_minimum_size = Vector2(308, 0)
-	_right_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_right_stack.add_theme_constant_override("separation", 5)
-	_right_slide_slot = _sidebar_slot(_right_stack, false)
-	desk_body.add_child(_right_slide_slot)
-	_left_edge_button = _make_edge_button(true)
-	_right_edge_button = _make_edge_button(false)
-	_right_header = PanelContainer.new()
-	_right_header.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.BG_PANEL, IronTheme.BORDER, 5, 0, 7, 5))
-	_right_header.add_child(_make_sidebar_controls(false))
-	_right_stack.add_child(_right_header)
-	_right_rail = TabContainer.new()
-	_right_rail.mouse_filter = Control.MOUSE_FILTER_STOP
-	_right_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right_rail.add_theme_stylebox_override("panel", IronTheme.make_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 4, 0, 0, 0))
-	_right_rail.add_theme_stylebox_override("tabbar_background", IronTheme.make_box(Color(IronTheme.BG_PANEL, 0.86), Color.TRANSPARENT, 5, 0, 4, 3))
-	_right_rail.add_theme_stylebox_override("tab_selected", _tab_box(IronTheme.BRONZE_SUBTLE, IronTheme.BRONZE_BRIGHT))
-	_right_rail.add_theme_stylebox_override("tab_unselected", _tab_box(Color.TRANSPARENT, Color.TRANSPARENT))
-	_right_stack.add_child(_right_rail)
-	_right_details = VBoxContainer.new()
-	_right_details.name = "地块详情"
-	_right_details.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right_rail.add_child(_right_details)
-	_hex_map_view.attach_details_to(_right_details)
-	_right_armies = VBoxContainer.new()
-	_right_armies.name = "军团编队"
-	_right_armies.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right_rail.add_child(_right_armies)
-	_hex_map_view.call("attach_legions_to", _right_armies)
-	_right_reports = VBoxContainer.new()
-	_right_reports.name = "军情与编年"
-	_right_reports.add_theme_constant_override("separation", 8)
-	_right_rail.add_child(_right_reports)
-	_right_rail.tab_changed.connect(_on_right_tab_changed)
-
-	_intel_panel = IntelligencePanel.new()
-	_intel_panel.locate_requested.connect(_on_intel_locate)
-	_intel_panel.view_report_requested.connect(func(report: Dictionary) -> void:
-		_modals.show_battle_report(report)
+	# 只有卡片本身截获输入，透明处交给下层的整幅地图。
+	_hud = CampaignHud.new()
+	center_margin.add_child(_hud)
+	_hud.setup(_hex_map_view, _sidebar_prefs)
+	_hud.navigate.connect(_follow_guidance)
+	_hud.pin_changed.connect(func(pinned: bool) -> void:
+		_sidebar_prefs.rightMode = "show" if pinned else "auto"
+		_save_sidebar_prefs()
 	)
-	_right_reports.add_child(_intel_panel)
-
-	_chronicle_panel = ChroniclePanel.new()
-	_chronicle_panel.report_requested.connect(func() -> void: _open_council("report"))
-	_chronicle_panel.visibility_changed.connect(_sync_music, CONNECT_DEFERRED)
-	_chronicle_panel.polish_entry_requested.connect(_on_manual_polish_entry)
-	_right_reports.add_child(_chronicle_panel)
-	_right_reports_empty = IronTheme.make_label("军情与编年史已隐藏，可用右栏「设置」恢复。", 12, IronTheme.INK_SECONDARY, false, true)
-	_right_reports.add_child(_right_reports_empty)
-
+	_hud.hide()
 	_top_bar.resized.connect(_queue_map_hud_insets)
-	_top_bar.resized.connect(_position_sidebar_edges)
 	_nav_rail.resized.connect(_queue_map_hud_insets)
 	_nav_rail.visibility_changed.connect(_queue_map_hud_insets)
-	_right_stack.resized.connect(_queue_map_hud_insets)
-	_right_stack.visibility_changed.connect(_queue_map_hud_insets)
 
 	_observer_desk = ObserverDesk.new()
 	_observer_desk.state_changed.connect(_on_observer_month)
@@ -411,6 +365,7 @@ func _build_root_layout() -> void:
 		_title_screen.focus_behavior_recursive = behavior
 		_desk_root.focus_behavior_recursive = behavior
 		_hex_map_view.focus_behavior_recursive = behavior
+		if _modals.visible: _hex_map_view.stop_camera_motion()
 		_observer_desk.focus_behavior_recursive = behavior
 		_observer_desk.suspended = _modals.visible
 		if _toast_stack != null:
@@ -420,7 +375,7 @@ func _build_root_layout() -> void:
 	)
 	add_child(_modals)
 
-	# 4. 底部居中 Toast 提示容器：落在中央工作区下沿，不遮挡右栏编年史
+	# 底部居中的短时通知
 	_toast_stack = VBoxContainer.new()
 	_toast_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_stack.add_theme_constant_override("separation", 4)
@@ -434,13 +389,6 @@ func _build_root_layout() -> void:
 	_tutorial_guide.overlay_changed.connect(_position_toasts)
 	_toast_stack.minimum_size_changed.connect(_position_toasts)
 	resized.connect(_position_toasts)
-
-
-# 选中的页签只在下沿留一道铜线。
-func _tab_box(fill: Color, line: Color) -> StyleBoxFlat:
-	var box := IronTheme.make_box(fill, line, 0, 0, 7, 6)
-	box.border_width_bottom = 2
-	return box
 
 
 func _position_toasts() -> void:
@@ -553,7 +501,7 @@ func _sync_music(cue := "", reset := false) -> void:
 	var observing := _is_observing()
 	var faction_id := _observer_desk.followed if observing else "player"
 	var at_sea := _observer_desk.watching_ship() if observing else _active_tab == "map" and _hex_map_view.is_sea_selected()
-	var reading := not observing and _active_tab == "map" and _chronicle_panel.is_visible_in_tree()
+	var reading := not observing and is_instance_valid(_journal) and _journal.is_visible_in_tree()
 	var context := DynamicScore.context_for(_game_state, faction_id, at_sea, reading)
 	_audio_manager.set_music_context(context, cue, reset)
 
@@ -577,10 +525,18 @@ func _sync_screen_visibility() -> void:
 
 
 func _set_active_tab(tab: String) -> void:
-	if _revealed_tab >= 0 and tab != _active_tab:
-		_restore_sidebar()
+	var changed := tab != _active_tab
 	_active_tab = tab
 	_refresh_desk(false)
+	if changed:
+		if _page_fade and _page_fade.is_valid(): _page_fade.kill()
+		_desk_center.modulate.a = 0.52
+		_page_fade = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_page_fade.tween_property(_desk_center, "modulate:a", 1.0, 0.15)
+		if tab == "map":
+			_page_fade.parallel().tween_property(_hex_map_view, "modulate:a", 1.0, 0.15).from(0.65)
+		else:
+			_hex_map_view.modulate.a = 1.0
 	_sync_music()
 
 
@@ -608,9 +564,8 @@ func _refresh_desk(force_map_fit: bool, suggestions: Variant = null) -> void:
 
 	var advice: Array = suggestions if suggestions is Array else MonthBrief.advice(st)
 	_top_bar.update_view(st, ai_enabled, advice)
-	_rebuild_nav_rail(st, advice)
-
 	_set_map_hud_visible(_active_tab == "map")
+	_rebuild_nav_rail(st, advice)
 	_territory_panel.visible = _active_tab == "territory"
 	if _tech_panel.visible != (_active_tab == "research"):
 		_tech_panel.visible = _active_tab == "research"
@@ -623,6 +578,7 @@ func _refresh_desk(force_map_fit: bool, suggestions: Variant = null) -> void:
 	match _active_tab:
 		"map":
 			_hex_map_view.update_view(st, _selected_hex_id, force_map_fit)
+			_hud.forces.refresh(st, _settings_data.mapShortcuts)
 		"territory":
 			_territory_panel.update_view(st, _selected_district_id)
 		"research":
@@ -633,9 +589,6 @@ func _refresh_desk(force_map_fit: bool, suggestions: Variant = null) -> void:
 			_military_panel.update_view(st)
 		"empire":
 			_empire_panel.update_view(st)
-
-	_intel_panel.refresh(st)
-	_chronicle_panel.update_view(st, ai_enabled, _polishing_ids)
 
 	# 同步事件与终局弹窗
 	var ending_var: Variant = st.get("ending", null)
@@ -661,22 +614,17 @@ func _set_map_hud_visible(show_map: bool) -> void:
 	if _hex_map_view == null:
 		return
 	_hex_map_view.visible = show_map
-	_sync_right_tabs(show_map)
-	var floating := show_map and _hex_map_view.get_parent() == self
-	if _map_hud_active != floating:
-		_map_hud_active = floating
+	_hud.visible = show_map
+	if _map_hud_active != show_map:
+		_map_hud_active = show_map
 		_layout_desk_edges()
-		var gap := 7 if floating else 0
+		var gap := 7 if show_map else 0
 		_desk_root.add_theme_constant_override("separation", gap)
 		_desk_body.add_theme_constant_override("separation", gap)
-		_style_map_hud_panel(_top_bar, 0.76)
-		_style_map_hud_panel(_nav_rail, 0.74)
-		_style_map_hud_panel(_right_header, 0.76)
-		_style_map_hud_panel(_intel_panel, 0.80)
-		_style_map_hud_panel(_chronicle_panel, 0.80)
-	_position_sidebar_edges()
-	if floating:
-		_queue_map_hud_insets()
+		_top_bar.set_map_style(show_map)
+		_apply_sidebar_content()
+		_apply_responsive_layout()
+	if show_map: _queue_map_hud_insets()
 
 
 func _layout_desk_edges() -> void:
@@ -689,9 +637,7 @@ func _layout_desk_edges() -> void:
 
 func _on_map_hex_selected(hid: String) -> void:
 	_selected_hex_id = hid
-	# 在编队时定位军团或选图格不抢走编队页，方便连续调度。
-	if _active_tab == "map" and (_right_map_tab != RIGHT_TAB_ARMIES or _hex_map_view.is_colony_selected() or _hex_map_view.is_navy_selected()) and not hid.is_empty() and not _right_rail.is_tab_hidden(RIGHT_TAB_DETAILS):
-		_right_rail.current_tab = RIGHT_TAB_DETAILS
+	if _map_hud_active and not hid.is_empty(): _hud.open_details()
 	_sync_music()
 
 
@@ -713,49 +659,6 @@ func _on_claim_location_requested(hex_id: String) -> void:
 	_hex_map_view.locate_hex(hex_id)
 
 
-func _on_right_tab_changed(tab: int) -> void:
-	if not _switching_right_tab and _active_tab == "map":
-		if _revealed_tab >= 0: _revealed_tab = tab
-		else: _right_map_tab = tab
-
-
-func _sync_right_tabs(show_map: bool) -> void:
-	if _right_rail == null:
-		return
-	_switching_right_tab = true
-	var details_available := show_map and (_revealed_tab == RIGHT_TAB_DETAILS or bool(_sidebar_prefs.get("rightDetails", true)))
-	var armies_available := show_map and bool(_sidebar_prefs.get("rightArmies", true))
-	var selected := _right_map_tab if show_map else RIGHT_TAB_REPORTS
-	if show_map and _revealed_tab >= 0: selected = _revealed_tab
-	if (selected == RIGHT_TAB_DETAILS and not details_available) or (selected == RIGHT_TAB_ARMIES and not armies_available):
-		selected = RIGHT_TAB_DETAILS if details_available else (RIGHT_TAB_ARMIES if armies_available else RIGHT_TAB_REPORTS)
-	_right_rail.set_tab_hidden(RIGHT_TAB_DETAILS, not details_available)
-	_right_rail.set_tab_hidden(RIGHT_TAB_ARMIES, not armies_available)
-	_right_rail.tabs_visible = details_available or armies_available
-	_right_rail.current_tab = selected
-	if show_map and _revealed_tab < 0:
-		_right_map_tab = selected
-	_switching_right_tab = false
-
-
-func _style_map_hud_panel(panel: PanelContainer, opacity: float) -> void:
-	if not _hud_original_panels.has(panel):
-		var original := UiScaler.base_stylebox(panel, &"panel") as StyleBoxFlat
-		if original == null:
-			return
-		_hud_original_panels[panel] = original
-		var glass := original.duplicate() as StyleBoxFlat
-		glass.bg_color = Color(original.bg_color, opacity)
-		glass.border_color = Color(IronTheme.BORDER_STRONG, 0.70)
-		glass.set_corner_radius_all(5)
-		glass.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
-		glass.shadow_size = 5
-		glass.shadow_offset = Vector2(0.0, 3.0)
-		_hud_glass_panels[panel] = glass
-	var selected: StyleBox = _hud_glass_panels[panel] if _map_hud_active else _hud_original_panels[panel]
-	panel.add_theme_stylebox_override("panel", selected)
-
-
 func _queue_map_hud_insets() -> void:
 	if not _map_hud_active or _map_insets_pending:
 		return
@@ -772,14 +675,12 @@ func _sync_map_hud_insets() -> void:
 		return
 	var gutter := IronTheme.px(7.0)
 	var left := gutter
-	if _left_slide_slot.is_visible_in_tree():
-		left = maxf(gutter, _left_slide_slot.get_global_rect().end.x - map_rect.position.x + gutter)
+	if _nav_rail.is_visible_in_tree():
+		left = maxf(gutter, _nav_rail.get_global_rect().end.x - map_rect.position.x + gutter)
 	var top := maxf(gutter, _top_bar.get_global_rect().end.y - map_rect.position.y + gutter)
-	var right := gutter
-	if _right_slide_slot.is_visible_in_tree():
-		right = maxf(gutter, map_rect.end.x - _right_slide_slot.get_global_rect().position.x + gutter)
-	# 这些是控件与镜头的安全区，不是画布裁边。
-	_hex_map_view.call("set_hud_insets", left, top, right, gutter)
+	# 临时打开详情、折叠建议和选中部队都不改变镜头中心。
+	_hex_map_view.set_hud_insets(left, top, gutter, gutter)
+	_hud.queue_layout()
 
 
 func _rebuild_nav_rail(st: Dictionary, advice: Array) -> void:
@@ -814,6 +715,7 @@ func _rebuild_nav_rail(st: Dictionary, advice: Array) -> void:
 		{ "id": "military", "label": "军团与人物", "tail": "%d人" % total_army },
 		{ "id": "empire", "label": "外交与帝国", "tail": "可晋升" if stage_ready else ("帝国" if empire_est else stage_badge) },
 	]
+	var icons := _map_hud_active and not bool(_sidebar_prefs.mapLabels)
 	for item in nav_items:
 		var nid := str(item["id"])
 		var btn := Button.new()
@@ -822,24 +724,53 @@ func _rebuild_nav_rail(st: Dictionary, advice: Array) -> void:
 		btn.clip_text = true
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		btn.tooltip_text = "%s：%s" % [item["label"], item["tail"]]
-		var tail := IronTheme.make_label(str(item["tail"]), 11, IronTheme.BRONZE_BRIGHT if _active_tab == nid else IronTheme.INK_MUTED)
-		tail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		tail.offset_right = -IronTheme.px(10)
-		tail.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		tail.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		tail.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		btn.add_child(tail)
-		# 导航栏太窄时省去尾标，免得压住名称
-		var fit_tail := func() -> void: tail.visible = btn.size.x >= btn.get_theme_font("font").get_string_size(btn.text, HORIZONTAL_ALIGNMENT_LEFT, -1, btn.get_theme_font_size("font_size")).x + tail.get_combined_minimum_size().x + IronTheme.px(28)
-		btn.resized.connect(fit_tail)
-		tail.minimum_size_changed.connect(fit_tail)
-		IronTheme.style_button(btn, "nav_active" if _active_tab == nid else "nav", false)
-		btn.pressed.connect(func() -> void: _set_active_tab(nid))
+		btn.name = "Navigate_" + nid
+		btn.pressed.connect(_set_active_tab.bind(nid))
+		if icons:
+			btn.text = ""
+			btn.custom_minimum_size = Vector2(0, 44)
+			IronTheme.style_button(btn, "selected" if _active_tab == nid else "ghost", true)
+			var center := CenterContainer.new()
+			center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var icon_id: String = NAV_ART[nid]
+			center.add_child(Art.metric(icon_id, 34) if icon_id in Art.METRICS else Art.tech(icon_id, 34))
+			btn.add_child(center)
+			var flag := ""
+			for task: Dictionary in advice:
+				if task.get("tab") == nid and task.severity in ["danger", "warning"]:
+					flag = task.severity
+					break
+			if nid == "empire" and (stage_ready or not st.get("pendingEnvoys", []).is_empty()) and flag.is_empty():
+				flag = "warning"
+			if not flag.is_empty():
+				var dot := Panel.new()
+				dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				dot.add_theme_stylebox_override("panel", IronTheme.make_box(IronTheme.severity_color(flag), IronTheme.BG_PANEL, 6, 1, 0, 0))
+				dot.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+				dot.offset_left = -IronTheme.px(12)
+				dot.offset_bottom = IronTheme.px(12)
+				btn.add_child(dot)
+		else:
+			var tail := IronTheme.make_label(str(item["tail"]), 11, IronTheme.BRONZE_BRIGHT if _active_tab == nid else IronTheme.INK_MUTED)
+			tail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			tail.offset_right = -IronTheme.px(10)
+			tail.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			tail.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			tail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn.add_child(tail)
+			var fit_tail := func() -> void: tail.visible = btn.size.x >= btn.get_theme_font("font").get_string_size(btn.text, HORIZONTAL_ALIGNMENT_LEFT, -1, btn.get_theme_font_size("font_size")).x + tail.get_combined_minimum_size().x + IronTheme.px(28)
+			btn.resized.connect(fit_tail)
+			tail.minimum_size_changed.connect(fit_tail)
+			IronTheme.style_button(btn, "nav_active" if _active_tab == nid else "nav", false)
 		_nav_buttons_box.add_child(btn)
 		_nav_buttons_by_id[nid] = btn
 
 	_rebuild_nav_advice(st, adv_info, advice)
-	# 左侧底部领地战略简报
+	if _map_hud_active:
+		_hud.update_path(st, adv_info)
+		return
+	# 管理页仍可在导航下方查阅完整目标和建议。
 	var mission := Button.new()
 	mission.name = "LordPath"
 	mission.text = "领主之路 ›" if not empire_est else "帝国之路 ›"
@@ -901,6 +832,44 @@ func _current_topic() -> String:
 	return _hex_map_view.manual_topic()
 
 
+func _open_journal(page := "news") -> void:
+	if _game_state == null or _is_observing(): return
+	_journal_page = page
+	_modals.show_council(_build_journal)
+
+
+func _build_journal(host: Control) -> void:
+	_journal = CampaignJournal.new()
+	host.add_child(_journal)
+	_journal.closed.connect(_modals.hide_council)
+	_journal.locate_requested.connect(func(id: String) -> void:
+		_modals.hide_council()
+		_on_intel_locate(id)
+	)
+	_journal.report_requested.connect(_open_council.bind("report"))
+	_journal.battle_requested.connect(func(report: Dictionary) -> void:
+		_battle_date = Vector2i(report.year, report.month)
+		_modals.show_battle_report(report)
+	)
+	_journal.polish_requested.connect(_on_manual_polish_entry)
+	_journal.page_changed.connect(_journal_read)
+	_journal.tree_exited.connect(_sync_music, CONNECT_DEFERRED)
+	_journal.open(_game_state, _sidebar_prefs, _journal_page, _battle_date, bool(_ai_chronicler.config.get("enabled", false)), _polishing_ids)
+	_sync_music()
+
+
+func _journal_read(page: String) -> void:
+	_journal_page = page
+	if page in ["news", "balance", "history"]: _unread_months = 0
+	if page in ["news", "battles"]: _unread_reports = 0
+	_top_bar.set_unread(_unread_months + _unread_reports)
+
+
+func _refresh_history() -> void:
+	if is_instance_valid(_journal) and _journal.is_inside_tree():
+		_journal.refresh_history(bool(_ai_chronicler.config.get("enabled", false)), _polishing_ids)
+
+
 func _open_council(page: String, key := "") -> void:
 	if _game_state == null or _is_observing(): return
 	if page == "report": _tutorial_guide.report_read()
@@ -939,7 +908,7 @@ func _follow_guidance(target: Dictionary) -> void:
 		_follow_guidance(LordPath.frontier(_game_state))
 		return
 	if focus == "chronicle":
-		_reveal_right_tab(RIGHT_TAB_REPORTS)
+		_open_journal("battles")
 		return
 	if tab.is_empty(): return
 	if target.has("districtIds") or target.has("fleetId") or target.get("id") == "unused_mobility":
@@ -965,25 +934,9 @@ func _follow_guidance(target: Dictionary) -> void:
 	elif tab == "map" and target.has("hexId"):
 		_hex_map_view.clear_unit_selection()
 		_hex_map_view.locate_hex(target.hexId)
-		_reveal_right_tab(RIGHT_TAB_DETAILS)
+		_hud.open_details(true)
 	if target.has("detail") and not str(target.detail).is_empty() and not _tutorial_guide.is_guiding():
 		_push_toast("info", target.detail)
-
-
-# 导航时临时打开侧栏。离开页面恢复玩家设置，不写设置文件。
-func _reveal_right_tab(tab: int) -> void:
-	if _revealed_tab < 0:
-		_right_was_closed = float(_slide_targets.get(_right_slide_slot, 0.0)) <= 0.0
-	_revealed_tab = tab
-	_apply_sidebar_content()
-	_apply_responsive_layout()
-
-
-func _restore_sidebar() -> void:
-	_revealed_tab = -1
-	_right_was_closed = false
-	_apply_sidebar_content()
-	_apply_responsive_layout()
 
 
 func _jump_to_reminder(reminder: Dictionary) -> void:
@@ -1006,25 +959,26 @@ func _jump_to_reminder(reminder: Dictionary) -> void:
 
 func _rebuild_nav_advice(st: Dictionary, promotion: Dictionary, advice: Array) -> void:
 	IronTheme.clear_children(_nav_advice_box)
-	var header := HBoxContainer.new()
-	_nav_advice_box.add_child(header)
-	var label := IronTheme.make_label("本月建议", IronTheme.TYPE_HEADING, IronTheme.BRONZE_BRIGHT, true)
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(label)
-	var ask := Button.new()
-	ask.name = "CouncilAdvice"
 	var topics := _tutorial_guide.pending_topics()
-	ask.text = "顾问 ›" if topics.is_empty() else "顾问 · %d" % topics.size()
-	ask.tooltip_text = "请教四位顾问" if topics.is_empty() else "新情况 · " + str(LordManual.CHAPTERS[topics.front()][1])
-	IronTheme.style_button(ask, "ghost" if topics.is_empty() else "amber", true)
-	ask.pressed.connect(_open_council.bind("advisors"))
-	header.add_child(ask)
 	var items := advice.duplicate()
 	var goal := LordPath.objective(st, promotion)
 	if not goal.is_empty() and not promotion.ready:
 		goal["severity"] = "goal"
 		var optional := items.find_custom(func(item: Dictionary) -> bool: return item.severity == "info")
 		items.insert(optional if optional >= 0 else items.size(), goal)
+	if _map_hud_active:
+		_hud.update_advice(items, topics)
+		return
+	var header := HBoxContainer.new()
+	_nav_advice_box.add_child(header)
+	var label := IronTheme.make_label("本月建议", IronTheme.TYPE_HEADING, IronTheme.BRONZE_BRIGHT, true)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(label)
+	var ask := Button.new()
+	ask.name = "ManagementAdvice"
+	CampaignHud.style_advisor(ask, topics)
+	ask.pressed.connect(_open_council.bind("advisors"))
+	header.add_child(ask)
 	if items.is_empty():
 		_nav_advice_box.add_child(IronTheme.make_label("诸事妥当，可以推进下月。", IronTheme.TYPE_SECONDARY, IronTheme.MOSS_BRIGHT, false, true))
 		return
@@ -1035,24 +989,7 @@ func _rebuild_nav_advice(st: Dictionary, promotion: Dictionary, advice: Array) -
 			var shade := IronTheme.BRONZE_BRIGHT if group == "发展" else IronTheme.INK_SECONDARY
 			_nav_advice_box.add_child(IronTheme.make_label(group, 11, shade, true, true))
 			previous = group
-		var severity := str(r.get("severity", "info"))
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 2)
-		var glyph := IronTheme.SeverityGlyph.new()
-		glyph.severity = "info" if severity == "goal" else severity
-		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(glyph)
-		var btn := Button.new()
-		btn.text = "%s ›" % str(r.get("title", ""))
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.tooltip_text = str(r.get("detail", ""))
-		IronTheme.style_button(btn, "ghost", true)
-		btn.add_theme_color_override("font_color", IronTheme.BRONZE_BRIGHT if severity == "goal" else (IronTheme.severity_color(severity) if severity != "info" else IronTheme.INK_BODY))
-		btn.pressed.connect(_follow_guidance.bind(r))
-		row.add_child(btn)
-		_nav_advice_box.add_child(row)
+		_nav_advice_box.add_child(_hud.make_advice_row(r))
 
 
 func _notify_stock_month(prev: Dictionary, next: Dictionary) -> void:
@@ -1177,14 +1114,16 @@ func _on_start_game(config: Dictionary) -> void:
 	if bool(mod_summary.get("available", false)):
 		var active_ids: Array = mod_summary.get("activeModIds", [])
 		var warn_total := (mod_summary.get("collectWarnings", []) as Array).size() + (mod_summary.get("applyWarnings", []) as Array).size()
-		mod_status = "已启用 %d 个 Mod" % active_ids.size()
+		mod_status = ""
 		if active_ids.size() > 0:
+			mod_status = "已启用 %d 个 Mod" % active_ids.size()
 			var b_cnt := (mod_summary.get("balanceKeys", []) as Array).size()
 			var e_cnt := int(mod_summary.get("eventsApplied", 0)) + int(mod_summary.get("eventsReplaced", 0))
 			var l_cnt := (mod_summary.get("loreKeys", []) as Array).size()
 			mod_status += "（生效 数值%d/事件%d/文案%d）" % [b_cnt, e_cnt, l_cnt]
 		if warn_total > 0:
-			mod_status += "，%d 条警告，请查看模组管理器" % warn_total
+			if not mod_status.is_empty(): mod_status += "，"
+			mod_status += "有 %d 条警告，请查看模组管理器" % warn_total
 
 	var enable_tutorial := bool(config.enableTutorial) if config.has("enableTutorial") else _save_manager.list_save_slots().is_empty()
 	var engine_config := config.duplicate(true)
@@ -1199,7 +1138,6 @@ func _on_start_game(config: Dictionary) -> void:
 	_active_tab = "map"
 	if _hex_map_view != null:
 		_hex_map_view.clear_unit_selection()
-	_intel_panel.reset_for_state(created)
 	_modals.hide_settings()
 	_modals.hide_ending()
 	_modals.hide_event()
@@ -1215,7 +1153,7 @@ func _on_start_game(config: Dictionary) -> void:
 		_tutorial_guide.close_without_saving()
 		_push_toast("info", "空格暂停，R 随机看一国，数字键 1–5 调速。")
 		return
-	if enable_tutorial and mod_status == "已启用 0 个 Mod": return
+	if enable_tutorial and mod_status.is_empty(): return
 	_push_toast("success", "%s 建领敕令生效，第四纪元 %d年%d月启程。%s" % [
 		str(created.get("manorName", "")),
 		int(created.get("year", 1952)),
@@ -1314,11 +1252,21 @@ func _dispatch_player_action(action: Dictionary) -> void:
 		if not stops.is_empty(): _push_toast("error", "\n".join(stops))
 	var next_reports: Array = next_state.get("battleReports", []) if next_state.get("battleReports", []) is Array else []
 	_play_action_sfx(act_type, action, current, next_state, prev_report_count, next_reports)
-	if next_reports.size() > prev_report_count:
-		var newest: Dictionary = next_reports[next_reports.size() - 1]
-		_intel_panel.focus_month(int(newest.get("year", next_state.get("year", 1952))), int(newest.get("month", next_state.get("month", 3))))
-	elif act_type == "END_MONTH":
-		_intel_panel.focus_month(int(current.get("year", next_state.get("year", 1952))), int(current.get("month", next_state.get("month", 3))))
+	if act_type == "END_MONTH":
+		_unread_months += 1
+		_battle_date = Vector2i(current.year, current.month)
+		for faction: Dictionary in next_state.factions:
+			if faction.get("atWarWithPlayer", false) and not GameConstants.lookup(current.factions, faction.id).get("atWarWithPlayer", false):
+				_push_toast("error", "战事爆发 · 与%s进入战争" % faction.name)
+	for report: Dictionary in next_reports.slice(prev_report_count):
+		if not report.get("playerInvolved", true): continue
+		_unread_reports += 1
+		_battle_date = Vector2i(report.year, report.month)
+		if report.get("occupied", false) and report.get("ownerBefore") == "player":
+			_push_toast("error", "领地失守 · " + str(report.get("hexName", "")))
+	if not next_state.get("raidWarnings", []).is_empty():
+		_battle_date = Vector2i(next_state.year, next_state.month)
+	_top_bar.set_unread(_unread_months + _unread_reports)
 	if act_type == "EXPAND_DISTRICT":
 		var target_hid := str(action.get("hexId", ""))
 		for d_var in next_state.get("districts", []):
@@ -1356,7 +1304,7 @@ func _dispatch_player_action(action: Dictionary) -> void:
 			var lid := str(latest.get("id", ""))
 			if lid != prev_top_id and str(latest.get("source", "")) == "deterministic":
 				_polishing_ids[lid] = true
-				_chronicle_panel.update_view(next_state, true, _polishing_ids)
+				_refresh_history()
 				_ai_chronicler.request_polish(next_state, latest)
 
 
@@ -1374,7 +1322,7 @@ func _on_manual_polish_entry(entry: Dictionary) -> void:
 		return
 	var eid := str(entry.get("id", ""))
 	_polishing_ids[eid] = true
-	_chronicle_panel.update_view(_game_state as Dictionary, true, _polishing_ids)
+	_refresh_history()
 	_ai_chronicler.request_polish(_game_state as Dictionary, entry)
 
 
@@ -1403,7 +1351,7 @@ func _on_ai_chronicle_polished(_request_id: int, entry_id: String, result: Dicti
 	elif result.has("error") and not str(result["error"]).is_empty():
 		_push_toast("info", str(result["error"]))
 
-	_chronicle_panel.update_view(st, bool(_ai_chronicler.config.get("enabled", false)), _polishing_ids)
+	_refresh_history()
 
 
 func _on_ai_connection_tested(ok: bool, message: String) -> void:
@@ -1438,7 +1386,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _hex_map_view != null and _hex_map_view.has_cancelable_interaction():
 		return
-	_open_system_menu()
+	if _map_hud_active and _hud.drawer.visible and (_hud.armies.visible or _sidebar_prefs.rightMode != "show"):
+		_hud.close_drawer()
+	else:
+		_open_system_menu()
 	get_viewport().set_input_as_handled()
 
 
@@ -1603,7 +1554,6 @@ func _on_load_from_slot(slot_id: String) -> void:
 	_active_tab = "map"
 	if _hex_map_view != null:
 		_hex_map_view.clear_unit_selection()
-	_intel_panel.reset_for_state(st)
 	_modals.hide_settings()
 	_modals.hide_battle_report()
 	_modals.hide_end_month_confirm()
@@ -1661,7 +1611,11 @@ func _reset_campaign_ui() -> void:
 	_last_month_change.clear()
 	_first_report_due = false
 	_practice_key = "school"
-	if _revealed_tab >= 0: _restore_sidebar()
+	_hud.reset()
+	_battle_date = Vector2i.ZERO
+	_unread_months = 0
+	_unread_reports = 0
+	_top_bar.reset_campaign()
 	_territory_panel.open_section("build")
 	_tech_panel.reset_direction()
 	_military_panel.reset_section()
@@ -1709,237 +1663,80 @@ func _notification(what: int) -> void:
 		_apply_responsive_layout()
 
 
-var _left_slide_slot: Control
-var _right_slide_slot: Control
-var _left_edge_button: Button
-var _right_edge_button: Button
-var _slide_targets: Dictionary = {}
-var _slide_tweens: Dictionary = {}
-
-func _sidebar_slot(rail: Control, left: bool) -> Control:
-	var slot := Control.new()
-	slot.clip_contents = true
-	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiScaler.keep_minimum(slot)
-	slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	slot.add_child(rail)
-	rail.anchor_bottom = 1.0
-	slot.resized.connect(func() -> void:
-		if left:
-			var width := rail.size.x
-			rail.offset_left = slot.size.x - width
-			rail.offset_right = slot.size.x
-		_queue_map_hud_insets()
-	)
-	return slot
+const LAYOUT_OPTIONS := {
+	"leftVisible":"显示导航", "mapLabels":"地图使用文字导航", "leftCompact":"紧凑文字导航",
+	"leftAdvice":"本月建议", "leftSummary":"领主之路", "rightDetails":"点选显示详情",
+	"rightArmies":"部队栏与编队", "rightCompact":"紧凑详情窗",
+	"rightIntel":"军事战报", "rightChronicle":"皇家编年史"
+}
 
 
-func _make_edge_button(left: bool) -> Button:
-	var button := Button.new()
-	button.text = "›" if left else "‹"
-	button.tooltip_text = "展开左侧栏" if left else "展开右侧栏"
-	IronTheme.style_button(button, "steel", true)
-	add_child(button)
-	button.hide()
-	button.resized.connect(_position_sidebar_edges)
-	button.pressed.connect(_on_toggle_left_rail if left else _on_toggle_right_rail)
-	return button
-
-
-func _sidebar_slide_width(width: float, slot: Control) -> void:
-	slot.custom_minimum_size.x = width
-
-
-func _slide_sidebar(slot: Control, rail: Control, opened: bool, left: bool) -> void:
-	var width := rail.get_combined_minimum_size().x
-	rail.offset_left = slot.size.x - width if left else 0.0
-	rail.offset_right = rail.offset_left + width
-	var target := width if opened else 0.0
-	if is_equal_approx(float(_slide_targets.get(slot, -1)), target):
-		return
-	var initial := not _slide_targets.has(slot)
-	_slide_targets[slot] = target
-	var prior: Tween = _slide_tweens.get(slot)
-	if prior != null and prior.is_valid():
-		prior.kill()
-	var edge := _left_edge_button if left else _right_edge_button
-	edge.hide()
-	if initial or not _desk_root.is_visible_in_tree() or (_active_tab == "research" and not left and _sidebar_prefs.rightMode == "auto"):
-		slot.custom_minimum_size.x = target
-		slot.visible = opened
-		rail.visible = opened
-		_position_sidebar_edges()
-		return
-	slot.show()
-	rail.show()
-	var motion := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	_slide_tweens[slot] = motion
-	motion.tween_method(_sidebar_slide_width.bind(slot), slot.custom_minimum_size.x, target, 0.24)
-	motion.tween_callback(func() -> void:
-		rail.visible = opened
-		slot.visible = opened
-		_position_sidebar_edges()
-		_queue_map_hud_insets()
-	)
-
-
-func _position_sidebar_edges() -> void:
-	if _left_edge_button == null or _right_edge_button == null:
-		return
-	var y := _top_bar.position.y + _top_bar.size.y + IronTheme.px(102.0)
-	_left_edge_button.position = Vector2(IronTheme.px(3.0), y)
-	_right_edge_button.position = Vector2(size.x - _right_edge_button.size.x - IronTheme.px(3.0), y)
-	_left_edge_button.visible = _map_hud_active and not _left_slide_slot.visible
-	_right_edge_button.visible = _map_hud_active and not _right_slide_slot.visible
-
-
-func _make_sidebar_controls(for_left: bool) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 3)
-	var title := IronTheme.make_label("总览" if for_left else "战役侧栏", 11, IronTheme.INK_SECONDARY, true)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(title)
-	var options := MenuButton.new()
-	options.name = "SidebarSettings"
-	options.text = "设置"
-	options.tooltip_text = "设置左侧显示项目和宽度" if for_left else "设置右侧显示项目和宽度"
-	IronTheme.style_button(options, "ghost", true)
-	options.about_to_popup.connect(_fill_sidebar_menu.bind(options, for_left))
-	options.get_popup().id_pressed.connect(_on_sidebar_menu_item.bind(for_left))
-	row.add_child(options)
-	var collapse := Button.new()
-	collapse.name = "HideSidebar"
-	collapse.text = "收起"
-	collapse.tooltip_text = "收起左侧栏；用顶栏「左栏」恢复" if for_left else "收起右侧栏；用顶栏「右栏」恢复"
-	IronTheme.style_button(collapse, "ghost", true)
-	if for_left:
-		collapse.pressed.connect(_on_toggle_left_rail)
-	else:
-		collapse.pressed.connect(_on_toggle_right_rail)
-	row.add_child(collapse)
-	return row
-
-
-func _fill_sidebar_menu(source: MenuButton, for_left: bool) -> void:
-	var popup := source.get_popup()
+func _fill_layout_menu() -> void:
+	_hex_map_view.stop_camera_motion()
+	var popup := _top_bar.layout_menu.get_popup()
 	popup.clear()
-	if for_left:
-		_add_sidebar_option(popup, 1, "本月建议", "leftAdvice")
-		_add_sidebar_option(popup, 2, "领主简报", "leftSummary")
-		_add_sidebar_option(popup, 3, "紧凑宽度", "leftCompact")
-	else:
-		_add_sidebar_option(popup, 1, "地块详情", "rightDetails")
-		_add_sidebar_option(popup, 2, "情报官军情", "rightIntel")
-		_add_sidebar_option(popup, 3, "皇家史官编年史", "rightChronicle")
-		_add_sidebar_option(popup, 4, "紧凑宽度", "rightCompact")
-		_add_sidebar_option(popup, 5, "军团编队", "rightArmies")
-		popup.add_separator()
-		popup.add_item("按窗口宽度自动显示", 8)
+	var index := 0
+	for key: String in LAYOUT_OPTIONS:
+		if key in ["leftAdvice", "rightIntel"]: popup.add_separator()
+		popup.add_check_item(LAYOUT_OPTIONS[key], index)
+		popup.set_item_checked(popup.get_item_index(index), bool(_sidebar_prefs[key]))
+		index += 1
 	popup.add_separator()
-	popup.add_item("恢复此栏默认设置", 9)
+	popup.add_item("恢复默认布局", 100)
 
 
-func _add_sidebar_option(popup: PopupMenu, id: int, label: String, key: String) -> void:
-	popup.add_check_item(label, id)
-	popup.set_item_checked(popup.get_item_index(id), bool(_sidebar_prefs.get(key, false)))
-
-
-func _on_sidebar_menu_item(id: int, for_left: bool) -> void:
-	var keys := ["leftAdvice", "leftSummary", "leftCompact"] if for_left else ["rightDetails", "rightIntel", "rightChronicle", "rightCompact", "rightArmies"]
-	if id == 9:
-		var defaults := UserSettings.sanitize_sidebars({})
-		for key: String in keys:
-			_sidebar_prefs[key] = defaults[key]
-		if for_left:
-			_sidebar_prefs["leftVisible"] = true
-		else:
-			_sidebar_prefs["rightMode"] = "auto"
-	elif id == 8 and not for_left:
-		_sidebar_prefs["rightMode"] = "auto"
-	elif id >= 1 and id <= keys.size():
-		var key: String = keys[id - 1]
-		_sidebar_prefs[key] = not bool(_sidebar_prefs.get(key, false))
-	else:
-		return
-	if not for_left: _revealed_tab = -1
+func _on_layout_option(id: int) -> void:
+	if id == 100:
+		_sidebar_prefs = UserSettings.default_sidebars()
+	elif id >= 0 and id < LAYOUT_OPTIONS.size():
+		var key: String = LAYOUT_OPTIONS.keys()[id]
+		_sidebar_prefs[key] = not bool(_sidebar_prefs[key])
+		if key == "rightDetails": _sidebar_prefs.rightMode = "auto"
+		if key == "mapLabels": _sidebar_prefs.leftVisible = true
 	_save_sidebar_prefs()
+	if id == 100: _hud.reset()
 
 
 func _apply_sidebar_content() -> void:
-	if _nav_advice_box == null or _intel_panel == null:
-		return
-	var show_advice := bool(_sidebar_prefs.get("leftAdvice", true))
-	var show_summary := bool(_sidebar_prefs.get("leftSummary", true))
-	_nav_advice_box.visible = show_advice
-	_nav_advice_divider.visible = show_advice
-	_nav_summary_box.visible = show_summary
-	_nav_summary_divider.visible = show_summary
-	_intel_panel.visible = bool(_sidebar_prefs.get("rightIntel", true))
-	_chronicle_panel.visible = _revealed_tab == RIGHT_TAB_REPORTS or bool(_sidebar_prefs.get("rightChronicle", true))
-	_right_reports_empty.visible = not _intel_panel.visible and not _chronicle_panel.visible
-	_sync_right_tabs(_game_state != null and _active_tab == "map")
+	_nav_rail.visible = _sidebar_prefs.leftVisible
+	_nav_toggle.visible = _map_hud_active
+	_nav_toggle.text = "‹  图标导航" if _sidebar_prefs.mapLabels else "»"
+	_nav_toggle.tooltip_text = "收起为图标" if _sidebar_prefs.mapLabels else "展开文字导航"
+	_nav_advice_box.visible = not _map_hud_active and _sidebar_prefs.leftAdvice
+	_nav_advice_divider.visible = _nav_advice_box.visible
+	_nav_summary_box.visible = not _map_hud_active and _sidebar_prefs.leftSummary
+	_nav_summary_divider.visible = _nav_summary_box.visible
+	_hud.apply_preferences(_sidebar_prefs)
 
 
 func _save_sidebar_prefs() -> void:
 	_sidebar_prefs = UserSettings.sanitize_sidebars(_sidebar_prefs)
 	_apply_sidebar_content()
 	_apply_responsive_layout()
+	if _game_state != null: _rebuild_nav_rail(_game_state, MonthBrief.advice(_game_state))
 	var next := _settings_data.duplicate(true)
 	next["sidebars"] = _sidebar_prefs.duplicate(true)
 	var result := _user_settings.save_settings(next)
 	if bool(result.get("ok", false)):
 		_settings_data = result.settings
 	else:
-		_push_toast("error", "侧栏设置未能保存，但本次游戏已生效。")
-
-
-func _on_toggle_left_rail() -> void:
-	_sidebar_prefs["leftVisible"] = not bool(_sidebar_prefs.get("leftVisible", true))
-	_save_sidebar_prefs()
-
-
-func _on_toggle_right_rail() -> void:
-	if _right_stack == null:
-		return
-	if _revealed_tab >= 0 and _right_was_closed:
-		_restore_sidebar()
-		return
-	_revealed_tab = -1
-	_sidebar_prefs["rightMode"] = "hide" if float(_slide_targets.get(_right_slide_slot, 0.0)) > 0.0 else "show"
-	_save_sidebar_prefs()
+		_push_toast("error", "布局设置未能保存，本次游戏已生效。")
 
 
 func _apply_responsive_layout() -> void:
-	if _nav_rail == null or _right_rail == null or _top_bar == null:
-		return
-	var w := size.x
-	if w <= 0.0:
-		w = get_viewport_rect().size.x
-	if w <= 0.0:
-		return
-	# 断点和栏宽都按 100% 时的尺寸书写，窗口宽度先换算到同一尺度。
-	w /= IronTheme.ui_scale
+	if _nav_rail == null or _hud == null: return
+	var w := size.x / IronTheme.ui_scale
 	_ui_scaler.flush()
-	var standard_left := 182.0 if w >= 1340.0 else (158.0 if w >= 1120.0 else 144.0)
-	var standard_right := 308.0 if w >= 1340.0 else (252.0 if w >= 1120.0 else 236.0)
-	var left_width := 132.0 if bool(_sidebar_prefs.get("leftCompact", false)) else standard_left
-	UiScaler.set_minimum(_nav_rail, Vector2(left_width, 0))
-	var right_width := 224.0 if bool(_sidebar_prefs.get("rightCompact", false)) else standard_right
-	UiScaler.set_minimum(_right_stack, Vector2(right_width, 0))
-
-	var right_mode := str(_sidebar_prefs.get("rightMode", "auto"))
-	var show_left := bool(_sidebar_prefs.get("leftVisible", true))
-	# 只在自动模式下为科技画布留出浏览空间，离开页面后恢复战役侧栏。
-	var threshold := 1120.0
-	if _active_tab == "research":
-		threshold = TechPanel.preferred_width() + 20.0 + right_width
-		if show_left: threshold += left_width
-	var show_right := _revealed_tab >= 0 or right_mode == "show" or (right_mode == "auto" and w >= threshold)
-	_slide_sidebar(_left_slide_slot, _nav_rail, show_left, true)
-	_slide_sidebar(_right_slide_slot, _right_stack, show_right, false)
-	_position_sidebar_edges()
-	_top_bar.set_left_rail_open(show_left)
-	_top_bar.set_right_rail_open(show_right)
+	var icons := _map_hud_active and not bool(_sidebar_prefs.mapLabels)
+	var text_width := 182.0 if w >= 1340.0 else (158.0 if w >= 1120.0 else 144.0)
+	if _sidebar_prefs.leftCompact: text_width = 132.0
+	_nav_rail.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if _map_hud_active else Control.SIZE_EXPAND_FILL
+	_nav_rail.add_theme_stylebox_override("panel", IronTheme.make_box(
+		Color(IronTheme.BG_PANEL, 0.90 if _map_hud_active else 1.0),
+		IronTheme.BRONZE_BORDER if _map_hud_active else Color.TRANSPARENT,
+		6 if _map_hud_active else 0, 1, 5 if icons else 8, 6 if icons else 10))
+	UiScaler.set_minimum(_nav_rail, Vector2(56 if icons else text_width, 0))
+	_nav_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if _map_hud_active else ScrollContainer.SCROLL_MODE_AUTO
 	_top_bar.set_compact_mode(w < 1240.0)
 	_queue_map_hud_insets()
 
@@ -1954,19 +1751,19 @@ func _resolve_tutorial_target(key: String, destination: Dictionary) -> Variant:
 	var tab: String = destination.get("tab", "")
 	if not tab.is_empty() and tab != _active_tab: return _nav_buttons_by_id.get(tab)
 	match key:
-		"path": return _nav_summary_box.find_child("LordPath", true, false)
+		"path": return (_hud.path if _map_hud_active else _nav_summary_box).find_child("LordPath", true, false)
 		"promote": return _empire_panel.find_child("AdvanceStage", true, false)
 		"muster": return _military_panel.lesson_recruit_target()
 		"research":
 			var card := _tech_panel.find_child("Tech_" + str(destination.get("tech", "")), true, false)
 			return card.find_child("Research", true, false) if card != null else null
 		"move": return _hex_map_view.lesson_move_rect()
-		"report": return _chronicle_panel.find_child("MonthReport", true, false)
+		"report": return _top_bar.journal_button
 		"end_month_btn": return _top_bar.get_end_month_button()
 		"outpost", "district", "pending":
 			if key == "pending": return _top_bar.get_end_month_button()
 			if destination.hexId == _selected_hex_id:
-				var button := _right_details.find_child("BuildOutpost" if key == "outpost" else "FoundDistrict", true, false) as Button
+				var button := _hud.details.find_child("BuildOutpost" if key == "outpost" else "FoundDistrict", true, false) as Button
 				if button != null and button.is_visible_in_tree() and not button.disabled: return button
 				if key == "district": return _top_bar.get_end_month_button()
 			return _hex_map_view.lesson_hex_rect(destination.hexId)

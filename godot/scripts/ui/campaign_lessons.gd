@@ -13,7 +13,7 @@ static func _card(title: String, task: String, why: String, destination: Diction
 static func describe(id: String, s: Dictionary) -> Dictionary:
 	match id:
 		"welcome":
-			return _card("从庄园到地方领主", "每回合一个月。先看顶部钱粮和每月增减，再从左栏选择要做的事。", "没有行动点限制。领主之路会追踪爵位条件，手册可随时查阅。拖动标题可移动这张卡。", {"page":"path"}, "查看目标", "path")
+			return _card("从庄园到地方领主", "每回合一个月。先看顶部钱粮和每月增减，再看左上方的「本月建议」。", "没有行动点限制。领主之路会追踪爵位条件，手册可随时查阅。拖动标题可移动这张卡。", {"page":"path"}, "查看目标", "path")
 		"build":
 			var kind := "lumber_camp"
 			if LordPath.building_site(s, kind).is_empty():
@@ -40,7 +40,7 @@ static func describe(id: String, s: Dictionary) -> Dictionary:
 		"review":
 			if s.chronicles.is_empty():
 				return _card("等待第一份月报", "先推进一个月，月报才会生成。", "月报列出真实结算。上方的净额预测则会随新决策变化。", {}, "", "end_month_btn")
-			return _card("回顾本月的成果", "查看月报，区分已经入库的产量与刚竣工的建筑。", "有战事时，可在右栏「军情与编年」定位战场或查看战报。旧月份的账本也能在编年史中展开。", {"page":"report"}, "读月报", "report")
+			return _card("回顾本月的成果", "查看月报，区分已经入库的产量与刚竣工的建筑。", "点顶栏「编年史」，可在「军事战报」定位战场，在「财政月报」按月查账。", {"page":"report"}, "读月报", "report")
 		"outpost", "district":
 			var site := LordPath.frontier(s)
 			var title := "取得第一块新领土" if id == "outpost" else "把领土变成区块"
@@ -52,7 +52,7 @@ static func describe(id: String, s: Dictionary) -> Dictionary:
 			if s.stage != "manor_lord":
 				return _card("领主之路 · 晋升成功", "", "进阶实战会核对当下的战役进度，已达成的条件会自动勾选。你还可以从手册重新打开它。", {"page":"practice"}, "进阶实战", "")
 			var advance := TurnEngine.can_advance_stage(s)
-			var why := "晋升可提高区块和军团上限。左栏持续追踪下一爵位，手册收录后续发展路线和顾问建议。"
+			var why := "晋升可提高区块和军团上限。左下角的「领主之路」追踪下一爵位，手册收录后续发展路线和顾问建议。"
 			if advance.ready:
 				return _card("晋升地方领主", "条件已齐，到「外交与帝国」确认晋升。", why, {"tab":"empire"}, "去晋升", "promote")
 			var goal := LordPath.objective(s, advance)
@@ -65,9 +65,9 @@ static func feedback(id: String, s: Dictionary) -> String:
 		"build": return "工程已经安排。到区块的建筑槽查看剩余工期和投产收益。"
 		"research": return "已有研究成果或在研项目。每月结算后，科技树顶部会更新进度。"
 		"recruit": return "已完成批量征兵。全军现有 %d 人，记得在顶栏核对新的钱粮净额。" % MilitaryEngine.get_total_army_size(s)
-		"move": return "部队已真正移动。军团编队能查看剩余机动和驻地。"
+		"move": return "军团已抵达。点右下角「编队」查看剩余机动和驻地。"
 		"month": return "已经进入 %d 年 %d 月。下月预测已更新，上月结果可以在月报里查到。" % [s.year, s.month]
-		"review": return "已查看月报。想再看时，从右栏或手册打开「上月报告」。"
+		"review": return "已查看月报。想再看时，从编年史或手册打开「上月报告」。"
 		"outpost": return "哨站正在筹建，守到下个月再检查控制力。" if TerritoryEngine.pending_outposts(s, "player") else "版图已扩大。接下来挑一块能设区的资源地。"
 		"district": return "现在已有 %d 个区块。新地可以建造了，回到领主之路核对剩余晋升条件。" % s.districts.size()
 		"promote": return "你已成为%s。可以继续挑战下一项目标，或向顾问请教贸易、海军与外交。" % GameConstants.STAGE_DEFS[s.stage].title

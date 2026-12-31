@@ -144,6 +144,7 @@ $godot = "$env:LOCALAPPDATA\Programs\Godot\4.7.2-stable\Godot_v4.7.2-stable_win6
 
 - 开发者交接：[HANDOFF.md](./HANDOFF.md)
 - 路线图：[docs/ROADMAP.md](./docs/ROADMAP.md)
+- [从庄园到帝国 · 玩法重构提案](./docs/campaign/README.md) · [任务与对白续写手册](./docs/campaign/WRITING.md)
 - 科技树与研究院设计：[docs/TECH_TREE.md](./docs/TECH_TREE.md)
 - 四族兵种表：[docs/RACE_UNITS.md](./docs/RACE_UNITS.md)
 - Mod 制作：[docs/MODDING.md](./docs/MODDING.md)
